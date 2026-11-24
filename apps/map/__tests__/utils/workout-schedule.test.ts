@@ -137,6 +137,17 @@ describe("buildWorkoutIcs", () => {
     expect(out).toContain("DTEND:20261127T080000");
     expect(out.some((l) => l.startsWith("RRULE"))).toBe(false);
   });
+
+  it("ends a late workout on the next day instead of writing hour 24", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        { ...workout, startTime: "2330", endTime: null },
+        "2026-11-18",
+      ),
+    );
+    expect(out).toContain("DTSTART:20261119T233000");
+    expect(out).toContain("DTEND:20261120T003000");
+  });
 });
 
 describe("safeExternalUrl", () => {

@@ -191,8 +191,13 @@ export function buildWorkoutIcs(workout: IcsWorkout, today: string): string {
     }
   }
 
-  const stamp = (date: Date, mins: number) =>
-    `${isoDate(date).replace(/-/g, "")}T${pad(Math.floor(mins / 60))}${pad(mins % 60)}00`;
+  // An end at or past midnight (a late start with the default hour) belongs
+  // to the next day; hour 24+ isn't a valid iCalendar time.
+  const stamp = (date: Date, mins: number) => {
+    const day = new Date(date.getTime() + Math.floor(mins / 1440) * 86_400_000);
+    const m = mins % 1440;
+    return `${isoDate(day).replace(/-/g, "")}T${pad(Math.floor(m / 60))}${pad(m % 60)}00`;
+  };
 
   const lines = [
     "BEGIN:VCALENDAR",
