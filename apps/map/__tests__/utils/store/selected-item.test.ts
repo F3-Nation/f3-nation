@@ -8,6 +8,7 @@ vi.mock("~/orpc/react", () => ({
 }));
 
 import { appStore } from "~/utils/store/app";
+import { filterStore } from "~/utils/store/filter";
 import { modalStore, ModalType, openModal } from "~/utils/store/modal";
 import {
   closePanel,
@@ -42,5 +43,31 @@ describe("closePanel", () => {
     openModal(ModalType.SETTINGS);
     closePanel();
     expect(modalTypes()).toEqual([ModalType.SETTINGS]);
+  });
+});
+
+describe("setSelectedItem with Filters open", () => {
+  beforeEach(() => {
+    modalStore.setState({ modals: [] });
+    filterStore.setState({ allFilters: true });
+  });
+
+  it("closes Filters so the picked workout's details show in the panel", () => {
+    appStore.setState({ isMobileDeviceWidth: false });
+    setSelectedItem({ locationId: 4, eventId: 9, showPanel: true });
+    expect(selectedItemStore.get("panelLocationId")).toBe(4);
+    expect(filterStore.get("allFilters")).toBe(false);
+  });
+
+  it("leaves Filters open on hover (no panel)", () => {
+    appStore.setState({ isMobileDeviceWidth: false });
+    setSelectedItem({ locationId: 4, eventId: 9, showPanel: false });
+    expect(filterStore.get("allFilters")).toBe(true);
+  });
+
+  it("leaves the phone's Filters screen alone", () => {
+    appStore.setState({ isMobileDeviceWidth: true });
+    setSelectedItem({ locationId: 4, eventId: 9, showPanel: true });
+    expect(filterStore.get("allFilters")).toBe(true);
   });
 });
