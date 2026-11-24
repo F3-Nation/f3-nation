@@ -4,6 +4,7 @@ import { isDevelopment } from "@acme/shared/common/constants";
 import type { RouterOutputs } from "~/orpc/types";
 import { getQueryData, orpc } from "~/orpc/react";
 import { appStore } from "./app";
+import { filterStore } from "./filter";
 import { closeModal, modalStore, ModalType, openModal } from "./modal";
 
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
@@ -118,6 +119,12 @@ export const setSelectedItem = (item: {
     newSelectedItemStore.hideSelectedItem = true;
     newSelectedItemStore.panelLocationId = newSelectedItemStore.locationId;
     newSelectedItemStore.panelEventId = newSelectedItemStore.eventId;
+    // The panel shows Filters in place of the details, so a row or pin
+    // clicked while Filters is open would seem to do nothing. Filters apply
+    // as they're picked, so closing them loses nothing.
+    if (filterStore.get("allFilters")) {
+      filterStore.setState({ allFilters: false });
+    }
   }
 
   selectedItemStore.setState(newSelectedItemStore);
