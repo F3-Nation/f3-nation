@@ -21,7 +21,10 @@ import {
   statusLabel,
 } from "~/utils/event-status-map";
 import { dayjs } from "~/utils/frontendDayjs";
-import { getStatusSolidBg } from "~/utils/map-status-colors";
+import {
+  getDominantEventStatus,
+  getStatusSolidBg,
+} from "~/utils/map-status-colors";
 import { formatTagDate, statusTagText } from "~/utils/status-tag";
 import {
   buildWorkoutIcs,
@@ -621,9 +624,10 @@ export const WorkoutDetailsContent = ({
           </SectionLabel>
           {workoutGroups.map((group) => {
             const viewing = group === selectedGroup;
-            const status = group.events
-              .map((e) => eventStatusMap.get(e.id) ?? null)
-              .find(Boolean);
+            const status = getDominantEventStatus(
+              group.events.map((e) => e.id),
+              eventStatusMap,
+            );
             const instance =
               group.id < 0
                 ? locationInstances.find((i) => i.id === -group.id)

@@ -60,3 +60,15 @@ export const getDominantStatus = (
   }
   return null;
 };
+
+/**
+ * The status for several events shown as one (a workout folded across days):
+ * the most urgent of theirs, so it matches the pin and the nearby row.
+ */
+export const getDominantEventStatus = (
+  eventIds: readonly number[],
+  statusByEventId: ReadonlyMap<number, MapStatus>,
+): MapStatus =>
+  getDominantStatus(
+    eventIds.map((id) => ({ mapStatus: statusByEventId.get(id) ?? null })),
+  );
