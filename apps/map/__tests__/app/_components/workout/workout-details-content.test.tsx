@@ -948,19 +948,29 @@ describe("WorkoutDetailsContent panel content", () => {
       "URL",
       Object.assign(URL, { createObjectURL, revokeObjectURL }),
     );
+    const attachedOnClick: boolean[] = [];
     const click = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(() => undefined);
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        attachedOnClick.push(this.isConnected);
+      });
     try {
       renderPanel(1);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
 
       expect(click).toHaveBeenCalledOnce();
+      // Safari and Firefox ignore clicks on a detached link.
+      expect(attachedOnClick).toEqual([true]);
       const ics = await blobs[0]?.text();
       expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU,TH");
       expect(ics).toContain("SUMMARY:The Roost");
+      // Revoking right away can cancel the download; it happens later.
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(40_000);
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:ics");
     } finally {
+      vi.useRealTimers();
       click.mockRestore();
       vi.unstubAllGlobals();
     }

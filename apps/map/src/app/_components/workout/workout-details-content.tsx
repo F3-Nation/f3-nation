@@ -102,6 +102,8 @@ export function createWorkoutEventFromInstance(
 }
 
 /** Linked from the "First time?" card; f3nation.com's own page for new men. */
+/** How long the calendar file's blob URL lives after the download starts. */
+const ICS_REVOKE_DELAY_MS = 40_000;
 const WHAT_TO_EXPECT_URL = "https://f3nation.com/what-to-expect";
 const FIRST_TIME_COPY =
   "Free and open to all men. No sign-up, no gear, no experience. Get there a few minutes early and introduce yourself.";
@@ -452,8 +454,12 @@ export const WorkoutDetailsContent = ({
     const anchor = document.createElement("a");
     anchor.href = href;
     anchor.download = `${event.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "f3-workout"}.ics`;
+    // Safari and Firefox ignore clicks on a detached link, and revoking the
+    // URL straight away can cancel the download before it starts.
+    document.body.appendChild(anchor);
     anchor.click();
-    URL.revokeObjectURL(href);
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(href), ICS_REVOKE_DELAY_MS);
   }, [event, location, selectedGroup, selectedInstance]);
 
   if (isLoading) {
