@@ -130,7 +130,7 @@ def _call_name(call):
 
 
 # Stands in for a value bound some way the resolver can't follow (a parameter,
-# a loop target, tuple unpacking), so the variable resolves as unknown.
+# an augmented assignment, tuple unpacking), so the variable resolves as unknown.
 _UNKNOWN_VALUE = ast.Constant(value=...)
 
 
@@ -287,7 +287,9 @@ class _Resolver:
     def _query_column(self, node, index):
         while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr == "query" and _is_session(node.func.value):
-                return self.tables(node.args[index]) if index < len(node.args) else None
+                if index >= len(node.args) or any(isinstance(arg, ast.Starred) for arg in node.args[: index + 1]):
+                    return None
+                return self.tables(node.args[index])
             if node.func.attr not in QUERY_ROW_METHODS:
                 return None
             node = node.func.value

@@ -411,7 +411,17 @@ def test_unresolvable_indexed_query_row_variants_are_counted(tmp_path):
             for record in column_rows:
                 session.add(record[1])
                 session.add(record[0])
+
+        def starred_entities(session, entities):
+            rows = session.query(*entities, SlackSpace).all()
+            for record in rows:
+                session.add(record[1])
+
+        def non_session_query(session, client):
+            rows = client.query(SlackSpace).all()
+            for record in rows:
+                session.add(record[0])
         """,
     )
 
-    assert _tables(result) == [UNRESOLVED] * 9
+    assert _tables(result) == [UNRESOLVED] * 11
