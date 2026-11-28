@@ -354,3 +354,64 @@ def test_a_list_filled_in_a_loop_counts_the_rows_added_to_it(tmp_path):
     )
 
     assert _tables(result) == ["attendance", "event_instances", "users"]
+
+
+def test_indexed_multi_model_query_row_resolves_to_its_table(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def sync(session):
+            records = (
+                session.query(Org, Org_x_SlackSpace, SlackSpace)
+                .select_from(Org)
+                .join(Org_x_SlackSpace)
+                .join(SlackSpace)
+                .all()
+            )
+            for record in records:
+                session.add(record[2])
+                session.add(record[0])
+        """,
+    )
+
+    assert _tables(result) == ["orgs"]
+
+
+def test_unresolvable_indexed_query_row_variants_are_counted(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def bad_indices(session, idx):
+            records = session.query(Org, Org_x_SlackSpace, SlackSpace).all()
+            session.add(records[2])
+            for record in records:
+                session.add(record[idx])
+                session.add(record[3])
+                session.add(record[-1])
+                session.add(record[True])
+
+        def unknown_iterable(session, unknown_records):
+            for record in unknown_records:
+                session.add(record[2])
+
+        def partly_known_iterable(session, flag):
+            mixed = session.query(Org, SlackSpace).all()
+            if flag:
+                mixed = load_rows()
+            for record in mixed:
+                session.add(record[1])
+
+        def reshaped_query(session):
+            reshaped = session.query(Org, SlackSpace).with_entities(User).all()
+            for record in reshaped:
+                session.add(record[0])
+
+        def non_model_column(session):
+            column_rows = session.query(Org.id, SlackSpace).all()
+            for record in column_rows:
+                session.add(record[1])
+                session.add(record[0])
+        """,
+    )
+
+    assert _tables(result) == [UNRESOLVED] * 9

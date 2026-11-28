@@ -61,12 +61,37 @@ WRITE_STATEMENTS = frozenset({"insert", "update", "delete"})
 READ_STATEMENTS = frozenset({"select", "union", "union_all", "intersect", "except_", "exists"})
 # Calls whose first argument names the model of the rows they return.
 MODEL_QUERIES = frozenset({"select", "query"})
+# Chained Query methods that keep the column tuple shape of session.query(...).
+QUERY_ROW_METHODS = frozenset(
+    {
+        "all",
+        "distinct",
+        "filter",
+        "filter_by",
+        "join",
+        "limit",
+        "offset",
+        "options",
+        "order_by",
+        "outerjoin",
+        "params",
+        "select_from",
+        "where",
+    }
+)
 
 
 @dataclass(frozen=True)
 class Write:
     line: int
     table: str
+
+
+@dataclass(frozen=True)
+class _IterItem:
+    """One element yielded by iterating over `iterable`."""
+
+    iterable: ast.AST
 
 
 def _model_tables():
@@ -87,6 +112,12 @@ def _is_bot_owned(table):
 
 def _table_name(table):
     return f"{table.schema}.{table.name}" if table.schema else table.name
+
+
+def _const_index(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return node.value if node.value >= 0 else None
+    return None
 
 
 def _call_name(call):
@@ -135,7 +166,9 @@ def _assignments(scope):
                 bind(target, node.value)
         elif isinstance(node, ast.AnnAssign):
             bind(node.target, node.value)
-        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension)):
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            bind(node.target, _IterItem(node.iter))
+        elif isinstance(node, ast.AugAssign):
             bind(node.target, None)
         elif isinstance(node, ast.NamedExpr):
             bind(node.target, node.value)
@@ -190,7 +223,8 @@ def _grounded(assignments):
     """
 
     def referenced(value):
-        return {n.id for n in ast.walk(value) if isinstance(n, ast.Name) and n.id in assignments}
+        root = value.iterable if isinstance(value, _IterItem) else value
+        return {n.id for n in ast.walk(root) if isinstance(n, ast.Name) and n.id in assignments}
 
     refs = {name: [referenced(value) for value in values] for name, values in assignments.items()}
     grounded = set()
@@ -233,6 +267,32 @@ class _Resolver:
             return self.tables(node.elt)
         if isinstance(node, ast.Call):
             return self._call(node)
+        if isinstance(node, ast.Subscript):
+            return self._subscript(node)
+        return None
+
+    def _subscript(self, node):
+        index = _const_index(node.slice)
+        if index is None:
+            return None
+        return self._row_column(node.value, index)
+
+    def _row_column(self, node, index):
+        if isinstance(node, ast.Name):
+            return self._variable(node.id, lambda value: self._row_column(value, index))
+        if isinstance(node, _IterItem):
+            return self._query_column(node.iterable, index)
+        return None
+
+    def _query_column(self, node, index):
+        while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "query" and _is_session(node.func.value):
+                return self.tables(node.args[index]) if index < len(node.args) else None
+            if node.func.attr not in QUERY_ROW_METHODS:
+                return None
+            node = node.func.value
+        if isinstance(node, ast.Name):
+            return self._variable(node.id, lambda value: self._query_column(value, index))
         return None
 
     def _all(self, nodes, resolve=None):
