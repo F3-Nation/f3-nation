@@ -80,7 +80,7 @@ assert_eq "a heading inside a comment doesn't count" "4" "$status"
 run_section ""
 assert_eq "an empty body is missing" "4" "$status"
 
-for none in "None" "none." "  NONE  "; do
+for none in "None" "none." "  NONE  " "- None" "**None**" '`None`' "N/A"; do
   run_section "### Release steps
 
 ${none}
@@ -95,6 +95,16 @@ run_section "### Release steps
 None, but run the backfill after the API deploy.
 "
 assert_eq "None with anything after it is a step" "0" "$status"
+
+for step in "None needed" "- Run the backfill"; do
+  run_section "### Release steps
+
+${step}
+
+### Checklist
+"
+  assert_eq "\"${step}\" is a step" "0" "$status"
+done
 
 run_section "### Release steps
 

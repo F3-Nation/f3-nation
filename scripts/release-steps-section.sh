@@ -13,7 +13,8 @@
 #
 # The exit status says what the section holds:
 #   0  steps, printed
-#   3  only "None" (or "None."), printed
+#   3  only "None", "None." or "N/A", printed; that one line may also be a
+#      list item, bold, italic or code
 #   4  no Release steps heading outside a comment
 #   5  the heading, with nothing under it but comments and blank lines
 # Any other status is an error.
@@ -146,7 +147,10 @@ END {
   if (first == last) {
     only = tolower(lines[first])
     gsub(/^[ \t]+|[ \t]+$/, "", only)
-    if (only == "none" || only == "none.") exit 3
+    # A lone None may carry a list marker, emphasis or code ticks.
+    sub(/^[-*+][ \t]+/, "", only)
+    gsub(/^[*_`]+|[*_`]+$/, "", only)
+    if (only == "none" || only == "none." || only == "n/a") exit 3
   }
   exit 0
 }
