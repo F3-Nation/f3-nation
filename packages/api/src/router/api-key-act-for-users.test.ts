@@ -9,7 +9,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, eq, schema } from "@acme/db";
+import { and, eq, schema, sql } from "@acme/db";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -248,6 +248,76 @@ describe("apiKey.grantActForUsers and apiKey.revokeActForUsers", () => {
         ),
       );
     expect(adminGrants).toEqual([{ orgId: F3_NATION_ORG_ID }]);
+  });
+
+  it("makes concurrent grants wait for the act-for-users lock, leaving one role row", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const client = createTestClient();
+    const [keyA, keyB] = [await createKey(), await createKey()];
+
+    let lockHeld!: () => void;
+    let releaseLock!: () => void;
+    const held = new Promise<void>((resolve) => (lockHeld = resolve));
+    const released = new Promise<void>((resolve) => (releaseLock = resolve));
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${"roles:act_for_users"}))`,
+      );
+      lockHeld();
+      await released;
+    });
+    await held;
+
+    let settled = 0;
+    // Two grants for the same key and org, and one for a different key.
+    const grants = [keyA, keyA, keyB].map((id) =>
+      client.apiKey
+        .grantActForUsers({ id, orgId: regionId })
+        .finally(() => settled++),
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(settled).toBe(0);
+    } finally {
+      releaseLock();
+      await holder;
+    }
+
+    await expect(Promise.all(grants)).resolves.toEqual([
+      { apiKeyId: keyA, orgId: regionId },
+      { apiKeyId: keyA, orgId: regionId },
+      { apiKeyId: keyB, orgId: regionId },
+    ]);
+    const roleRows = await db
+      .select({ id: schema.roles.id })
+      .from(schema.roles)
+      .where(eq(schema.roles.name, "act_for_users"));
+    expect(roleRows).toHaveLength(1);
+    expect(await actForGrants(keyA)).toEqual([{ orgId: regionId }]);
+    expect(await actForGrants(keyB)).toEqual([{ orgId: regionId }]);
+  });
+
+  it("refuses a grant on an inactive org, leaving no grant", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const apiKeyId = await createKey();
+    const [inactive] = await db
+      .insert(schema.orgs)
+      .values({
+        name: `Act-for inactive region ${uniqueId()}`,
+        orgType: "region",
+        parentId: F3_NATION_ORG_ID,
+        isActive: false,
+      })
+      .returning({ id: schema.orgs.id });
+    createdOrgIds.push(inactive!.id);
+
+    await expect(
+      createTestClient().apiKey.grantActForUsers({
+        id: apiKeyId,
+        orgId: inactive!.id,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await actForGrants(apiKeyId)).toEqual([]);
   });
 
   it("returns NOT_FOUND for a missing key or org", async () => {

@@ -2526,7 +2526,7 @@
     },
     "/v1/api-key/{id}/act-for-users/{orgId}": {
       "delete": {
-        "description": "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds one on another organization, its delegated calls reach only that organization. Limited to F3 Nation admins signed in with their own account.",
+        "description": "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds others, its delegated calls reach only resources at or under the organizations it still holds. Limited to F3 Nation admins signed in with their own account.",
         "operationId": "apiKey.revokeActForUsers",
         "parameters": [
           {
@@ -2979,12 +2979,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the planned attendance record, new or the user's existing one",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Whether the attendance was saved",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },

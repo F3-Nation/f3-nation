@@ -69,7 +69,7 @@ const assertKeyAndOrgExist = async (
       .from(schema.apiKeys)
       .where(eq(schema.apiKeys.id, id)),
     ctx.db
-      .select({ id: schema.orgs.id })
+      .select({ id: schema.orgs.id, isActive: schema.orgs.isActive })
       .from(schema.orgs)
       .where(eq(schema.orgs.id, orgId)),
   ]);
@@ -77,6 +77,8 @@ const assertKeyAndOrgExist = async (
     throw new ORPCError("NOT_FOUND", { message: "API key not found" });
   if (!org)
     throw new ORPCError("NOT_FOUND", { message: "Organization not found" });
+  if (!org.isActive)
+    throw new ORPCError("BAD_REQUEST", { message: "Organization is inactive" });
 };
 
 const isUniqueError = (error: unknown) =>
@@ -658,7 +660,7 @@ export const apiKeyRouter = {
       tags: ["api-key"],
       summary: "Stop an API key acting for users",
       description:
-        "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds one on another organization, its delegated calls reach only that organization. Limited to F3 Nation admins signed in with their own account.",
+        "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds others, its delegated calls reach only resources at or under the organizations it still holds. Limited to F3 Nation admins signed in with their own account.",
     })
     .output(
       actForUsersOutputSchema.extend({
