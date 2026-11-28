@@ -18,6 +18,7 @@ from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import region_midpoints
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
@@ -40,6 +41,8 @@ DEFAULT_DISTANCE = "50"
 DEFAULT_SORT = "distance"
 DEFAULT_DAYS_AHEAD = 60
 MAX_EVENTS_DISPLAYED = 20
+# How far from a region's centre another region's centre may be to be offered as a nearby region on Calendar Home.
+NEARBY_REGION_MILES = 25
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -57,7 +60,7 @@ def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def _get_target_settings(region_org_id: int) -> Optional[SlackSettings]:
+def get_target_settings(region_org_id: int) -> Optional[SlackSettings]:
     """Return SlackSettings for a region org, or None if not found or not on Slack."""
     ox = DbManager.find_first_record(Org_x_SlackSpace, [Org_x_SlackSpace.org_id == region_org_id])
     if not ox:
@@ -132,6 +135,31 @@ def get_region_midpoint(org_id: int) -> Optional[tuple]:
     avg_lat = sum(loc.latitude for loc in geolocated) / len(geolocated)
     avg_lon = sum(loc.longitude for loc in geolocated) / len(geolocated)
     return avg_lat, avg_lon
+
+
+@dataclass
+class NearbyRegion:
+    org_id: int
+    name: str
+    distance_miles: float
+
+
+def get_nearby_regions(org_id: int, max_miles: float = NEARBY_REGION_MILES) -> List[NearbyRegion]:
+    """Other active regions whose centre lies within `max_miles` of this region's centre, nearest first.
+
+    Returns nothing when this region has no mapped location to measure from.
+    """
+    center = get_region_midpoint(org_id)
+    if center is None:
+        return []
+    nearby = []
+    for midpoint in region_midpoints():
+        if midpoint.org_id == org_id:
+            continue
+        distance = haversine_miles(center[0], center[1], midpoint.latitude, midpoint.longitude)
+        if distance <= max_miles:
+            nearby.append(NearbyRegion(org_id=midpoint.org_id, name=midpoint.name, distance_miles=distance))
+    return sorted(nearby, key=lambda r: (r.distance_miles, r.name))
 
 
 def get_nearby_special_events(
@@ -484,7 +512,7 @@ def handle_nearby_events_hc_action(
     # Post HC announcement to the target region's preblast thread
     if region_org_id:
         try:
-            target_settings = _get_target_settings(region_org_id)
+            target_settings = get_target_settings(region_org_id)
             target_client = slack_client_for_team(target_settings.team_id) if target_settings else None
             if target_client is not None:
                 event_record: EventInstance = DbManager.get(

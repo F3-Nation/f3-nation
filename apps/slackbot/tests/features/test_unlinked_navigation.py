@@ -98,6 +98,7 @@ def test_unlinked_home_actions_only_allow_viewing(monkeypatch, unlinked_identity
     monkeypatch.setattr(home, "build_event_preblast_form", render)
     database = MagicMock()
     monkeypatch.setattr(home, "DbManager", database)
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 7)
     body = {"user": {"id": "U_HIDDEN"}, "actions": [{"action_id": "event_7", "selected_option": {"value": action}}]}
     if action == "View Preblast":
         home.handle_home_event(body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T_TEST", org_id=7))

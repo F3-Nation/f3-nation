@@ -413,7 +413,25 @@ DOWNRANGE_ADMIN_BLOCKS = [
         optional=True,
         hint="The channel in your workspace where downrange backblasts will be cross-posted.",
     ),
+    DividerBlock(),
+    InputBlock(
+        label="Take Q from other regions' calendars",
+        action=actions.DOWNRANGE_ALLOW_TAKE_Q,
+        element=RadioButtonsElement(
+            initial_value="on",
+            options=as_selector_options(names=["Allowed", "Not allowed"], values=["on", "off"]),
+        ),
+        optional=False,
+        hint=(
+            "Whether PAX from other regions can take an open Q at your AOs from their own Calendar. They can always HC."
+        ),
+    ),
 ]
+
+
+def _take_q_choice(allow_take_q: bool | None) -> str:
+    """The radio value for a saved setting; unset counts as allowed."""
+    return "off" if allow_take_q is False else "on"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -436,6 +454,7 @@ def build_downrange_menu(body: dict, client: WebClient, logger: Logger, context:
                 actions.DOWNRANGE_INVITE_LINK: usable_invite_link(region_record.downrange_invite_link) or "",
                 actions.DOWNRANGE_CHANNEL_POSTING: region_record.downrange_channel_posting or "off",
                 actions.DOWNRANGE_CHANNEL: region_record.downrange_channel,
+                actions.DOWNRANGE_ALLOW_TAKE_Q: _take_q_choice(region_record.downrange_allow_take_q),
             }
         )
         submit_text = "Save Admin Settings"
@@ -540,6 +559,8 @@ def handle_region_select(body: dict, client: WebClient, logger: Logger, context:
                 or "off",
                 actions.DOWNRANGE_CHANNEL: _get_channel_value(current_values, actions.DOWNRANGE_CHANNEL)
                 or region_record.downrange_channel,
+                actions.DOWNRANGE_ALLOW_TAKE_Q: _get_radio_value(current_values, actions.DOWNRANGE_ALLOW_TAKE_Q)
+                or _take_q_choice(region_record.downrange_allow_take_q),
             }
         )
         submit_text = "Save Admin Settings"
@@ -1013,6 +1034,7 @@ def handle_downrange_settings(
     region_record.downrange_invite_link = invite_link
     region_record.downrange_channel_posting = safe_get(form_data, actions.DOWNRANGE_CHANNEL_POSTING) or "off"
     region_record.downrange_channel = safe_get(form_data, actions.DOWNRANGE_CHANNEL) or None
+    region_record.downrange_allow_take_q = safe_get(form_data, actions.DOWNRANGE_ALLOW_TAKE_Q) != "off"
 
     DbManager.update_records(
         cls=SlackSpace,

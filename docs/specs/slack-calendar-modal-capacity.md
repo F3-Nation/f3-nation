@@ -97,9 +97,10 @@ must not leave the user indefinitely on a loading view.
 
 ## 5. Roles & authorization (RBAC)
 
-This change does not alter Slack or F3 authorization. The calendar remains
-scoped to the invoking workspace's configured region, and existing admin/AO-Q
-permissions continue to determine which event actions are available.
+This change does not alter Slack or F3 authorization. The calendar opens on the
+invoking workspace's configured region, and existing admin/AO-Q permissions
+continue to determine which event actions are available. Other regions' events
+follow [`slack-calendar-home-other-regions.md`](slack-calendar-home-other-regions.md).
 
 | Action                           | Allowed                                                                            | Explicitly denied                             |
 | -------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------- |
@@ -108,7 +109,7 @@ permissions continue to determine which event actions are available.
 
 ## 6. Out of scope / non-goals
 
-- Showing other regions' events, and saving a user's default filters.
+- Saving a user's default filters.
 - Establishing a fixed calendar date range shared by every region.
 - Increasing Slack's 100-block platform limit.
 - Changing authorization.

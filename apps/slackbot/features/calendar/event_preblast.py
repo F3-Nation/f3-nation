@@ -173,10 +173,13 @@ def post_hc_thread_reply(
     slack_user_id: str,
     is_hc: bool,
     event_instance_id: int | None = None,
+    user_label: str | None = None,
 ) -> None:
     """Post an optional announcement in the preblast thread when a user HCs or Un-HCs.
 
-    Uses ``PreblastService`` deduplication helpers to avoid duplicate replies.
+    Uses ``PreblastService`` deduplication helpers to avoid duplicate replies. The user is named by an ``@`` mention of
+    ``slack_user_id`` unless ``user_label`` (mrkdwn, already escaped) is given, as it must be when ``slack_user_id``
+    belongs to another workspace.
     """
     option = region_record.hc_announce_option
     if not option or option == "off" or not preblast_channel or not preblast_ts:
@@ -195,7 +198,7 @@ def post_hc_thread_reply(
         except Exception as e:
             logger.warning(f"HC dedupe check failed for event {event_instance_id}: {e}")
 
-    user_mention = f"<@{slack_user_id}>"
+    user_mention = user_label or f"<@{slack_user_id}>"
     if option == "snarky":
         responses = constants.HC_SNARKY_RESPONSES if is_hc else constants.UNHC_SNARKY_RESPONSES
         text = random.choice(responses).format(user=user_mention)

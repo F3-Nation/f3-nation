@@ -23,7 +23,7 @@ from f3_data_models.models import (
 )
 from f3_data_models.utils import _joinedloads, get_session
 from sqlalchemy import and_, case, func, nulls_last, or_, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import aliased, joinedload
 
 from utilities.constants import ALL_PERMISSIONS, PERMISSIONS
 
@@ -83,6 +83,24 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
         .group_by(Attendance.event_instance_id)
         .subquery()
     )
+
+
+def calendar_scope_filter(
+    region_ids: list[int] | None, ao_ids: list[int] | None = None, location_ids: list[int] | None = None
+) -> list:
+    """`home_schedule_query` filters for the calendar's scope: events of the given regions and their AOs (any region
+    when `region_ids` is None), narrowed, when any AOs or locations are selected, to events at one of them."""
+    filters = []
+    if region_ids is not None:
+        filters.append(or_(EventInstance.org_id.in_(region_ids), Org.parent_id.in_(region_ids)))
+    selections = []
+    if ao_ids:
+        selections.append(or_(EventInstance.org_id.in_(ao_ids), Org.parent_id.in_(ao_ids)))
+    if location_ids:
+        selections.append(EventInstance.location_id.in_(location_ids))
+    if selections:
+        filters.append(or_(*selections))
+    return filters
 
 
 def home_schedule_query(
@@ -174,6 +192,76 @@ def home_schedule_query(
         )
         for r in results
     ]
+
+
+def get_event_region_id(event_instance_id: int) -> int | None:
+    """The region an event belongs to: its org when that is a region, otherwise its org's parent. None when there is
+    no such event."""
+    with get_session() as session:
+        row = session.execute(
+            select(Org.id, Org.org_type, Org.parent_id)
+            .join(EventInstance, EventInstance.org_id == Org.id)
+            .where(EventInstance.id == event_instance_id)
+        ).first()
+    if row is None:
+        return None
+    return row[0] if row[1] == Org_Type.region else row[2]
+
+
+def get_active_regions(org_ids: list[int]) -> list[Org]:
+    """The active regions among `org_ids`, in no particular order; other ids are left out."""
+    if not org_ids:
+        return []
+    with get_session() as session:
+        return list(
+            session.scalars(
+                select(Org).where(Org.id.in_(org_ids), Org.org_type == Org_Type.region, Org.is_active)
+            ).all()
+        )
+
+
+@dataclass
+class RegionMidpoint:
+    org_id: int
+    name: str
+    latitude: float
+    longitude: float
+
+
+def region_midpoints() -> list[RegionMidpoint]:
+    """Every active region's centre: the average position of the active, mapped locations on the region and its AOs.
+
+    Matches `get_region_midpoint` in `features/calendar/nearby_events.py`, for all regions in one query. Regions with no
+    mapped location are left out.
+    """
+    region = aliased(Org)
+    region_id = case((Org.org_type == Org_Type.region, Org.id), else_=Org.parent_id)
+    located = (
+        select(
+            region_id.label("region_id"),
+            Location.latitude,
+            Location.longitude,
+        )
+        .join(Org, Org.id == Location.org_id)
+        .where(
+            Location.is_active,
+            Location.latitude.is_not(None),
+            Location.longitude.is_not(None),
+            # A zero coordinate counts as unmapped, as it does in get_region_midpoint.
+            Location.latitude != 0,
+            Location.longitude != 0,
+        )
+        .subquery()
+    )
+    query = (
+        select(region.id, region.name, func.avg(located.c.latitude), func.avg(located.c.longitude))
+        .join(located, located.c.region_id == region.id)
+        .where(region.org_type == Org_Type.region, region.is_active)
+        .group_by(region.id, region.name)
+    )
+    with get_session() as session:
+        rows = session.execute(query).all()
+    return [RegionMidpoint(org_id=r[0], name=r[1], latitude=float(r[2]), longitude=float(r[3])) for r in rows]
 
 
 @dataclass

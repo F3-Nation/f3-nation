@@ -908,3 +908,20 @@ def test_preblast_action_renders_requesting_workspace_identity(monkeypatch, in_m
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(("user_label", "named"), [(None, "<@U_ACTOR>"), ("Pickle", "Pickle")])
+def test_hc_thread_reply_names_the_user_by_the_label_given(user_label, named):
+    from features.calendar import event_preblast
+
+    client = MagicMock()
+    region_record = SimpleNamespace(hc_announce_option="standard", hc_announce_targets="both")
+
+    event_preblast.post_hc_thread_reply(
+        client, MagicMock(), region_record, "C_PREBLAST", "1700000000.000100", "U_ACTOR", is_hc=True,
+        user_label=user_label,
+    )  # fmt: skip
+
+    sent = client.chat_postMessage.call_args.kwargs
+    assert (sent["channel"], sent["thread_ts"]) == ("C_PREBLAST", "1700000000.000100")
+    assert sent["text"] == constants.HC_STANDARD_RESPONSE.format(user=named)

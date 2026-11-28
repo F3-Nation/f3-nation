@@ -9,6 +9,7 @@ from f3_data_models.models import (
     EventInstance,
     EventType,
     EventType_x_EventInstance,
+    Location,
     Org,
     Org_Type,
     User,
@@ -207,3 +208,84 @@ def test_attendance_filters_page_with_offset(schedule):
 
     assert [r.event.id for r in first] == [5, 4]
     assert [r.event.id for r in second] == [1, 2]
+
+
+@pytest.fixture
+def three_regions(schedule):
+    """Adds Brook (region 200), with an event at its own location and one with none, and a third region (300) whose
+    only event the viewer HC'd."""
+    with Session(schedule) as session:
+        session.add_all(
+            [
+                Org(id=200, org_type=Org_Type.region, name="Brook", is_active=True),
+                Org(id=20, parent_id=200, org_type=Org_Type.ao, name="Brook AO", is_active=True),
+                Org(id=300, org_type=Org_Type.region, name="Other", is_active=True),
+                Org(id=30, parent_id=300, org_type=Org_Type.ao, name="Other AO", is_active=True),
+            ]
+        )
+        session.flush()
+        session.add(Location(id=50, org_id=200, name="Brook Park", is_active=True))
+        session.flush()
+        for event_id, org_id, day, start_time, location_id in [
+            (21, 20, 0, "0600", 50),
+            (22, 20, 1, "0515", None),
+            (31, 30, 1, "0515", None),
+        ]:
+            session.add(
+                EventInstance(
+                    id=event_id,
+                    org_id=org_id,
+                    location_id=location_id,
+                    name=f"Event {event_id}",
+                    start_date=START + datetime.timedelta(days=day),
+                    start_time=start_time,
+                    is_active=True,
+                    highlight=False,
+                )
+            )
+            session.flush()
+            session.add(EventType_x_EventInstance(event_instance_id=event_id, event_type_id=1))
+        session.add(Attendance(id=31, event_instance_id=31, user_id=1, is_planned=True))
+        session.flush()
+        session.add(Attendance_x_AttendanceType(attendance_id=31, attendance_type_id=HC))
+        session.commit()
+    return schedule
+
+
+def _scope(**kwargs):
+    scope = special_queries.calendar_scope_filter(**kwargs)
+    return [EventInstance.start_date >= START, EventInstance.is_active, *scope]
+
+
+def test_scope_over_several_regions_lists_each_regions_events(three_regions):
+    results = special_queries.home_schedule_query(1, _scope(region_ids=[100, 200]), limit=20)
+
+    assert [r.event.id for r in results] == [21, 5, 22, 3, 4, 1, 2]
+
+
+def test_ao_and_location_selections_from_different_regions_combine(three_regions):
+    """The home region groups by AO and Brook by location: either selection lets an event through."""
+    results = special_queries.home_schedule_query(
+        1, _scope(region_ids=[100, 200], ao_ids=[10], location_ids=[50]), limit=20
+    )
+
+    assert [r.event.id for r in results] == [21, 5, 3, 4, 1, 2]
+
+
+def test_users_events_without_a_region_scope_cover_every_region(three_regions):
+    results = special_queries.home_schedule_query(1, _scope(region_ids=None), limit=20, only_users_events=True)
+
+    assert [r.event.id for r in results] == [31, 3]
+
+
+def test_event_region_is_its_aos_parent_or_its_own_region(three_regions):
+    with Session(three_regions) as session:
+        session.add(
+            EventInstance(id=40, org_id=200, name="Region event", start_date=START, is_active=True, highlight=False)
+        )
+        session.commit()
+
+    assert special_queries.get_event_region_id(21) == 200
+    assert special_queries.get_event_region_id(40) == 200
+    assert special_queries.get_event_region_id(5) == 100
+    assert special_queries.get_event_region_id(999) is None

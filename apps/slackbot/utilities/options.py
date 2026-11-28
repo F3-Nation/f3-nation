@@ -94,6 +94,7 @@ def handle_request(
         connect_form.SELECT_REGION,
         paxminer_mapping.PAXMINER_REGION,
         actions.DOWNRANGE_REGION_SELECT,
+        actions.CALENDAR_HOME_REGION_SEARCH,
     ]:
         # Handle the home region selection
         org_records = DbManager.find_records(
