@@ -24,7 +24,8 @@ PR opened/updated
        │   └─ test-slackbot-postgres  Slackbot suites vs disposable postgres:18
        ├─ security-audit  pnpm audit --prod --level=high    [required to merge]
        ├─ db-schema-sync · Drizzle migration drift check    [required to merge]
-       ├─ docker-build ·· app + job images (matrix)        [advisory]
+       ├─ docker-select · picks the images the PR affects   [advisory]
+       │   └─ docker-build  app + job images (matrix)      [advisory]
        ├─ recent-package-watch · npm publish-date report    [advisory, comment]
        │
        ├─ (reserved) preview-env ·· per-PR Cloud Run deploy, opt-in label
@@ -122,13 +123,14 @@ blocklist of its own:
   the TypeScript gates while silently dropping ruff, mypy, pytest, and the
   Python formatter.
 - `globalDependencies` in `turbo.json` declares shared task inputs
-  (`.github/workflows/ci.yml`, `.gitignore`, `.nvmrc`, `.prettierignore`,
+  (`.github/docker-images.json`, `.github/workflows/ci.yml`, `.gitignore`,
+  `.nvmrc`, `.prettierignore`,
   `.python-version`, `apps/*/Dockerfile`, `pyproject.toml`, `uv.lock`, and
   `scripts/python-task.sh`). These shared dependencies contribute to cache
   hashing and affected selection. `.nvmrc` is included because every affected
-  job takes its Node version from it. The CI workflow is included because
-  Slackbot's Docker contract tests read it; workflow edits must select those
-  tests.
+  job takes its Node version from it. The CI workflow and the Docker image
+  list are included because Slackbot's Docker contract tests read them; edits
+  to either must select those tests.
   The app Dockerfiles cover the same tests' cross-app file-existence checks.
   These conservative inputs invalidate cache-enabled tasks when they change.
   Deleted app Dockerfiles additionally force full-workspace test selection:
@@ -166,7 +168,7 @@ checked-out merge tree.
 | 5   | `test-coverage`        | `pnpm test` for affected workspaces and dependents on PRs or the full workspace in the merge queue and on `main`, plus the full API characterization suite and the disposable PostgreSQL Slackbot suites (Slack identity, token refresh, installation store, workspace settings and F3versary attendance), against `postgres:18`, in parallel jobs | Unit/integration regressions and API parity drift                                                             | ✅                              |
 | 6   | `security-audit`       | `pnpm audit --prod --audit-level=high`                                                                                                                                                                                                                                                                                                             | Known high/critical vulns in prod deps                                                                        | ✅                              |
 | 7   | `db-schema-sync`       | Regenerates Drizzle migrations from the schema and diffs them against committed output                                                                                                                                                                                                                                                             | Schema/migration drift                                                                                        | ✅                              |
-| 8   | `docker-build`         | Docker image builds (every app Dockerfile plus the Slackbot scripts and staging-refresh job images; matrix, `linux/amd64`, no image push, per-image GHCR layer cache)                                                                                                                                                                              | Dockerfile-specific breakage, including the Slackbot scripts image's Python, system and Chromium dependencies | ❌ advisory                     |
+| 8   | `docker-build`         | Docker image builds for the images the PR affects (app Dockerfiles plus the Slackbot scripts and staging-refresh job images; matrix chosen by `docker-select`, `linux/amd64`, no image push, per-image GHCR layer cache)                                                                                                                           | Dockerfile-specific breakage, including the Slackbot scripts image's Python, system and Chromium dependencies | ❌ advisory                     |
 | 9   | `docker-cache-refresh` | Per-app Docker validation plus GHCR layer-cache export (`main` pushes only)                                                                                                                                                                                                                                                                        | Refreshes the read-only cache consumed by PR builds                                                           | ❌ advisory                     |
 | 10  | `recent-package-watch` | npm publish-time report for all workspace deps (same-repo PRs only)                                                                                                                                                                                                                                                                                | Supply-chain freshness signal — flags deps published in the last 3 days; upserts a PR comment                 | ❌ advisory                     |
 | —   | `pr-title.yml`         | PR title lint (`lint-title`)                                                                                                                                                                                                                                                                                                                       | Non-Conventional-Commit squash titles                                                                         | ✅ (separate workflow)          |
@@ -240,18 +242,34 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
 
 ## Observations
 
-- `docker-build` runs on every PR but is **not** in the `main` ruleset's
-  required checks — an image-only breakage can merge and will surface at
-  release time in the deploy `build` job.
+- `docker-build` builds only the images a PR affects.
+  [`scripts/select-docker-images.sh`](../scripts/select-docker-images.sh)
+  compares the PR head with its merge base, as Turbo's `--affected` does, and
+  selects an image when Turbo marks one of its packages affected, or when a
+  changed file is one of the extra inputs its Dockerfile copies; both lists
+  live in [`.github/docker-images.json`](../.github/docker-images.json). Every
+  image is built when a changed file matches the selector's global-input
+  pattern (build inputs several images share, such as lockfiles and toolchain
+  pins, plus any Dockerfile and the selector's own inputs), when an image-list
+  entry no longer names a workspace or file (reported as a warning), and when
+  detection fails. A PR that no image reads (docs only, for example) skips
+  `docker-build`. If `docker-select` itself fails, `docker-build` is skipped
+  and the red `docker-select` check is the only signal. Adding an image means
+  adding it to the image list, to `docker-cache-refresh`'s matrix and to
+  `ALL_IMAGES` in
+  [`test_ci_docker_build.py`](../apps/slackbot/tests/scripts/test_ci_docker_build.py).
+- `docker-build` is **not** in the `main` ruleset's
+  required checks — an image-only breakage can merge. `docker-cache-refresh`
+  reports it on the push to `main`, and the deploy `build` job fails on it at
+  release time (staging-refresh has no deploy build; only the manually run
+  `rebuild-staging-refresh.yml` workflow builds it).
 - The `slackbot-scripts` entry builds
   [`apps/slackbot/scripts/Dockerfile`](../apps/slackbot/scripts/Dockerfile)
   from the repository root, matching the scheduled-job release build. CI builds
   the image without running its hourly job. Its cache is separate from the
   Slackbot service image: `f3-nation-ci-cache-slackbot-scripts` is refreshed by
   the existing `main`-only cache job, while PRs only import it. The cache-refresh
-  matrix retains its six existing service images plus this scripts image;
-  analytics and staging-refresh are validated in PRs but have no cache-refresh
-  entry.
+  matrix builds every image, so each push to `main` validates all of them.
 - PR builds receive only `packages: read`: they may import each app's shared
   GHCR cache but cannot update it. Only the `docker-cache-refresh` job on pushes
   to `main` receives `packages: write` and exports new layers. If login or cache
@@ -278,9 +296,7 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
   that full run rather than a PR-scoped `--affected` run.
 - Queue entries run `ci.yml` but not `docker-build`, which is PR-only, so an
   image breakage that appears only once two PRs combine is not caught before
-  merge. The push-to-`main` `docker-cache-refresh` job (advisory) surfaces it
-  for every image except `analytics` and `staging-refresh`, which first fail
-  in the deploy `build` job.
+  merge. The push-to-`main` `docker-cache-refresh` job (advisory) surfaces it.
 - Merge-queue runs execute the PR's code in this repository, including code
   from forks, after a codeowner approves it and someone with write access
   queues it. `ci.yml` reads no
