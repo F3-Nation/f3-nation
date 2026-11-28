@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Regression tests for scripts/select-docker-images.sh: per-image selection
-# from Turbo's affected packages and from extra input paths, the empty
-# selection for changes no image reads, every-image selection for global
-# inputs, and the every-image fallback for each detection failure.
+# from Turbo's affected packages and from extra input paths (renames
+# included), a change range measured from the merge base, the empty selection
+# for changes no image reads, every-image selection for global inputs and for
+# stale image-list entries, and the every-image fallback for each detection
+# failure.
 # Run directly: bash scripts/select-docker-images.test.sh
 set -uo pipefail
 
@@ -48,6 +50,8 @@ git_c() {
 }
 mkdir -p "$repo/apps/web" "$repo/docs"
 echo base >"$repo/README.md"
+echo base >"$repo/apps/web/pyproject.toml"
+echo "{}" >"$repo/turbo.json"
 git_c add -A
 git_c commit --quiet -m base
 base_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -65,22 +69,34 @@ commit_change() {
   git -C "$repo" rev-parse HEAD
 }
 
-# stub_turbo BEHAVIOR [PACKAGE...]: a fake turbo that records its argv and
-# SCM env, then prints affected packages, fails, or prints malformed JSON.
-stub_turbo() {
-  local behavior="$1"
-  shift
-  local stub="$tmp_dir/turbo-$behavior-$#"
-  local items=""
-  local name
+# package_json PACKAGE...: the `turbo ls --output=json` shape for PACKAGEs.
+package_json() {
+  local items="" name
   for name in "$@"; do
     items+="${items:+,}{\"name\":\"${name}\",\"path\":\"x\"}"
   done
+  echo "{\"packages\":{\"count\":$#,\"items\":[${items}]}}"
+}
+
+# stub_turbo BEHAVIOR [PACKAGE...]: a fake turbo. `ls --affected` records its
+# argv and SCM env, then prints PACKAGEs as affected, fails, or prints
+# malformed JSON; plain `ls` lists the fixture's workspaces (or fails, or
+# omits `models`, as BEHAVIOR says).
+stub_turbo() {
+  local behavior="$1"
+  shift
+  local stub="$tmp_dir/turbo-$behavior-$#-${*// /-}"
+  local workspaces
+  workspaces="$(package_json web bot models scripts)"
+  [[ "$behavior" == "renamed" ]] && workspaces="$(package_json web bot scripts)"
   {
     echo '#!/usr/bin/env bash'
+    echo 'if [[ " $* " != *" --affected "* ]]; then'
+    if [[ "$behavior" == "ls-fail" ]]; then echo '  exit 1'; else echo "  echo '${workspaces}'; exit 0"; fi
+    echo 'fi'
     echo "echo \"\$* base=\$TURBO_SCM_BASE head=\$TURBO_SCM_HEAD\" >'$tmp_dir/turbo.args'"
     case "$behavior" in
-    ok) echo "echo '{\"packages\":{\"count\":$#,\"items\":[${items}]}}'" ;;
+    ok | renamed | ls-fail) echo "echo '$(package_json "$@")'" ;;
     fail) echo 'exit 1' ;;
     malformed) echo 'echo "not json"' ;;
     shape) echo "echo '{\"packages\":{}}'" ;;
@@ -139,7 +155,8 @@ assert_eq "selector exits 0 when nothing is affected" "0" "$?"
 assert_eq "a change no image reads selects nothing" "" "$(selected_apps)"
 assert_eq "empty selection reports count 0" "0" "$(output_count)"
 
-for global in pnpm-lock.yaml package.json .nvmrc uv.lock .dockerignore turbo.json \
+for global in pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc .nvmrc \
+  pyproject.toml uv.lock .python-version .dockerignore turbo.json \
   .github/workflows/ci.yml .github/docker-images.json scripts/select-docker-images.sh \
   apps/web/Dockerfile tooling/Dockerfile.job; do
   head_sha="$(commit_change "$global")"
@@ -151,6 +168,47 @@ done
 head_sha="$(commit_change apps/web/package.json)"
 run_select "$base_sha" "$head_sha" "$(stub_turbo ok web)"
 assert_eq "a workspace package.json is left to Turbo" "web" "$(selected_apps)"
+
+# Moving a global input away must still count as changing it: a rename lists
+# both the old and the new name.
+git -C "$repo" checkout --quiet --detach "$base_sha"
+mkdir -p "$repo/docs"
+git -C "$repo" mv turbo.json docs/turbo.json
+git_c commit --quiet -m rename
+head_sha="$(git -C "$repo" rev-parse HEAD)"
+run_select "$base_sha" "$head_sha" "$(stub_turbo ok)"
+assert_eq "renaming a global input away selects every image" "$all_apps" "$(selected_apps)"
+assert_eq "renaming a global input away skips Turbo" "no" "$(turbo_called)"
+
+# A base branch that has moved on must not contribute its own changes: the
+# range starts at the merge base, as Turbo's --affected does.
+pr_head="$(commit_change docs/guide.md)"
+moved_base="$(commit_change pnpm-lock.yaml)"
+run_select "$moved_base" "$pr_head" "$(stub_turbo ok)"
+assert_eq "a global input changed only on the base branch selects nothing" "" "$(selected_apps)"
+assert_eq "a docs-only PR behind its base still asks Turbo" "yes" "$(turbo_called)"
+
+head_sha="$(commit_change apps/web/page.ts)"
+run_select "$base_sha" "$head_sha" "$(stub_turbo renamed web)"
+assert_eq "a package missing from the workspace selects every image" "$all_apps" "$(selected_apps)"
+assert_eq "a missing package is reported as a warning" "yes" \
+  "$(grep -q '^::warning::.*bot: package models' "$tmp_dir/stdout" && echo yes || echo no)"
+
+git -C "$repo" checkout --quiet --detach "$base_sha"
+git -C "$repo" rm --quiet apps/web/pyproject.toml
+mkdir -p "$repo/apps/web"
+echo change >>"$repo/apps/web/page.ts"
+git_c add -A
+git_c commit --quiet -m remove
+head_sha="$(git -C "$repo" rev-parse HEAD)"
+run_select "$base_sha" "$head_sha" "$(stub_turbo ok web)"
+assert_eq "an extra input path that no longer exists selects every image" "$all_apps" "$(selected_apps)"
+assert_eq "a missing path is reported as a warning" "yes" \
+  "$(grep -q '^::warning::.*bot: path apps/web/pyproject.toml' "$tmp_dir/stdout" && echo yes || echo no)"
+
+head_sha="$(commit_change apps/web/page.ts)"
+run_select "$base_sha" "$head_sha" "$(stub_turbo ls-fail web)"
+assert_eq "a failed workspace listing selects every image" "$all_apps" "$(selected_apps)"
 
 run_select "" "$head_sha" "$(stub_turbo ok web)"
 assert_eq "missing base SHA exits 0" "0" "$?"

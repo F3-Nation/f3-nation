@@ -120,13 +120,14 @@ blocklist of its own:
   the TypeScript gates while silently dropping ruff, mypy, pytest, and the
   Python formatter.
 - `globalDependencies` in `turbo.json` declares shared task inputs
-  (`.github/workflows/ci.yml`, `.gitignore`, `.nvmrc`, `.prettierignore`,
+  (`.github/docker-images.json`, `.github/workflows/ci.yml`, `.gitignore`,
+  `.nvmrc`, `.prettierignore`,
   `.python-version`, `apps/*/Dockerfile`, `pyproject.toml`, `uv.lock`, and
   `scripts/python-task.sh`). These shared dependencies contribute to cache
   hashing and affected selection. `.nvmrc` is included because every affected
-  job takes its Node version from it. The CI workflow is included because
-  Slackbot's Docker contract tests read it; workflow edits must select those
-  tests.
+  job takes its Node version from it. The CI workflow and the Docker image
+  list are included because Slackbot's Docker contract tests read them; edits
+  to either must select those tests.
   The app Dockerfiles cover the same tests' cross-app file-existence checks.
   These conservative inputs invalidate cache-enabled tasks when they change.
   Deleted app Dockerfiles additionally force full-workspace test selection:
@@ -239,14 +240,20 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
 
 - `docker-build` builds only the images a PR affects.
   [`scripts/select-docker-images.sh`](../scripts/select-docker-images.sh)
+  compares the PR head with its merge base, as Turbo's `--affected` does, and
   selects an image when Turbo marks one of its packages affected, or when a
   changed file is one of the extra inputs its Dockerfile copies; both lists
-  live in [`.github/docker-images.json`](../.github/docker-images.json). A
-  change to a file every image build reads (the selector's global-input
-  pattern: lockfiles, toolchain pins, Dockerfiles and the like) builds every
-  image, and so does any detection failure. A PR that no image reads (docs only, for example)
-  skips `docker-build`. Adding an image means adding it to the image list and
-  to `docker-cache-refresh`'s matrix.
+  live in [`.github/docker-images.json`](../.github/docker-images.json). Every
+  image is built when a changed file matches the selector's global-input
+  pattern (build inputs several images share, such as lockfiles and toolchain
+  pins, plus any Dockerfile and the selector's own inputs), when an image-list
+  entry no longer names a workspace or file (reported as a warning), and when
+  detection fails. A PR that no image reads (docs only, for example) skips
+  `docker-build`. If `docker-select` itself fails, `docker-build` is skipped
+  and the red `docker-select` check is the only signal. Adding an image means
+  adding it to the image list, to `docker-cache-refresh`'s matrix and to
+  `ALL_IMAGES` in
+  [`test_ci_docker_build.py`](../apps/slackbot/tests/scripts/test_ci_docker_build.py).
 - `docker-build` is **not** in the `main` ruleset's
   required checks — an image-only breakage can merge. `docker-cache-refresh`
   reports it on the push to `main`, and the deploy `build` job fails on it at
