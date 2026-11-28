@@ -6,10 +6,9 @@
 # An image is selected when Turbo marks one of its `packages` affected
 # between the PR's base and head, or when a changed file matches one of its
 # `paths` (inputs its Dockerfile copies from outside those packages). Every
-# image is selected when a file every build reads changes (lockfiles, root
-# toolchain pins, any Dockerfile, the CI workflow, the image list or this
-# script), and whenever detection fails: an optimization must never skip an
-# image that needed building.
+# image is selected when a changed file matches the global-input pattern
+# (files every image build, or this selection, reads), and whenever detection
+# fails: an optimization must never skip an image that needed building.
 #
 # Inputs (environment):
 #   DOCKER_SCOPE_BASE, DOCKER_SCOPE_HEAD  commit SHAs to compare

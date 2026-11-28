@@ -242,9 +242,9 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
   selects an image when Turbo marks one of its packages affected, or when a
   changed file is one of the extra inputs its Dockerfile copies; both lists
   live in [`.github/docker-images.json`](../.github/docker-images.json). A
-  change to a lockfile, a root toolchain pin, any Dockerfile, `.dockerignore`,
-  `ci.yml`, the image list or the selector builds every image, and so does
-  any detection failure. A PR that no image reads (docs only, for example)
+  change to a file every image build reads (the selector's global-input
+  pattern: lockfiles, toolchain pins, Dockerfiles and the like) builds every
+  image, and so does any detection failure. A PR that no image reads (docs only, for example)
   skips `docker-build`. Adding an image means adding it to the image list and
   to `docker-cache-refresh`'s matrix.
 - `docker-build` is **not** in the `main` ruleset's
