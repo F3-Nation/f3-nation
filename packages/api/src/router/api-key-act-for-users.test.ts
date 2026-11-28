@@ -184,6 +184,72 @@ describe("apiKey.grantActForUsers and apiKey.revokeActForUsers", () => {
     expect(await actForGrants(apiKeyId)).toEqual([]);
   });
 
+  it("leaves a revoked key that acts for users revoked when a region admin tries to restore it", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const apiKeyId = await createKey();
+    await createTestClient().apiKey.grantActForUsers({
+      id: apiKeyId,
+      orgId: regionId,
+    });
+    await createTestClient().apiKey.revoke({ id: apiKeyId });
+
+    await mockAuthWithSession(await regionAdminSession());
+    await expect(
+      createTestClient().apiKey.revoke({ id: apiKeyId, revoke: false }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const [row] = await db
+      .select({ revokedAt: schema.apiKeys.revokedAt })
+      .from(schema.apiKeys)
+      .where(eq(schema.apiKeys.id, apiKeyId));
+    expect(row!.revokedAt).not.toBeNull();
+
+    // A nation admin may restore it.
+    await mockAuthWithSession(await createNationAdminSession());
+    await createTestClient().apiKey.revoke({ id: apiKeyId, revoke: false });
+    const [restored] = await db
+      .select({ revokedAt: schema.apiKeys.revokedAt })
+      .from(schema.apiKeys)
+      .where(eq(schema.apiKeys.id, apiKeyId));
+    expect(restored!.revokedAt).toBeNull();
+  });
+
+  it("removes only the act-for-users grant on the named org", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const client = createTestClient();
+    const apiKeyId = await createKey();
+    const [admin] = await db
+      .select({ id: schema.roles.id })
+      .from(schema.roles)
+      .where(eq(schema.roles.name, "admin"));
+    await db.insert(schema.rolesXApiKeysXOrg).values({
+      apiKeyId,
+      roleId: admin!.id,
+      orgId: F3_NATION_ORG_ID,
+    });
+    await client.apiKey.grantActForUsers({
+      id: apiKeyId,
+      orgId: F3_NATION_ORG_ID,
+    });
+    await client.apiKey.grantActForUsers({ id: apiKeyId, orgId: regionId });
+
+    await client.apiKey.revokeActForUsers({
+      id: apiKeyId,
+      orgId: F3_NATION_ORG_ID,
+    });
+
+    expect(await actForGrants(apiKeyId)).toEqual([{ orgId: regionId }]);
+    const adminGrants = await db
+      .select({ orgId: schema.rolesXApiKeysXOrg.orgId })
+      .from(schema.rolesXApiKeysXOrg)
+      .where(
+        and(
+          eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId),
+          eq(schema.rolesXApiKeysXOrg.roleId, admin!.id),
+        ),
+      );
+    expect(adminGrants).toEqual([{ orgId: F3_NATION_ORG_ID }]);
+  });
+
   it("returns NOT_FOUND for a missing key or org", async () => {
     await mockAuthWithSession(await createNationAdminSession());
     const client = createTestClient();

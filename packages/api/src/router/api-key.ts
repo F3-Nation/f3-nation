@@ -119,6 +119,8 @@ const apiKeyOutputSchema = apiKeyFieldsSchema.nullable().describe("API key");
 interface ManageableKey {
   ownerId: number | null;
   roleOrgIds: number[];
+  /** Holds an act-for-users grant, which only a nation admin decides. */
+  actsForUsers: boolean;
 }
 
 /**
@@ -134,6 +136,10 @@ interface ManageableKey {
  *
  * Ownership never counts for API-key sessions: a key acts only through its own
  * roles, never as the user who owns it.
+ *
+ * Only a nation admin manages a key that may act for users, as only one may
+ * grant that role: restoring such a key would turn delegation back on. Its
+ * owner may still revoke it.
  */
 const getApiKeyAccess = async (
   ctx: Context,
@@ -163,9 +169,10 @@ const getApiKeyAccess = async (
 
   return {
     canManage: (key) =>
-      key.roleOrgIds.length > 0
+      !key.actsForUsers &&
+      (key.roleOrgIds.length > 0
         ? key.roleOrgIds.every((orgId) => adminOrgIds.has(orgId))
-        : owns(key),
+        : owns(key)),
     owns,
   };
 };
@@ -185,8 +192,15 @@ const assertCanManageKey = async (
       .from(schema.apiKeys)
       .where(eq(schema.apiKeys.id, apiKeyId)),
     ctx.db
-      .select({ orgId: schema.rolesXApiKeysXOrg.orgId })
+      .select({
+        orgId: schema.rolesXApiKeysXOrg.orgId,
+        roleName: schema.roles.name,
+      })
       .from(schema.rolesXApiKeysXOrg)
+      .innerJoin(
+        schema.roles,
+        eq(schema.roles.id, schema.rolesXApiKeysXOrg.roleId),
+      )
       .where(eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId)),
     getApiKeyAccess(ctx),
   ]);
@@ -195,6 +209,7 @@ const assertCanManageKey = async (
   const key = {
     ownerId: apiKey.ownerId,
     roleOrgIds: roles.map((r) => r.orgId),
+    actsForUsers: roles.some((r) => r.roleName === ACT_FOR_USERS_ROLE),
   };
   const isOwner = owns(key);
   if (canManage(key) || (ownerMayAct && isOwner)) return;
@@ -300,6 +315,9 @@ export const apiKeyRouter = {
           const access = {
             ownerId: key.ownerId,
             roleOrgIds: allRoles.map((r) => r.orgId),
+            actsForUsers: allRoles.some(
+              (r) => r.roleName === ACT_FOR_USERS_ROLE,
+            ),
           };
           const manageable = canManage(access);
           if (!manageable && !owns(access)) {
@@ -389,6 +407,8 @@ export const apiKeyRouter = {
         !canManage({
           ownerId: ctx.session?.id ?? null,
           roleOrgIds: roles.map((r) => r.orgId),
+          // `create` grants only editor and admin.
+          actsForUsers: false,
         })
       ) {
         throw new ORPCError("FORBIDDEN", {
@@ -638,7 +658,7 @@ export const apiKeyRouter = {
       tags: ["api-key"],
       summary: "Stop an API key acting for users",
       description:
-        "Remove an API key's act-for-users role on an organization. The key's calls naming an acting user are refused from the next request. Limited to F3 Nation admins signed in with their own account.",
+        "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds one on another organization, its delegated calls reach only that organization. Limited to F3 Nation admins signed in with their own account.",
     })
     .output(
       actForUsersOutputSchema.extend({

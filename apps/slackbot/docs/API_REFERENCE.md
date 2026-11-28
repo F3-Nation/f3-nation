@@ -40,8 +40,8 @@ request, and reads its configuration from the environment:
   member's own permissions and records them in history. Any other value
   sends every call under the bot's own key. The API refuses the header from a
   key without the act-for-users role, so turn it on only after the key has
-  it. Only `POST /v1/attendance` accepts an acting user so far, and the
-  acting user is always the F3 user linked to the Slack user Slack
+  it. Only endpoints that opt in accept an acting user; the API refuses the
+  header elsewhere with `ACTING_USER_NOT_ALLOWED`. The acting user is always the F3 user linked to the Slack user Slack
   authenticated on the request, never an id typed or read from view
   metadata.
 

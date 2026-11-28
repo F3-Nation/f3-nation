@@ -6,8 +6,7 @@ import { DEV_USERS, LOCAL_API_KEYS, LOCAL_OAUTH_CLIENTS } from "./data";
 interface RoleIds {
   adminId: number;
   editorId: number;
-  /** Absent when the database's user_role enum predates the role. */
-  actForUsersId?: number;
+  actForUsersId: number;
 }
 
 interface SeedUsersResult {
@@ -49,7 +48,9 @@ export async function seedDevUsers(
   const adminRole = allRoles.find((r) => r.name === "admin");
   const editorRole = allRoles.find((r) => r.name === "editor");
   const actForUsersRole = allRoles.find((r) => r.name === "act_for_users");
-  if (!adminRole || !editorRole) throw new Error("Roles missing after insert");
+  if (!adminRole || !editorRole || !actForUsersRole) {
+    throw new Error("Roles missing after insert");
+  }
 
   // 8. Dev users
   let adminUserId: number | undefined;
@@ -93,7 +94,7 @@ export async function seedDevUsers(
     roleIds: {
       adminId: adminRole.id,
       editorId: editorRole.id,
-      ...(actForUsersRole ? { actForUsersId: actForUsersRole.id } : {}),
+      actForUsersId: actForUsersRole.id,
     },
   };
 }
@@ -164,7 +165,7 @@ export async function seedApiKeys(
           .values({ apiKeyId: keyId, roleId, orgId })
           .onConflictDoNothing();
       }
-      if (apiKey.actsForUsers && roleIds.actForUsersId !== undefined) {
+      if (apiKey.actsForUsers) {
         await db
           .insert(schema.rolesXApiKeysXOrg)
           .values({ apiKeyId: keyId, roleId: roleIds.actForUsersId, orgId })

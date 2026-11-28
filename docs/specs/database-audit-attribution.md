@@ -139,13 +139,13 @@ not make a supplied user id proof of authentication. Any caller can send a
 client header, so the recorded source is a claim, not proof. History
 access continues to follow the database audit-history foundation's grants.
 
-| Action                            | Allowed                                                                               | Explicitly denied                                                                                |
-| --------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Change a source row               | Callers authorized by the existing procedure and resource checks                      | Callers rejected by those checks                                                                 |
-| Attribute a personal API write    | Resolved personal sessions with a positive integer actor and no attribution exclusion | API-key, anonymous, Development Mode/mock, invalid and ambiguous legacy user-1 cookie identities |
-| Record a claimed app              | Nonempty normalized client header, with or without an eligible actor                  | Missing or empty normalized header as a claimed app; any source as authority to grant access     |
-| Read history                      | Roles with existing explicit history grants                                           | Roles without the required history grants                                                        |
-| Establish context outside the API | Trusted server code using the helper and a hooked client                              | Client input as an independent authority to choose an actor                                      |
+| Action                            | Allowed                                                                                                                               | Explicitly denied                                                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Change a source row               | Callers authorized by the existing procedure and resource checks                                                                      | Callers rejected by those checks                                                                                              |
+| Attribute a personal API write    | Resolved personal sessions with a positive integer actor and no attribution exclusion; a delegated API-key call's acting user (AC-22) | API-key calls without an acting user, anonymous, Development Mode/mock, invalid and ambiguous legacy user-1 cookie identities |
+| Record a claimed app              | Nonempty normalized client header, with or without an eligible actor, except on a delegated call (AC-22), which records NULL source   | Missing or empty normalized header as a claimed app; any source as authority to grant access                                  |
+| Read history                      | Roles with existing explicit history grants                                                                                           | Roles without the required history grants                                                                                     |
+| Establish context outside the API | Trusted server code using the helper and a hooked client                                                                              | Client input as an independent authority to choose an actor                                                                   |
 
 ## 6. Out of scope / non-goals
 

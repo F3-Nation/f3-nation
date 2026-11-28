@@ -1335,7 +1335,8 @@ def handle_event_preblast_action(
             try:
                 svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
             except Exception as e:
-                logger.warning(f"Error HC for event {event_instance_id}: {e}")
+                # The API's error body says why, e.g. ACTING_USER_NOT_ALLOWED.
+                logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
                 post_hc_failure_ephemeral(
                     body,
                     client,
@@ -1469,7 +1470,7 @@ def handle_event_preblast_action(
                 try:
                     svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
-                    logger.warning(f"Error HC for event {event_instance_id}: {e}")
+                    logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
                     post_hc_failure_ephemeral(
                         body,
                         client,

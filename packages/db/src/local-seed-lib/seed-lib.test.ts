@@ -38,7 +38,7 @@ describe("resetAllSequences", () => {
 });
 
 describe("seedApiKeys", () => {
-  const roleIds = { adminId: 1, editorId: 2 };
+  const roleIds = { adminId: 1, editorId: 2, actForUsersId: 9 };
   const scoped = LOCAL_API_KEYS.filter((k) => k.regionName);
 
   // A db whose inserts record the keys they were given.
@@ -66,20 +66,12 @@ describe("seedApiKeys", () => {
 
   it("lets only the keys marked actsForUsers act for users, on their org", async () => {
     const { db, grants } = fakeDb();
-    await seedApiKeys(db, 1, 1, { ...roleIds, actForUsersId: 9 }, { Boone: 5 });
+    await seedApiKeys(db, 1, 1, roleIds, { Boone: 5 });
     const actingKeys = LOCAL_API_KEYS.filter((k) => k.actsForUsers);
     expect(actingKeys.map((k) => k.key)).toEqual(["local-slackbot-key"]);
     expect(
       grants.filter((g) => (g as { roleId: number }).roleId === 9),
     ).toEqual([{ apiKeyId: 7, roleId: 9, orgId: 1 }]);
-  });
-
-  it("grants no act-for-users role when the database has none", async () => {
-    const { db, grants } = fakeDb();
-    await seedApiKeys(db, 1, 1, roleIds, { Boone: 5 });
-    expect(
-      grants.every((g) => [1, 2].includes((g as { roleId: number }).roleId)),
-    ).toBe(true);
   });
 
   it("throws on a missing region by default", async () => {

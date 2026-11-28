@@ -98,7 +98,8 @@ only where the API itself enforces every rule that governs the action, and
 never on API-key management or nation-admin procedures. On a delegated call
 `ctx.session` holds the acting user's id and roles, narrowed to the key's
 scope, while `ctx.session.apiKey` still names the key, so every check that
-refuses API keys keeps refusing it. A check that treats the caller as "self"
+refuses API keys keeps refusing it unless it says otherwise:
+`personalUserProcedure` admits a delegated call whose grant is on F3 Nation. A check that treats the caller as "self"
 accepts a delegated call only when it checks the resource is inside the
 scope (`isOrgInDelegationScope`).
 

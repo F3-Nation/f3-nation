@@ -57,7 +57,7 @@ curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
   -d '{"orgId": 1}'
 
-# Remove: the key's next call naming an acting user is refused
+# Remove the grant on org 1. With no other grant left, the key's next call naming an acting user is refused
 curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users/1" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
 ```

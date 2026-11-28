@@ -61,6 +61,11 @@ export const ROLE_DISPLAY = {
 /** Every role in display order, most access first. */
 export const ROLES_IN_DISPLAY_ORDER = Object.keys(ROLE_DISPLAY) as UserRole[];
 
+/** The roles a person can hold, for filtering users by role. */
+export const PERSON_ROLES_IN_DISPLAY_ORDER = ROLES_IN_DISPLAY_ORDER.filter(
+  (role) => role !== "act_for_users",
+);
+
 const FALLBACK_BADGE_CLASS = "bg-muted text-muted-foreground border-muted";
 
 /** False for a null or for a role name this build doesn't know. */
