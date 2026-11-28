@@ -9,6 +9,7 @@ eslint_suppressions_status=0
 python_task_status=0
 python_precommit_status=0
 turbo_scope_status=0
+docker_scope_status=0
 mirror_postgres_image_status=0
 pr_triage_status=0
 my_work_status=0
@@ -36,6 +37,7 @@ node scripts/check-eslint-suppressions.mjs || eslint_suppressions_status=$?
 bash scripts/python-task.test.sh || python_task_status=$?
 bash scripts/python-precommit.test.sh || python_precommit_status=$?
 bash scripts/select-turbo-scope.test.sh || turbo_scope_status=$?
+bash scripts/select-docker-images.test.sh || docker_scope_status=$?
 bash scripts/mirror-postgres-image.test.sh || mirror_postgres_image_status=$?
 bash scripts/pr-triage.test.sh || pr_triage_status=$?
 bash scripts/my-work.test.sh || my_work_status=$?
@@ -87,6 +89,10 @@ fi
 
 if [ "$turbo_scope_status" -ne 0 ]; then
   exit "$turbo_scope_status"
+fi
+
+if [ "$docker_scope_status" -ne 0 ]; then
+  exit "$docker_scope_status"
 fi
 
 if [ "$mirror_postgres_image_status" -ne 0 ]; then
