@@ -133,6 +133,11 @@ export const getAncestorIdsByOrg = async (
  * remaining orgs are resolved, together, with one recursive CTE per
  * ROLE_CHECK_ORG_CHUNK_SIZE distinct orgs, which keeps a huge client-supplied
  * list under Postgres' bind-parameter limit.
+ *
+ * A delegated session (ADR 0006) matches only orgs at or under one of its
+ * scope orgs, read from the tree as it is now. Its roles were narrowed to the
+ * scope when the session was built, and an org moved out of the scope since
+ * then must not pass on a direct match.
  */
 const findMatchingRoles = async ({
   session,
@@ -150,18 +155,28 @@ const findMatchingRoles = async ({
     },
   );
 
-  const unresolvedOrgIds = [
+  const scopeOrgIds = session.delegation?.scopeOrgIds;
+  const orgIdsToResolve = [
     ...new Set(
-      checks.flatMap(({ orgId }, i) => (directMatches[i] ? [] : [orgId])),
+      checks.flatMap(({ orgId }, i) =>
+        directMatches[i] && !scopeOrgIds ? [] : [orgId],
+      ),
     ),
   ];
-  const ancestorIdsByOrg = await getAncestorIdsByOrg(db, unresolvedOrgIds);
+  const ancestorIdsByOrg = await getAncestorIdsByOrg(db, orgIdsToResolve);
 
   return checks.map(({ orgId, matches }, i) => {
+    const allAncestorOrgIds = ancestorIdsByOrg.get(orgId);
+    if (
+      scopeOrgIds &&
+      !scopeOrgIds.some((scopeOrgId) => allAncestorOrgIds?.has(scopeOrgId))
+    ) {
+      return undefined;
+    }
+
     const direct = directMatches[i];
     if (direct) return direct;
 
-    const allAncestorOrgIds = ancestorIdsByOrg.get(orgId);
     const role = allAncestorOrgIds
       ? session.roles?.find((r) => matches(r) && allAncestorOrgIds.has(r.orgId))
       : undefined;
@@ -260,9 +275,11 @@ export const checkHasRoleOnAnyOrg = async ({
   db: Context["db"];
   roleName: UserRole;
 }): Promise<boolean> => {
-  // A direct role on any requested org already answers yes, with no query.
+  // A direct role on any requested org already answers yes, with no query,
+  // except on a delegated call, whose scope is checked against the tree.
   const requested = new Set(orgIds);
   if (
+    !session?.delegation &&
     session?.roles?.some(
       (r) => satisfiesRole(roleName)(r) && requested.has(r.orgId),
     )

@@ -16,6 +16,13 @@ import { createRouterClient } from "@orpc/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import type { Session } from "@acme/auth";
+
+import {
+  checkHasPermissionsOnOrg,
+  checkHasRoleOnAnyOrg,
+  checkHasRoleOnOrg,
+} from "./check-has-role-on-org";
 import { router } from "./index";
 import {
   nationAdminProcedure,
@@ -397,6 +404,69 @@ describe("the delegation's scope", () => {
       hc(delegatedHeaders(key, editor), outside, other),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(await plannedAttendance(outside, other)).toEqual([]);
+  });
+});
+
+describe("role checks on a delegated session", () => {
+  // A session built while the AO was in scope keeps the editor role on the
+  // AO itself; an AO outside the scope stands in for one reparented since.
+  const delegatedEditorOn = (orgId: number, scopeOrgIds: number[]) => {
+    const roles = [{ orgId, orgName: "AO", roleName: "editor" as const }];
+    return {
+      id: 4242,
+      roles,
+      user: { id: "4242", roles },
+      apiKey: { id: 1 },
+      delegation: { apiKeyId: 1, scopeOrgIds },
+      expires: new Date(Date.now() + 60_000).toISOString(),
+    } as unknown as Session;
+  };
+
+  it("refuses a direct role on an org outside the scope", async () => {
+    const session = delegatedEditorOn(otherRegionAoId, [regionId]);
+    const args = { session, db, orgId: otherRegionAoId };
+
+    await expect(
+      checkHasRoleOnOrg({ ...args, roleName: "editor" }),
+    ).resolves.toMatchObject({ success: false, mode: "no-permission" });
+    await expect(
+      checkHasRoleOnAnyOrg({
+        session,
+        db,
+        orgIds: [otherRegionAoId],
+        roleName: "editor",
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      checkHasPermissionsOnOrg({
+        ...args,
+        permissions: [Permission.EntitiesManage],
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it("keeps a direct role on an org inside the scope, and the same role without delegation", async () => {
+    await expect(
+      checkHasRoleOnOrg({
+        session: delegatedEditorOn(aoId, [regionId]),
+        db,
+        orgId: aoId,
+        roleName: "editor",
+      }),
+    ).resolves.toMatchObject({ success: true, mode: "direct-permission" });
+
+    const { delegation: _delegation, ...undelegated } = delegatedEditorOn(
+      otherRegionAoId,
+      [regionId],
+    );
+    await expect(
+      checkHasRoleOnOrg({
+        session: undelegated,
+        db,
+        orgId: otherRegionAoId,
+        roleName: "editor",
+      }),
+    ).resolves.toMatchObject({ success: true, mode: "direct-permission" });
   });
 });
 
