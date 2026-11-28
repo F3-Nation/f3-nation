@@ -46,6 +46,23 @@ def _build_steps(job: dict) -> list[dict]:
     return [step for step in job["steps"] if step.get("uses", "").startswith("docker/build-push-action@")]
 
 
+def test_image_list_names_real_workspaces_and_files():
+    # The selector reports a stale entry only on later PRs: a PR that edits
+    # the image list builds every image before that check runs. The globs
+    # mirror `packages:` in pnpm-workspace.yaml.
+    workspaces = {
+        json.loads(p.read_text())["name"]
+        for pattern in ("apps/*/package.json", "packages/*/package.json", "tooling/*/package.json")
+        for p in REPO_ROOT.glob(pattern)
+    }
+    for image in json.loads(IMAGE_LIST.read_text()):
+        assert (REPO_ROOT / image["dockerfile"]).is_file(), image["app"]
+        for package in image["packages"]:
+            assert package in workspaces, f"{image['app']}: no workspace named {package}"
+        for path in image["paths"]:
+            assert (REPO_ROOT / path).is_file(), f"{image['app']}: {path} is not a file"
+
+
 @pytest.mark.parametrize("job_name", ["docker-build", "docker-cache-refresh"])
 def test_scripts_image_has_its_own_matrix_entry_and_cache_identity(workflow: dict, job_name: str):
     images = _images(workflow["jobs"][job_name])

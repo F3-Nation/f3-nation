@@ -257,7 +257,8 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
 - `docker-build` is **not** in the `main` ruleset's
   required checks — an image-only breakage can merge. `docker-cache-refresh`
   reports it on the push to `main`, and the deploy `build` job fails on it at
-  release time.
+  release time (staging-refresh has no deploy build; only the manually run
+  `rebuild-staging-refresh.yml` workflow builds it).
 - The `slackbot-scripts` entry builds
   [`apps/slackbot/scripts/Dockerfile`](../apps/slackbot/scripts/Dockerfile)
   from the repository root, matching the scheduled-job release build. CI builds
