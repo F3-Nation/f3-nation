@@ -1322,6 +1322,8 @@ def handle_event_preblast_action(
     )
     event_instance_id = safe_get(metadata, "event_instance_id")
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    # The F3 user linked to the Slack user Slack authenticated on this request,
+    # so it may name them as the acting user when they HC themself.
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
     view_id = safe_get(body, "view", "id")
 
@@ -1331,7 +1333,7 @@ def handle_event_preblast_action(
         # In-modal actions
         if action_id == actions.EVENT_PREBLAST_HC:
             try:
-                svc.add_hc(event_instance_id, user_id)
+                svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
             except Exception as e:
                 logger.warning(f"Error HC for event {event_instance_id}: {e}")
                 post_hc_failure_ephemeral(
@@ -1465,7 +1467,7 @@ def handle_event_preblast_action(
                     return
             else:
                 try:
-                    svc.add_hc(event_instance_id, user_id)
+                    svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
                     logger.warning(f"Error HC for event {event_instance_id}: {e}")
                     post_hc_failure_ephemeral(

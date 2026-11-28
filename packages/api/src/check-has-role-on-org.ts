@@ -43,45 +43,24 @@ interface RoleMatch {
 }
 
 /**
- * For each check, finds a session role on the org itself or on any ancestor
- * within the depth guard (no is_active filter) for which `matches` is true;
- * the result array lines up with `checks` by index.
- *
- * Checks the session satisfies directly need no query at all; only the
- * remaining orgs are resolved, together, with one recursive CTE per
- * ROLE_CHECK_ORG_CHUNK_SIZE distinct orgs, which keeps a huge client-supplied
- * list under Postgres' bind-parameter limit.
+ * For each of `orgIds`, the ids of the org itself and every ancestor within
+ * the depth guard (no is_active filter). An org missing from the result
+ * doesn't exist or sits beyond the guard. One recursive CTE per
+ * ROLE_CHECK_ORG_CHUNK_SIZE distinct orgs keeps a huge list under Postgres'
+ * bind-parameter limit.
  */
-const findMatchingRoles = async ({
-  session,
-  checks,
-  db,
-}: {
-  session: Session;
-  checks: RoleMatcher[];
-  db: Context["db"];
-}): Promise<(RoleMatch | undefined)[]> => {
-  const directMatches: (RoleMatch | undefined)[] = checks.map(
-    ({ orgId, matches }) => {
-      const role = session.roles?.find((r) => matches(r) && r.orgId === orgId);
-      return role ? { role, direct: true } : undefined;
-    },
-  );
-
-  const unresolvedOrgIds = [
-    ...new Set(
-      checks.flatMap(({ orgId }, i) => (directMatches[i] ? [] : [orgId])),
-    ),
-  ];
-
+export const getAncestorIdsByOrg = async (
+  db: Context["db"],
+  orgIds: number[],
+): Promise<Map<number, Set<number>>> => {
   // org id -> ids of the org itself and every ancestor within the depth guard
   const ancestorIdsByOrg = new Map<number, Set<number>>();
   const rootsAtDepthLimit = new Set<number>();
   // Each org id is one bind parameter, and Postgres rejects a statement with
   // more than 65535 of them, so a very long list is walked in chunks. Roots
   // are independent in the CTE, so chunking cannot change any decision.
-  for (let i = 0; i < unresolvedOrgIds.length; i += ROLE_CHECK_ORG_CHUNK_SIZE) {
-    const chunk = unresolvedOrgIds.slice(i, i + ROLE_CHECK_ORG_CHUNK_SIZE);
+  for (let i = 0; i < orgIds.length; i += ROLE_CHECK_ORG_CHUNK_SIZE) {
+    const chunk = orgIds.slice(i, i + ROLE_CHECK_ORG_CHUNK_SIZE);
     const ancestors = await db.execute<{
       root_id: number;
       id: number;
@@ -141,6 +120,42 @@ const findMatchingRoles = async ({
       ancestorIdsByOrg.set(root_id, ids);
     }
   }
+
+  return ancestorIdsByOrg;
+};
+
+/**
+ * For each check, finds a session role on the org itself or on any ancestor
+ * within the depth guard (no is_active filter) for which `matches` is true;
+ * the result array lines up with `checks` by index.
+ *
+ * Checks the session satisfies directly need no query at all; only the
+ * remaining orgs are resolved, together, with one recursive CTE per
+ * ROLE_CHECK_ORG_CHUNK_SIZE distinct orgs, which keeps a huge client-supplied
+ * list under Postgres' bind-parameter limit.
+ */
+const findMatchingRoles = async ({
+  session,
+  checks,
+  db,
+}: {
+  session: Session;
+  checks: RoleMatcher[];
+  db: Context["db"];
+}): Promise<(RoleMatch | undefined)[]> => {
+  const directMatches: (RoleMatch | undefined)[] = checks.map(
+    ({ orgId, matches }) => {
+      const role = session.roles?.find((r) => matches(r) && r.orgId === orgId);
+      return role ? { role, direct: true } : undefined;
+    },
+  );
+
+  const unresolvedOrgIds = [
+    ...new Set(
+      checks.flatMap(({ orgId }, i) => (directMatches[i] ? [] : [orgId])),
+    ),
+  ];
+  const ancestorIdsByOrg = await getAncestorIdsByOrg(db, unresolvedOrgIds);
 
   return checks.map(({ orgId, matches }, i) => {
     const direct = directMatches[i];

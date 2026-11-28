@@ -8,9 +8,10 @@ import { UserRole } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 
+import { ACT_FOR_USERS_ROLE } from "../acting-user";
 import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
-import { logError, logWarn } from "../logger";
+import { logError, logInfo, logWarn } from "../logger";
 import type { Context } from "../shared";
 import { userSessionAdminProcedure } from "../shared";
 
@@ -33,6 +34,50 @@ const revokeApiKeySchema = z.object({
   id: z.coerce.number(),
   revoke: queryBooleanSchema.optional(),
 });
+
+const idSchema = z.coerce.number().int().min(1).max(2_147_483_647);
+
+const actForUsersSchema = z.object({
+  id: idSchema.describe("The unique identifier of the API key"),
+  orgId: idSchema.describe(
+    "The organization the key may act for users at or under",
+  ),
+});
+
+const actForUsersOutputSchema = z.object({
+  apiKeyId: z.number().describe("API key ID"),
+  orgId: z.number().describe("Organization the grant is on"),
+});
+
+/** Only a nation admin may let a key act for users, or stop it. */
+const assertNationAdmin = (ctx: Context) => {
+  if (!isNationAdminFromSession(ctx.session)) {
+    throw new ORPCError("UNAUTHORIZED", {
+      message:
+        "Only an F3 Nation admin can change whether a key acts for users",
+    });
+  }
+};
+
+const assertKeyAndOrgExist = async (
+  ctx: Context,
+  { id, orgId }: { id: number; orgId: number },
+) => {
+  const [[apiKey], [org]] = await Promise.all([
+    ctx.db
+      .select({ id: schema.apiKeys.id })
+      .from(schema.apiKeys)
+      .where(eq(schema.apiKeys.id, id)),
+    ctx.db
+      .select({ id: schema.orgs.id })
+      .from(schema.orgs)
+      .where(eq(schema.orgs.id, orgId)),
+  ]);
+  if (!apiKey)
+    throw new ORPCError("NOT_FOUND", { message: "API key not found" });
+  if (!org)
+    throw new ORPCError("NOT_FOUND", { message: "Organization not found" });
+};
 
 const isUniqueError = (error: unknown) =>
   Boolean(
@@ -520,5 +565,115 @@ export const apiKeyRouter = {
         .limit(1);
 
       return { isValid: Boolean(apiKey) };
+    }),
+  grantActForUsers: userSessionAdminProcedure
+    .input(actForUsersSchema)
+    .route({
+      method: "POST",
+      path: "/{id}/act-for-users",
+      tags: ["api-key"],
+      summary: "Let an API key act for users",
+      description:
+        "Grant an API key the act-for-users role on an organization. The key may then send the `acting-user-id` header to make calls on behalf of an F3 user, with that user's own permissions, on resources at or under that organization, and only on endpoints that accept it. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(actForUsersOutputSchema)
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+      await assertKeyAndOrgExist(ctx, input);
+
+      await ctx.db.transaction(async (tx) => {
+        // `roles.name` has no unique constraint, so the lock keeps two
+        // concurrent first grants from each creating the role's row.
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`roles:${ACT_FOR_USERS_ROLE}`}))`,
+        );
+        const [existingRole] = await tx
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, ACT_FOR_USERS_ROLE))
+          .limit(1);
+        const roleId =
+          existingRole?.id ??
+          (
+            await tx
+              .insert(schema.roles)
+              .values({
+                name: ACT_FOR_USERS_ROLE,
+                description:
+                  "Lets an API key call the API on behalf of an F3 user",
+              })
+              .returning({ id: schema.roles.id })
+          )[0]!.id;
+        const [existingGrant] = await tx
+          .select({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId })
+          .from(schema.rolesXApiKeysXOrg)
+          .where(
+            and(
+              eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
+              eq(schema.rolesXApiKeysXOrg.roleId, roleId),
+              eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
+            ),
+          )
+          .limit(1);
+        if (!existingGrant) {
+          await tx.insert(schema.rolesXApiKeysXOrg).values({
+            apiKeyId: input.id,
+            roleId,
+            orgId: input.orgId,
+          });
+        }
+      });
+
+      logInfo("api.api_key.act_for_users_granted", {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+      });
+      return { apiKeyId: input.id, orgId: input.orgId };
+    }),
+  revokeActForUsers: userSessionAdminProcedure
+    .input(actForUsersSchema)
+    .route({
+      method: "DELETE",
+      path: "/{id}/act-for-users/{orgId}",
+      tags: ["api-key"],
+      summary: "Stop an API key acting for users",
+      description:
+        "Remove an API key's act-for-users role on an organization. The key's calls naming an acting user are refused from the next request. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(
+      actForUsersOutputSchema.extend({
+        removed: z
+          .boolean()
+          .describe("False when the key held no such grant on the org"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+
+      const roleIds = ctx.db
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, ACT_FOR_USERS_ROLE));
+      const removed = await ctx.db
+        .delete(schema.rolesXApiKeysXOrg)
+        .where(
+          and(
+            eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
+            eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
+            inArray(schema.rolesXApiKeysXOrg.roleId, roleIds),
+          ),
+        )
+        .returning({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId });
+
+      logInfo("api.api_key.act_for_users_revoked", {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+        removed: removed.length > 0,
+      });
+      return {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+        removed: removed.length > 0,
+      };
     }),
 };

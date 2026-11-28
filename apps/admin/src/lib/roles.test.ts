@@ -20,6 +20,7 @@ describe("ROLES_IN_DISPLAY_ORDER", () => {
       "editor",
       "password_manager",
       "password_reader",
+      "act_for_users",
       "user",
     ]);
     expect([...ROLES_IN_DISPLAY_ORDER].sort()).toEqual([...UserRole].sort());

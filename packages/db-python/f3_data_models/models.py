@@ -90,6 +90,7 @@ class User_Role(enum.Enum):
         admin
         password_manager
         password_reader
+        act_for_users
     """
 
     user = 1
@@ -97,6 +98,7 @@ class User_Role(enum.Enum):
     admin = 3
     password_manager = 4
     password_reader = 5
+    act_for_users = 6
 
 
 class Update_Request_Status(enum.Enum):

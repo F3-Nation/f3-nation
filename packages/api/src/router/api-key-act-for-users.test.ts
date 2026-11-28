@@ -1,0 +1,203 @@
+import { vi } from "vitest";
+
+const mockLimit = vi.hoisted(() => vi.fn());
+
+vi.mock("@orpc/experimental-ratelimit/memory", () => ({
+  MemoryRatelimiter: vi.fn(function () {
+    return { limit: mockLimit };
+  }),
+}));
+
+import type { Session } from "@acme/auth";
+import { and, eq, schema } from "@acme/db";
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  cleanup,
+  createAdminSession,
+  createNationAdminSession,
+  createTestClient,
+  db,
+  getOrCreateRoles,
+  mockAuthWithSession,
+  uniqueId,
+} from "../__tests__/test-utils";
+
+const createdKeyIds: number[] = [];
+const createdUserIds: number[] = [];
+const createdOrgIds: number[] = [];
+let regionId: number;
+
+const createKey = async (): Promise<number> => {
+  const [owner] = await db
+    .insert(schema.users)
+    .values({ email: `act-for-${uniqueId()}@example.com` })
+    .returning({ id: schema.users.id });
+  createdUserIds.push(owner!.id);
+  const [key] = await db
+    .insert(schema.apiKeys)
+    .values({
+      name: "act-for-users grant test",
+      ownerId: owner!.id,
+      key: `act-for-${uniqueId()}`,
+    })
+    .returning({ id: schema.apiKeys.id });
+  createdKeyIds.push(key!.id);
+  return key!.id;
+};
+
+const actForGrants = (apiKeyId: number) =>
+  db
+    .select({ orgId: schema.rolesXApiKeysXOrg.orgId })
+    .from(schema.rolesXApiKeysXOrg)
+    .innerJoin(
+      schema.roles,
+      eq(schema.roles.id, schema.rolesXApiKeysXOrg.roleId),
+    )
+    .where(
+      and(
+        eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId),
+        eq(schema.roles.name, "act_for_users"),
+      ),
+    );
+
+const regionAdminSession = async (): Promise<Session> => {
+  const session = await createAdminSession();
+  const roles = [
+    { orgId: regionId, orgName: "Region", roleName: "admin" as const },
+  ];
+  return { ...session, roles, user: { ...session.user, roles } };
+};
+
+beforeAll(async () => {
+  await getOrCreateRoles();
+  const [region] = await db
+    .insert(schema.orgs)
+    .values({
+      name: `Act-for region ${uniqueId()}`,
+      orgType: "region",
+      parentId: F3_NATION_ORG_ID,
+      isActive: true,
+    })
+    .returning({ id: schema.orgs.id });
+  regionId = region!.id;
+  createdOrgIds.push(regionId);
+});
+
+beforeEach(() => {
+  mockLimit.mockResolvedValue({
+    success: true,
+    limit: 10,
+    remaining: 9,
+    reset: Date.now() + 60000,
+  });
+});
+
+afterAll(async () => {
+  for (const id of createdKeyIds) await cleanup.apiKey(id);
+  for (const id of createdUserIds) await cleanup.user(id);
+  for (const id of createdOrgIds) await cleanup.org(id);
+});
+
+describe("apiKey.grantActForUsers and apiKey.revokeActForUsers", () => {
+  it("lets a nation admin grant the role on an org and remove it again", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const client = createTestClient();
+    const apiKeyId = await createKey();
+
+    await expect(
+      client.apiKey.grantActForUsers({ id: apiKeyId, orgId: F3_NATION_ORG_ID }),
+    ).resolves.toEqual({ apiKeyId, orgId: F3_NATION_ORG_ID });
+    // Granting twice leaves one grant.
+    await client.apiKey.grantActForUsers({
+      id: apiKeyId,
+      orgId: F3_NATION_ORG_ID,
+    });
+    expect(await actForGrants(apiKeyId)).toEqual([{ orgId: F3_NATION_ORG_ID }]);
+
+    await expect(
+      client.apiKey.revokeActForUsers({
+        id: apiKeyId,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).resolves.toEqual({ apiKeyId, orgId: F3_NATION_ORG_ID, removed: true });
+    expect(await actForGrants(apiKeyId)).toEqual([]);
+    await expect(
+      client.apiKey.revokeActForUsers({
+        id: apiKeyId,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).resolves.toMatchObject({ removed: false });
+  });
+
+  it("refuses an admin who isn't a nation admin, leaving no grant", async () => {
+    await mockAuthWithSession(await regionAdminSession());
+    const client = createTestClient();
+    const apiKeyId = await createKey();
+
+    await expect(
+      client.apiKey.grantActForUsers({ id: apiKeyId, orgId: regionId }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await actForGrants(apiKeyId)).toEqual([]);
+  });
+
+  it("refuses a region admin removing a grant, leaving it in place", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const apiKeyId = await createKey();
+    await createTestClient().apiKey.grantActForUsers({
+      id: apiKeyId,
+      orgId: regionId,
+    });
+
+    await mockAuthWithSession(await regionAdminSession());
+    await expect(
+      createTestClient().apiKey.revokeActForUsers({
+        id: apiKeyId,
+        orgId: regionId,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await actForGrants(apiKeyId)).toEqual([{ orgId: regionId }]);
+  });
+
+  it("refuses an API-key session, even one a nation admin owns", async () => {
+    const nationAdmin = await createNationAdminSession();
+    await mockAuthWithSession({
+      ...nationAdmin,
+      apiKey: {
+        id: 1,
+        key: "f3_x...x",
+        ownerId: 1,
+        revokedAt: null,
+        expiresAt: null,
+        orgIds: [F3_NATION_ORG_ID],
+      },
+    });
+    const apiKeyId = await createKey();
+
+    await expect(
+      createTestClient().apiKey.grantActForUsers({
+        id: apiKeyId,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await actForGrants(apiKeyId)).toEqual([]);
+  });
+
+  it("returns NOT_FOUND for a missing key or org", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const client = createTestClient();
+    const apiKeyId = await createKey();
+
+    await expect(
+      client.apiKey.grantActForUsers({
+        id: 2_000_000_000,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      client.apiKey.grantActForUsers({ id: apiKeyId, orgId: 2_000_000_000 }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await actForGrants(apiKeyId)).toEqual([]);
+  });
+});
