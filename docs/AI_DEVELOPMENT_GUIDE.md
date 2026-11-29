@@ -356,10 +356,11 @@ violation is a `BAD_REQUEST`, not a 500.
     the connection budget in [ADR 0004](adr/0004-retire-pgbouncer.md). Count
     every new database client against it.
   - The shared client's `prepare: false` and `getDbUrl()`'s SSL-off setting
-    are not required by anything today. Changing either changes how every
-    production connection behaves, so do it as its own tested change; for
-    `prepare`, exercise the seed and reset scripts, the direct
-    tagged-template callers it affects.
+    are not required by anything today. Changing either is a production
+    behavior change, so ship it on its own and test it. For `prepare`,
+    Drizzle's unnamed queries stay unprepared either way; Drizzle queries
+    built with `.prepare(name)` and tagged-template calls on the raw client
+    would start preparing, so find and exercise those first.
   - If a transaction-pooling pooler is ever put back in front of Postgres,
     match the driver to it: `prepare: false`, and no session state (`SET`,
     `LISTEN`/`NOTIFY`, advisory locks).

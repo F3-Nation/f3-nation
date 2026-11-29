@@ -210,11 +210,11 @@ export const poolOptions = (hostOptions: { host?: string }) => ({
     : IDLE_TIMEOUT_POOLER_S,
   connect_timeout: 10,
   // Not required: no transaction-pooling PgBouncer sits in front of the
-  // database any more. Kept as is: Drizzle is unaffected either way (it
-  // issues queries through `client.unsafe()`, which postgres.js never
-  // prepares), but direct tagged-template usage (e.g. the seed/reset
-  // scripts) would start preparing statements, so switching to the default
-  // needs those exercised first.
+  // database any more. Kept as is. This flag gates every prepared statement
+  // on the client. Drizzle's unnamed queries stay unprepared either way, but
+  // on the default, Drizzle queries built with `.prepare(name)` and
+  // tagged-template calls on the raw client would start preparing, so find
+  // and exercise those before changing it.
   prepare: false,
 });
 
