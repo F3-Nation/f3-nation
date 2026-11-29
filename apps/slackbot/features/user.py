@@ -54,6 +54,7 @@ USER_FORM_F3_WHY = "user_f3_why"
 USER_META_F3_WHY = "my_f3_why"
 PROFILE_PATH = "/v1/me/profile"
 PROFILE_SAVE_FAILED = "Your profile couldn't be saved. Please try again."
+PHOTO_SAVE_FAILED = "Your profile was saved, but your photo couldn't be uploaded. Please try again."
 
 
 def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -249,8 +250,7 @@ def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dic
         },
     }
 
-    saved = _save_or_explain(body, client, logger, slack_user.user_id, fields)
-    if saved is None:
+    if _save_or_explain(body, client, logger, slack_user.user_id, fields) is None:
         return
 
     # The photo goes to a fixed object name that the saved avatar URL may already point to, so it is uploaded only
@@ -267,12 +267,16 @@ def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dic
         enforce_png=True,
     )
     if not file_list:
-        send_error_response(
-            body, client, "Your profile was saved, but your photo couldn't be uploaded. Please try again."
-        )
+        send_error_response(body, client, PHOTO_SAVE_FAILED)
         return
-    if safe_get(saved, "user", "avatarUrl") != file_list[0]:
-        _save_or_explain(body, client, logger, slack_user.user_id, {"avatarUrl": file_list[0]})
+    # Saved even when the URL is unchanged, so this upload wins over an avatar change made while it ran.
+    try:
+        save_profile(slack_user.user_id, {"avatarUrl": file_list[0]})
+    except F3ApiError as error:
+        # The rest of the profile is already saved, so every failure here is reported as a photo failure.
+        summary = f" {_save_refusal(error)[1]}" if error.status_code in (400, 409) else ""
+        logger.warning(f"slackbot.profile.avatar_save_failed status={error.status_code}{summary}")
+        send_error_response(body, client, PHOTO_SAVE_FAILED)
 
 
 FORM = BlockView(

@@ -119,31 +119,43 @@ def test_user_form_saves_every_field_through_the_api_as_the_member(submit):
     result.send_error.assert_not_called()
 
 
-def test_user_form_skips_the_avatar_save_when_the_profile_already_points_at_the_upload(submit):
+def test_user_form_saves_the_avatar_even_when_the_profile_already_points_at_the_upload(submit):
     submit.save.return_value = {"user": {"id": 42, "avatarUrl": "https://example.test/user-avatars/42.png"}}
 
     result = submit.run(_full_form_values())
 
-    result.upload.assert_called_once()
-    result.save.assert_called_once()
-    assert "avatarUrl" not in result.save.call_args.args[1]
+    assert result.save.call_count == 2
+    assert result.save.call_args_list[1].args == (42, {"avatarUrl": "https://example.test/user-avatars/42.png"})
     result.send_error.assert_not_called()
 
 
-def test_user_form_tells_the_member_when_the_api_refuses_the_new_avatar_url(submit):
-    submit.save.side_effect = [
-        {"user": {"id": 42, "avatarUrl": None}},
-        F3ApiError(
-            400,
-            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
-            '{"code":"invalid_format","path":["avatarUrl"],"message":"Invalid URL"}]}}',
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (
+            F3ApiError(
+                400,
+                '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+                '{"code":"invalid_format","path":["avatarUrl"],"message":"Invalid URL"}]}}',
+            ),
+            "slackbot.profile.avatar_save_failed status=400 code=BAD_REQUEST issues=avatarUrl:invalid_format",
         ),
-    ]
+        (
+            F3ApiError(500, '{"message":"https://example.test/user-avatars/42.png"}'),
+            "slackbot.profile.avatar_save_failed status=500",
+        ),
+    ],
+)
+def test_user_form_reports_a_failed_avatar_save_as_a_photo_failure(submit, error, logged):
+    submit.save.side_effect = [{"user": {"id": 42, "avatarUrl": None}}, error]
 
     result = submit.run(_full_form_values())
 
     assert result.save.call_count == 2
-    result.send_error.assert_called_once_with(result.body, result.client, "Profile picture isn't valid.")
+    result.send_error.assert_called_once_with(result.body, result.client, PHOTO_FAILED)
+    (message,) = result.logger.warning.call_args.args
+    assert message.startswith(logged)
+    assert "example.test" not in message
 
 
 def test_user_form_clears_empty_optional_fields_and_sends_no_avatar(submit):
