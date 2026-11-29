@@ -169,9 +169,7 @@ def build_event_instance_add_form(
         names=[get_location_display_name(loc) for loc in locations],
         values=[str(loc.id) for loc in locations],
     )
-    location_options.extend(
-        orm.as_selector_options(names=["Clear selection"], values=[CLEAR_LOCATION_OPTION_VALUE])
-    )
+    location_options.extend(orm.as_selector_options(names=["Clear selection"], values=[CLEAR_LOCATION_OPTION_VALUE]))
 
     form.set_options(
         {
@@ -349,9 +347,7 @@ def handle_event_instance_add(
     location_initial_value = safe_get(location_block, "element", "initial_option", "value")
     selected_location_id = form_data.get(CALENDAR_ADD_EVENT_INSTANCE_LOCATION)
     location_id = (
-        None
-        if selected_location_id == CLEAR_LOCATION_OPTION_VALUE
-        else selected_location_id or location_initial_value
+        None if selected_location_id == CLEAR_LOCATION_OPTION_VALUE else selected_location_id or location_initial_value
     )
     event_type_block = [block for block in view_blocks if block["block_id"] == CALENDAR_ADD_EVENT_INSTANCE_TYPE][0]
     event_type_initial_value = safe_get(event_type_block, "element", "initial_option", "value")

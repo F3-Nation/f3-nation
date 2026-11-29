@@ -895,13 +895,9 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         )
         self.assertEqual(channel_block["element"]["type"], "channels_select")
         self.assertTrue(channel_block["optional"])
-        location_block = next(
-            b for b in view["blocks"] if b.get("block_id") == CALENDAR_ADD_EVENT_INSTANCE_LOCATION
-        )
+        location_block = next(b for b in view["blocks"] if b.get("block_id") == CALENDAR_ADD_EVENT_INSTANCE_LOCATION)
         clear_option = next(
-            option
-            for option in location_block["element"]["options"]
-            if option["value"] == CLEAR_LOCATION_OPTION_VALUE
+            option for option in location_block["element"]["options"] if option["value"] == CLEAR_LOCATION_OPTION_VALUE
         )
         self.assertEqual(clear_option["text"]["text"], "Clear selection")
 
@@ -1079,9 +1075,9 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         mock_create_record.reset_mock()
         mock_send_preblast.reset_mock()
         body["view"]["blocks"][0]["element"]["initial_option"] = {"value": "20"}
-        body["view"]["state"]["values"][CALENDAR_ADD_EVENT_INSTANCE_LOCATION][
-            CALENDAR_ADD_EVENT_INSTANCE_LOCATION
-        ]["selected_option"] = {"value": CLEAR_LOCATION_OPTION_VALUE}
+        body["view"]["state"]["values"][CALENDAR_ADD_EVENT_INSTANCE_LOCATION][CALENDAR_ADD_EVENT_INSTANCE_LOCATION][
+            "selected_option"
+        ] = {"value": CLEAR_LOCATION_OPTION_VALUE}
         handle_event_instance_add(body, MagicMock(), MagicMock(), {}, self._region_record())
         self.assertIsNone(service.create_instance.call_args.kwargs["location_id"])
 
