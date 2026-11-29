@@ -258,7 +258,7 @@ class _Resolver:
         if isinstance(node, ast.Constant) and node.value is None:
             return set()
         if isinstance(node, ast.Name):
-            if node.id in MODEL_TABLES:
+            if self._is_model_name(node.id):
                 return {MODEL_TABLES[node.id]}
             return self._variable(node.id, self.tables)
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
@@ -270,6 +270,10 @@ class _Resolver:
         if isinstance(node, ast.Subscript):
             return self._subscript(node)
         return None
+
+    def _is_model_name(self, name):
+        # Any binding in a function makes the name local to all of it, shadowing the model.
+        return name in MODEL_TABLES and name not in self.assignments
 
     def _subscript(self, node):
         index = _const_index(node.slice)
@@ -371,6 +375,9 @@ class _Resolver:
     def _call(self, call):
         name = _call_name(call)
         if name in MODEL_TABLES:
+            # A call through a shadowed model name builds whatever the name holds.
+            if isinstance(call.func, ast.Name) and not self._is_model_name(name):
+                return None
             return {MODEL_TABLES[name]}
         # DbManager.create_record(record) returns the record it saved.
         if name in DB_MANAGER_WRITES:

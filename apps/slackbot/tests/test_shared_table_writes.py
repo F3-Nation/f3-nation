@@ -425,3 +425,30 @@ def test_unresolvable_indexed_query_row_variants_are_counted(tmp_path):
     )
 
     assert _tables(result) == [UNRESOLVED] * 11
+
+
+def test_a_locally_rebound_model_name_resolves_through_its_binding(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def rebound(session):
+            SlackSpace = Org
+            rows = session.query(SlackSpace, Org).all()
+            for record in rows:
+                session.add(record[0])
+
+        def shadowed_parameter(session, SlackSpace):
+            session.add(SlackSpace)
+
+        def shadowed_constructor(session, flag):
+            SlackSpace = User if flag else Org
+            session.add(SlackSpace(name="x"))
+
+        def unshadowed(session):
+            rows = session.query(SlackSpace, Org).all()
+            for record in rows:
+                session.add(record[0])
+        """,
+    )
+
+    assert _tables(result) == ["orgs", UNRESOLVED, UNRESOLVED]
