@@ -177,9 +177,7 @@ def _field_issue_messages(issues: list) -> list[str]:
 
 
 def _save_error_message(error: F3ApiError) -> str:
-    """The API's own reason for a refused save it explains (400, 409), otherwise a generic message."""
-    if error.status_code not in (400, 409):
-        return PROFILE_SAVE_FAILED
+    """The API's own reason for a refused save (400, 409), or a generic message when it gives none."""
     try:
         payload = json.loads(error.detail)
     except ValueError:
@@ -237,7 +235,11 @@ def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dic
     try:
         save_profile(slack_user.user_id, fields)
     except F3ApiError as error:
-        logger.error(f"Profile save through the F3 API failed with status {error.status_code}")
+        # A refusal the API explains goes back to the member here; any other failure (auth, network, server)
+        # reaches the shared handler, which logs the API's detail and shows its own message.
+        if error.status_code not in (400, 409):
+            raise
+        logger.warning(f"slackbot.profile.save_refused status={error.status_code}")
         send_error_response(body, client, _save_error_message(error))
         return
     if photo_failed:

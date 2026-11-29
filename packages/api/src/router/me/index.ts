@@ -1,5 +1,6 @@
 import { lockHomeRegion } from "../../lib/lock-home-region";
 import { getPgError } from "../../lib/user";
+import { logError } from "../../logger";
 import {
   rejectStravaMetadata,
   stripStravaMetadata,
@@ -311,7 +312,10 @@ export const meRouter = {
                 "The profile or home region changed concurrently. Reload and try again.",
             });
           }
-          throw error;
+          logError("api.me.update_profile_tx_failed", { userId }, error);
+          throw new ORPCError("INTERNAL_SERVER_ERROR", {
+            message: "Unable to save profile",
+          });
         }
       }
 

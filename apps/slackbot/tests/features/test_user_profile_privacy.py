@@ -180,8 +180,6 @@ def test_user_form_keeps_avatar_saves_profile_and_tells_user_when_photo_upload_f
             "Profile picture isn't valid.",
         ),
         (400, "not json", SAVE_FAILED),
-        (500, '{"code":"INTERNAL_SERVER_ERROR","status":500,"message":"Internal server error"}', SAVE_FAILED),
-        (401, '{"code":"UNAUTHORIZED","status":401,"message":"Sign in with your user account"}', SAVE_FAILED),
     ],
 )
 def test_user_form_tells_the_member_when_the_api_refuses_the_save(submit, status, detail, shown):
@@ -192,6 +190,18 @@ def test_user_form_tells_the_member_when_the_api_refuses_the_save(submit, status
     result.send_error.assert_called_once_with(result.body, result.client, shown)
     logged = " ".join(str(call) for call in result.logger.method_calls)
     assert "Synthetic" not in logged and "555-0100" not in logged
+
+
+@pytest.mark.parametrize("status", [0, 401, 403, 404, 500])
+def test_user_form_leaves_other_api_failures_to_the_shared_error_handler(submit, status):
+    error = F3ApiError(status, '{"message":"Sign in with your user account"}')
+    submit.save.side_effect = error
+
+    with pytest.raises(F3ApiError) as raised:
+        submit.run(_full_form_values())
+
+    assert raised.value is error
+    submit.send_error.assert_not_called()
 
 
 def test_nonproduction_user_form_saves_only_the_linked_user_without_slack_profile_fetch(monkeypatch):

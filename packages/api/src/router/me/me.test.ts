@@ -331,6 +331,74 @@ describe("Me Router", () => {
       });
     });
 
+    it.each(["40P01", "55P03"])(
+      "maps database concurrency error %s to a retryable conflict and saves nothing",
+      async (code) => {
+        for (const stage of ["execute", "update"] as const) {
+          if (!globalThis.db)
+            throw new Error("Database fixture was not initialized");
+          const transaction = db.transaction.bind(db);
+          const spy = vi
+            .spyOn(globalThis.db, "transaction")
+            .mockImplementationOnce((callback, config) =>
+              transaction(async (tx) => {
+                const failing = vi
+                  .spyOn(tx, stage)
+                  .mockImplementationOnce(() => {
+                    throw new Error("Synthetic driver wrapper", {
+                      cause: Object.assign(
+                        new Error("Synthetic concurrency fault"),
+                        { code },
+                      ),
+                    });
+                  });
+                try {
+                  return await callback(tx);
+                } finally {
+                  failing.mockRestore();
+                }
+              }, config),
+            );
+          try {
+            await expect(
+              createDirectClient().me.updateProfile({
+                f3Name: "Not Saved",
+                homeRegionId: activeRegionId,
+              }),
+            ).rejects.toMatchObject({ code: "CONFLICT" });
+          } finally {
+            spy.mockRestore();
+          }
+          expect(await storedProfile()).toEqual({
+            f3Name: "TestPax",
+            homeRegionId: regionOrgId,
+          });
+        }
+      },
+    );
+
+    it("wraps an unexpected database failure as INTERNAL_SERVER_ERROR", async () => {
+      if (!globalThis.db)
+        throw new Error("Database fixture was not initialized");
+      const spy = vi
+        .spyOn(globalThis.db, "transaction")
+        .mockRejectedValueOnce(new Error("Synthetic pool failure"));
+      try {
+        await expect(
+          createDirectClient().me.updateProfile({ f3Name: "Not Saved" }),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Unable to save profile",
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: regionOrgId,
+      });
+    });
+
     it("saves the rest of the profile for a member whose region is now inactive", async () => {
       await db
         .update(schema.users)

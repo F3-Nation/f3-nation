@@ -21,9 +21,10 @@ Terms used below:
 
 ## 2. Context & links
 
-- Apps affected: api, admin.
+- Apps affected: api, admin, me, slackbot.
 - Key code: [`packages/api/src/lib/user.ts`](../../packages/api/src/lib/user.ts),
   [`packages/api/src/router/user.ts`](../../packages/api/src/router/user.ts),
+  [`packages/api/src/router/me/index.ts`](../../packages/api/src/router/me/index.ts),
   [`apps/admin/src/app/_components/modal/user-editor-config.ts`](../../apps/admin/src/app/_components/modal/user-editor-config.ts).
 
 ## 3. User stories
@@ -64,13 +65,20 @@ Terms used below:
 - **AC-8** — GIVEN the admin app's user editor WHEN the signed-in admin is not a
   profile editor of the user THEN the profile fields are locked and the roles
   the admin may grant stay editable.
+- **AC-9** — GIVEN an API key whose act-for-users grant is on F3 Nation WHEN it
+  calls `me.updateProfile` on behalf of a member THEN only that member's own
+  row changes and audit history records the member as `changed_by`. GIVEN a
+  key with no act-for-users grant, or one whose grant is on a region, THEN the
+  call fails with `UNAUTHORIZED` and nothing is written.
 - **AC-9** — GIVEN the admin app's "my users" table WHEN a row's `piiVisible` is
   `false` THEN its email and phone cells read "Hidden".
 
 ## 5. Roles & authorization (RBAC)
 
-Every procedure here is an `editorProcedure` or `adminProcedure`, which proves
-only a role on some org. The per-user checks are below.
+Every procedure here except `me.updateProfile` is an `editorProcedure` or
+`adminProcedure`, which proves only a role on some org; the per-user checks are
+below. `me.updateProfile` is a personal endpoint that only ever changes the
+caller's own row (AC-9).
 
 | Action                                                                                                           | Allowed                                                                                                                                                                                                                                        | Explicitly denied                                                                                                                       |
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
