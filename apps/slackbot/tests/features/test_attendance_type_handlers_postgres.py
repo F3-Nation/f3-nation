@@ -189,14 +189,16 @@ def test_home_un_hc_removes_and_announces_only_a_pax_record(db, region_record, u
 
 
 @pytest.mark.parametrize(
-    ("new_q", "expected"),
+    ("new_q", "new_co_qs", "expected"),
     [
-        # The old leaders' records are removed; the PAX is kept and only re-created if newly assigned.
-        (CO_Q_USER, {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
-        (PAX_USER, {PAX_USER: Attendance_Type.q}),
+        # Old leaders' records are removed (and re-created only if newly assigned);
+        # an existing PAX record is kept and promoted in place if assigned.
+        (CO_Q_USER, [], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
+        (PAX_USER, [], {PAX_USER: Attendance_Type.q}),
+        (CO_Q_USER, [PAX_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.co_q}),
     ],
 )
-def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, expected):
+def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected):
     seed_event(db, start_date=date.today() + timedelta(days=1))
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
@@ -212,7 +214,10 @@ def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_
                         }
                     },
                     actions.CALENDAR_HOME_ASSIGN_Q_CO_QS: {
-                        actions.CALENDAR_HOME_ASSIGN_Q_CO_QS: {"type": "multi_users_select", "selected_users": []}
+                        actions.CALENDAR_HOME_ASSIGN_Q_CO_QS: {
+                            "type": "multi_users_select",
+                            "selected_users": [SLACK_IDS[user_id] for user_id in new_co_qs],
+                        }
                     },
                 }
             },

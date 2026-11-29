@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from f3_data_models import utils as data_model_utils
-from f3_data_models.models import Attendance_Type
+from f3_data_models.models import Attendance_Type, EventInstance
 
 from scripts import backblast_reminders, kotter_reports, preblast_reminders, q_lineups
 from tests import postgres_fixture
@@ -52,6 +52,23 @@ def test_backblast_reminder_goes_to_the_q(db):
 
     reminders = backblast_reminders.BackblastList()
     reminders.pull_data()
+
+    assert [(item.event.id, item.q_name, item.slack_user_id) for item in reminders.items] == [
+        (100, "TheQ", SLACK_IDS[Q_USER])
+    ]
+
+
+def test_preblast_reminder_goes_to_the_q(db):
+    seed_event(db, start_date=TODAY + timedelta(days=1))
+
+    reminders = preblast_reminders.PreblastList()
+    reminders.pull_data(
+        filters=[
+            EventInstance.start_date == TODAY + timedelta(days=1),
+            EventInstance.preblast_ts.is_(None),
+            EventInstance.is_active,
+        ]
+    )
 
     assert [(item.event.id, item.q_name, item.slack_user_id) for item in reminders.items] == [
         (100, "TheQ", SLACK_IDS[Q_USER])

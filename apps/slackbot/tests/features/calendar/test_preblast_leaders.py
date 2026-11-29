@@ -4,6 +4,8 @@ Those records are `AttendanceData.model_dump()` dicts, so each test builds them 
 a PAX, then a Co-Q, then a Q, so "the first record" is never the Q by accident.
 """
 
+from datetime import date
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -114,3 +116,86 @@ def test_hc_refresh_records_the_leaders(members, qs):
 
     assert buttons.call_args.kwargs["has_q"] is bool(qs)
     assert client.chat_update.call_args.kwargs["metadata"]["event_payload"]["qs"] == qs
+
+
+def test_build_and_show_preblast_form_prefills_only_co_qs():
+    build_form = MagicMock(return_value=MagicMock())
+
+    with (
+        patch.object(event_preblast, "build_preblast_info", return_value=_info(WITH_LEADERS)),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
+        patch.object(event_preblast, "_build_preblast_service", return_value=MagicMock()),
+        patch.object(event_preblast, "_build_event_type_service") as event_type_svc,
+        patch("application.location.service.LocationService") as location_svc,
+        patch("application.event_tag.service.EventTagService") as tag_svc,
+        patch("infrastructure.api_client.get_api_location_repository"),
+        patch("infrastructure.api_client.get_api_event_tag_repository"),
+        patch.object(event_preblast.PreblastViews, "build_preblast_form", build_form),
+    ):
+        event_type_svc.return_value.get_all_event_types_for_org.return_value = []
+        location_svc.return_value.get_org_locations.return_value = []
+        tag_svc.return_value.get_all_tags_for_org.return_value = []
+
+        event_preblast._build_and_show_preblast_form(
+            body={},
+            client=MagicMock(),
+            logger=MagicMock(),
+            context={},
+            region_record=MagicMock(org_id=10, preblast_moleskin_template=None),
+            event_instance_id=EVENT_ID,
+            loading_view_id="V_LOAD",
+            update_view_id=None,
+        )
+
+    assert build_form.call_args.kwargs["initial_coq_slack_ids"] == [SLACK_IDS[CO_Q_USER]]
+
+
+@pytest.mark.parametrize(
+    ("viewer", "expected_is_q", "expected_actions"),
+    [
+        (Q_USER, True, [actions.EVENT_PREBLAST_REMOVE_Q]),
+        (CO_Q_USER, True, [actions.EVENT_PREBLAST_REMOVE_Q]),
+        (PAX_USER, False, [actions.EVENT_PREBLAST_UN_HC]),
+    ],
+)
+def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expected_is_q, expected_actions):
+    event = EventInstanceData(
+        id=EVENT_ID,
+        name="The Grind",
+        org_id=10,
+        start_date=date(2026, 11, 2),
+        start_time="0530",
+        end_time="0615",
+        event_type_ids=[5],
+        event_tag_ids=[],
+        meta={},
+    )
+    attendance_data = [
+        AttendanceData(id=n, event_instance_id=EVENT_ID, user_id=uid, attendance_type=att_type)
+        for n, (uid, att_type) in enumerate(WITH_LEADERS, start=1)
+    ]
+
+    with (
+        patch.object(event_preblast, "_build_event_instance_service") as evt_svc,
+        patch.object(event_preblast, "_build_attendance_service") as att_svc,
+        patch("f3_data_models.utils.DbManager.find_records") as find_records,
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=viewer)),
+    ):
+        evt_svc.return_value.get_by_id.return_value = event
+        att_svc.return_value.get_planned_for_event_instance.return_value = attendance_data
+        find_records.return_value = [SimpleNamespace(user_id=uid, slack_id=sid) for uid, sid in SLACK_IDS.items()]
+
+        info = event_preblast.build_preblast_info(
+            body={"user": {"id": SLACK_IDS[viewer]}},
+            client=MagicMock(),
+            logger=MagicMock(),
+            context={},
+            region_record=MagicMock(team_id="T1", preblast_moleskin_template=None),
+            event_instance_id=EVENT_ID,
+        )
+
+    lines = info.preblast_blocks[0]["text"]["text"].splitlines()
+    assert f"*Q:* <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
+    assert f"*HCs:* <@{SLACK_IDS[PAX_USER]}> <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
+    assert info.user_is_q is expected_is_q
+    assert [block["action_id"] for block in info.action_blocks] == expected_actions
