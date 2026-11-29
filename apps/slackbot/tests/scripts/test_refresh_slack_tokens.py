@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 import pytest
+from cryptography.fernet import Fernet
 from f3_data_models.models import Base, SlackSpace
 from slack_sdk.oauth.installation_store import Bot
 from sqlalchemy import select
@@ -16,6 +17,7 @@ from scripts import hourly_runner, refresh_slack_tokens
 from tests import postgres_fixture
 from tests.scripts.test_f3versary_hourly_runner import silence_other_jobs
 from utilities.slack_tokens import refresh
+from utilities.slack_tokens.crypto import encrypt_refresh_token
 
 isolated_postgres = postgres_fixture.isolated_postgres
 
@@ -161,18 +163,51 @@ def test_sweep_complete_is_info_without_failures(isolated_postgres, monkeypatch,
 
 
 @postgres_fixture.requires_postgres
-def test_sweep_without_key_leaves_rows(isolated_postgres, monkeypatch):
+def test_sweep_without_key_leaves_rows(isolated_postgres, monkeypatch, caplog):
     monkeypatch.delenv("SLACK_TOKEN_ENCRYPTION_KEY", raising=False)
     _seed(isolated_postgres, "T_NOKEY", timedelta(hours=1))
     with Session(isolated_postgres) as session:
         before = session.execute(select(SlackSpace.bot_token, SlackSpace.bot_refresh_token_encrypted)).one()
     assert before.bot_refresh_token_encrypted is not None
 
-    result = refresh_slack_tokens.refresh_expiring_tokens()
+    with caplog.at_level(logging.ERROR):
+        result = refresh_slack_tokens.refresh_expiring_tokens()
 
     assert result == {"refreshed": 0, "failed": 1, "skipped": 0}
     with Session(isolated_postgres) as session:
         assert session.execute(select(SlackSpace.bot_token, SlackSpace.bot_refresh_token_encrypted)).one() == before
+    assert [
+        r.json_fields
+        for r in caplog.records
+        if getattr(r, "json_fields", {}).get("event") == "slack.token.decrypt_failed"
+    ] == [{"event": "slack.token.decrypt_failed", "team_id": "T_NOKEY", "path": "sweep"}]
+    assert not [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
+
+
+@postgres_fixture.requires_postgres
+def test_sweep_logs_rotator_key_error_once(isolated_postgres, monkeypatch, caplog):
+    monkeypatch.setenv("SLACK_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    with Session(isolated_postgres) as session:
+        session.add(
+            SlackSpace(
+                team_id="T_KEYERR",
+                workspace_name="T_KEYERR",
+                bot_token="xoxb-old",
+                bot_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                bot_refresh_token_encrypted=encrypt_refresh_token("xoxe-1-refresh"),
+            )
+        )
+        session.commit()
+    monkeypatch.setattr(refresh, "_rotator", lambda: (_ for _ in ()).throw(KeyError("SLACK_CLIENT_ID")))
+
+    with caplog.at_level(logging.ERROR):
+        result = refresh_slack_tokens.refresh_expiring_tokens()
+
+    assert result == {"refreshed": 0, "failed": 1, "skipped": 0}
+    failed = [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
+    assert [r.json_fields for r in failed] == [
+        {"event": "slack.token.refresh_failed", "team_id": "T_KEYERR", "path": "sweep", "error_type": "KeyError"}
+    ]
 
 
 def _sweep_returning(calls, failed):

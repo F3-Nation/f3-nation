@@ -20,6 +20,9 @@ With `--check`, nothing is locked or written. It prints `<team_id> old_key` for
 each row the newest key alone can't decrypt, then `<count> not on the newest
 key`, and exits 1 unless the count is 0.
 
+Both modes validate `SLACK_TOKEN_ENCRYPTION_KEY` before reading or modifying
+any rows, and exit 2 without changing anything if it is unset or invalid.
+
 Tokens, ciphertext and keys are never printed.
 """
 
@@ -32,7 +35,13 @@ from f3_data_models.models import SlackSpace
 from f3_data_models.utils import session_scope
 from sqlalchemy import select
 
-from utilities.slack_tokens.crypto import decrypts_with_primary_key, reencrypt_refresh_token
+from utilities.slack_tokens.crypto import (
+    TokenDecryptError,
+    decrypt_refresh_token,
+    decrypts_with_primary_key,
+    encrypt_refresh_token,
+    reencrypt_refresh_token,
+)
 from utilities.slack_tokens.refresh import locked_row
 
 
@@ -76,6 +85,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="report rows the newest key can't decrypt; write nothing")
     args = parser.parse_args(argv)
+    try:
+        if decrypt_refresh_token(encrypt_refresh_token("probe")) != "probe":
+            raise TokenDecryptError("probe round-trip failed")
+    except TokenDecryptError:
+        print("SLACK_TOKEN_ENCRYPTION_KEY is unset or invalid; nothing was changed", file=sys.stderr)
+        return 2
     if args.check:
         return _check()
 

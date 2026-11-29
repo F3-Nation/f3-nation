@@ -113,9 +113,25 @@ def _error_fields(error: Exception) -> dict:
     return fields
 
 
+_LOGGED_ATTR = "_slack_token_logged"
+
+
+def _mark_logged(error: Exception) -> None:
+    try:
+        setattr(error, _LOGGED_ATTR, True)
+    except AttributeError:
+        pass
+
+
+def failure_already_logged(error: Exception) -> bool:
+    """Whether this module already logged a failure event for `error`."""
+    return isinstance(error, TokenSaveError) or bool(getattr(error, _LOGGED_ATTR, False))
+
+
 def log_refresh_failure(team_id: str, error: Exception, *, path: str) -> None:
     """Log `slack.token.refresh_failed` at ERROR with the error's type and Slack error code only."""
     _log(logging.ERROR, "slack.token.refresh_failed", team_id, path=path, **_error_fields(error))
+    _mark_logged(error)
 
 
 def _to_epoch(value: Optional[datetime]) -> Optional[int]:
@@ -217,7 +233,9 @@ def _flush(session: Session, team_id: str, path: str, *, commit: bool = False) -
         failure = _error_fields(e)
     if failure is not None:
         _log(logging.ERROR, "slack.token.refresh_failed", team_id, path=path, **failure)
-        raise TokenSaveError(f"saving the bot token failed with {failure['error_type']}")
+        err = TokenSaveError(f"saving the bot token failed with {failure['error_type']}")
+        _mark_logged(err)
+        raise err
 
 
 def write_locked_row(row: SlackSpace, bot: Bot, *, path: str) -> bool:
@@ -316,8 +334,9 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
                 if row.bot_refresh_token_encrypted is None:
                     raise TokenDecryptError("no refresh token is stored for a rotating bot token")
                 refresh_token = decrypt_refresh_token(row.bot_refresh_token_encrypted)
-            except TokenDecryptError:
+            except TokenDecryptError as e:
                 _log(logging.ERROR, "slack.token.decrypt_failed", team_id, path=path)
+                _mark_logged(e)
                 raise
 
             rotating = _bot_from_row(row)
@@ -381,4 +400,6 @@ def _save_rotated(team_id: str, rotated: Bot, old_token: str, *, path: str) -> O
         _log(logging.INFO, "slack.token.refreshed", team_id, path=path)
         return load_bot(team_id)
     _log(logging.ERROR, "slack.token.rotation_lost", team_id, path=path)
-    raise TokenSaveError("saving the rotated bot token failed")
+    err = TokenSaveError("saving the rotated bot token failed")
+    _mark_logged(err)
+    raise err

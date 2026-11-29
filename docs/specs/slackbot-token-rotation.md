@@ -180,8 +180,9 @@ refreshes earlier than its window.
   THEN the CLI skips it. GIVEN a row whose `settings` JSON still holds a
   `bot_token`, or isn't a JSON object, THEN the CLI prints that team as
   `blocked:settings_token`, makes no exchange call, leaves the row unchanged
-  and exits non-zero; `--all` leaves such rows out of its batch and reports
-  how many it left out. GIVEN an exchange failure THEN the row is unchanged
+  and exits non-zero; `--all` never selects such rows, so they don't affect its
+  exit status; it prints to stderr how many non-rotating rows in the table are
+  blocked this way. GIVEN an exchange failure THEN the row is unchanged
   and the failure is printed by team ID. GIVEN Slack answers
   `token_already_exchanged`, the exchange response lacks a token field, or the
   exchange succeeds but the save still fails after retries, THEN the CLI
@@ -194,11 +195,11 @@ refreshes earlier than its window.
   error that carries no Slack error code (such as a dropped connection, a
   gateway error or a non-JSON body) or with a Slack server-side code
   (`fatal_error`, `internal_error`, `request_timeout`, `service_unavailable`)
-  THEN the CLI prints that team as `error:<exception class>` and exits
-  non-zero; Slack may or may not have exchanged the token, so a re-run for
-  that team either converts it or reports it as needing a reinstall. `--all`
-  batches resume with `--after`, so rows a batch couldn't convert don't hold
-  up the next one.
+  THEN the CLI prints that team as `error:<exception class>`, logs
+  `slack.token.exchange_uncertain`, and exits non-zero; Slack may or may not
+  have exchanged the token, so a re-run for that team either converts it or
+  reports it as needing a reinstall. `--all` batches resume with `--after`, so
+  rows a batch couldn't convert don't hold up the next one.
 - **AC-14** — GIVEN any Slackbot code path WHEN it builds a Slack client for a
   workspace other than the one in Bolt's request context THEN the client comes
   from the token module, and the calling code never holds the token string. No token is read from the settings JSON, stored in a
@@ -307,8 +308,10 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.refresh_failed`: team ID, path, Slack error code. `path` is
   `save_bot_locked` when an install, import or conversion-retry save fails,
   `install` when an OAuth install hits a lock timeout or an encryption-key
-  error, and `convert_slack_tokens` when the conversion CLI's first save after
-  an exchange fails. Alert on any occurrence in the sweep.
+  error, `convert_slack_tokens` when the conversion CLI's first save after
+  an exchange fails, and `convert_slack_tokens.save_retry` when a conversion
+  save retry fails with anything other than a database error (such as a lock
+  timeout). Alert on any occurrence in the sweep.
 - `slack.token.rotation_lost`: team ID, path. Logged at ERROR when Slack
   issued new tokens but neither the first save nor its retries in fresh
   transactions stored them. Slack has revoked the stored tokens, so the
@@ -321,6 +324,9 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.exchange_superseded`: team ID, path. Logged at WARNING by the
   conversion CLI when a reinstall replaced the token between a failed save and
   its retry; the reinstall's credentials are kept.
+- `slack.token.exchange_uncertain`: team ID, path, reason. Logged at WARNING by
+  the conversion CLI when the exchange call failed and Slack may have exchanged
+  the token; re-run the team to find out.
 - `slack.token.lock_timeout`: team ID, path.
 - `slack.token.sweep_complete`: counts of workspaces refreshed, skipped and
   failed by the hourly sweep; WARNING when any failed, INFO otherwise.

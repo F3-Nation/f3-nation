@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet
 from f3_data_models.models import Base, SlackSpace
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from scripts import convert_slack_tokens as converter
@@ -44,11 +44,13 @@ def slack_env(monkeypatch):
 
 
 class FakeExchange:
-    def __init__(self, error=None):
+    def __init__(self, error=None, engine=None):
         self.error = error
         self.raises = None
         self.response = None
         self.tokens = []
+        self.engine = engine
+        self.current_team_id = None
 
     def __call__(self, client, *, token, client_id, client_secret):
         assert (client_id, client_secret) == ("client-id", "client-secret")
@@ -56,6 +58,14 @@ class FakeExchange:
         assert client.retry_handlers == []
         # slack_sdk logs response bodies, which hold the new tokens, at DEBUG.
         assert client.logger.level > logging.DEBUG
+        if self.engine is not None:
+            assert self.current_team_id is not None
+            with self.engine.connect() as conn:
+                acquired = conn.execute(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(:k, 0))"),
+                    {"k": f"slack_token:{self.current_team_id}"},
+                ).scalar_one()
+            assert acquired is False
         self.tokens.append(token)
         if self.raises is not None:
             raise self.raises
@@ -75,13 +85,23 @@ class FakeExchange:
 
 
 @pytest.fixture
-def exchange(monkeypatch):
-    fake = FakeExchange()
+def exchange(monkeypatch, request):
+    engine = request.getfixturevalue("isolated_postgres") if "isolated_postgres" in request.fixturenames else None
+    fake = FakeExchange(engine=engine)
+    real_convert = converter._convert_team
 
     def oauth_v2_exchange(self, **kwargs):
         return fake(self, **kwargs)
 
+    def tracked_convert(team_id, apply):
+        fake.current_team_id = team_id
+        try:
+            return real_convert(team_id, apply)
+        finally:
+            fake.current_team_id = None
+
     monkeypatch.setattr(WebClient, "oauth_v2_exchange", oauth_v2_exchange)
+    monkeypatch.setattr(converter, "_convert_team", tracked_convert)
     return fake
 
 
@@ -116,14 +136,16 @@ def _assert_converted(engine, team_id):
     assert decrypt_refresh_token(ciphertext) == EXCHANGED_REFRESH
 
 
-def test_converts_non_rotating_row(isolated_postgres, exchange, capsys):
+def test_converts_non_rotating_row(isolated_postgres, exchange, capsys, caplog):
     _seed(isolated_postgres, "T1")
 
-    assert converter.main(["--team-id", "T1", *APPLY]) == 0
+    with caplog.at_level(logging.INFO):
+        assert converter.main(["--team-id", "T1", *APPLY]) == 0
 
     assert capsys.readouterr().out.splitlines() == ["T1 converted"]
     assert exchange.tokens == [LONG_LIVED]
     _assert_converted(isolated_postgres, "T1")
+    assert not [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"]
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -238,6 +260,24 @@ def _exchange_lost(caplog):
     ]
 
 
+def _uncertain(team_id, reason):
+    return {
+        "event": "slack.token.exchange_uncertain",
+        "team_id": team_id,
+        "path": "convert_slack_tokens",
+        "reason": reason,
+    }
+
+
+def _exchange_uncertain(caplog):
+    return [
+        r.json_fields
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and getattr(r, "json_fields", {}).get("event") == "slack.token.exchange_uncertain"
+    ]
+
+
 def test_commit_failure_after_exchange_retries_save_only(isolated_postgres, exchange, monkeypatch, capsys, caplog):
     _seed(isolated_postgres, "T8")
     commits = []
@@ -347,35 +387,88 @@ def test_incomplete_exchange_response_reports_needs_reinstall(isolated_postgres,
     assert _exchange_lost(caplog) == [_lost("T16", f"missing_{missing}")]
 
 
-def test_network_error_during_exchange_reports_error(isolated_postgres, exchange, monkeypatch, capsys):
+def test_non_numeric_expires_in_reports_needs_reinstall(isolated_postgres, exchange, capsys, caplog):
+    _seed(isolated_postgres, "T26")
+    exchange.response = {
+        "ok": True,
+        "access_token": EXCHANGED,
+        "refresh_token": EXCHANGED_REFRESH,
+        "expires_in": "soon",
+        "token_type": "bot",
+        "scope": "chat:write,users:read",
+        "bot_user_id": "U_NEW",
+    }
+
+    with caplog.at_level(logging.ERROR):
+        assert converter.main(["--team-id", "T26", *APPLY]) == 1
+
+    assert capsys.readouterr().out.splitlines() == ["T26 needs_reinstall"]
+    assert _row(isolated_postgres, "T26") == (LONG_LIVED, None, None)
+    assert _exchange_lost(caplog) == [_lost("T26", "missing_expires_in")]
+
+
+@pytest.mark.parametrize("already_exchanged", [False, True])
+def test_network_error_during_exchange_reports_error(
+    isolated_postgres, exchange, monkeypatch, capsys, caplog, already_exchanged
+):
     _seed(isolated_postgres, "T17")
     exchange.raises = URLError("connection reset")
     saves = []
-    monkeypatch.setattr(converter, "save_bot_locked", lambda *args, **kwargs: saves.append(1))
-
-    assert converter.main(["--team-id", "T17", *APPLY]) == 1
+    with monkeypatch.context() as m:
+        m.setattr(converter, "save_bot_locked", lambda *args, **kwargs: saves.append(1))
+        with caplog.at_level(logging.WARNING):
+            assert converter.main(["--team-id", "T17", *APPLY]) == 1
 
     assert capsys.readouterr().out.splitlines() == ["T17 error:URLError"]
     assert exchange.tokens == [LONG_LIVED]
     assert saves == []
     assert _row(isolated_postgres, "T17") == (LONG_LIVED, None, None)
+    assert _exchange_uncertain(caplog) == [_uncertain("T17", "URLError")]
+
+    caplog.clear()
+    exchange.raises = None
+    if already_exchanged:
+        exchange.error = "token_already_exchanged"
+        with caplog.at_level(logging.ERROR):
+            assert converter.main(["--team-id", "T17", *APPLY]) == 1
+        assert capsys.readouterr().out.splitlines() == ["T17 needs_reinstall"]
+        assert _row(isolated_postgres, "T17") == (LONG_LIVED, None, None)
+        assert _exchange_lost(caplog) == [_lost("T17", "token_already_exchanged")]
+    else:
+        assert converter.main(["--team-id", "T17", *APPLY]) == 0
+        assert capsys.readouterr().out.splitlines() == ["T17 converted"]
+        _assert_converted(isolated_postgres, "T17")
 
 
 class _ServerErrorResponse(dict):
     status_code = 504
 
 
-def test_slack_error_without_code_reports_error(isolated_postgres, exchange, capsys):
+def test_slack_error_without_code_reports_error(isolated_postgres, exchange, capsys, caplog):
     _seed(isolated_postgres, "T18")
     exchange.raises = SlackApiError("gateway timeout", _ServerErrorResponse())
 
-    assert converter.main(["--team-id", "T18", *APPLY]) == 1
+    with caplog.at_level(logging.WARNING):
+        assert converter.main(["--team-id", "T18", *APPLY]) == 1
 
     assert capsys.readouterr().out.splitlines() == ["T18 error:SlackApiError"]
     assert _row(isolated_postgres, "T18") == (LONG_LIVED, None, None)
+    assert _exchange_uncertain(caplog) == [_uncertain("T18", "slack_api_error")]
 
 
-def test_lock_timeout_reports_error(isolated_postgres, exchange, monkeypatch, capsys):
+def test_server_error_status_with_code_reports_error(isolated_postgres, exchange, capsys, caplog):
+    _seed(isolated_postgres, "T25")
+    exchange.raises = SlackApiError("bad gateway", _ServerErrorResponse({"ok": False, "error": "invalid_auth"}))
+
+    with caplog.at_level(logging.WARNING):
+        assert converter.main(["--team-id", "T25", *APPLY]) == 1
+
+    assert capsys.readouterr().out.splitlines() == ["T25 error:SlackApiError"]
+    assert _row(isolated_postgres, "T25") == (LONG_LIVED, None, None)
+    assert _exchange_uncertain(caplog) == [_uncertain("T25", "slack_api_error")]
+
+
+def test_lock_timeout_reports_error(isolated_postgres, exchange, monkeypatch, capsys, caplog):
     _seed(isolated_postgres, "T19")
 
     def timed_out(team_id):
@@ -383,11 +476,13 @@ def test_lock_timeout_reports_error(isolated_postgres, exchange, monkeypatch, ca
 
     monkeypatch.setattr(converter, "locked_row", timed_out)
 
-    assert converter.main(["--team-id", "T19", *APPLY]) == 1
+    with caplog.at_level(logging.WARNING):
+        assert converter.main(["--team-id", "T19", *APPLY]) == 1
 
     assert capsys.readouterr().out.splitlines() == ["T19 error:TokenLockTimeout"]
     assert exchange.tokens == []
     assert _row(isolated_postgres, "T19") == (LONG_LIVED, None, None)
+    assert _exchange_uncertain(caplog) == []
 
 
 def test_non_object_settings_blocks_conversion(isolated_postgres, exchange, capsys):

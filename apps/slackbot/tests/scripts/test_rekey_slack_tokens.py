@@ -165,3 +165,20 @@ def test_never_prints_tokens(seeded, keys, monkeypatch, capsys):
 
     assert "xox" not in out
     assert not any(c in out for c in ciphertexts)
+
+
+@pytest.mark.parametrize("key", [None, "not-a-fernet-key"])
+@pytest.mark.parametrize("argv", [[], ["--check"]])
+def test_bad_encryption_key_exits_2_before_touching_rows(seeded, monkeypatch, capsys, key, argv):
+    before = _rows(seeded)
+    if key is None:
+        monkeypatch.delenv(ENV, raising=False)
+    else:
+        monkeypatch.setenv(ENV, key)
+
+    assert rekey.main(argv) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "SLACK_TOKEN_ENCRYPTION_KEY" in captured.err
+    assert _rows(seeded) == before

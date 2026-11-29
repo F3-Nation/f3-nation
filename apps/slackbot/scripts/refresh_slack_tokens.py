@@ -15,23 +15,17 @@ from datetime import datetime, timezone
 
 from f3_data_models.models import SlackSpace
 from f3_data_models.utils import session_scope
-from slack_sdk.errors import SlackClientError
 from sqlalchemy import select
 
-from utilities.slack_tokens.crypto import TokenDecryptError
 from utilities.slack_tokens.refresh import (
     SWEEP_WINDOW_MINUTES,
-    TokenSaveError,
     _to_epoch,
+    failure_already_logged,
     log_refresh_failure,
     refresh_if_needed,
 )
 
 logger = logging.getLogger(__name__)
-
-# `refresh_if_needed` logs these itself (a decrypt failure, a failed save, or a
-# Slack or network error from the rotation call); anything else is logged here.
-_LOGGED_BY_REFRESH = (TokenDecryptError, TokenSaveError, SlackClientError, OSError)
 
 
 def refresh_expiring_tokens() -> dict[str, int]:
@@ -69,7 +63,7 @@ def refresh_expiring_tokens() -> dict[str, int]:
         try:
             bot = refresh_if_needed(team_id, minutes_before_expiration=SWEEP_WINDOW_MINUTES, path="sweep")
         except Exception as e:
-            if not isinstance(e, _LOGGED_BY_REFRESH):
+            if not failure_already_logged(e):
                 log_refresh_failure(team_id, e, path="sweep")
             counts["failed"] += 1
             continue

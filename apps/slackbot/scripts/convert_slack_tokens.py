@@ -53,10 +53,12 @@ exchange is the last step before the write. Each workspace prints one line,
   no error code (an HTTP 5xx or a non-JSON body) or with a server-side code
   (`fatal_error`, `internal_error`, `request_timeout`, `service_unavailable`).
   If the error came from the exchange call itself, Slack may still have
-  exchanged the token.
+  exchanged the token, and `slack.token.exchange_uncertain` is logged at
+  WARNING.
 
 Exits 1 if any workspace is `blocked`, `failed`, `needs_reinstall` or `error`.
-Tokens are never printed or logged.
+`--all` never selects blocked rows, so they don't affect its exit status; it
+prints their total count to stderr. Tokens are never printed or logged.
 """
 
 import argparse
@@ -166,6 +168,13 @@ def _bot_from_exchange(team_id: str, row: SlackSpace, response) -> Bot:
     for field in _REQUIRED_RESPONSE_FIELDS:
         if not response.get(field):
             raise ExchangeResponseError(field)
+    raw_expires_in = response["expires_in"]
+    if isinstance(raw_expires_in, bool):
+        raise ExchangeResponseError("expires_in")
+    try:
+        expires_in = int(raw_expires_in)
+    except (TypeError, ValueError):
+        raise ExchangeResponseError("expires_in") from None
     return Bot(
         team_id=team_id,
         bot_token=response["access_token"],
@@ -173,7 +182,7 @@ def _bot_from_exchange(team_id: str, row: SlackSpace, response) -> Bot:
         bot_user_id=response.get("bot_user_id") or row.bot_user_id,
         bot_scopes=response.get("scope") or "",
         bot_refresh_token=response["refresh_token"],
-        bot_token_expires_at=int(time.time()) + int(response["expires_in"]),
+        bot_token_expires_at=int(time.time()) + expires_in,
         installed_at=time.time(),
     )
 
@@ -181,6 +190,11 @@ def _bot_from_exchange(team_id: str, row: SlackSpace, response) -> Bot:
 def _log_exchange_lost(team_id: str, reason: str) -> None:
     event = "slack.token.exchange_lost"
     logger.error(event, extra={"json_fields": {"event": event, "team_id": team_id, "path": _PATH, "reason": reason}})
+
+
+def _log_exchange_uncertain(team_id: str, reason: str) -> None:
+    event = "slack.token.exchange_uncertain"
+    logger.warning(event, extra={"json_fields": {"event": event, "team_id": team_id, "path": _PATH, "reason": reason}})
 
 
 def _save_retry(team_id: str, bot: Bot, exchanged_token: str) -> str:
@@ -226,19 +240,27 @@ def _convert_team(team_id: str, apply: bool) -> str:
             if not apply:
                 return "would_convert"
             exchanged_token = row.bot_token
+            client_id = os.environ[constants.SLACK_CLIENT_ID]
+            client_secret = os.environ[constants.SLACK_CLIENT_SECRET]
+            # No retry handlers: a retried request after a dropped connection
+            # could exchange the token a second time.
+            client = oauth_web_client(retry_handlers=[])
             try:
-                # No retry handlers: a retried request after a dropped connection
-                # could exchange the token a second time.
-                response = oauth_web_client(retry_handlers=[]).oauth_v2_exchange(
-                    client_id=os.environ[constants.SLACK_CLIENT_ID],
-                    client_secret=os.environ[constants.SLACK_CLIENT_SECRET],
+                response = client.oauth_v2_exchange(
+                    client_id=client_id,
+                    client_secret=client_secret,
                     token=row.bot_token,
                 )
             except SlackApiError as e:
                 status = _slack_error_status(e)
                 if status == "needs_reinstall":
                     _log_exchange_lost(team_id, "token_already_exchanged")
+                elif status == "error:SlackApiError":
+                    _log_exchange_uncertain(team_id, "slack_api_error")
                 return status
+            except Exception as e:
+                _log_exchange_uncertain(team_id, type(e).__name__)
+                raise
             try:
                 bot = _bot_from_exchange(team_id, row, response)
             except ExchangeResponseError as e:
