@@ -1397,7 +1397,7 @@ export const eventRouter = {
               });
             } else {
               // Non-structural change: update future instances in place,
-              // keeping any date someone changed by hand.
+              // preserving differing overridable fields on marked exceptions.
               await updateFutureInstances(
                 transactionDb,
                 {

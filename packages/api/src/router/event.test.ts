@@ -2137,6 +2137,108 @@ describe("Event Router", () => {
       expect(retainedAttendance).toEqual([{ userId: attendanceUser.id }]);
     });
 
+    it("keeps a marked date's own description when a series is reactivated with a new description", async () => {
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const location = await createTestLocation(region.id);
+      if (!location) throw new Error("Failed to create test location");
+      const eventType = await createTestEventType();
+      if (!eventType) throw new Error("Failed to create test event type");
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+
+      const [series] = await db
+        .insert(schema.events)
+        .values({
+          name: `Reactivated Description Series ${uniqueId()}`,
+          description: "Meet at the track",
+          orgId: ao.id,
+          locationId: location.id,
+          dayOfWeek: "monday",
+          startTime: "0530",
+          endTime: "0615",
+          startDate: "2020-01-06",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+          isActive: false,
+          highlight: false,
+          isPrivate: false,
+        })
+        .returning();
+      if (!series) throw new Error("Failed to create test series");
+      createdEventIds.push(series.id);
+
+      const instanceBase = {
+        name: series.name,
+        orgId: ao.id,
+        locationId: location.id,
+        startTime: "0630",
+        endTime: "0715",
+        isActive: false,
+        highlight: false,
+        seriesId: series.id,
+        isPrivate: false,
+        seriesException: "different-time" as const,
+      };
+      const [custom, matching] = await db
+        .insert(schema.eventInstances)
+        .values([
+          {
+            ...instanceBase,
+            description: "Turkey Bowl at the park",
+            startDate: nextFutureMonday(2),
+          },
+          {
+            ...instanceBase,
+            description: "Meet at the track",
+            startDate: nextFutureMonday(3),
+          },
+        ])
+        .returning();
+      if (!custom || !matching) throw new Error("Failed to create instances");
+
+      await createTestClient().event.crupdate({
+        id: series.id,
+        name: series.name,
+        description: "Meet at the new track",
+        aoId: ao.id,
+        regionId: region.id,
+        locationId: location.id,
+        dayOfWeek: "monday",
+        startTime: "0530",
+        endTime: "0615",
+        startDate: series.startDate,
+        endDate: null,
+        recurrencePattern: "weekly",
+        recurrenceInterval: 1,
+        indexWithinInterval: null,
+        highlight: false,
+        isActive: true,
+        eventTypeIds: [eventType.id],
+        email: null,
+      });
+
+      const rows = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(inArray(schema.eventInstances.id, [custom.id, matching.id]));
+      const byId = new Map(rows.map((row) => [row.id, row]));
+
+      expect(byId.get(custom.id)).toMatchObject({
+        isActive: true,
+        startTime: "0630",
+        description: "Turkey Bowl at the park",
+      });
+      expect(byId.get(matching.id)).toMatchObject({
+        isActive: true,
+        startTime: "0630",
+        description: "Meet at the new track",
+      });
+    });
+
     it("preserves omitted metadata on reactivation and allows explicit metadata clearing", async () => {
       const region = await createTestRegion();
       if (!region) return;
