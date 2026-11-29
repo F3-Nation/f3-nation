@@ -69,7 +69,7 @@ with the fix or guard line deleted, it isn't doing its job.
 Every workspace's `vitest.config.*` extends `vitestBaseConfig` from
 [`tooling/vitest/config.ts`](../tooling/vitest/config.ts) (the
 `@acme/vitest-config` package) and states only what differs: environment,
-plugins, setup files, test globs, extra coverage excludes and its thresholds.
+plugins, setup files, test globs, coverage excludes and its thresholds.
 
 ```ts
 import { vitestBaseConfig } from "@acme/vitest-config";
@@ -97,10 +97,11 @@ export default mergeConfig(
 - Keep this shape. `autoUpdate` rewrites the config file, and Vitest finds the
   thresholds only when they are written literally inside `defineConfig` (bare,
   or as an argument of `mergeConfig`). A helper function that builds the config
-  makes every coverage gain fail with "Configuration file is too complex".
-- `mergeConfig` concatenates arrays, so a workspace's `coverage.exclude` adds to
-  the shared excludes. Setting `test.exclude` replaces Vitest's defaults, so
-  spread `configDefaults.exclude` into it.
+  makes every full-suite coverage run fail with "Configuration file is too
+  complex".
+- `mergeConfig` concatenates arrays, so a workspace's `coverage.include` adds to
+  the shared glob. Setting `test.exclude` replaces Vitest's defaults, so spread
+  `configDefaults.exclude` into it.
 - Change a setting every workspace shares in `config.ts`, not in each config.
 
 ## Coverage measurement
@@ -109,10 +110,6 @@ The base config sets `coverage.include` to the whole `src` tree. Without it,
 the v8 provider measures only the files a test imports, so an untested file
 drops out of the denominator and coverage answers "how much of what we imported
 is tested" instead of "how much of the workspace is tested".
-
-The shared `coverage.exclude` lists framework and build config files that hold
-no logic a unit test can reach. At 0% they would only lower the percentage and
-break thresholds on every edit.
 
 ## Thresholds
 
@@ -123,9 +120,11 @@ without manual bookkeeping. The numbers in each config are the source of truth â
 this doc deliberately doesn't repeat them.
 
 Write all four numbers. Vitest raises only the ones a config states, so a
-`thresholds` block holding only `autoUpdate: true` never sets a floor. A new
-workspace starts each at `0`; its first `pnpm test` raises them to the measured
-coverage, which you commit.
+`thresholds` block holding only `autoUpdate: true` never sets a floor.
+Thresholds are checked and raised only when coverage runs, so the workspace's
+`test` script passes `--coverage` (`"test": "vitest --run --coverage"`). A new
+workspace starts each threshold at `0`; its first `pnpm test` raises them to the
+measured coverage, which you commit.
 
 ### `autoUpdate` is not optional
 

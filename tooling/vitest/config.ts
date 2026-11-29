@@ -7,10 +7,10 @@ import { defineConfig } from "vitest/config";
  * the config file in place, and Vitest can only find thresholds written
  * literally in a `defineConfig` object (bare, or as a `mergeConfig`
  * argument); thresholds passed through a helper function make every
- * coverage gain fail the run.
+ * full-suite coverage run fail.
  *
- * `mergeConfig` concatenates arrays, so a workspace's `coverage.exclude` adds
- * to the shared list rather than replacing it.
+ * `mergeConfig` concatenates arrays, so a workspace's `coverage.include` adds
+ * to the shared glob rather than replacing it.
  */
 export const vitestBaseConfig = defineConfig({
   test: {
@@ -25,16 +25,6 @@ export const vitestBaseConfig = defineConfig({
       // imports, so an untested file drops out of the denominator. The
       // whole-`src` glob keeps it counted as uncovered.
       include: ["src/**/*.{ts,tsx}"],
-      // Framework and build config with no logic a unit test can reach. At
-      // 0% they only lower the percentage and break thresholds on every
-      // edit. Next's `instrumentation*.ts` files stay measured: they hold
-      // error-reporting decisions that their tests pin.
-      exclude: [
-        "**/next.config.{js,ts,mjs}",
-        "**/tailwind.config.{js,ts,cjs,mjs}",
-        "**/postcss.config.{js,ts,cjs,mjs}",
-        "**/middleware.{js,ts}",
-      ],
     },
   },
 });
