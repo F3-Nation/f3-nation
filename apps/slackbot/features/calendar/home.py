@@ -1,6 +1,7 @@
 import copy
 import datetime
 import json
+import re
 import time
 from dataclasses import dataclass
 from logging import Logger
@@ -1213,16 +1214,69 @@ def _user_label_in_workspace(user_id: int, team_id: str) -> str:
     return escape_mrkdwn(user.f3_name) if user and user.f3_name else "A PAX from another region"
 
 
+def _notice_view(title: str, blocks: list[dict]) -> dict:
+    return {
+        "type": "modal",
+        "title": {"type": "plain_text", "text": title},
+        "close": {"type": "plain_text", "text": "Close"},
+        "blocks": blocks,
+    }
+
+
 def _push_notice(client: WebClient, body: dict, title: str, blocks: list[dict]) -> None:
-    client.views_push(
-        trigger_id=safe_get(body, "trigger_id"),
-        view={
-            "type": "modal",
-            "title": {"type": "plain_text", "text": title},
-            "close": {"type": "plain_text", "text": "Close"},
-            "blocks": blocks,
-        },
-    )
+    client.views_push(trigger_id=safe_get(body, "trigger_id"), view=_notice_view(title, blocks))
+
+
+_CHANNEL_LINK = re.compile(r"<#[^|>]+(?:\|([^>]*))?>")
+_FOREIGN_CHANNEL_TEXT = "a channel in that region's Slack"
+
+
+def _foreign_references_as_text(blocks: list[dict], team_id: str | None, ao_name: str | None) -> list[dict]:
+    """A copy of another workspace's preblast blocks fit to show in this one: its user mentions become F3 names and
+    its channel links plain text, since their IDs don't resolve outside the workspace they came from."""
+    user_ids: set[str] = set()
+
+    def collect(node):
+        if isinstance(node, dict):
+            if node.get("type") == "user" and node.get("user_id"):
+                user_ids.add(node["user_id"])
+            for value in node.values():
+                collect(value)
+        elif isinstance(node, list):
+            for value in node:
+                collect(value)
+
+    collect(blocks)
+    names: dict[str, str] = {}
+    if user_ids and team_id:
+        for slack_user, user in DbManager.find_join_records2(
+            SlackUser,
+            User,
+            [SlackUser.user_id == User.id, SlackUser.slack_id.in_(user_ids), SlackUser.slack_team_id == team_id],
+        ):
+            if user.f3_name:
+                names[slack_user.slack_id] = user.f3_name
+
+    def convert(node):
+        if isinstance(node, list):
+            return [convert(value) for value in node]
+        if not isinstance(node, dict):
+            return node
+        kind = node.get("type")
+        if kind == "user":
+            return {"type": "text", "text": names.get(node.get("user_id"), "a PAX")}
+        if kind == "channel":
+            return {"type": "text", "text": _FOREIGN_CHANNEL_TEXT}
+        if kind == "usergroup":
+            return {"type": "text", "text": "a group in that region's Slack"}
+        if kind == "mrkdwn" and isinstance(node.get("text"), str):
+            text = _CHANNEL_LINK.sub(
+                lambda m: escape_mrkdwn(m.group(1) or ao_name or _FOREIGN_CHANNEL_TEXT), node["text"]
+            )
+            return {**node, "text": text}
+        return {key: convert(value) for key, value in node.items()}
+
+    return convert(blocks)
 
 
 def _handle_other_region_event(
@@ -1250,17 +1304,34 @@ def _handle_other_region_event(
         # Shown read-only: the preblast form and its posting belong to the event's own workspace. Q and HC mentions
         # resolve against the viewer's workspace, where the modal shows; a preblast not yet written falls back to the
         # event region's template, not the viewer's.
-        view_settings = copy.copy(region_record)
-        view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
-        preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
+        # Slack's trigger expires within seconds, so the modal opens before the preblast is fetched.
+        loading = client.views_push(
+            trigger_id=safe_get(body, "trigger_id"),
+            view=_notice_view("Preblast", [{"type": "section", "text": {"type": "mrkdwn", "text": "Loading..."}}]),
+        )
+        preblast_view_id = safe_get(loading, "view", "id")
+        try:
+            view_settings = copy.copy(region_record)
+            view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
+            preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
+            preblast_blocks = _foreign_references_as_text(
+                preblast_info.preblast_blocks,
+                getattr(target_settings, "team_id", None),
+                getattr(preblast_info.event_record, "org_name", None),
+            )
+        except Exception as e:
+            logger.error(f"Error loading the preblast of event instance {event_instance_id} of another region: {e}")
+            error = {"type": "section", "text": {"type": "mrkdwn", "text": ":warning: This preblast couldn't load."}}
+            client.views_update(view_id=preblast_view_id, view=_notice_view("Preblast", [error]))
+            return
         note = "This event is in another region."
         if action == "Edit Preblast":
             note += " To edit its preblast, open it in that region's Slack."
-        _push_notice(
-            client,
-            body,
-            "Preblast",
-            [*preblast_info.preblast_blocks, {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}],
+        client.views_update(
+            view_id=preblast_view_id,
+            view=_notice_view(
+                "Preblast", [*preblast_blocks, {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}]
+            ),
         )
         return
 

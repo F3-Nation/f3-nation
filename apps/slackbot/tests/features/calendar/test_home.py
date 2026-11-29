@@ -1479,6 +1479,7 @@ def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
 @pytest.mark.parametrize("action", ["View Preblast", "Edit Preblast"])
 def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event, action):
     client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", preblast_moleskin_template={"home": "template"})
     brook_event.settings = _brook_settings(preblast_moleskin_template={"brook": "template"})
     brook_event.database.get.return_value = None
@@ -1490,12 +1491,70 @@ def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(broo
     # Mentions resolve against the viewer's workspace; an unwritten preblast shows Brook's template, not the viewer's.
     assert (args[0], args[4].team_id, args[4].preblast_moleskin_template) == (None, "T_TEST", {"brook": "template"})
     assert region_record.preblast_moleskin_template == {"home": "template"}
-    view = client.views_push.call_args.kwargs["view"]
+    # The modal opens on a loading view before the preblast is fetched, then shows it.
+    assert "Loading" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    update = client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_PREBLAST"
+    view = update["view"]
     assert view["blocks"][0] == PREBLAST_SUMMARY
     note = json.dumps(view["blocks"][-1])
     assert ("edit" in note) is (action == "Edit Preblast")
     assert "submit" not in view
     brook_event.database.create_record.assert_not_called()
+
+
+def test_another_regions_preblast_shows_its_mentions_and_channel_links_as_text(brook_event):
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    brook_event.preblast_info.event_record.org_name = "Brook AO"
+    brook_event.preblast_info.preblast_blocks = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": "*Where:* <#C_BROOK> - Park"}},
+        {
+            "type": "rich_text",
+            "elements": [
+                {
+                    "type": "rich_text_section",
+                    "elements": [
+                        {"type": "user", "user_id": "U_BROOK_Q"},
+                        {"type": "user", "user_id": "U_UNKNOWN"},
+                        {"type": "channel", "channel_id": "C_OTHER"},
+                    ],
+                }
+            ],
+        },
+    ]
+    brook_event.database.find_join_records2.return_value = [
+        (SimpleNamespace(slack_id="U_BROOK_Q"), SimpleNamespace(f3_name="Pickle"))
+    ]
+
+    home.handle_home_event(_home_event_body("View Preblast"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    update = client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_PREBLAST"
+    blocks = update["view"]["blocks"]
+    assert blocks[0]["text"]["text"] == "*Where:* Brook AO - Park"
+    assert blocks[1]["elements"][0]["elements"] == [
+        {"type": "text", "text": "Pickle"},
+        {"type": "text", "text": "a PAX"},
+        {"type": "text", "text": "a channel in that region's Slack"},
+    ]
+    # Names are looked up among Brook's workspace members only.
+    filters = brook_event.database.find_join_records2.call_args.args[2]
+    assert "T_200" in str(filters[2].compile(compile_kwargs={"literal_binds": True}))
+
+
+def test_another_regions_preblast_that_fails_to_load_says_so(brook_event):
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    brook_event.build_preblast_info.side_effect = RuntimeError("api down")
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("View Preblast"), client, logger, {}, SimpleNamespace(org_id=1))
+
+    update = client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_PREBLAST"
+    assert "couldn't load" in json.dumps(update["view"]["blocks"])
+    assert "event instance 7" in logger.error.call_args.args[0]
 
 
 def test_hc_on_an_event_in_a_region_not_on_slack_only_records_the_hc(brook_event):

@@ -94,7 +94,8 @@ region decides whether PAX from other regions may take its Qs this way.
   WHEN chosen THEN the preblast opens read-only in the member's workspace with
   a note that the event is in another region; Edit Preblast adds that the
   preblast is edited in that region's Slack. A preblast not yet written shows
-  the event region's template.
+  the event region's template. Mentions and channel links written in that
+  region's Slack show as F3 names and plain text.
 - **AC-14** — GIVEN a region's Downrange settings WHEN an admin opens them
   THEN "Take Q from other regions' calendars" shows Allowed or Not allowed;
   unset counts as Allowed. Saving stores the choice. A region not on Slack has
