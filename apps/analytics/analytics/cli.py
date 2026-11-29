@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Mapping, cast
 
 from google.cloud import storage  # type: ignore[import-untyped]
@@ -14,6 +14,15 @@ from .duckdb import connect
 from .logging import JsonLogger
 from .materializations import PRODUCTS, select_materializations
 from .publication import GcsPublisher
+from .release_gc import (
+    DEFAULT_KEEP_LATEST,
+    DEFAULT_MAX_RELEASES,
+    DEFAULT_MIN_AGE,
+    MIN_AGE_FLOOR,
+    ReleaseGarbageCollector,
+    ReleaseGcError,
+    utc_now,
+)
 from .run_id import RunId
 from .settings import PointerSettings, Settings
 
@@ -30,6 +39,56 @@ def cloud_run_context(environ: Mapping[str, str]) -> dict[str, str]:
 def _storage_client() -> StorageClient:
     """Construct through the module so tests and callers can patch Client."""
     return storage.Client()
+
+
+def _gc_releases(
+    client: StorageClient, settings: Settings, product: str, args: argparse.Namespace, logger: JsonLogger
+) -> int:
+    """Plan, and with ``--apply`` run, one product's cleanup; returns that product's exit code."""
+    collector = ReleaseGarbageCollector(client, settings, product=product)
+    try:
+        plan = collector.plan(
+            now=utc_now(),
+            min_age=timedelta(days=args.min_age_days),
+            keep_latest=args.keep_latest,
+            max_releases=args.max_releases,
+        )
+        logger.info("analytics.etl.release_gc_planned", apply=args.apply, **plan.summary())
+        result = collector.apply(plan) if args.apply else None
+    except ReleaseGcError as error:
+        # Fixed reason tokens only: the exception text is never logged.
+        if error.partial is not None:
+            logger.error(
+                "analytics.etl.release_gc_stopped",
+                product=product,
+                stop_type=type(error).__name__,
+                reason=error.reason,
+                deleted_release_ids=error.partial.deleted_release_ids,
+                deleted_object_count=error.partial.deleted_object_count,
+                already_absent_count=error.partial.already_absent_count,
+                skipped_release_ids=error.partial.skipped_release_ids,
+                in_progress_release_id=error.partial.in_progress_release_id,
+            )
+        else:
+            logger.error(
+                "analytics.etl.release_gc_refused",
+                product=product,
+                reason=error.reason,
+                release_id=error.release_id,
+            )
+        return 1
+    if result is not None:
+        logger.info(
+            "analytics.etl.release_gc_applied",
+            product=product,
+            deleted_release_ids=result.deleted_release_ids,
+            deleted_object_count=result.deleted_object_count,
+            already_absent_count=result.already_absent_count,
+            skipped_release_ids=result.skipped_release_ids,
+        )
+        if result.skipped_release_ids:
+            return 1
+    return 0
 
 
 def main() -> int:
@@ -57,6 +116,14 @@ def main() -> int:
     rollback_parser.add_argument("--product", choices=PRODUCTS, required=True)
     rollback_parser.add_argument("--expected-generation", required=True)
     rollback_parser.add_argument("--release-id", required=True)
+    gc_parser = commands.add_parser(
+        "gc-releases", help="delete old release prefixes not referenced by the product pointer (dry run by default)"
+    )
+    gc_parser.add_argument("--product", choices=PRODUCTS, help="clean one product; every product when omitted")
+    gc_parser.add_argument("--min-age-days", type=int, default=DEFAULT_MIN_AGE.days)
+    gc_parser.add_argument("--keep-latest", type=int, default=DEFAULT_KEEP_LATEST)
+    gc_parser.add_argument("--max-releases", type=int, default=DEFAULT_MAX_RELEASES)
+    gc_parser.add_argument("--apply", action="store_true", help="delete; without this flag only the plan is logged")
     for command_parser in (preflight, run_parser, export_parser):
         command_parser.add_argument(
             "--materialization", action="append", dest="command_materializations", metavar="NAME"
@@ -71,6 +138,13 @@ def main() -> int:
         and materialization_names
     ):
         parser.error(f"{args.command} does not accept materialization selectors")
+    if args.command == "gc-releases":
+        if args.min_age_days < MIN_AGE_FLOOR.days:
+            parser.error(f"--min-age-days must be at least {MIN_AGE_FLOOR.days}")
+        if args.keep_latest < 0:
+            parser.error("--keep-latest must be >= 0")
+        if args.max_releases < 1:
+            parser.error("--max-releases must be >= 1")
     logger = JsonLogger()
     run_id = RunId.create()
     try:
@@ -85,6 +159,7 @@ def main() -> int:
                 "diagnostics-staged-events",
                 "diagnostics-ctas-events",
                 "rollback-pointer",
+                "gc-releases",
                 "run",
             )
             else select_materializations(
@@ -110,6 +185,19 @@ def main() -> int:
                 pointer_release_sequence=pointer["releaseSequence"],
                 release_id=args.release_id,
             )
+        elif args.command == "gc-releases":
+            client = _storage_client()
+            gc_settings = cast(Settings, PointerSettings.from_env())
+            # Products are independent: one product's refusal or error must not stop another's cleanup.
+            gc_failed = False
+            for product in (args.product,) if args.product else PRODUCTS:
+                try:
+                    gc_failed = bool(_gc_releases(client, gc_settings, product, args, logger)) or gc_failed
+                except Exception as error:  # Per-product CLI boundary: log it, then clean the next product.
+                    gc_failed = True
+                    logger.error("analytics.etl.release_gc_failed", error, product=product)
+            if gc_failed:
+                return 1
         elif args.command == "preflight":
             settings = Settings.from_env()
             connection = connect(settings)

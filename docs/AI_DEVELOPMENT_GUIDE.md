@@ -78,17 +78,30 @@ The API (`packages/api`, served via oRPC) defines procedure tiers in
 **most restrictive** tier that fits, and remember what each one actually
 guarantees:
 
-| Procedure                 | Guarantee                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `publicProcedure`         | No auth. Rate-limited only, no `ctx.db`. Safe for truly public data that needs no DB access (e.g. `ping`).                                                                                                                                                                                                                                                                              |
-| `publicReadProcedure`     | No auth required; session is resolved if present but never asserted, `ctx.db` is available. Safe for public surfaces (e.g. the map's browse/search) whose response — or, for the rare write on this tier, effect — is fine for an anonymous caller. Audit the payload before adding an endpoint here: no user emails, no data scoped to "mine" without a real session to define "mine". |
-| `protectedProcedure`      | A valid session/credential exists. **Does _not_ check what that user may touch.**                                                                                                                                                                                                                                                                                                       |
-| `personalUserProcedure`   | A user session or Auth access token exists; rejects API-key sessions. Personal handlers must still scope resources to that user.                                                                                                                                                                                                                                                        |
-| `editorProcedure`         | Caller has editor or admin role on **any** org. Resource-scoped auth (`checkHasRoleOnOrg`) is still required for specific resources.                                                                                                                                                                                                                                                    |
-| `adminProcedure`          | Caller has admin role on **any** org. Resource-scoped auth still required.                                                                                                                                                                                                                                                                                                              |
-| `nationAdminProcedure`    | Caller has the nation-level admin role specifically.                                                                                                                                                                                                                                                                                                                                    |
-| `revalidateAuthProcedure` | Accepts either a valid `SUPER_ADMIN_API_KEY` header or a nation admin session. Used for cache revalidation.                                                                                                                                                                                                                                                                             |
-| `apiKeyProcedure`         | Accepts a valid API key (`x-api-key` header), either the super-admin key or a DB-registered key.                                                                                                                                                                                                                                                                                        |
+| Procedure                   | Guarantee                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publicProcedure`           | No auth. Rate-limited only, no `ctx.db`. Safe for truly public data that needs no DB access (e.g. `ping`).                                                                                                                                                                                                                                                                              |
+| `publicReadProcedure`       | No auth required; session is resolved if present but never asserted, `ctx.db` is available. Safe for public surfaces (e.g. the map's browse/search) whose response — or, for the rare write on this tier, effect — is fine for an anonymous caller. Audit the payload before adding an endpoint here: no user emails, no data scoped to "mine" without a real session to define "mine". |
+| `protectedProcedure`        | A valid session/credential exists; an API key with no editor or admin role counts as no credential. **Does _not_ check what that user may touch.**                                                                                                                                                                                                                                      |
+| `personalUserProcedure`     | A user session or Auth access token exists; rejects API-key sessions, except a delegated call whose act-for-users grant is on F3 Nation. Personal handlers must still scope resources to that user.                                                                                                                                                                                     |
+| `editorProcedure`           | Caller has editor or admin role on **any** org. Resource-scoped auth (`checkHasRoleOnOrg`) is still required for specific resources.                                                                                                                                                                                                                                                    |
+| `adminProcedure`            | Caller has admin role on **any** org. Resource-scoped auth still required.                                                                                                                                                                                                                                                                                                              |
+| `permissionProcedure(...p)` | For each of `p` (`Permission`s from `@acme/shared/app/permissions`), the caller has some role on **any** org that includes it; different roles and orgs may supply different permissions. The handler must still call `ctx.assertPermissionsOnOrg(orgId)` for the org it acts on, which checks the same list. The API docs list `p` on the endpoint automatically.                      |
+| `nationAdminProcedure`      | Caller has the nation-level admin role specifically.                                                                                                                                                                                                                                                                                                                                    |
+| `revalidateAuthProcedure`   | Accepts either a valid `SUPER_ADMIN_API_KEY` header or a nation admin session. Used for cache revalidation.                                                                                                                                                                                                                                                                             |
+| `apiKeyProcedure`           | Accepts a valid API key (`x-api-key` header), either the super-admin key or a DB-registered key.                                                                                                                                                                                                                                                                                        |
+
+A request carrying the `acting-user-id` header (an API key acting for an F3
+user, [ADR 0006](adr/0006-first-party-app-acts-for-a-user.md)) is refused on
+every procedure unless it opts in with `.meta({ actsForUser: true })`. Opt in
+only where the API itself enforces every rule that governs the action, and
+never on API-key management or nation-admin procedures. On a delegated call
+`ctx.session` holds the acting user's id and roles, narrowed to the key's
+scope, while `ctx.session.apiKey` still names the key, so every check that
+refuses API keys keeps refusing it unless it says otherwise:
+`personalUserProcedure` admits a delegated call whose grant is on F3 Nation. A check that treats the caller as "self"
+accepts a delegated call only when it checks the resource is inside the
+scope (`isOrgInDelegationScope`).
 
 ### The critical pitfall: `protectedProcedure` ≠ authorized
 
@@ -136,6 +149,10 @@ return the same decisions with one hierarchy query per chunk of up to 10,000
 orgs not already covered by a direct role (no query when direct roles cover
 every check).
 
+An endpoint that checks permissions instead of a role declares them in
+`permissionProcedure(...)` and calls `ctx.assertPermissionsOnOrg(orgId)` with
+the org it acts on, which walks the same hierarchy.
+
 ### Reads expose PII too
 
 A `protectedProcedure` that returns `users.email`, `f3Name`, or other personal
@@ -150,10 +167,11 @@ endpoints `publicReadProcedure` (or `publicProcedure`, if the handler needs no
 `ctx.db`) over shipping an API key to the browser or a server-side proxy. A
 shared API key — `NEXT_PUBLIC_*` extractable from the bundle, or injected
 server-side by a proxy — grants far more than the public surface intends,
-because an API-key session passes every `protectedProcedure` it's handed to,
-not just the endpoints the public surface actually calls. `apps/map`'s
-`F3_MAP_API_KEY` was exactly this trap (#378): scope public access at the
-endpoint tier, not via a shared credential of any kind.
+because an API-key session with an editor or admin role passes every `protectedProcedure`
+it's handed to, not just the endpoints the public surface actually calls, and a
+key with neither grants nothing a keyless request lacks. A public surface
+sends no key: scope public access at the endpoint tier, not via a shared
+credential of any kind.
 
 ---
 

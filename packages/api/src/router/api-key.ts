@@ -8,9 +8,10 @@ import { UserRole } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 
+import { ACT_FOR_USERS_ROLE } from "../acting-user";
 import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
-import { logError, logWarn } from "../logger";
+import { logError, logInfo, logWarn } from "../logger";
 import type { Context } from "../shared";
 import { userSessionAdminProcedure } from "../shared";
 
@@ -25,7 +26,7 @@ const createApiKeySchema = z.object({
       roleName: z.enum(["editor", "admin"]),
     })
     .array()
-    .optional(),
+    .min(1, { error: "An API key needs at least one role" }),
   expiresAt: z.iso.datetime().nullable().optional(),
 });
 
@@ -33,6 +34,52 @@ const revokeApiKeySchema = z.object({
   id: z.coerce.number(),
   revoke: queryBooleanSchema.optional(),
 });
+
+const idSchema = z.coerce.number().int().min(1).max(2_147_483_647);
+
+const actForUsersSchema = z.object({
+  id: idSchema.describe("The unique identifier of the API key"),
+  orgId: idSchema.describe(
+    "The organization the key may act for users at or under",
+  ),
+});
+
+const actForUsersOutputSchema = z.object({
+  apiKeyId: z.number().describe("API key ID"),
+  orgId: z.number().describe("Organization the grant is on"),
+});
+
+/** Only a nation admin may let a key act for users, or stop it. */
+const assertNationAdmin = (ctx: Context) => {
+  if (!isNationAdminFromSession(ctx.session)) {
+    throw new ORPCError("UNAUTHORIZED", {
+      message:
+        "Only an F3 Nation admin can change whether a key acts for users",
+    });
+  }
+};
+
+const assertKeyAndOrgExist = async (
+  ctx: Context,
+  { id, orgId }: { id: number; orgId: number },
+) => {
+  const [[apiKey], [org]] = await Promise.all([
+    ctx.db
+      .select({ id: schema.apiKeys.id })
+      .from(schema.apiKeys)
+      .where(eq(schema.apiKeys.id, id)),
+    ctx.db
+      .select({ id: schema.orgs.id, isActive: schema.orgs.isActive })
+      .from(schema.orgs)
+      .where(eq(schema.orgs.id, orgId)),
+  ]);
+  if (!apiKey)
+    throw new ORPCError("NOT_FOUND", { message: "API key not found" });
+  if (!org)
+    throw new ORPCError("NOT_FOUND", { message: "Organization not found" });
+  if (!org.isActive)
+    throw new ORPCError("BAD_REQUEST", { message: "Organization is inactive" });
+};
 
 const isUniqueError = (error: unknown) =>
   Boolean(
@@ -74,21 +121,27 @@ const apiKeyOutputSchema = apiKeyFieldsSchema.nullable().describe("API key");
 interface ManageableKey {
   ownerId: number | null;
   roleOrgIds: number[];
+  /** Holds an act-for-users grant, which only a nation admin decides. */
+  actsForUsers: boolean;
 }
 
 /**
  * Decides which API keys the caller may see and manage. Nation admins manage
  * every key. Otherwise a key is manageable when the caller is admin on (or
- * above) every org the key holds a role on, or when it is a read-only key the
- * signed-in user owns.
+ * above) every org the key holds a role on, or, for a key with no roles, when
+ * the signed-in user owns it.
  *
  * Owners always see their own keys and may revoke them, even when the key
  * holds roles beyond the owner's (after a demotion, or a grant made directly
  * in the database). Restoring or purging such a key still needs full scope:
  * restore would hand the owner back roles they no longer hold.
  *
- * Ownership never counts for API-key sessions: their `session.id` is the key
- * owner, whose rights can be wider than the key's own roles.
+ * Ownership never counts for API-key sessions: a key acts only through its own
+ * roles, never as the user who owns it.
+ *
+ * Only a nation admin manages a key that may act for users, as only one may
+ * grant that role: restoring such a key would turn delegation back on. Its
+ * owner may still revoke it.
  */
 const getApiKeyAccess = async (
   ctx: Context,
@@ -118,9 +171,10 @@ const getApiKeyAccess = async (
 
   return {
     canManage: (key) =>
-      key.roleOrgIds.length > 0
+      !key.actsForUsers &&
+      (key.roleOrgIds.length > 0
         ? key.roleOrgIds.every((orgId) => adminOrgIds.has(orgId))
-        : owns(key),
+        : owns(key)),
     owns,
   };
 };
@@ -140,8 +194,15 @@ const assertCanManageKey = async (
       .from(schema.apiKeys)
       .where(eq(schema.apiKeys.id, apiKeyId)),
     ctx.db
-      .select({ orgId: schema.rolesXApiKeysXOrg.orgId })
+      .select({
+        orgId: schema.rolesXApiKeysXOrg.orgId,
+        roleName: schema.roles.name,
+      })
       .from(schema.rolesXApiKeysXOrg)
+      .innerJoin(
+        schema.roles,
+        eq(schema.roles.id, schema.rolesXApiKeysXOrg.roleId),
+      )
       .where(eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId)),
     getApiKeyAccess(ctx),
   ]);
@@ -150,6 +211,7 @@ const assertCanManageKey = async (
   const key = {
     ownerId: apiKey.ownerId,
     roleOrgIds: roles.map((r) => r.orgId),
+    actsForUsers: roles.some((r) => r.roleName === ACT_FOR_USERS_ROLE),
   };
   const isOwner = owns(key);
   if (canManage(key) || (ownerMayAct && isOwner)) return;
@@ -255,6 +317,9 @@ export const apiKeyRouter = {
           const access = {
             ownerId: key.ownerId,
             roleOrgIds: allRoles.map((r) => r.orgId),
+            actsForUsers: allRoles.some(
+              (r) => r.roleName === ACT_FOR_USERS_ROLE,
+            ),
           };
           const manageable = canManage(access);
           if (!manageable && !owns(access)) {
@@ -288,7 +353,7 @@ export const apiKeyRouter = {
       tags: ["api-key"],
       summary: "Create API key",
       description:
-        "Generate a new API key for programmatic access. The key can be scoped to specific organizations with specific roles (editor or admin). Requires admin role for all assigned organizations.",
+        "Generate a new API key for programmatic access. The key needs at least one role (editor or admin) on a specific organization, and the caller must be admin on every organization assigned. Public reads need no key.",
     })
     .output(
       z.object({
@@ -314,44 +379,44 @@ export const apiKeyRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      const roles = input.roles ?? [];
+      const { roles } = input;
       const expiresAt = input.expiresAt ?? null;
 
       // Check permissions for each org-role combination (one hierarchy query
       // per chunk of up to 10,000 orgs; the first denied role in request
       // order is reported).
-      if (roles.length > 0) {
-        const permissionChecks = await checkHasRolesOnOrgs({
-          session: ctx.session,
-          db: ctx.db,
-          checks: roles.map((role) => ({
-            orgId: role.orgId,
-            roleName: role.roleName,
-          })),
+      const permissionChecks = await checkHasRolesOnOrgs({
+        session: ctx.session,
+        db: ctx.db,
+        checks: roles.map((role) => ({
+          orgId: role.orgId,
+          roleName: role.roleName,
+        })),
+      });
+      const deniedIndex = permissionChecks.findIndex(
+        (permissionCheck) => !permissionCheck.success,
+      );
+      const deniedRole = roles[deniedIndex];
+      if (deniedRole) {
+        throw new ORPCError("FORBIDDEN", {
+          message: `You do not have permission to grant "${deniedRole.roleName}" role on organization ${deniedRole.orgId}`,
         });
-        const deniedIndex = permissionChecks.findIndex(
-          (permissionCheck) => !permissionCheck.success,
-        );
-        const deniedRole = roles[deniedIndex];
-        if (deniedRole) {
-          throw new ORPCError("FORBIDDEN", {
-            message: `You do not have permission to grant "${deniedRole.roleName}" role on organization ${deniedRole.orgId}`,
-          });
-        }
+      }
 
-        // Callers may only create keys they can also manage.
-        const { canManage } = await getApiKeyAccess(ctx);
-        if (
-          !canManage({
-            ownerId: ctx.session?.id ?? null,
-            roleOrgIds: roles.map((r) => r.orgId),
-          })
-        ) {
-          throw new ORPCError("FORBIDDEN", {
-            message:
-              "You can only create API keys for organizations you administer",
-          });
-        }
+      // Callers may only create keys they can also manage.
+      const { canManage } = await getApiKeyAccess(ctx);
+      if (
+        !canManage({
+          ownerId: ctx.session?.id ?? null,
+          roleOrgIds: roles.map((r) => r.orgId),
+          // `create` grants only editor and admin.
+          actsForUsers: false,
+        })
+      ) {
+        throw new ORPCError("FORBIDDEN", {
+          message:
+            "You can only create API keys for organizations you administer",
+        });
       }
 
       const generatedKey = buildApiKey();
@@ -374,33 +439,31 @@ export const apiKeyRouter = {
             });
           }
 
-          if (roles.length > 0) {
-            // Get role IDs for all unique role names
-            const roleNames = [...new Set(roles.map((r) => r.roleName))];
-            const roleRecords = await tx
-              .select({ id: schema.roles.id, name: schema.roles.name })
-              .from(schema.roles)
-              .where(inArray(schema.roles.name, roleNames));
+          // Get role IDs for all unique role names
+          const roleNames = [...new Set(roles.map((r) => r.roleName))];
+          const roleRecords = await tx
+            .select({ id: schema.roles.id, name: schema.roles.name })
+            .from(schema.roles)
+            .where(inArray(schema.roles.name, roleNames));
 
-            const roleMap = new Map(roleRecords.map((r) => [r.name, r.id]));
+          const roleMap = new Map(roleRecords.map((r) => [r.name, r.id]));
 
-            // Insert org associations with roles
-            await tx.insert(schema.rolesXApiKeysXOrg).values(
-              roles.map((role) => {
-                const roleId = roleMap.get(role.roleName);
-                if (roleId == null) {
-                  throw new ORPCError("INTERNAL_SERVER_ERROR", {
-                    message: `Role "${role.roleName}" not found`,
-                  });
-                }
-                return {
-                  roleId,
-                  apiKeyId: apiKey.id,
-                  orgId: role.orgId,
-                };
-              }),
-            );
-          }
+          // Insert org associations with roles
+          await tx.insert(schema.rolesXApiKeysXOrg).values(
+            roles.map((role) => {
+              const roleId = roleMap.get(role.roleName);
+              if (roleId == null) {
+                throw new ORPCError("INTERNAL_SERVER_ERROR", {
+                  message: `Role "${role.roleName}" not found`,
+                });
+              }
+              return {
+                roleId,
+                apiKeyId: apiKey.id,
+                orgId: role.orgId,
+              };
+            }),
+          );
 
           return { ...apiKey, secret: generatedKey };
         });
@@ -524,5 +587,115 @@ export const apiKeyRouter = {
         .limit(1);
 
       return { isValid: Boolean(apiKey) };
+    }),
+  grantActForUsers: userSessionAdminProcedure
+    .input(actForUsersSchema)
+    .route({
+      method: "POST",
+      path: "/{id}/act-for-users",
+      tags: ["api-key"],
+      summary: "Let an API key act for users",
+      description:
+        "Grant an API key the act-for-users role on an organization. The key may then send the `acting-user-id` header to make calls on behalf of an F3 user, with that user's own permissions, on resources at or under that organization, and only on endpoints that accept it. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(actForUsersOutputSchema)
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+      await assertKeyAndOrgExist(ctx, input);
+
+      await ctx.db.transaction(async (tx) => {
+        // `roles.name` has no unique constraint, so the lock keeps two
+        // concurrent first grants from each creating the role's row.
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`roles:${ACT_FOR_USERS_ROLE}`}))`,
+        );
+        const [existingRole] = await tx
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, ACT_FOR_USERS_ROLE))
+          .limit(1);
+        const roleId =
+          existingRole?.id ??
+          (
+            await tx
+              .insert(schema.roles)
+              .values({
+                name: ACT_FOR_USERS_ROLE,
+                description:
+                  "Lets an API key call the API on behalf of an F3 user",
+              })
+              .returning({ id: schema.roles.id })
+          )[0]!.id;
+        const [existingGrant] = await tx
+          .select({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId })
+          .from(schema.rolesXApiKeysXOrg)
+          .where(
+            and(
+              eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
+              eq(schema.rolesXApiKeysXOrg.roleId, roleId),
+              eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
+            ),
+          )
+          .limit(1);
+        if (!existingGrant) {
+          await tx.insert(schema.rolesXApiKeysXOrg).values({
+            apiKeyId: input.id,
+            roleId,
+            orgId: input.orgId,
+          });
+        }
+      });
+
+      logInfo("api.api_key.act_for_users_granted", {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+      });
+      return { apiKeyId: input.id, orgId: input.orgId };
+    }),
+  revokeActForUsers: userSessionAdminProcedure
+    .input(actForUsersSchema)
+    .route({
+      method: "DELETE",
+      path: "/{id}/act-for-users/{orgId}",
+      tags: ["api-key"],
+      summary: "Stop an API key acting for users",
+      description:
+        "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds others, its delegated calls reach only resources at or under the organizations it still holds. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(
+      actForUsersOutputSchema.extend({
+        removed: z
+          .boolean()
+          .describe("False when the key held no such grant on the org"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+
+      const roleIds = ctx.db
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, ACT_FOR_USERS_ROLE));
+      const removed = await ctx.db
+        .delete(schema.rolesXApiKeysXOrg)
+        .where(
+          and(
+            eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
+            eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
+            inArray(schema.rolesXApiKeysXOrg.roleId, roleIds),
+          ),
+        )
+        .returning({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId });
+
+      logInfo("api.api_key.act_for_users_revoked", {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+        removed: removed.length > 0,
+      });
+      return {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+        removed: removed.length > 0,
+      };
     }),
 };

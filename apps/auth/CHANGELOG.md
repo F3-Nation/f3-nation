@@ -1,5 +1,35 @@
 # Changelog
 
+## [2.9.0](https://github.com/F3-Nation/f3-nation/compare/auth@2.8.1...auth@2.9.0) (2026-11-29)
+
+
+### Features
+
+* **api,slackbot,db,shared,admin:** accept API calls made on behalf of an F3 user ([#1868](https://github.com/F3-Nation/f3-nation/issues/1868)) ([9091836](https://github.com/F3-Nation/f3-nation/commit/90918367665228f4cc8130f9a8a4f2da35429bd8))
+* **auth,admin,me:** add robots.ts that keeps sign-in apps out of search ([#1794](https://github.com/F3-Nation/f3-nation/issues/1794)) ([a76548d](https://github.com/F3-Nation/f3-nation/commit/a76548d8ed3b065d4b2711c813f08e3d980d4e9c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.19.0
+    * @acme/db bumped to 0.13.0
+    * @acme/shared bumped to 0.9.0
+    * @acme/ui bumped to 0.3.3
+
+## [2.8.1](https://github.com/F3-Nation/f3-nation/compare/auth@2.8.0...auth@2.8.1) (2026-11-24)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.18.0
+    * @acme/db bumped to 0.12.0
+    * @acme/shared bumped to 0.8.0
+    * @acme/ui bumped to 0.3.2
+
 ## [2.8.0](https://github.com/F3-Nation/f3-nation/compare/auth@2.7.0...auth@2.8.0) (2026-11-17)
 
 

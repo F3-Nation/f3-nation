@@ -2,6 +2,7 @@
   "$schema": "https://turborepo.org/schema.json",
   "globalDependencies": [
     "**/.env",
+    ".github/docker-images.json",
     ".github/workflows/ci.yml",
     ".gitignore",
     ".nvmrc",
@@ -44,6 +45,9 @@
     "QUERY_TIMEOUT_MS",
     "E2E_BASE_URL",
     "E2E_API_URL",
+    "E2E_AUTH_URL",
+    "E2E_MAILPIT_URL",
+    "E2E_OAUTH_REDIRECT_URI",
     "E2E_AUDIT_LOCAL",
     "CHAR_TEST_TARGET",
     "CHAR_TEST_BASE_URL",
@@ -86,7 +90,6 @@
     "NEXT_PUBLIC_CHANNEL",
     "NEXT_PUBLIC_POSTHOG_KEY",
     "NEXT_PUBLIC_POSTHOG_SESSION_RECORDING",
-    "GCS_CREDENTIALS",
     "GCS_EMULATOR_HOST",
     "NODE_TLS_REJECT_UNAUTHORIZED",
     "UV_PYTHON"

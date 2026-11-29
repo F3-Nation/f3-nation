@@ -79,6 +79,7 @@ class SlackSettings:
     downrange_invite_sharing: Optional[str] = None  # "proactive" or "request_only"
     downrange_channel_posting: Optional[str] = None  # "off" or "enabled"
     downrange_channel: Optional[str] = None
+    downrange_allow_take_q: Optional[bool] = None  # None counts as allowed
     open_event_color: Optional[str] = None
     bot_log_channel: Optional[str] = None
     calendar_config_special_days_out: Optional[int] = None
@@ -93,4 +94,5 @@ class SlackSettings:
     f3versary_announcements_enabled: Optional[bool] = None
     f3versary_announcements_channel: Optional[str] = None
     f3versary_announcements_lead_days: Optional[int] = None
+    f3versary_announcements_activity_days: Optional[int] = None
     f3versary_announcements_last_processed_date: Optional[str] = None

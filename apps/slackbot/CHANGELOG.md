@@ -2,6 +2,36 @@
 
 <!-- version list -->
 
+## [2.14.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.13.0...slackbot@2.14.0) (2026-11-29)
+
+
+### Features
+
+* **api,slackbot,db,shared,admin:** accept API calls made on behalf of an F3 user ([#1868](https://github.com/F3-Nation/f3-nation/issues/1868)) ([9091836](https://github.com/F3-Nation/f3-nation/commit/90918367665228f4cc8130f9a8a4f2da35429bd8))
+* **slackbot:** add hourly Slack token refresh and conversion/re-key CLIs ([#1620](https://github.com/F3-Nation/f3-nation/issues/1620)) ([8b32fd2](https://github.com/F3-Nation/f3-nation/commit/8b32fd2f058b70800fb0c9e62d87d14419ecab51))
+* **slackbot:** cleaner Calendar Home layout with paging and collapsible filters ([#1759](https://github.com/F3-Nation/f3-nation/issues/1759)) ([d305fb3](https://github.com/F3-Nation/f3-nation/commit/d305fb320cec21ed9118386259a565c3f190fad1))
+* **slackbot:** show nearby and searched regions' events on calendar home ([#1871](https://github.com/F3-Nation/f3-nation/issues/1871)) ([334c1a8](https://github.com/F3-Nation/f3-nation/commit/334c1a8799ac2075d928daf74b53f2fc672a5954))
+
+
+### Bug Fixes
+
+* **slackbot:** log inner scheduled-job errors without exception payloads ([#1820](https://github.com/F3-Nation/f3-nation/issues/1820)) ([280ebd1](https://github.com/F3-Nation/f3-nation/commit/280ebd1fe28fac61b6df6f6e82190f37c451ac2a))
+* **slackbot:** require recent attendance for anniversaries ([#1811](https://github.com/F3-Nation/f3-nation/issues/1811)) ([8068bde](https://github.com/F3-Nation/f3-nation/commit/8068bdedef8dfe7357b65056c5c972708bf03c6e))
+* **slackbot:** stop cache-refresh stampede and fix SMTP hang and Home Take Q errors ([#1847](https://github.com/F3-Nation/f3-nation/issues/1847)) ([c4eabad](https://github.com/F3-Nation/f3-nation/commit/c4eabada9364fbb7d19d88e998d35c422b23d913))
+
+## [2.13.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.12.0...slackbot@2.13.0) (2026-11-24)
+
+
+### Features
+
+* **slackbot,api,db:** read Slack bot tokens through one rotation-ready store ([#1619](https://github.com/F3-Nation/f3-nation/issues/1619)) ([646827b](https://github.com/F3-Nation/f3-nation/commit/646827b6f226035292fdb97331e5a9f9f8b37d16))
+
+
+### Bug Fixes
+
+* **deps:** update python dependencies (non-major) ([#1782](https://github.com/F3-Nation/f3-nation/issues/1782)) ([d19751a](https://github.com/F3-Nation/f3-nation/commit/d19751a29733d7152ef1815372712f5dc8b215df))
+* **slackbot:** send each FNG reminder once and keep emails out of FNG error logs ([#1408](https://github.com/F3-Nation/f3-nation/issues/1408)) ([0a636ca](https://github.com/F3-Nation/f3-nation/commit/0a636ca447132bc2f0e712b3af960a28b7a4cd05))
+
 ## [2.12.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.11.0...slackbot@2.12.0) (2026-11-17)
 
 

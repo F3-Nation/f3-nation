@@ -94,11 +94,16 @@ def handle_request(
         connect_form.SELECT_REGION,
         paxminer_mapping.PAXMINER_REGION,
         actions.DOWNRANGE_REGION_SELECT,
+        actions.CALENDAR_HOME_REGION_SEARCH,
     ]:
         # Handle the home region selection
+        filters = [Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region]
+        if action_id == actions.CALENDAR_HOME_REGION_SEARCH:
+            # The calendar always shows the workspace's own region and drops an inactive one, so neither is offered.
+            filters.extend([Org.is_active.is_(True), Org.id != region_record.org_id])
         org_records = DbManager.find_records(
             cls=Org,
-            filters=[and_(Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region)],
+            filters=[and_(*filters)],
             # TODO: add area / sector as description
         )
         options = []

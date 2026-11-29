@@ -43,12 +43,17 @@ Full rationale, the code-selection table, and the `catch`-block pattern:
 ## Authorization
 
 A procedure tier is not authorization. `protectedProcedure` proves a session;
-`editorProcedure` and `adminProcedure` prove a role on _some_ org. More in
+`editorProcedure` and `adminProcedure` prove a role, and `permissionProcedure`
+a permission, on _some_ org. More in
 [`docs/AI_DEVELOPMENT_GUIDE.md`](../../docs/AI_DEVELOPMENT_GUIDE.md#api-authorization).
 
 - Every read or write of a specific resource calls `checkHasRoleOnOrg` (or an
   equivalent) against the org of the **fetched DB row**, never an org id from
   input.
+- Declare a permission-checked endpoint's permissions once, in
+  `permissionProcedure(...)`, and check the org with
+  `ctx.assertPermissionsOnOrg`. The procedure writes them into the API docs;
+  don't repeat them, or name roles, in that endpoint's route `description`.
 - A mutation that moves a record (`orgId`, `parentId`, `aoId`, `locationId`,
   `seriesId`, any foreign id) authorizes the caller on **both** source and
   destination. Use `requireEditorOnRescope`, which returns `NOT_FOUND` for a
@@ -72,8 +77,18 @@ A procedure tier is not authorization. `protectedProcedure` proves a session;
   - Bound the page size.
 - Put a joined table's active/private predicate in the `LEFT JOIN`, not in
   `WHERE`, which drops the base row.
-- API-key sessions never inherit the key owner's privileges; self-edit and
-  "is owner" shortcuts exclude them.
+- An API key acts only through its own role grants, never as its owner: its
+  session's `id` is `API_KEY_SESSION_USER_ID` and it has no email. Never
+  authorize a key's request from `session.apiKey.ownerId`; self-edit and
+  "is owner" shortcuts exclude keys.
+  - The one exception is a delegated call
+    ([ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md)): a
+    key holding the act-for-users grant names an acting user on a procedure
+    with `meta({ actsForUser: true })`. Its session carries that user's `id`,
+    email and scope-narrowed roles, and still has `apiKey` and `delegation`
+    set. Never set `actsForUser` on key-management or nation-admin
+    procedures, and tell delegated calls apart by `session.delegation`, never
+    by `id`.
 - No identity-based overrides (hard-coded emails, dev backdoors) in an
   authorization path.
 - A refused write throws `ORPCError("UNAUTHORIZED")`. Never drop the refused
