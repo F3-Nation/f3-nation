@@ -9,7 +9,6 @@
   "features/fng.py": 1,
   "features/paxminer_mapping.py": 1,
   "features/region.py": 3,
-  "features/user.py": 1,
   "infrastructure/strava_credentials.py": 1,
   "scripts/award_achievements.py": 1,
   "scripts/backblast_reminders.py": 1,

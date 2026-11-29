@@ -10,7 +10,7 @@ The Slackbot must not copy personal profile details sourced from Slack APIs into
 
 - App affected: `apps/slackbot` (service and scheduled scripts job).
 - Staging refreshes must preserve staging-owned identity tables; no staging refresh runbook is maintained in this repository.
-- Profile writers: `utilities/helper_functions.py`, `scripts/update_slack_users.py`, and `features/user.py`.
+- Profile writers: `utilities/helper_functions.py`, `scripts/update_slack_users.py`, and `features/user.py` (which saves the profile form through the F3 API's `me.updateProfile`).
 - Environment configuration: `scripts/cloud-run-env.sh` and the local/Cloud Run env examples.
 
 ## 3. User stories

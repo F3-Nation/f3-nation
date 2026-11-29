@@ -3,183 +3,225 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from f3_data_models.models import User
-
 from features import user
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import constants, helper_functions
 
-
-def test_nonproduction_user_form_persists_submitted_fields_only_for_linked_user_without_slack_profile_fetch(
-    monkeypatch,
-):
-    monkeypatch.setattr(constants, "is_production_deployment", lambda: False, raising=False)
-    slack_user = SimpleNamespace(user_id=42, slack_id="U_NONPROD_PROFILE")
-    helper_functions.SLACK_USERS.clear()
-    helper_functions.SLACK_USERS[("T_NONPROD", slack_user.slack_id)] = slack_user
-    form_values = {
-        user.USER_FORM_USERNAME: "Fabricated Test Pax",
-        user.USER_FORM_HOME_REGION: 17,
-        user.USER_FORM_EMERGENCY_CONTACT: "Fabricated Contact",
-        user.USER_FORM_EMERGENCY_CONTACT_PHONE: "555-0199",
-        user.USER_FORM_EMERGENCY_CONTACT_NOTES: "Fabricated medical notes",
-        user.USER_EMERGENCY_INFO_SHARING: ["enabled"],
-        user.USER_FORM_START_DATE: "2025-02-03",
-        user.USER_FORM_BROUGHT_BY: "23",
-        user.USER_FORM_F3_NAME_ORIGIN: "Fabricated origin text",
-        user.USER_FORM_F3_WHY: "Fabricated why text",
-        user.USER_FORM_IMAGE_UPLOAD: [{"id": "FABRICATED_USER_UPLOAD"}],
-    }
-    monkeypatch.setattr(user.FORM, "get_selected_values", lambda _body: form_values)
-    profile = MagicMock(meta={})
-    db_get = MagicMock(return_value=profile)
-    update_record = MagicMock()
-    monkeypatch.setattr(user.DbManager, "get", db_get)
-    monkeypatch.setattr(user.DbManager, "update_record", update_record)
-    client = MagicMock()
-    logger = MagicMock()
-    upload = MagicMock(return_value=(["https://example.test/fabricated-avatar.png"], [], [], []))
-    monkeypatch.setattr(user, "upload_files_to_storage", upload)
-
-    body = {"user": {"id": slack_user.slack_id}}
-    user.handle_user_form(body, client, logger, {}, SimpleNamespace(org_id=17, team_id="T_NONPROD"))
-
-    db_get.assert_called_once_with(User, slack_user.user_id)
-    update_record.assert_called_once()
-    model, user_id, fields = update_record.call_args.args
-    assert model is User
-    assert user_id == slack_user.user_id
-    assert fields[User.f3_name] == "Fabricated Test Pax"
-    assert fields[User.home_region_id] == 17
-    assert fields[User.emergency_contact] == "Fabricated Contact"
-    assert fields[User.emergency_phone] == "555-0199"
-    assert fields[User.emergency_notes] == "Fabricated medical notes"
-    assert fields[User.avatar_url] == "https://example.test/fabricated-avatar.png"
-    assert fields[User.meta] == {
-        user.USER_EMERGENCY_INFO_SHARING: True,
-        user.USER_META_START_DATE: "2025-02-03",
-        user.USER_META_BROUGHT_BY: 23,
-        user.USER_META_F3_NAME_ORIGIN: "Fabricated origin text",
-        user.USER_META_F3_WHY: "Fabricated why text",
-    }
-    upload.assert_called_once_with(
-        form_values[user.USER_FORM_IMAGE_UPLOAD],
-        client=client,
-        logger=logger,
-        bucket_name="user-avatars",
-        file_name="42",
-        enforce_png=True,
-    )
-    client.users_info.assert_not_called()
-    assert set(fields) == {
-        User.f3_name,
-        User.home_region_id,
-        User.emergency_contact,
-        User.emergency_phone,
-        User.emergency_notes,
-        User.avatar_url,
-        User.meta,
-    }
-
-
-def test_production_user_form_updates_profile_and_uploads_photo(monkeypatch):
-    monkeypatch.setattr(constants, "is_production_deployment", lambda: True, raising=False)
-    form_values = {
-        user.USER_FORM_USERNAME: "Synthetic Test Pax",
-        user.USER_FORM_HOME_REGION: 17,
-        user.USER_FORM_EMERGENCY_CONTACT: "Synthetic Contact",
-        user.USER_FORM_EMERGENCY_CONTACT_PHONE: "555-0100",
-        user.USER_FORM_EMERGENCY_CONTACT_NOTES: "Synthetic notes only",
-        user.USER_EMERGENCY_INFO_SHARING: ["enabled"],
-        user.USER_FORM_START_DATE: "2025-01-02",
-        user.USER_FORM_BROUGHT_BY: "23",
-        user.USER_FORM_F3_NAME_ORIGIN: "Synthetic origin",
-        user.USER_FORM_F3_WHY: "Synthetic why",
-        user.USER_FORM_IMAGE_UPLOAD: [{"id": "SYNTHETIC_FILE"}],
-    }
-    monkeypatch.setattr(user.FORM, "get_selected_values", lambda body: form_values)
-    slack_user = MagicMock(user_id=42)
-    monkeypatch.setattr(user, "get_user", MagicMock(return_value=slack_user))
-    profile = MagicMock(meta={})
-    monkeypatch.setattr(user.DbManager, "get", MagicMock(return_value=profile))
-    update_record = MagicMock()
-    monkeypatch.setattr(user.DbManager, "update_record", update_record)
-    upload = MagicMock(return_value=(["https://example.test/synthetic-avatar.png"], [], [], []))
-    monkeypatch.setattr(user, "upload_files_to_storage", upload)
-
-    client = MagicMock()
-    logger = MagicMock()
-    user.handle_user_form({}, client, logger, {}, MagicMock())
-
-    upload.assert_called_once_with(
-        form_values[user.USER_FORM_IMAGE_UPLOAD],
-        client=client,
-        logger=logger,
-        bucket_name="user-avatars",
-        file_name="42",
-        enforce_png=True,
-    )
-    update_record.assert_called_once()
-    model, user_id, fields = update_record.call_args.args
-    assert model is User
-    assert user_id == 42
-    assert fields[User.f3_name] == "Synthetic Test Pax"
-    assert fields[User.home_region_id] == 17
-    assert fields[User.emergency_contact] == "Synthetic Contact"
-    assert fields[User.emergency_phone] == "555-0100"
-    assert fields[User.emergency_notes] == "Synthetic notes only"
-    assert fields[User.avatar_url] == "https://example.test/synthetic-avatar.png"
-    assert fields[User.meta] == {
-        user.USER_EMERGENCY_INFO_SHARING: True,
-        user.USER_META_START_DATE: "2025-01-02",
-        user.USER_META_BROUGHT_BY: 23,
-        user.USER_META_F3_NAME_ORIGIN: "Synthetic origin",
-        user.USER_META_F3_WHY: "Synthetic why",
-    }
-
-
 PHOTO_FILE = {"id": "SYNTHETIC_FILE", "filetype": "jpg", "mimetype": "image/jpeg"}
+SAVE_FAILED = "Your profile couldn't be saved. Please try again."
+PHOTO_FAILED = "Your profile was saved, but your photo couldn't be uploaded. Please try again."
 
 
-def _submit_user_form_with_photo(monkeypatch, uploaded_urls):
+def _state(action: str, element: dict) -> dict:
+    return {action: {action: element}}
+
+
+def _full_form_values(photo: bool = True) -> dict:
     values = {
-        user.USER_FORM_USERNAME: {user.USER_FORM_USERNAME: {"type": "plain_text_input", "value": "Synthetic Test Pax"}},
-        user.USER_FORM_HOME_REGION: {
-            user.USER_FORM_HOME_REGION: {"type": "external_select", "selected_option": {"value": "17"}}
-        },
-        user.USER_FORM_IMAGE_UPLOAD: {user.USER_FORM_IMAGE_UPLOAD: {"type": "file_input", "files": [PHOTO_FILE]}},
+        **_state(user.USER_FORM_USERNAME, {"type": "plain_text_input", "value": "Synthetic Test Pax"}),
+        **_state(user.USER_FORM_HOME_REGION, {"type": "external_select", "selected_option": {"value": "17"}}),
+        **_state(
+            user.USER_EMERGENCY_INFO_SHARING,
+            {"type": "checkboxes", "selected_options": [{"value": "enabled"}]},
+        ),
+        **_state(user.USER_FORM_EMERGENCY_CONTACT, {"type": "plain_text_input", "value": "Synthetic Contact"}),
+        **_state(user.USER_FORM_EMERGENCY_CONTACT_PHONE, {"type": "plain_text_input", "value": "555-0100"}),
+        **_state(user.USER_FORM_EMERGENCY_CONTACT_NOTES, {"type": "plain_text_input", "value": "Synthetic notes"}),
+        **_state(user.USER_FORM_START_DATE, {"type": "datepicker", "selected_date": "2025-01-02"}),
+        **_state(user.USER_FORM_BROUGHT_BY, {"type": "external_select", "selected_option": {"value": "23"}}),
+        **_state(user.USER_FORM_F3_NAME_ORIGIN, {"type": "plain_text_input", "value": "Synthetic origin"}),
+        **_state(user.USER_FORM_F3_WHY, {"type": "plain_text_input", "value": "Synthetic why"}),
     }
-    body = {"user": {"id": "U_SYNTHETIC"}, "view": {"id": "V1", "state": {"values": values}, "blocks": []}}
-    monkeypatch.setattr(user, "get_user", MagicMock(return_value=MagicMock(user_id=42)))
-    monkeypatch.setattr(user.DbManager, "get", MagicMock(return_value=MagicMock(meta={})))
-    update_record = MagicMock()
-    monkeypatch.setattr(user.DbManager, "update_record", update_record)
-    upload = MagicMock(return_value=(uploaded_urls, [], ["SYNTHETIC_FILE"], []))
+    if photo:
+        values.update(_state(user.USER_FORM_IMAGE_UPLOAD, {"type": "file_input", "files": [PHOTO_FILE]}))
+    return values
+
+
+def _minimal_form_values() -> dict:
+    return {
+        **_state(user.USER_FORM_USERNAME, {"type": "plain_text_input", "value": "Synthetic Test Pax"}),
+        **_state(user.USER_FORM_HOME_REGION, {"type": "external_select", "selected_option": {"value": "17"}}),
+        **_state(user.USER_EMERGENCY_INFO_SHARING, {"type": "checkboxes", "selected_options": []}),
+        **_state(user.USER_FORM_EMERGENCY_CONTACT, {"type": "plain_text_input", "value": None}),
+        **_state(user.USER_FORM_EMERGENCY_CONTACT_PHONE, {"type": "plain_text_input", "value": None}),
+        **_state(user.USER_FORM_EMERGENCY_CONTACT_NOTES, {"type": "plain_text_input", "value": None}),
+        **_state(user.USER_FORM_START_DATE, {"type": "datepicker", "selected_date": None}),
+        **_state(user.USER_FORM_BROUGHT_BY, {"type": "external_select", "selected_option": None}),
+        **_state(user.USER_FORM_F3_NAME_ORIGIN, {"type": "plain_text_input", "value": None}),
+        **_state(user.USER_FORM_F3_WHY, {"type": "plain_text_input", "value": None}),
+        **_state(user.USER_FORM_IMAGE_UPLOAD, {"type": "file_input", "files": []}),
+    }
+
+
+def _body(values: dict, slack_id: str = "U_SYNTHETIC") -> dict:
+    return {"user": {"id": slack_id}, "view": {"id": "V1", "state": {"values": values}, "blocks": []}}
+
+
+@pytest.fixture
+def submit(monkeypatch):
+    """Drives the real handler with a raw payload; the API call and the photo upload are patched."""
+    monkeypatch.setattr(constants, "is_production_deployment", lambda: True, raising=False)
+    monkeypatch.setattr(user, "get_user", MagicMock(return_value=SimpleNamespace(user_id=42)))
+    save = MagicMock(return_value={"user": {"id": 42}})
+    monkeypatch.setattr(user, "save_profile", save)
+    upload = MagicMock(return_value=(["https://example.test/user-avatars/42.png"], [], ["SYNTHETIC_FILE"], []))
     monkeypatch.setattr(user, "upload_files_to_storage", upload)
     send_error = MagicMock()
     monkeypatch.setattr(user, "send_error_response", send_error)
     client = MagicMock()
+    logger = MagicMock()
 
-    user.handle_user_form(body, client, MagicMock(), {}, MagicMock())
+    form = SimpleNamespace(save=save, upload=upload, send_error=send_error, client=client, logger=logger, body=None)
 
-    assert upload.call_args.args[0] == [PHOTO_FILE]
-    update_record.assert_called_once()
-    _, user_id, fields = update_record.call_args.args
-    assert user_id == 42
-    assert fields[User.f3_name] == "Synthetic Test Pax"
-    return fields, send_error, body, client
+    def run(values: dict):
+        form.body = _body(values)
+        user.handle_user_form(form.body, client, logger, {}, MagicMock())
+        return form
 
-
-def test_user_form_saves_uploaded_photo_without_error(monkeypatch):
-    fields, send_error, _, _ = _submit_user_form_with_photo(monkeypatch, ["https://example.test/user-avatars/42.png"])
-    assert fields[User.avatar_url] == "https://example.test/user-avatars/42.png"
-    send_error.assert_not_called()
+    form.run = run
+    return form
 
 
-def test_user_form_keeps_avatar_saves_profile_and_tells_user_when_photo_upload_fails(monkeypatch):
-    fields, send_error, body, client = _submit_user_form_with_photo(monkeypatch, [])
-    assert User.avatar_url not in fields
-    send_error.assert_called_once_with(
-        body, client, "Your profile was saved, but your photo couldn't be uploaded. Please try again."
+def test_user_form_saves_every_field_through_the_api_as_the_member(submit):
+    result = submit.run(_full_form_values())
+
+    result.upload.assert_called_once_with(
+        [PHOTO_FILE],
+        client=result.client,
+        logger=result.logger,
+        bucket_name="user-avatars",
+        file_name="42",
+        enforce_png=True,
     )
+    result.save.assert_called_once_with(
+        42,
+        {
+            "f3Name": "Synthetic Test Pax",
+            "homeRegionId": 17,
+            "emergencyContact": "Synthetic Contact",
+            "emergencyPhone": "555-0100",
+            "emergencyNotes": "Synthetic notes",
+            "avatarUrl": "https://example.test/user-avatars/42.png",
+            "meta": {
+                user.USER_EMERGENCY_INFO_SHARING: True,
+                user.USER_META_START_DATE: "2025-01-02",
+                user.USER_META_BROUGHT_BY: 23,
+                user.USER_META_F3_NAME_ORIGIN: "Synthetic origin",
+                user.USER_META_F3_WHY: "Synthetic why",
+            },
+        },
+    )
+    result.send_error.assert_not_called()
+
+
+def test_user_form_clears_empty_optional_fields_and_sends_no_avatar(submit):
+    result = submit.run(_minimal_form_values())
+
+    result.upload.assert_not_called()
+    result.save.assert_called_once_with(
+        42,
+        {
+            "f3Name": "Synthetic Test Pax",
+            "homeRegionId": 17,
+            "emergencyContact": None,
+            "emergencyPhone": None,
+            "emergencyNotes": None,
+            "meta": {
+                user.USER_EMERGENCY_INFO_SHARING: False,
+                user.USER_META_START_DATE: None,
+                user.USER_META_BROUGHT_BY: None,
+                user.USER_META_F3_NAME_ORIGIN: None,
+                user.USER_META_F3_WHY: None,
+            },
+        },
+    )
+    result.send_error.assert_not_called()
+
+
+def test_user_form_keeps_avatar_saves_profile_and_tells_user_when_photo_upload_fails(submit):
+    submit.upload.return_value = ([], [], [], [])
+
+    result = submit.run(_full_form_values())
+
+    result.save.assert_called_once()
+    assert "avatarUrl" not in result.save.call_args.args[1]
+    result.send_error.assert_called_once_with(result.body, result.client, PHOTO_FAILED)
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "shown"),
+    [
+        (
+            400,
+            '{"defined":false,"code":"BAD_REQUEST","status":400,'
+            '"message":"Home region must be an active region with active ancestors"}',
+            "Home region must be an active region with active ancestors",
+        ),
+        (
+            409,
+            '{"code":"CONFLICT","status":409,"message":"The home region hierarchy changed. Reload and try again."}',
+            "The home region hierarchy changed. Reload and try again.",
+        ),
+        (
+            400,
+            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+            '{"code":"too_big","maximum":50,"path":["emergencyPhone"],"message":"Too big"},'
+            '{"code":"too_big","maximum":200,"path":["f3Name"],"message":"Too big"}]}}',
+            "Emergency Contact Phone can be at most 50 characters. Username can be at most 200 characters.",
+        ),
+        (
+            400,
+            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+            '{"code":"invalid_format","path":["avatarUrl"],"message":"Invalid URL"}]}}',
+            "Profile picture isn't valid.",
+        ),
+        (400, "not json", SAVE_FAILED),
+        (500, '{"code":"INTERNAL_SERVER_ERROR","status":500,"message":"Internal server error"}', SAVE_FAILED),
+        (401, '{"code":"UNAUTHORIZED","status":401,"message":"Sign in with your user account"}', SAVE_FAILED),
+    ],
+)
+def test_user_form_tells_the_member_when_the_api_refuses_the_save(submit, status, detail, shown):
+    submit.save.side_effect = F3ApiError(status, detail)
+
+    result = submit.run(_full_form_values())
+
+    result.send_error.assert_called_once_with(result.body, result.client, shown)
+    logged = " ".join(str(call) for call in result.logger.method_calls)
+    assert "Synthetic" not in logged and "555-0100" not in logged
+
+
+def test_nonproduction_user_form_saves_only_the_linked_user_without_slack_profile_fetch(monkeypatch):
+    monkeypatch.setattr(constants, "is_production_deployment", lambda: False, raising=False)
+    slack_user = SimpleNamespace(user_id=42, slack_id="U_NONPROD_PROFILE")
+    helper_functions.SLACK_USERS.clear()
+    helper_functions.SLACK_USERS[("T_NONPROD", slack_user.slack_id)] = slack_user
+    save = MagicMock(return_value={"user": {"id": 42}})
+    monkeypatch.setattr(user, "save_profile", save)
+    client = MagicMock()
+
+    user.handle_user_form(
+        _body(_minimal_form_values(), slack_user.slack_id),
+        client,
+        MagicMock(),
+        {},
+        SimpleNamespace(org_id=17, team_id="T_NONPROD"),
+    )
+
+    save.assert_called_once()
+    assert save.call_args.args[0] == 42
+    client.users_info.assert_not_called()
+
+
+def test_save_profile_patches_the_members_own_profile_as_them(monkeypatch):
+    api = MagicMock()
+    api.patch.return_value = {"user": {"id": 42}}
+    monkeypatch.setattr(user, "get_f3_api_client", lambda: api)
+
+    result = user.save_profile(42, {"f3Name": "Synthetic Test Pax"})
+
+    assert result == {"user": {"id": 42}}
+    api.patch.assert_called_once_with("/v1/me/profile", json={"f3Name": "Synthetic Test Pax"}, acting_user_id=42)

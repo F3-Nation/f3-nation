@@ -24,7 +24,15 @@ import { and, eq, schema } from "@acme/db";
 import { db } from "@acme/db/client";
 import { Client, Header } from "@acme/shared/common/enums";
 import { createRouterClient } from "@orpc/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { mockAuthWithSession } from "../../__tests__/test-utils";
 import { router } from "../../index";
 import { MAX_USERS_RESULTS } from "./index";
@@ -222,6 +230,125 @@ describe("Me Router", () => {
   // -----------------------------------------------------------------------
   // updateProfile (PATCH)
   // -----------------------------------------------------------------------
+  describe("updateProfile home region", () => {
+    const orgIds: number[] = [];
+    let activeRegionId: number;
+    let inactiveRegionId: number;
+    let regionUnderInactiveId: number;
+    let aoId: number;
+
+    const createOrg = async (
+      orgType: "nation" | "region" | "ao",
+      isActive: boolean,
+      parentId: number | null = null,
+    ) => {
+      const [org] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Me home region ${orgType} ${uniqueEmail()}`,
+          orgType,
+          isActive,
+          parentId,
+        })
+        .returning({ id: schema.orgs.id });
+      orgIds.unshift(org!.id);
+      return org!.id;
+    };
+
+    const storedProfile = async () => {
+      const [row] = await db
+        .select({
+          f3Name: schema.users.f3Name,
+          homeRegionId: schema.users.homeRegionId,
+        })
+        .from(schema.users)
+        .where(eq(schema.users.id, testUserId));
+      return row;
+    };
+
+    beforeAll(async () => {
+      activeRegionId = await createOrg("region", true);
+      inactiveRegionId = await createOrg("region", false);
+      regionUnderInactiveId = await createOrg(
+        "region",
+        true,
+        await createOrg("nation", false),
+      );
+      aoId = await createOrg("ao", true, activeRegionId);
+    });
+
+    afterEach(async () => {
+      await db
+        .update(schema.users)
+        .set({ f3Name: "TestPax", homeRegionId: regionOrgId })
+        .where(eq(schema.users.id, testUserId));
+    });
+
+    afterAll(async () => {
+      for (const id of orgIds) {
+        await db.delete(schema.orgs).where(eq(schema.orgs.id, id));
+      }
+    });
+
+    it("moves the member to an active region", async () => {
+      const result = await createDirectClient().me.updateProfile({
+        homeRegionId: activeRegionId,
+      });
+      expect(result.user.homeRegionId).toBe(activeRegionId);
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: activeRegionId,
+      });
+    });
+
+    it("refuses a region that doesn't exist and saves nothing", async () => {
+      await expect(
+        createDirectClient().me.updateProfile({
+          f3Name: "Not Saved",
+          homeRegionId: 2_147_483_000,
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: regionOrgId,
+      });
+    });
+
+    it.each([
+      ["an AO", () => aoId],
+      ["an inactive region", () => inactiveRegionId],
+      ["a region under an inactive org", () => regionUnderInactiveId],
+    ])("refuses %s and saves nothing", async (_label, destination) => {
+      await expect(
+        createDirectClient().me.updateProfile({
+          f3Name: "Not Saved",
+          homeRegionId: destination(),
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: regionOrgId,
+      });
+    });
+
+    it("saves the rest of the profile for a member whose region is now inactive", async () => {
+      await db
+        .update(schema.users)
+        .set({ homeRegionId: inactiveRegionId })
+        .where(eq(schema.users.id, testUserId));
+
+      await createDirectClient().me.updateProfile({
+        f3Name: "Still Editable",
+        homeRegionId: inactiveRegionId,
+      });
+
+      expect(await storedProfile()).toEqual({
+        f3Name: "Still Editable",
+        homeRegionId: inactiveRegionId,
+      });
+    });
+  });
+
   describe("updateProfile", () => {
     it("should update basic string fields", async () => {
       const client = createDirectClient();
