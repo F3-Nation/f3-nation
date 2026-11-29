@@ -134,9 +134,11 @@ real code** — these are starting points, not conclusions.
 ### 4.3 Reliability & "corners we're painting into"
 
 - **Connection pooling under autoscaling.** For serverless/Cloud Run + Postgres,
-  confirm the DB client has bounded pool size, connect/idle timeouts, and a
-  driver config compatible with the pooler (e.g. prepared statements vs PgBouncer
-  transaction mode). `instances × pool_max` must stay under the DB/pooler ceiling.
+  confirm the DB client has bounded pool size, connect/idle timeouts, and, if
+  a pooler sits in front of the database, a driver config compatible with it
+  (e.g. no prepared statements under transaction pooling).
+  `instances × pool_max` must stay under the database's connection ceiling, or
+  the pooler's if there is one.
 - **Refresh-token rotation races.** If the server single-uses refresh tokens
   (delete-on-use) while clients refresh per-request/concurrently, concurrent
   requests at token expiry can all redeem the same token and get logged out.

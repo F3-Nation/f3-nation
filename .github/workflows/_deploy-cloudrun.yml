@@ -300,7 +300,7 @@ jobs:
           # deploy-cloudrun v3 defaults wait to false; keep waiting for the revision to be healthy
           wait: "true"
           flags: ${{ inputs.staging_flags || inputs.flags }}
-          # Env vars are set via Cloud Run secrets / env config (see scripts/cloud-run-env.sh)
+          # Env vars are set via Cloud Run secrets / env config (see apps/<app>/scripts/cloud-run-env.sh)
 
       - name: Set up Cloud SDK (staging revalidation)
         if: inputs.revalidate_after_deploy
