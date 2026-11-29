@@ -27,3 +27,13 @@ def test_target_settings_prefer_this_processs_cache_by_default(brook_space):
 
 def test_stored_target_settings_read_the_saved_row_over_the_cache(brook_space):
     assert nearby_events.get_target_settings(200, stored=True).downrange_allow_take_q is False
+
+
+def test_unparseable_saved_settings_fall_back_to_the_cache_and_are_logged(brook_space, monkeypatch, caplog):
+    nearby_events.DbManager.get.return_value = SimpleNamespace(team_id="T_200", settings="not json")
+
+    with caplog.at_level("ERROR"):
+        settings = nearby_events.get_target_settings(200, stored=True)
+
+    assert settings is brook_space
+    assert "slack.settings.invalid" in caplog.text

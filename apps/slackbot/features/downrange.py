@@ -1034,7 +1034,10 @@ def handle_downrange_settings(
     region_record.downrange_invite_link = invite_link
     region_record.downrange_channel_posting = safe_get(form_data, actions.DOWNRANGE_CHANNEL_POSTING) or "off"
     region_record.downrange_channel = safe_get(form_data, actions.DOWNRANGE_CHANNEL) or None
-    region_record.downrange_allow_take_q = safe_get(form_data, actions.DOWNRANGE_ALLOW_TAKE_Q) != "off"
+    take_q_choice = safe_get(form_data, actions.DOWNRANGE_ALLOW_TAKE_Q)
+    if take_q_choice in ("on", "off"):
+        # A form without the choice (opened before the setting existed) leaves the saved value as it is.
+        region_record.downrange_allow_take_q = take_q_choice == "on"
 
     DbManager.update_records(
         cls=SlackSpace,

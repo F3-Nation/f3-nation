@@ -99,8 +99,8 @@ def handle_request(
         # Handle the home region selection
         filters = [Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region]
         if action_id == actions.CALENDAR_HOME_REGION_SEARCH:
-            # The calendar drops an inactive region from its scope, so it isn't offered there.
-            filters.append(Org.is_active.is_(True))
+            # The calendar always shows the workspace's own region and drops an inactive one, so neither is offered.
+            filters.extend([Org.is_active.is_(True), Org.id != region_record.org_id])
         org_records = DbManager.find_records(
             cls=Org,
             filters=[and_(*filters)],

@@ -113,6 +113,8 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "get_nearby_regions", lambda _org_id: [])
     monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: True)
     monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
+    # Un-HC goes through the F3 API's attendance service.
+    monkeypatch.setattr(home, "_build_attendance_service", MagicMock())
     monkeypatch.setattr(home, "selections_in_scope", lambda _scope, aos, locations, types: (aos, locations, types))
 
 
@@ -800,9 +802,9 @@ def test_event_menu_hc_and_un_hc(option, expected):
         assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
         database.delete_records.assert_not_called()
     else:
-        filters = [str(f) for f in database.delete_records.call_args.kwargs["filters"]]
-        assert any("attendance.event_instance_id" in f for f in filters)
-        assert database.delete_records.call_args.kwargs["cls"].__name__ == "Attendance"
+        # The API removes only the HC role, keeping a Q or Co-Q on the same attendance.
+        home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
+        database.delete_records.assert_not_called()
         database.create_record.assert_not_called()
 
 
@@ -1030,6 +1032,30 @@ def test_other_regions_event_names_its_region_and_offers_no_admin_actions():
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
 
 
+def test_region_level_events_belong_to_the_region_they_are_on():
+    home_event = _calendar_event(7, FUTURE, planned_qs=None)
+    home_event.org = SimpleNamespace(id=25273, name="Home", parent_id=None, org_type=Org_Type.region)
+    brook_event = _calendar_event(8, FUTURE, planned_qs=None)
+    brook_event.org = SimpleNamespace(id=200, name="Brook", parent_id=None, org_type=Org_Type.region)
+
+    view, _ = _render([home_event, brook_event], admin=True, regions=[BROOK])
+
+    sections = [b for b in _event_blocks(view) if b.get("accessory")]
+    assert "Brook ·" not in sections[0]["text"]["text"]
+    assert {"Assign Q", "Close Event"} <= set(_menu(sections[0]))
+    assert "\nBrook · " in sections[1]["text"]["text"]
+    assert _menu(sections[1]) == ["Take Q", "HC", "View Preblast"]
+
+
+def test_selecting_the_home_region_in_the_search_adds_nothing():
+    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["25273"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+
+    view, schedule_query = _render([], body)
+
+    assert "event_instances.org_id IN (25273) OR orgs.parent_id IN (25273)" in _compiled_filters(schedule_query)
+    assert "more region" not in _summary(view)
+
+
 def test_q_of_another_regions_event_is_offered_edit_preblast():
     view, _ = _render(
         [_calendar_event(7, FUTURE, user_attending=True, user_q=True, region_id=200)], admin=True, regions=[BROOK]
@@ -1132,9 +1158,11 @@ def test_my_events_cover_every_region():
         action_id=actions.CALENDAR_HOME_Q_FILTER,
     )
 
-    _, schedule_query = _render([], body, regions=[BROOK])
+    view, schedule_query = _render([], body, regions=[BROOK])
 
     assert schedule_query.call_args.kwargs["only_users_events"] is True
+    # The selected region doesn't narrow the list here, so the summary doesn't count it.
+    assert _summary(view) == "Showing: My events only"
     filters = _compiled_filters(schedule_query)
     assert not [f for f in filters if "parent_id IN (25273" in f]
     # Bounded to the user's own planned attendance instead.
@@ -1176,11 +1204,16 @@ def test_selections_from_a_region_that_left_the_scope_stop_filtering(monkeypatch
 
 
 def test_ao_and_location_options_are_grouped_by_region_with_each_regions_grouping():
-    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+    body = _region_body(
+        {actions.CALENDAR_HOME_REGION_SEARCH: ["200"], actions.CALENDAR_HOME_AO_FILTER: ["loc:50"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
     records = {
         Org: [SimpleNamespace(id=10, name="The Forge", parent_id=25273), SimpleNamespace(id=20, name="Brook AO",
                                                                                          parent_id=200)],
         Location: [SimpleNamespace(id=50, org_id=200, name="Brook Park")],
+        # A location on Brook's AO is listed under Brook.
+        "ao_locations": [(SimpleNamespace(id=51, org_id=20, name="Brook AO field"), SimpleNamespace(parent_id=200))],
         EventType: [SimpleNamespace(id=1, name="Bootcamp")],
     }  # fmt: skip
 
@@ -1191,7 +1224,9 @@ def test_ao_and_location_options_are_grouped_by_region_with_each_regions_groupin
     assert [
         (g["label"]["text"], [(o["text"]["text"], o["value"]) for o in g["options"]])
         for g in group_filter["element"]["option_groups"]
-    ] == [("Home", [("The Forge", "ao:10")]), ("Brook", [("Brook Park", "loc:50")])]
+    ] == [("Home", [("The Forge", "ao:10")]), ("Brook", [("Brook AO field", "loc:51"), ("Brook Park", "loc:50")])]
+    # A selection inside a group still shows as selected.
+    assert [o["value"] for o in group_filter["element"]["initial_options"]] == ["loc:50"]
 
 
 def test_selected_aos_and_locations_narrow_the_schedule_and_are_counted():
@@ -1310,7 +1345,8 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
-        event_record=SimpleNamespace(preblast_ts="1700000000.000100", meta={}),
+        # Stored as a number, which drops the timestamp's trailing zeros.
+        event_record=SimpleNamespace(preblast_ts=1700000000.0001, meta={}),
         attendance_records=[{"user_id": 42, "attendance_type_ids": [1]}],
         preblast_blocks=[PREBLAST_SUMMARY],
     )
@@ -1357,7 +1393,7 @@ def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_works
 
     home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.delete_records.assert_called_once()
+    home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
     assert home.post_hc_thread_reply.call_args.kwargs == {
         "is_hc": False,
         "event_instance_id": 7,
@@ -1417,7 +1453,8 @@ def test_actions_on_another_regions_private_or_inactive_event_are_refused(brook_
     brook_event.database.create_record.assert_not_called()
     brook_event.build_preblast_info.assert_not_called()
     client.views_push.assert_not_called()
-    home.build_home_form.assert_not_called()
+    # Redrawn, so the stale row disappears.
+    home.build_home_form.assert_called_once()
     assert logger.warning.call_args.args[0] == (
         "Calendar Home refused an action on event instance 7: private or inactive"
     )
@@ -1457,13 +1494,44 @@ def test_take_q_on_another_regions_event_already_taken_by_someone_else_is_refuse
     home.build_home_form.assert_called_once()
 
 
-def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(brook_event):
+def test_hc_on_another_regions_event_posts_no_copy_when_its_preblast_cant_be_updated(brook_event):
     brook_event.target_client.chat_update.side_effect = RuntimeError("message_not_found")
-    brook_event.target_client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.0001"}
+    logger = MagicMock()
 
-    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
 
-    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.0001")
+    brook_event.database.create_record.assert_called_once()
+    brook_event.target_client.chat_postMessage.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    assert logger.error.call_args.args[0].startswith(
+        "Error updating the preblast of event instance 7 in the workspace of region 200:"
+    )
+
+
+def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(brook_event):
+    client = MagicMock()
+    client.chat_update.side_effect = RuntimeError("message_not_found")
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+    settings = _brook_settings(org_id=200)
+
+    home._update_preblast_post(
+        client, MagicMock(), settings, brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    client.chat_postMessage.assert_called_once()
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_take_q_on_this_regions_event_already_taken_by_someone_else_is_refused(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 1)
+    monkeypatch.setattr(home, "has_other_planned_q", lambda event_id, user_id: (event_id, user_id) == (7, 42))
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
 
 
 def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
@@ -1575,4 +1643,5 @@ def test_action_on_a_missing_event_does_nothing(brook_event, monkeypatch):
     home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
     brook_event.database.create_record.assert_not_called()
-    home.build_home_form.assert_not_called()
+    # Redrawn, so the stale row disappears.
+    home.build_home_form.assert_called_once()

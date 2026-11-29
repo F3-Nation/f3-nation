@@ -15,6 +15,7 @@ from application.preblast.service import PreblastService
 from features.calendar import get_preblast_action_blocks
 from features.calendar.event_preblast import (
     PreblastInfo,
+    _format_attendance_user,
     build_event_preblast_select_form,
     build_preblast_info,
     get_preblast_channel,
@@ -945,3 +946,10 @@ def test_hc_thread_reply_names_the_user_by_the_label_given(user_label, named):
     sent = client.chat_postMessage.call_args.kwargs
     assert (sent["channel"], sent["thread_ts"]) == ("C_PREBLAST", "1700000000.000100")
     assert sent["text"] == constants.HC_STANDARD_RESPONSE.format(user=named)
+
+
+def test_an_attendee_without_a_slack_account_is_named_by_escaped_f3_name():
+    attendance = SimpleNamespace(user_id=5, f3_name="Pickle <!here>")
+
+    assert _format_attendance_user(attendance, {}) == "@Pickle &lt;!here&gt;"
+    assert _format_attendance_user(attendance, {5: "U_FIVE"}) == "<@U_FIVE>"

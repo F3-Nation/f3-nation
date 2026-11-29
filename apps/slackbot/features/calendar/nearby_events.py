@@ -23,6 +23,7 @@ from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
     get_user,
+    parse_stored_settings,
     safe_convert,
     safe_get,
 )
@@ -71,12 +72,8 @@ def get_target_settings(region_org_id: int, stored: bool = False) -> Optional[Sl
     slack_space = DbManager.get(SlackSpace, ox.slack_space_id)
     if not slack_space:
         return None
-    saved = None
-    if slack_space.settings:
-        try:
-            saved = SlackSettings(**slack_space.settings)
-        except Exception:
-            pass
+    # Unparseable saved settings are logged for an operator to repair.
+    saved = parse_stored_settings(slack_space, slack_space.team_id)
     cached = REGION_RECORDS.get(slack_space.team_id)
     return (saved or cached) if stored else (cached or saved)
 

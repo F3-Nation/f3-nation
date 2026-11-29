@@ -88,3 +88,15 @@ def test_region_select_keeps_the_admins_unsaved_take_q_choice(monkeypatch):
     )
 
     assert _take_q_radio(client)["initial_option"]["value"] == "off"
+
+
+def test_saving_a_form_without_the_take_q_choice_keeps_the_saved_value(monkeypatch):
+    # A Downrange form opened before the setting existed has no Take Q choice.
+    monkeypatch.setattr(downrange.DbManager, "update_records", MagicMock())
+    monkeypatch.setattr(downrange, "update_local_region_records", MagicMock())
+    body = {"view": {"private_metadata": json.dumps({"is_admin": True}), "blocks": [], "state": {"values": {}}}}
+    record = SlackSettings(team_id="T1", downrange_allow_take_q=False)
+
+    downrange.handle_downrange_settings(body, MagicMock(), MagicMock(), {}, record)
+
+    assert record.downrange_allow_take_q is False

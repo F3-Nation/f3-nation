@@ -225,14 +225,20 @@ def get_event_region_id(event_instance_id: int) -> int | None:
 
 
 def is_event_open_to_other_regions(event_instance_id: int) -> bool:
-    """Whether members of other regions may act on an event: it is active, not closed, and neither it nor its series
-    is private."""
+    """Whether members of other regions may act on an event: it, its org and its org's parent (when there is one) are
+    active, it is not closed, and neither it nor its series is private."""
+    parent = aliased(Org)
     with get_session() as session:
         return (
             session.scalar(
-                select(EventInstance.id).where(
+                select(EventInstance.id)
+                .join(Org, Org.id == EventInstance.org_id)
+                .outerjoin(parent, parent.id == Org.parent_id)
+                .where(
                     EventInstance.id == event_instance_id,
                     EventInstance.is_active.is_(True),
+                    Org.is_active.is_(True),
+                    or_(Org.parent_id.is_(None), parent.is_active.is_(True)),
                     or_(
                         EventInstance.series_exception.is_(None),
                         EventInstance.series_exception != Series_Exception.closed,

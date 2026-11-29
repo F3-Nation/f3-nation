@@ -31,6 +31,7 @@ from application.preblast.service import PreblastService
 from features.backblast import build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
+    _build_attendance_service,
     _insert_preblast_image,
     _send_preblast_blocks,
     build_event_preblast_form,
@@ -629,7 +630,9 @@ def build_home_form(
     if actions.FILTER_SPECIAL_EVENTS in selected_options:
         filter.append(EventInstance.highlight.is_(True))
 
-    summary_parts = _filter_summary(existing_filter_data, len(other_regions), len(ao_ids), len(location_ids),
+    # "Show only my events" covers every region, so the selected regions don't narrow the list then.
+    summary_parts = _filter_summary(existing_filter_data, 0 if only_users_events else len(other_regions),
+                                    len(ao_ids), len(location_ids),
                                     start_date_selected)  # fmt: skip
     showing = f"Showing: {' · '.join(summary_parts)}" if summary_parts else "Showing: all upcoming events"
     blocks: list[orm.BaseBlock] = [
@@ -1047,16 +1050,8 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
 
 
 def _un_hc(event_instance_id: int, user_id: int) -> None:
-    DbManager.delete_records(
-        cls=Attendance,
-        filters=[
-            Attendance.event_instance_id == event_instance_id,
-            Attendance.user_id == user_id,
-            Attendance.attendance_types.any(Attendance_x_AttendanceType.attendance_type_id == 1),
-            Attendance.is_planned,
-        ],
-        joinedloads=[Attendance.attendance_types],
-    )
+    """Remove the user's HC. A planned attendance that also makes them Q or Co-Q keeps those roles."""
+    _build_attendance_service().remove_hc(event_instance_id, user_id)
 
 
 def _update_preblast_post(
@@ -1068,10 +1063,13 @@ def _update_preblast_post(
     slack_user_id: str,
     hc_action: bool | None,
     user_label: str | None = None,
+    repost: bool = True,
 ) -> None:
     """Redraw a posted preblast after its attendance changed, and announce an HC or Un-HC in its thread.
 
-    `client` and `region_record` are those of the workspace the preblast is posted in.
+    `client` and `region_record` are those of the workspace the preblast is posted in. When the post can't be updated
+    it is posted again, unless `repost` is False: the new post's timestamp isn't saved, so an action from another
+    region, which can repeat, would leave a copy in that region's channel each time.
     """
     if not preblast_info.event_record.preblast_ts:
         return
@@ -1092,7 +1090,8 @@ def _update_preblast_post(
         "attendees": [r.get("user_id") for r in preblast_info.attendance_records],
         "qs": q_list,
     }
-    preblast_ts = str(preblast_info.event_record.preblast_ts)
+    # Stored as a number; Slack needs its timestamp back with all six decimals.
+    preblast_ts = f"{float(preblast_info.event_record.preblast_ts):.6f}"
     # The post may sit in a different channel from the one now configured.
     posted_channel = PreblastService().resolve_posted_channel(
         preblast_info.event_record, get_preblast_channel(region_record, preblast_info)
@@ -1109,7 +1108,11 @@ def _update_preblast_post(
             metadata={"event_type": "preblast", "event_payload": metadata},
         )
     except Exception as e:
-        logger.error(f"Error updating preblast post, posting a new one: {e}")
+        where = f"event instance {event_instance_id} in the workspace of region {region_record.org_id}"
+        if not repost:
+            logger.error(f"Error updating the preblast of {where}: {e}")
+            return
+        logger.error(f"Error updating the preblast of {where}, posting a new one: {e}")
         response, _ = _send_preblast_blocks(
             client.chat_postMessage,
             blocks,
@@ -1142,6 +1145,8 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
     event_region_id = get_event_region_id(event_instance_id)
     if event_region_id is None:
         logger.warning(f"Calendar Home action on event instance {event_instance_id}, which no longer exists")
+        # Redraw so the stale row disappears.
+        build_home_form(body, client, logger, context, region_record, update_view_id=safe_get(body, "view", "id"))
         return
     if event_region_id != region_record.org_id:
         _handle_other_region_event(
@@ -1161,6 +1166,9 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
     elif action == "Edit Backblast":
         build_backblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
     elif action == "Take Q":
+        if has_other_planned_q(event_instance_id, user_id):
+            _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
+            return
         _take_q(event_instance_id, user_id)
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
@@ -1279,6 +1287,15 @@ def _foreign_references_as_text(blocks: list[dict], team_id: str | None, ao_name
     return convert(blocks)
 
 
+def _refuse_taken_q(
+    body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings, event_instance_id: int
+) -> None:
+    """Someone took the Q after the calendar was drawn: say so, write nothing, and redraw."""
+    logger.warning(f"Calendar Home refused Take Q on event instance {event_instance_id}: Q already taken")
+    _push_notice(client, body, "Take Q", [{"type": "section", "text": {"type": "mrkdwn", "text": Q_TAKEN_TEXT}}])
+    build_home_form(body, client, logger, context, region_record, update_view_id=safe_get(body, "view", "id"))
+
+
 def _handle_other_region_event(
     body: dict,
     client: WebClient,
@@ -1297,6 +1314,8 @@ def _handle_other_region_event(
         return
     if not is_event_open_to_other_regions(event_instance_id):
         logger.warning(f"Calendar Home refused an action on event instance {event_instance_id}: private or inactive")
+        # Redraw so the stale row disappears.
+        build_home_form(body, client, logger, context, region_record, update_view_id=safe_get(body, "view", "id"))
         return
     target_settings = get_target_settings(event_region_id)
 
@@ -1350,12 +1369,7 @@ def _handle_other_region_event(
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
             return
         if has_other_planned_q(event_instance_id, user_id):
-            # Someone took the Q after the calendar was drawn.
-            logger.warning(f"Calendar Home refused Take Q on event instance {event_instance_id}: Q already taken")
-            _push_notice(
-                client, body, "Take Q", [{"type": "section", "text": {"type": "mrkdwn", "text": Q_TAKEN_TEXT}}]
-            )
-            build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+            _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
         _take_q(event_instance_id, user_id)
     elif action == "HC":
@@ -1386,6 +1400,7 @@ def _handle_other_region_event(
             slack_user_id,
             hc_action,
             user_label=_user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
+            repost=False,
         )
     except Exception as e:
         logger.error(

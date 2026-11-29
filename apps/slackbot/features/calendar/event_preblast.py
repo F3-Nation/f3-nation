@@ -46,6 +46,7 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import event_attendance_query, get_admin_users, get_aoq_users
 from utilities.helper_functions import (
     current_date_cst,
+    escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
     get_location_display_name,
@@ -891,7 +892,8 @@ def _format_attendance_user(attendance: AttendanceData, attendance_slack_dict: d
     slack_id = attendance_slack_dict.get(attendance.user_id)
     if slack_id:
         return f"<@{slack_id}>"
-    return f"@{attendance.f3_name or 'Unknown'}"
+    # The F3 name is member-supplied, so it is escaped before going into mrkdwn.
+    return f"@{escape_mrkdwn(attendance.f3_name or 'Unknown')}"
 
 
 # ---------------------------------------------------------------------------

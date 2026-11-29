@@ -16,7 +16,7 @@ from f3_data_models.models import (
     Series_Exception,
     User,
 )
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests import postgres_fixture
@@ -359,3 +359,34 @@ def test_other_planned_q_counts_only_someone_elses_planned_q(schedule):
     assert special_queries.has_other_planned_q(3, 1) is True
     assert special_queries.has_other_planned_q(3, 2) is False
     assert special_queries.has_other_planned_q(1, 1) is False
+
+
+def test_my_events_still_leave_out_other_regions_private_events(private_events):
+    # The viewer is also signed up for Brook's private event 21, its private-series event 22 and the home region's
+    # private event 5.
+    with Session(private_events) as session:
+        for attendance_id, event_id in [(41, 21), (42, 22), (43, 5)]:
+            session.add(Attendance(id=attendance_id, event_instance_id=event_id, user_id=1, is_planned=True))
+            session.flush()
+            session.add(Attendance_x_AttendanceType(attendance_id=attendance_id, attendance_type_id=HC))
+        session.commit()
+    mine = EventInstance.id.in_(
+        select(Attendance.event_instance_id).where(Attendance.user_id == 1, Attendance.is_planned)
+    )
+
+    results = special_queries.home_schedule_query(
+        1, [*_scope(region_ids=None, home_region_id=100), mine], limit=20, only_users_events=True
+    )
+
+    assert [r.event.id for r in results] == [5, 31, 3]
+
+
+def test_events_under_an_inactive_ao_or_region_are_not_open_to_other_regions(three_regions):
+    with Session(three_regions) as session:
+        session.get(Org, 20).is_active = False  # Brook AO
+        session.get(Org, 300).is_active = False  # the third region
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(21) is False
+    assert special_queries.is_event_open_to_other_regions(31) is False
+    assert special_queries.is_event_open_to_other_regions(3) is True

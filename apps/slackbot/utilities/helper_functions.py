@@ -549,7 +549,7 @@ def update_local_slack_users(slack_user: SlackUser = None) -> None:
         _replace_cache_in_place(SLACK_USERS, selected)
 
 
-def _parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> SlackSettings | None:
+def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> SlackSettings | None:
     """The workspace's stored settings, or None if the row has none or they are invalid.
 
     Invalid settings are logged at ERROR (`slack.settings.invalid`) for an
@@ -590,7 +590,7 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
         )
         # Another process may have configured this workspace after this one
         # loaded its cache; its settings are the source of truth.
-        stored = _parse_stored_settings(slack_space_record, team_id)
+        stored = parse_stored_settings(slack_space_record, team_id)
         if stored:
             REGION_RECORDS[team_id] = stored
             return stored

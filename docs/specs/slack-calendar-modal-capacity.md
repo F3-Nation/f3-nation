@@ -4,8 +4,8 @@
 
 ## 1. Summary
 
-The interactive Slack calendar (Calendar Home) shows the region's upcoming
-events one page at a time. Filter inputs stay hidden behind a Filters button so
+The interactive Slack calendar (Calendar Home) shows upcoming events, starting
+with the workspace's region, one page at a time. Filter inputs stay hidden behind a Filters button so
 the schedule starts near the top; Slack does not allow its collapsible container
 block in modals. Each event is one section: a title line, a detail line and
 an overflow menu of its actions, Take Q and HC first. A page renders events by
@@ -75,10 +75,12 @@ must not leave the user indefinitely on a loading view.
   filters keep applying, including across pages.
 - **AC-10** — GIVEN the user changes a filter WHEN the calendar re-renders THEN
   the filter inputs stay shown and the first page of results is shown.
-- **AC-11** — GIVEN an open event WHEN its row renders THEN its overflow menu
-  lists Take Q first when the Q slot is open, then HC (or Un-HC when the user
-  has already HC'd), then every other action the user may take. A closed event's
-  menu holds only Reopen Event for admins, or Event Closed for everyone else.
+- **AC-11** — GIVEN an open event of the workspace's region WHEN its row
+  renders THEN its overflow menu lists Take Q first when the Q slot is open,
+  then HC (or Un-HC when the user has already HC'd), then every other action
+  the user may take. A closed event's menu holds only Reopen Event for admins,
+  or Event Closed for everyone else. Other regions' events follow AC-10 of
+  [`slack-calendar-home-other-regions.md`](slack-calendar-home-other-regions.md).
 - **AC-12** — GIVEN an event with more than one event type WHEN the schedule is
   queried THEN it is listed once, with all of its types, and an event-type
   filter matches it when any of its types is selected. Events with no event

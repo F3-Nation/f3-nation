@@ -49,8 +49,8 @@ region decides whether PAX from other regions may take its Qs this way.
   position of the active, mapped locations on the region and its AOs. With no
   region in range the picker is not shown.
 - **AC-3** — GIVEN the filter inputs are shown WHEN the member types two or
-  more characters in "Other regions" THEN active regions whose name contains
-  the text are offered.
+  more characters in "Other regions" THEN active regions other than the
+  workspace's own whose name contains the text are offered.
 - **AC-4** — GIVEN regions are selected in either picker WHEN the schedule is
   queried THEN it lists events of the workspace's region and of every selected
   region that is still active, and the summary counts the selected regions. A
@@ -105,14 +105,15 @@ region decides whether PAX from other regions may take its Qs this way.
   attendance is written and the member is told the Q is taken in that
   region's own Slack. The check reads the region's saved settings.
 - **AC-16** — GIVEN another region's event WHEN an action other than those in
-  AC-10 arrives for it, or the event is private, inactive or closed, THEN
-  nothing is written and nothing is opened. Take Q is also refused, with a
-  notice, when someone else is already its Q. The event's region, visibility
+  AC-10 arrives for it, or the event is private, closed, or inactive (itself,
+  its AO or its region), THEN nothing is written and nothing is opened; for
+  HC, Take Q and the preblast the calendar redraws. Take Q is also refused,
+  with a notice, when someone else is already its Q. The event's region, visibility
   and Qs are read from the database when the action arrives.
 - **AC-17** — GIVEN an HC, Un-HC or Take Q on another region's event WHEN
   updating that region's preblast post fails THEN the attendance stays
-  recorded, the calendar redraws, and the failure is logged without an error
-  shown to the member.
+  recorded, the calendar redraws, the failure is logged without an error shown
+  to the member, and no new copy of the preblast is posted in that region.
 
 ## 5. Roles & authorization (RBAC)
 
