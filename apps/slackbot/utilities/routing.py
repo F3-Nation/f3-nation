@@ -146,6 +146,8 @@ ACTION_MAPPER = {
     actions.CALENDAR_HOME_SHOW_MORE: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_SHOW_FIRST: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_FILTERS: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_NEARBY_REGIONS: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_REGION_SEARCH: (home.build_home_form, False, False),
     actions.EVENT_PREBLAST_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_UN_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_TAKE_Q: (event_preblast.handle_event_preblast_action, False, False),
@@ -272,6 +274,7 @@ OPTIONS_MAPPER = {
     connect.SELECT_REGION: (options.handle_request, False, False),
     actions.EMERGENCY_DR_USER_SELECT: (options.handle_request, False, False),
     actions.DOWNRANGE_REGION_SELECT: (options.handle_request, False, False),
+    actions.CALENDAR_HOME_REGION_SEARCH: (options.handle_request, False, False),
 }
 
 SHORTCUT_MAPPER = {

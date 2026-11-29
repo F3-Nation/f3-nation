@@ -6,14 +6,17 @@ from f3_data_models.models import (
     Attendance_x_AttendanceType,
     AttendanceType,
     Base,
+    Event,
     EventInstance,
     EventType,
     EventType_x_EventInstance,
+    Location,
     Org,
     Org_Type,
+    Series_Exception,
     User,
 )
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests import postgres_fixture
@@ -207,3 +210,195 @@ def test_attendance_filters_page_with_offset(schedule):
 
     assert [r.event.id for r in first] == [5, 4]
     assert [r.event.id for r in second] == [1, 2]
+
+
+@pytest.fixture
+def three_regions(schedule):
+    """Adds Brook (region 200), with an event at its own location and one with none, and a third region (300) whose
+    only event the viewer HC'd."""
+    with Session(schedule) as session:
+        session.add_all(
+            [
+                Org(id=200, org_type=Org_Type.region, name="Brook", is_active=True),
+                Org(id=20, parent_id=200, org_type=Org_Type.ao, name="Brook AO", is_active=True),
+                Org(id=300, org_type=Org_Type.region, name="Other", is_active=True),
+                Org(id=30, parent_id=300, org_type=Org_Type.ao, name="Other AO", is_active=True),
+            ]
+        )
+        session.flush()
+        session.add(Location(id=50, org_id=200, name="Brook Park", is_active=True))
+        session.flush()
+        for event_id, org_id, day, start_time, location_id in [
+            (21, 20, 0, "0600", 50),
+            (22, 20, 1, "0515", None),
+            (31, 30, 1, "0515", None),
+        ]:
+            session.add(
+                EventInstance(
+                    id=event_id,
+                    org_id=org_id,
+                    location_id=location_id,
+                    name=f"Event {event_id}",
+                    start_date=START + datetime.timedelta(days=day),
+                    start_time=start_time,
+                    is_active=True,
+                    highlight=False,
+                )
+            )
+            session.flush()
+            session.add(EventType_x_EventInstance(event_instance_id=event_id, event_type_id=1))
+        session.add(Attendance(id=31, event_instance_id=31, user_id=1, is_planned=True))
+        session.flush()
+        session.add(Attendance_x_AttendanceType(attendance_id=31, attendance_type_id=HC))
+        session.commit()
+    return schedule
+
+
+def _scope(**kwargs):
+    scope = special_queries.calendar_scope_filter(**kwargs)
+    return [EventInstance.start_date >= START, EventInstance.is_active, *scope]
+
+
+def test_scope_over_several_regions_lists_each_regions_events(three_regions):
+    results = special_queries.home_schedule_query(1, _scope(region_ids=[100, 200]), limit=20)
+
+    assert [r.event.id for r in results] == [21, 5, 22, 3, 4, 1, 2]
+
+
+def test_ao_and_location_selections_from_different_regions_combine(three_regions):
+    """The home region groups by AO and Brook by location: either selection lets an event through."""
+    results = special_queries.home_schedule_query(
+        1, _scope(region_ids=[100, 200], ao_ids=[10], location_ids=[50]), limit=20
+    )
+
+    assert [r.event.id for r in results] == [21, 5, 3, 4, 1, 2]
+
+
+def test_users_events_without_a_region_scope_cover_every_region(three_regions):
+    results = special_queries.home_schedule_query(1, _scope(region_ids=None), limit=20, only_users_events=True)
+
+    assert [r.event.id for r in results] == [31, 3]
+
+
+def test_event_region_is_its_aos_parent_or_its_own_region(three_regions):
+    with Session(three_regions) as session:
+        session.add(
+            EventInstance(id=40, org_id=200, name="Region event", start_date=START, is_active=True, highlight=False)
+        )
+        session.commit()
+
+    assert special_queries.get_event_region_id(21) == 200
+    assert special_queries.get_event_region_id(40) == 200
+    assert special_queries.get_event_region_id(5) == 100
+    assert special_queries.get_event_region_id(999) is None
+
+
+@pytest.fixture
+def private_events(three_regions):
+    """Home event 5 and Brook event 21 are private; Brook event 22 belongs to a private series."""
+    with Session(three_regions) as session:
+        session.add(Event(id=1, org_id=20, name="Private series", start_date=START, is_private=True))
+        session.flush()
+        session.get(EventInstance, 5).is_private = True
+        session.get(EventInstance, 21).is_private = True
+        session.get(EventInstance, 22).series_id = 1
+        session.commit()
+    return three_regions
+
+
+def test_other_regions_private_events_are_left_out_and_the_home_regions_kept(private_events):
+    results = special_queries.home_schedule_query(1, _scope(region_ids=[100, 200], home_region_id=100), limit=20)
+
+    assert [r.event.id for r in results] == [5, 3, 4, 1, 2]
+
+
+def test_only_public_active_events_are_open_to_other_regions(private_events):
+    with Session(private_events) as session:
+        session.get(EventInstance, 31).is_active = False
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(3) is True
+    assert special_queries.is_event_open_to_other_regions(21) is False  # private event
+    assert special_queries.is_event_open_to_other_regions(22) is False  # private series
+    assert special_queries.is_event_open_to_other_regions(31) is False  # inactive
+    assert special_queries.is_event_open_to_other_regions(999) is False
+
+
+def test_selections_outside_the_scope_are_dropped(three_regions):
+    with Session(three_regions) as session:
+        session.add_all(
+            [
+                Location(id=51, org_id=20, name="Brook AO field", is_active=True),
+                Location(id=60, org_id=100, name="Home field", is_active=True),
+                EventType(id=3, name="Brook only", event_category="first_f", specific_org_id=200),
+                EventType(id=4, name="Home only", event_category="first_f", specific_org_id=100),
+            ]
+        )
+        session.commit()
+
+    # Brook (200) has left the scope: its AO, its locations (direct and through its AO) and its own type go.
+    assert special_queries.selections_in_scope([100, 300], [10, 20, 30], [], [1, 3, 4]) == ([10, 30], [], [1, 4])
+    assert special_queries.selections_in_scope([100, 300], [], [50, 51, 60], [], [100, 300]) == ([], [60], [])
+    # In scope, each kind is kept, in the order given.
+    assert special_queries.selections_in_scope([100, 200], [20], [], [3]) == ([20], [], [3])
+    assert special_queries.selections_in_scope([100, 200], [], [51, 50], [], [200]) == ([], [51, 50], [])
+
+
+def test_closed_events_are_not_open_to_other_regions(three_regions):
+    with Session(three_regions) as session:
+        session.get(EventInstance, 21).series_exception = Series_Exception.closed
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(21) is False
+    assert special_queries.is_event_open_to_other_regions(22) is True
+
+
+def test_other_planned_q_counts_only_someone_elses_planned_q(schedule):
+    # Event 3: Chip (2) is HC and Q; the viewer (1) and Dale (3) are HCs. Event 1 has only Dale's HC.
+    assert special_queries.has_other_planned_q(3, 1) is True
+    assert special_queries.has_other_planned_q(3, 2) is False
+    assert special_queries.has_other_planned_q(1, 1) is False
+
+
+def test_my_events_still_leave_out_other_regions_private_events(private_events):
+    # The viewer is also signed up for Brook's private event 21, its private-series event 22 and the home region's
+    # private event 5.
+    with Session(private_events) as session:
+        for attendance_id, event_id in [(41, 21), (42, 22), (43, 5)]:
+            session.add(Attendance(id=attendance_id, event_instance_id=event_id, user_id=1, is_planned=True))
+            session.flush()
+            session.add(Attendance_x_AttendanceType(attendance_id=attendance_id, attendance_type_id=HC))
+        session.commit()
+    mine = EventInstance.id.in_(
+        select(Attendance.event_instance_id).where(Attendance.user_id == 1, Attendance.is_planned)
+    )
+
+    results = special_queries.home_schedule_query(
+        1, [*_scope(region_ids=None, home_region_id=100), mine], limit=20, only_users_events=True
+    )
+
+    assert [r.event.id for r in results] == [5, 31, 3]
+
+
+def test_events_under_an_inactive_ao_or_region_are_not_open_to_other_regions(three_regions):
+    with Session(three_regions) as session:
+        session.get(Org, 20).is_active = False  # Brook AO
+        session.get(Org, 300).is_active = False  # the third region
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(21) is False
+    assert special_queries.is_event_open_to_other_regions(31) is False
+    assert special_queries.is_event_open_to_other_regions(3) is True
+
+
+def test_selections_the_filter_no_longer_offers_are_dropped(three_regions):
+    with Session(three_regions) as session:
+        session.add(Org(id=21, parent_id=200, org_type=Org_Type.ao, name="Closed AO", is_active=False))
+        session.add(Location(id=52, org_id=200, name="Old field", is_active=False))
+        session.commit()
+
+    # Brook lists AOs: its inactive AO 21 goes, and so does location 50, which the filter only offers when Brook
+    # lists locations.
+    assert special_queries.selections_in_scope([100, 200], [20, 21], [50], []) == ([20], [], [])
+    # Brook lists locations: its AO 20 goes, and so does inactive location 52.
+    assert special_queries.selections_in_scope([100, 200], [10, 20], [50, 52], [], [200]) == ([10], [50], [])

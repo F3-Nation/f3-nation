@@ -2,7 +2,7 @@
   "features/achievements.py": 4,
   "features/backblast.py": 13,
   "features/calendar/event_instance.py": 1,
-  "features/calendar/home.py": 13,
+  "features/calendar/home.py": 12,
   "features/calendar/nearby_events.py": 2,
   "features/connect.py": 1,
   "features/db_admin.py": 3,

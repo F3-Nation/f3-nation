@@ -250,6 +250,11 @@
       "scope": ["packages/api/**"]
     },
     {
+      "path": "docs/specs/slack-calendar-home-other-regions.md",
+      "description": "Feature spec: Slack Calendar Home showing other regions' events. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
