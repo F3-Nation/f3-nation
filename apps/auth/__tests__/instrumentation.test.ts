@@ -82,21 +82,24 @@ describe("auth instrumentation", () => {
       expect(registerLoggerErrorReporter).toHaveBeenCalledTimes(1);
     });
 
-    it("falls back to NODE_ENV when F3_CHANNEL is unset", async () => {
-      process.env.NEXT_RUNTIME = "nodejs";
-      process.env.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
-      mockEnv.F3_CHANNEL = undefined;
-      mockEnv.NODE_ENV = "production";
+    it.each([undefined, "", "production", "unknown-channel"])(
+      "falls back to NODE_ENV when F3_CHANNEL is %j",
+      async (channel) => {
+        process.env.NEXT_RUNTIME = "nodejs";
+        process.env.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
+        mockEnv.F3_CHANNEL = channel;
+        mockEnv.NODE_ENV = "production";
 
-      await register();
+        await register();
 
-      expect(registerObservability).toHaveBeenCalledWith({
-        serviceName: "auth",
-        environment: "production",
-        posthog: { apiKey: "phc_test" },
-      });
-      expect(registerLoggerErrorReporter).toHaveBeenCalledTimes(1);
-    });
+        expect(registerObservability).toHaveBeenCalledWith({
+          serviceName: "auth",
+          environment: "production",
+          posthog: { apiKey: "phc_test" },
+        });
+        expect(registerLoggerErrorReporter).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it("registers nothing off the Node runtime", async () => {
       process.env.NEXT_RUNTIME = "edge";

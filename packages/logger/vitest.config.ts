@@ -10,10 +10,10 @@ export default defineConfig({
       exclude: ["src/__tests__/fixtures/**"],
       thresholds: {
         autoUpdate: true,
-        statements: 82.92,
+        statements: 84.09,
         branches: 70.37,
-        functions: 50,
-        lines: 82.5,
+        functions: 53.84,
+        lines: 83.72,
       },
     },
   },

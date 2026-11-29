@@ -1,13 +1,26 @@
 import type { Instrumentation } from "next";
 
+const VALID_CHANNELS = new Set([
+  "local",
+  "ci",
+  "branch",
+  "dev",
+  "staging",
+  "prod",
+]);
+
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { registerObservability, registerLoggerErrorReporter } =
       await import("@acme/observability");
     const { env } = await import("~/env");
+    const environment =
+      env.F3_CHANNEL && VALID_CHANNELS.has(env.F3_CHANNEL)
+        ? env.F3_CHANNEL
+        : env.NODE_ENV;
     registerObservability({
       serviceName: "auth",
-      environment: env.F3_CHANNEL ?? env.NODE_ENV,
+      environment,
       posthog: { apiKey: process.env.NEXT_PUBLIC_POSTHOG_KEY },
     });
     registerLoggerErrorReporter();

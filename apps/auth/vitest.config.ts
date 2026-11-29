@@ -17,10 +17,10 @@ export default defineConfig({
       exclude: coverageExclude,
       thresholds: {
         autoUpdate: true,
-        statements: 91.26,
-        branches: 89.92,
+        statements: 91.27,
+        branches: 89.94,
         functions: 92.2,
-        lines: 91.64,
+        lines: 91.66,
       },
     },
   },

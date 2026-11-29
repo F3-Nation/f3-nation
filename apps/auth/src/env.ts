@@ -37,11 +37,10 @@ export const env = createEnv({
     DATABASE_PORT: z.coerce.number().min(1).default(5432),
     EMAIL_FROM: z.string().min(1),
     EMAIL_SERVER: z.string().min(1),
-    // Deployment channel used to separate environments in error reporting.
-    // Optional so services that haven't pushed it yet fall back to NODE_ENV.
-    F3_CHANNEL: z
-      .enum(["local", "ci", "branch", "dev", "staging", "prod"])
-      .optional(),
+    // Deployment channel used to label error reports. Optional and unvalidated
+    // here so a missing or misspelled value falls back in instrumentation
+    // instead of failing every route that loads ~/env.
+    F3_CHANNEL: z.string().optional(),
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("development"),
