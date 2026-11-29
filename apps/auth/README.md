@@ -219,7 +219,6 @@ apps/auth/
 │   ├── add-client.ts                          # Interactive OAuth client CLI
 │   └── cloud-run-env.sh                       # GCP Secret Manager setup
 ├── public/
-├── Dockerfile                                 # Multi-stage Docker build
 ├── SEED.md                                    # Architectural specification
 ├── package.json
 ├── next.config.js
@@ -551,15 +550,15 @@ All tables are defined in `packages/db/drizzle/schema.ts` using Drizzle ORM's `p
 
 ### Docker
 
-The Dockerfile uses a 3-stage build:
+Auth builds from the shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=auth`. It uses a 3-stage build:
 
 1. **Builder**: `node` alpine image (same version as `.nvmrc`) + corepack/pnpm + turbo prune for minimal workspace
 2. **Installer**: `pnpm install --frozen-lockfile` + `turbo build`
-3. **Runner**: Standalone Next.js output, non-root user (`auth`, UID 1001), port 8080 (Cloud Run default)
+3. **Runner**: Standalone Next.js output, non-root user (`nextjs`, UID 1001), port 8080 (Cloud Run default)
 
 ```bash
 # Build locally
-docker build -f apps/auth/Dockerfile -t f3-auth .
+docker build -f apps/Dockerfile.nextjs --build-arg APP=auth -t f3-auth .
 
 # Run (Cloud Run injects $PORT; locally default is 8080)
 docker run -p 8080:8080 --env-file .env f3-auth

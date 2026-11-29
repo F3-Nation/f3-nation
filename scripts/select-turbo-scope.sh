@@ -35,7 +35,7 @@ fi
 # include the Slackbot contract that checks every matrix Dockerfile exists.
 if [[ "$TURBO_SCOPE_TASK" == "test" ]]; then
   if ! deleted_dockerfiles="$(git diff --no-renames --diff-filter=D --name-only \
-    "$TURBO_SCM_BASE" "$TURBO_SCM_HEAD" -- ':(glob)apps/*/Dockerfile')"; then
+    "$TURBO_SCM_BASE" "$TURBO_SCM_HEAD" -- ':(glob)apps/*/Dockerfile' ':(glob)apps/Dockerfile.*')"; then
     use_full_workspace "Unable to check deleted Dockerfile test inputs"
   fi
   if [[ -n "$deleted_dockerfiles" ]]; then

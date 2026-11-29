@@ -125,7 +125,8 @@ blocklist of its own:
 - `globalDependencies` in `turbo.json` declares shared task inputs
   (`.github/docker-images.json`, `.github/workflows/ci.yml`, `.gitignore`,
   `.nvmrc`, `.prettierignore`,
-  `.python-version`, `apps/*/Dockerfile`, `pyproject.toml`, `uv.lock`, and
+  `.python-version`, `apps/*/Dockerfile`, `apps/Dockerfile.*`, `pyproject.toml`,
+  `uv.lock`, and
   `scripts/python-task.sh`). These shared dependencies contribute to cache
   hashing and affected selection. `.nvmrc` is included because every affected
   job takes its Node version from it. The CI workflow and the Docker image

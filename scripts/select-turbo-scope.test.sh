@@ -223,9 +223,9 @@ if [[ -x "$real_turbo" ]]; then
   assert_eq "workflow-only changes invalidate the Slackbot test hash" "changed" \
     "$(if [[ -n "$baseline_test_hash" && -n "$workflow_test_hash" && "$baseline_test_hash" != "$workflow_test_hash" ]]; then echo changed; else echo unchanged; fi)"
 
-  # A deleted global Dockerfile changes the hash, but Turbo's package-level
+  # A deleted shared Dockerfile changes the hash, but Turbo's package-level
   # affected plan can still omit Slackbot. Exercise the actual selector too.
-  git -C "$integration_repo" rm --quiet apps/admin/Dockerfile || exit 1
+  git -C "$integration_repo" rm --quiet apps/Dockerfile.nextjs || exit 1
   git -C "$integration_repo" \
     -c user.email=test@example.com \
     -c user.name="Turbo scope test" \
@@ -247,7 +247,7 @@ if [[ -x "$real_turbo" ]]; then
         typeof task.command === "string" && task.command.trim().length > 0 &&
         task.command !== "<NONEXISTENT>")) process.exit(1);' \
     "${tmp_dir}/dockerfile-affected-plan.json"
-  assert_eq "Dockerfile deletion has a runnable Admin task rather than an empty plan" "0" "$?"
+  assert_eq "shared Dockerfile deletion has a runnable Admin task rather than an empty plan" "0" "$?"
 
   : >"${tmp_dir}/real-github-env"
   (
