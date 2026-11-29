@@ -310,3 +310,5 @@ Before your first PostHog command in a session, run `posthog-cli api --agent-hel
 Before starting a PostHog task, run `posthog-cli api skill list` and check for a skill matching the task. If one matches, install it with `posthog-cli api skill install <skill-id>` (add `--force` to refresh an already-installed skill), then read `.agents/skills/<skill-id>/SKILL.md` and follow it. Skills contain task-specific workflows that individual tools do not.
 
 </posthog>
+
+Most contributors have no access to F3's PostHog project. If `posthog-cli` is not installed or not logged in, skip the steps above: don't install it, log in, or ask the user to. Use PostHog MCP if it is connected; otherwise tell the user the task needs PostHog access.
