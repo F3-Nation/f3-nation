@@ -452,3 +452,66 @@ def test_a_locally_rebound_model_name_resolves_through_its_binding(tmp_path):
     )
 
     assert _tables(result) == ["orgs", UNRESOLVED, UNRESOLVED]
+
+
+def test_model_names_follow_python_scopes(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def inner_binding_stays_inner(session):
+            def inner():
+                User = SlackSpace
+            rows = session.query(User, Org).all()
+            for row in rows:
+                session.add(row[0])
+
+        def closure(session):
+            SlackSpace = Org
+            def inner():
+                session.add(SlackSpace())
+
+        def inner_row_stays_inner(session):
+            def inner():
+                row = SlackSpace()
+            session.add(row)
+
+        def nested_bot_owned_write(session):
+            def inner():
+                session.add(SlackSpace())
+
+        class Holder:
+            SlackSpace = Org
+
+            def save(self, session):
+                session.add(SlackSpace())
+        """,
+    )
+
+    assert _tables(result) == ["users", UNRESOLVED, UNRESOLVED]
+
+
+def test_module_and_global_rebinding_shadow_model_names(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        SlackSpace = Org
+
+        def save(session):
+            session.add(SlackSpace())
+        """,
+    )
+    rebound = _scan_source(
+        tmp_path,
+        """
+        def rebind():
+            global SlackSpace
+            SlackSpace = Org
+
+        def save(session):
+            session.add(SlackSpace())
+        """,
+        name="features/other.py",
+    )
+
+    assert _tables(result) == [UNRESOLVED]
+    assert _tables(rebound, "features/other.py") == [UNRESOLVED]
