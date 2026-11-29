@@ -61,12 +61,37 @@ WRITE_STATEMENTS = frozenset({"insert", "update", "delete"})
 READ_STATEMENTS = frozenset({"select", "union", "union_all", "intersect", "except_", "exists"})
 # Calls whose first argument names the model of the rows they return.
 MODEL_QUERIES = frozenset({"select", "query"})
+# Chained Query methods that keep the column tuple shape of session.query(...).
+QUERY_ROW_METHODS = frozenset(
+    {
+        "all",
+        "distinct",
+        "filter",
+        "filter_by",
+        "join",
+        "limit",
+        "offset",
+        "options",
+        "order_by",
+        "outerjoin",
+        "params",
+        "select_from",
+        "where",
+    }
+)
 
 
 @dataclass(frozen=True)
 class Write:
     line: int
     table: str
+
+
+@dataclass(frozen=True)
+class _IterItem:
+    """One element yielded by iterating over `iterable`."""
+
+    iterable: ast.AST
 
 
 def _model_tables():
@@ -89,6 +114,12 @@ def _table_name(table):
     return f"{table.schema}.{table.name}" if table.schema else table.name
 
 
+def _const_index(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return node.value if node.value >= 0 else None
+    return None
+
+
 def _call_name(call):
     func = call.func
     if isinstance(func, ast.Name):
@@ -99,12 +130,37 @@ def _call_name(call):
 
 
 # Stands in for a value bound some way the resolver can't follow (a parameter,
-# a loop target, tuple unpacking), so the variable resolves as unknown.
+# an augmented assignment, tuple unpacking), so the variable resolves as unknown.
 _UNKNOWN_VALUE = ast.Constant(value=...)
+
+FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+SCOPES = (*FUNCTION_SCOPES, ast.ClassDef)
+
+
+def _evaluated_outside(scope):
+    """The parts of a nested def, lambda or class that Python evaluates in the enclosing scope."""
+    if isinstance(scope, ast.ClassDef):
+        return [*scope.decorator_list, *scope.bases, *(keyword.value for keyword in scope.keywords)]
+    decorators = [] if isinstance(scope, ast.Lambda) else scope.decorator_list
+    return [*decorators, *scope.args.defaults, *(d for d in scope.args.kw_defaults if d is not None)]
+
+
+def _scope_nodes(scope):
+    """Yield the nodes evaluated in `scope` itself, not inside a nested def, lambda or class body.
+
+    Comprehensions stay in: their loop variables are local to them, so keeping
+    them can only count more writes, and an assignment expression inside one
+    binds in the enclosing function.
+    """
+    pending = list(scope.body) if isinstance(scope.body, list) else [scope.body]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(_evaluated_outside(node) if isinstance(node, SCOPES) else ast.iter_child_nodes(node))
 
 
 def _assignments(scope):
-    """Map each variable name in a function to every value bound to it."""
+    """Map each variable name bound in a scope to every value bound to it."""
     values = {}
     mutations = []
 
@@ -129,13 +185,21 @@ def _assignments(scope):
         for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
             if arg is not None:
                 values.setdefault(arg.arg, []).append(_UNKNOWN_VALUE)
-    for node in ast.walk(scope):
-        if isinstance(node, ast.Assign):
+    for node in _scope_nodes(scope):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            values.setdefault(node.name, []).append(_UNKNOWN_VALUE)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            values.setdefault(node.name, []).append(_UNKNOWN_VALUE)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            values.setdefault(node.rest, []).append(_UNKNOWN_VALUE)
+        elif isinstance(node, ast.Assign):
             for target in node.targets:
                 bind(target, node.value)
         elif isinstance(node, ast.AnnAssign):
             bind(node.target, node.value)
-        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension)):
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            bind(node.target, _IterItem(node.iter))
+        elif isinstance(node, ast.AugAssign):
             bind(node.target, None)
         elif isinstance(node, ast.NamedExpr):
             bind(node.target, node.value)
@@ -190,7 +254,8 @@ def _grounded(assignments):
     """
 
     def referenced(value):
-        return {n.id for n in ast.walk(value) if isinstance(n, ast.Name) and n.id in assignments}
+        root = value.iterable if isinstance(value, _IterItem) else value
+        return {n.id for n in ast.walk(root) if isinstance(n, ast.Name) and n.id in assignments}
 
     refs = {name: [referenced(value) for value in values] for name, values in assignments.items()}
     grounded = set()
@@ -211,9 +276,10 @@ class _Resolver:
     writes nothing (a read, or None), or None when it can't be told.
     """
 
-    def __init__(self, assignments, aliases):
+    def __init__(self, assignments, aliases, outer_names=frozenset()):
         self.assignments = assignments
         self.aliases = aliases
+        self.outer_names = outer_names
         self.visiting = set()
         self.grounded = _grounded(assignments)
 
@@ -224,7 +290,7 @@ class _Resolver:
         if isinstance(node, ast.Constant) and node.value is None:
             return set()
         if isinstance(node, ast.Name):
-            if node.id in MODEL_TABLES:
+            if self._is_model_name(node.id):
                 return {MODEL_TABLES[node.id]}
             return self._variable(node.id, self.tables)
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
@@ -233,6 +299,39 @@ class _Resolver:
             return self.tables(node.elt)
         if isinstance(node, ast.Call):
             return self._call(node)
+        if isinstance(node, ast.Subscript):
+            return self._subscript(node)
+        return None
+
+    def _is_model_name(self, name):
+        # A binding anywhere in this scope makes the name local to all of it; a binding in an
+        # enclosing function or the module, or a global/nonlocal rebinding, is visible here too.
+        return name in MODEL_TABLES and name not in self.assignments and name not in self.outer_names
+
+    def _subscript(self, node):
+        index = _const_index(node.slice)
+        if index is None:
+            return None
+        return self._row_column(node.value, index)
+
+    def _row_column(self, node, index):
+        if isinstance(node, ast.Name):
+            return self._variable(node.id, lambda value: self._row_column(value, index))
+        if isinstance(node, _IterItem):
+            return self._query_column(node.iterable, index)
+        return None
+
+    def _query_column(self, node, index):
+        while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "query" and _is_session(node.func.value):
+                if index >= len(node.args) or any(isinstance(arg, ast.Starred) for arg in node.args[: index + 1]):
+                    return None
+                return self.tables(node.args[index])
+            if node.func.attr not in QUERY_ROW_METHODS:
+                return None
+            node = node.func.value
+        if isinstance(node, ast.Name):
+            return self._variable(node.id, lambda value: self._query_column(value, index))
         return None
 
     def _all(self, nodes, resolve=None):
@@ -309,6 +408,9 @@ class _Resolver:
     def _call(self, call):
         name = _call_name(call)
         if name in MODEL_TABLES:
+            # A call through a shadowed model name builds whatever the name holds.
+            if isinstance(call.func, ast.Name) and not self._is_model_name(name):
+                return None
             return {MODEL_TABLES[name]}
         # DbManager.create_record(record) returns the record it saved.
         if name in DB_MANAGER_WRITES:
@@ -418,8 +520,8 @@ def _shared_label(tables):
     return ", ".join(shared) or None
 
 
-def _writes_in_scope(scope, calls, aliases):
-    resolver = _Resolver(_assignments(scope), aliases)
+def _writes_in_scope(scope, calls, aliases, outer_names=frozenset()):
+    resolver = _Resolver(_assignments(scope), aliases, outer_names)
     for call in calls:
         tables = _written_tables(call, resolver)
         if tables is NOT_A_WRITE:
@@ -440,18 +542,33 @@ def _import_aliases(tree):
 
 
 def _calls_by_scope(tree):
-    """Group each call under the innermost function (or module) that contains it."""
-    groups = {}
+    """Group each call under the innermost function, lambda, class (or module) that contains it.
+
+    Also returns each scope's enclosing scopes, innermost first.
+    """
+    groups, enclosing = {}, {tree: []}
 
     def visit(node, scope):
         for child in ast.iter_child_nodes(node):
-            child_scope = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) else scope
+            child_scope = scope
+            if isinstance(child, SCOPES):
+                child_scope = child
+                enclosing[child] = [scope, *enclosing[scope]]
             if isinstance(child, ast.Call):
                 groups.setdefault(child_scope, []).append(child)
             visit(child, child_scope)
 
     visit(tree, tree)
-    return groups
+    return groups, enclosing
+
+
+def _outer_names(scope, enclosing, bound, rebound):
+    """Names bound in the enclosing scopes `scope` can see: functions and the module, not class bodies."""
+    names = set(rebound)
+    for outer in enclosing[scope]:
+        if not isinstance(outer, ast.ClassDef):
+            names |= bound[outer]
+    return frozenset(names)
 
 
 def scan(root):
@@ -464,9 +581,16 @@ def scan(root):
         rel = "/".join(parts)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         aliases = _import_aliases(tree)
+        # A global or nonlocal statement can rebind a name in another scope, so it shadows everywhere.
+        rebound = {
+            name for node in ast.walk(tree) if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names
+        }
+        groups, enclosing = _calls_by_scope(tree)
+        bound = {scope: frozenset(_assignments(scope)) for scope in enclosing}
         writes = []
-        for scope, calls in _calls_by_scope(tree).items():
-            writes.extend(_writes_in_scope(scope, calls, aliases))
+        for scope, calls in groups.items():
+            outer_names = _outer_names(scope, enclosing, bound, rebound)
+            writes.extend(_writes_in_scope(scope, calls, aliases, outer_names))
         if writes:
             result[rel] = sorted(writes, key=lambda w: w.line)
     return result
