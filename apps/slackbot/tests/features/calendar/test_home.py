@@ -107,7 +107,10 @@ HANDLER_HOME_REGION = 1
 @pytest.fixture(autouse=True)
 def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: HANDLER_HOME_REGION)
-    # Database lookups covered by the Postgres tests: every event is public, every selection in scope.
+    # Database lookups covered by the Postgres tests: no other region is known or nearby, every event is public and
+    # every selection in scope. Tests that need regions patch them over these.
+    monkeypatch.setattr(home, "get_active_regions", lambda _ids: [])
+    monkeypatch.setattr(home, "get_nearby_regions", lambda _org_id: [])
     monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: True)
     monkeypatch.setattr(home, "selections_in_scope", lambda _scope, aos, locations, types: (aos, locations, types))
 
