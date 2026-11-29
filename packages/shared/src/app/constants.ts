@@ -3,9 +3,9 @@ import { z } from "zod";
 export const F3_NATION_ORG_ID = 1;
 
 /**
- * Ids of the `attendance_types` rows that writers link attendance records to
- * and the deprecated `attendanceTypes` response field reports. They must match
- * the rows in the database and in the local seed.
+ * Fixed ids of the PAX, Q and Co-Q `attendance_types` rows. Code uses them
+ * without looking them up, so every environment's table must use these ids;
+ * the local seed builds its rows from this constant.
  */
 export const ATTENDANCE_TYPE_IDS = { PAX: 1, Q: 2, COQ: 3 } as const;
 
