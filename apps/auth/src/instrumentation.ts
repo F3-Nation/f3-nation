@@ -1,8 +1,23 @@
 import type { Instrumentation } from "next";
 
-// Log uncaught server-side request errors through the app logger. The digest
-// matches the Reference shown on the error screen. Report the route template,
-// never the resolved path, which can carry ids or tokens.
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { registerObservability, registerLoggerErrorReporter } =
+      await import("@acme/observability");
+    const { env } = await import("~/env");
+    registerObservability({
+      serviceName: "auth",
+      environment: env.F3_CHANNEL ?? env.NODE_ENV,
+      posthog: { apiKey: process.env.NEXT_PUBLIC_POSTHOG_KEY },
+    });
+    registerLoggerErrorReporter();
+  }
+}
+
+// Log uncaught server-side request errors through the app logger (which also
+// forwards them to the error tracker via the registered logger bridge). The
+// digest matches the Reference shown on the error screen. Report the route
+// template, never the resolved path, which can carry ids or tokens.
 export const onRequestError: Instrumentation.onRequestError = async (
   err,
   request,
@@ -10,6 +25,7 @@ export const onRequestError: Instrumentation.onRequestError = async (
 ) => {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { logError } = await import("~/lib/logging");
+  const { flushObservability } = await import("@acme/observability");
   const digest =
     err instanceof Error && "digest" in err ? String(err.digest) : undefined;
   logError(
@@ -22,4 +38,7 @@ export const onRequestError: Instrumentation.onRequestError = async (
     },
     err,
   );
+  // The logger bridge reports asynchronously; flush before Cloud Run can reap
+  // a scale-to-zero instance.
+  await flushObservability();
 };
