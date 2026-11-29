@@ -143,8 +143,8 @@ their own query schedule.
   upcoming change (closed, different time, or a different location) and whose
   description differs from the series' description WHEN its workout's panel is
   open THEN that description shows under the date's row in the upcoming-changes
-  box, with URLs as links, and the panel's Notes still show the series
-  description.
+  box, with URLs as links. When the parent series' panel is open, its Notes
+  continue to show the series description.
 - **AC-21** — GIVEN a series date whose description is blank or matches the
   series' description, ignoring surrounding whitespace and line-ending style,
   THEN no note shows under its row. (Generated dates carry a copy of the
