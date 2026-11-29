@@ -112,6 +112,7 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "get_active_regions", lambda _ids: [])
     monkeypatch.setattr(home, "get_nearby_regions", lambda _org_id: [])
     monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: True)
+    monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
     monkeypatch.setattr(home, "selections_in_scope", lambda _scope, aos, locations, types: (aos, locations, types))
 
 
@@ -166,7 +167,7 @@ def _render(
         ),
         patch(
             "features.calendar.home.get_target_settings",
-            side_effect=lambda org_id: known[org_id].settings if org_id in known else None,
+            side_effect=lambda org_id, stored=False: known[org_id].settings if org_id in known else None,
         ),
         patch("features.calendar.home.get_nearby_regions", return_value=list(nearby)) as nearby_lookup,
         patch("features.calendar.home.home_schedule_query", return_value=events) as schedule_query,
@@ -1230,6 +1231,44 @@ def test_ao_options_stop_at_slacks_limit_home_region_first():
     assert [(g["label"]["text"], len(g["options"])) for g in groups] == [("Home", 90), ("Cedar", 10)]
 
 
+def test_a_selected_place_past_slacks_limit_keeps_its_option():
+    # Cedar's AO 130 was selected; the home region's 90 AOs and Cedar's others would push it past the limit.
+    body = _region_body(
+        {actions.CALENDAR_HOME_REGION_SEARCH: ["300"], actions.CALENDAR_HOME_AO_FILTER: ["ao:130"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+    aos = [SimpleNamespace(id=i, name=f"AO {i:03}", parent_id=25273) for i in range(1, 91)]
+    aos += [SimpleNamespace(id=i, name=f"AO {i:03}", parent_id=300) for i in range(101, 131)]
+
+    view, _ = _render([], body, regions=[CEDAR], records={Org: aos})
+
+    element = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_AO_FILTER)["element"]
+    cedar = [o["value"] for o in element["option_groups"][1]["options"]]
+    assert sum(len(g["options"]) for g in element["option_groups"]) == 100
+    assert cedar == [f"ao:{i}" for i in range(101, 110)] + ["ao:130"]
+    assert [o["value"] for o in element["initial_options"]] == ["ao:130"]
+
+
+def test_event_type_options_stop_at_slacks_limit():
+    types = [SimpleNamespace(id=i, name=f"Type {i:03}") for i in range(1, 131)]
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS, value="show")
+
+    view, _ = _render([], body, records={EventType: types})
+
+    element = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_EVENT_TYPE_FILTER)
+    assert len(element["element"]["options"]) == 100
+
+
+def test_another_regions_take_q_option_follows_its_saved_settings(monkeypatch):
+    # This instance's cache says Not allowed; the region has since saved Allowed through another instance.
+    cached, saved = _brook_settings(downrange_allow_take_q=False), _brook_settings(downrange_allow_take_q=True)
+    monkeypatch.setattr(home, "get_target_settings", lambda org_id, stored=False: saved if stored else cached)
+
+    visiting = home._Regions(SimpleNamespace(org_id=1)).visiting(200)
+
+    assert visiting.allow_take_q is True
+
+
 def test_event_types_cover_every_region_in_scope():
     body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
 
@@ -1310,7 +1349,7 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
         "1700000000.000100",
         "U_ACTOR",
     )
-    assert reply.kwargs == {"is_hc": True, "user_label": "Pickle &lt;!here&gt;"}
+    assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
 
 
 def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_workspace(brook_event):
@@ -1319,7 +1358,11 @@ def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_works
     home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
     brook_event.database.delete_records.assert_called_once()
-    assert home.post_hc_thread_reply.call_args.kwargs == {"is_hc": False, "user_label": "<@U_THERE>"}
+    assert home.post_hc_thread_reply.call_args.kwargs == {
+        "is_hc": False,
+        "event_instance_id": 7,
+        "user_label": "<@U_THERE>",
+    }
 
 
 @pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event", "Edit Backblast"])
@@ -1400,6 +1443,27 @@ def test_hc_on_another_regions_event_is_kept_when_that_workspace_rejects_the_upd
     assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
     home.build_home_form.assert_called_once()
     assert "event instance 7 in the workspace of region 200" in logger.error.call_args.args[0]
+
+
+def test_take_q_on_another_regions_event_already_taken_by_someone_else_is_refused(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "has_other_planned_q", lambda event_id, user_id: (event_id, user_id) == (7, 42))
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    brook_event.target_client.chat_update.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(brook_event):
+    brook_event.target_client.chat_update.side_effect = RuntimeError("message_not_found")
+    brook_event.target_client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.0001"}
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.0001")
 
 
 def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):

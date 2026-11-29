@@ -153,14 +153,16 @@ def get_nearby_regions(org_id: int, max_miles: float = NEARBY_REGION_MILES) -> L
 
     Returns nothing when this region has no mapped location to measure from.
     """
-    center = get_region_midpoint(org_id)
+    midpoints = region_midpoints()
+    # Measured from this region's centre as region_midpoints computes it, so every distance uses one definition.
+    center = next((m for m in midpoints if m.org_id == org_id), None)
     if center is None:
         return []
     nearby = []
-    for midpoint in region_midpoints():
+    for midpoint in midpoints:
         if midpoint.org_id == org_id:
             continue
-        distance = haversine_miles(center[0], center[1], midpoint.latitude, midpoint.longitude)
+        distance = haversine_miles(center.latitude, center.longitude, midpoint.latitude, midpoint.longitude)
         if distance <= max_miles:
             nearby.append(NearbyRegion(org_id=midpoint.org_id, name=midpoint.name, distance_miles=distance))
     return sorted(nearby, key=lambda r: (r.distance_miles, r.name))

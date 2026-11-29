@@ -100,13 +100,14 @@ region decides whether PAX from other regions may take its Qs this way.
   unset counts as Allowed. Saving stores the choice. A region not on Slack has
   no Downrange settings, so its Qs can always be taken.
 - **AC-15** — GIVEN a region does not allow it WHEN a member of another region
-  takes the Q of its event (from a calendar drawn before the change) THEN no
+  takes the Q of its event (from a calendar drawn while it still allowed it) THEN no
   attendance is written and the member is told the Q is taken in that
   region's own Slack. The check reads the region's saved settings.
 - **AC-16** — GIVEN another region's event WHEN an action other than those in
-  AC-10 arrives for it, or the event is private or inactive, THEN nothing is
-  written and nothing is opened. The event's region and visibility are read
-  from the database when the action arrives.
+  AC-10 arrives for it, or the event is private, inactive or closed, THEN
+  nothing is written and nothing is opened. Take Q is also refused, with a
+  notice, when someone else is already its Q. The event's region, visibility
+  and Qs are read from the database when the action arrives.
 - **AC-17** — GIVEN an HC, Un-HC or Take Q on another region's event WHEN
   updating that region's preblast post fails THEN the attendance stays
   recorded, the calendar redraws, and the failure is logged without an error

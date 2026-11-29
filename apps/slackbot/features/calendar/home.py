@@ -52,6 +52,7 @@ from utilities.database.special_queries import (
     get_admin_users,
     get_aoq_users,
     get_event_region_id,
+    has_other_planned_q,
     home_schedule_query,
     is_event_open_to_other_regions,
     selections_in_scope,
@@ -147,7 +148,8 @@ class _Regions:
 
     def settings(self, org_id: int) -> SlackSettings | None:
         if org_id not in self._settings:
-            self._settings[org_id] = get_target_settings(org_id)
+            # Saved settings, so a change another region made through any instance shows on this calendar.
+            self._settings[org_id] = get_target_settings(org_id, stored=True)
         return self._settings[org_id]
 
     def group_by(self, org_id: int) -> str:
@@ -213,8 +215,8 @@ def _int_values(filter_data: dict, key: str) -> list[int]:
 
 
 def _group_selections(values: list[str], home_group_by: str) -> tuple[list[int], list[int]]:
-    """Split AO / location filter values (`ao:<id>`, `loc:<id>`) into AO ids and location ids. A bare id, saved
-    before values carried their kind, is read with this region's grouping."""
+    """Split AO / location filter values (`ao:<id>`, `loc:<id>`) into AO ids and location ids. A bare id carries no
+    kind, so it is read with this region's grouping, which is what a single-region filter lists."""
     ao_ids: list[int] = []
     location_ids: list[int] = []
     for value in values:
@@ -227,17 +229,45 @@ def _group_selections(values: list[str], home_group_by: str) -> tuple[list[int],
     return ao_ids, location_ids
 
 
+def _cap_options(
+    options: list[orm.SelectorOption], selected: set[str], limit: int = SLACK_SELECT_OPTION_LIMIT
+) -> list[orm.SelectorOption]:
+    """At most `limit` options, earliest first, always keeping the selected ones: an option left out can't be shown
+    as selected, and the next filter change would drop its selection."""
+    room = limit - sum(1 for o in options if o.value in selected)
+    kept = []
+    for option in options:
+        if option.value in selected:
+            kept.append(option)
+        elif room > 0:
+            kept.append(option)
+            room -= 1
+    return kept[:limit]
+
+
 def _fill_filter_options(
-    filter_inputs: list[orm.InputBlock], regions: _Regions, scope_ids: list[int], logger: Logger
+    filter_inputs: list[orm.InputBlock],
+    regions: _Regions,
+    scope_ids: list[int],
+    logger: Logger,
+    selected: dict | None = None,
 ) -> list[orm.InputBlock]:
-    """Fill in the options that depend on the regions in scope, and return the inputs to show."""
+    """Fill in the options that depend on the regions in scope, and return the inputs to show. `selected` maps a
+    filter's action id to its selected values, which are kept when a list is cut to Slack's limit."""
+
+    def chosen(action: str) -> set[str]:
+        return {str(v) for v in (safe_get(selected, action) or [])}
+
     try:
         nearby = get_nearby_regions(regions.home_id)
     except Exception as e:
         logger.error(f"Error finding regions near region {regions.home_id}: {e}")
         nearby = []
-    _input(filter_inputs, actions.CALENDAR_HOME_NEARBY_REGIONS).element.options = orm.as_selector_options(
-        names=[f"{r.name} ({r.distance_miles:.0f} mi)" for r in nearby], values=[str(r.org_id) for r in nearby]
+    _input(filter_inputs, actions.CALENDAR_HOME_NEARBY_REGIONS).element.options = _cap_options(
+        orm.as_selector_options(
+            names=[f"{r.name} ({r.distance_miles:.0f} mi)" for r in nearby], values=[str(r.org_id) for r in nearby]
+        ),
+        chosen(actions.CALENDAR_HOME_NEARBY_REGIONS),
     )
 
     regions.load(scope_ids)
@@ -273,11 +303,11 @@ def _fill_filter_options(
                     orm.as_selector_options([get_location_display_name(location)], [f"loc:{location.id}"])
                 )
 
-    # Slack takes at most 100 options, so earlier regions (this one first) keep theirs.
-    remaining = SLACK_SELECT_OPTION_LIMIT
+    # Slack takes at most 100 options, so earlier regions (this one first) keep theirs, after the selected ones.
+    all_groups = [o for r in scope_ids for o in groups[r]]
+    kept = {id(o) for o in _cap_options(all_groups, chosen(actions.CALENDAR_HOME_AO_FILTER))}
     for region_id in scope_ids:
-        groups[region_id] = groups[region_id][:remaining]
-        remaining -= len(groups[region_id])
+        groups[region_id] = [o for o in groups[region_id] if id(o) in kept]
     group_input = _input(filter_inputs, actions.CALENDAR_HOME_AO_FILTER)
     kinds = set(group_by.values())
     label = "Filter AOs / Locations" if len(kinds) > 1 else ("Filter AOs" if kinds == {"ao"} else "Filter Locations")
@@ -294,8 +324,9 @@ def _fill_filter_options(
         EventType,
         filters=[or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None))],
     )
-    _input(filter_inputs, actions.CALENDAR_HOME_EVENT_TYPE_FILTER).element.options = orm.as_selector_options(
-        names=[t.name for t in event_types], values=[str(t.id) for t in event_types]
+    _input(filter_inputs, actions.CALENDAR_HOME_EVENT_TYPE_FILTER).element.options = _cap_options(
+        orm.as_selector_options(names=[t.name for t in event_types], values=[str(t.id) for t in event_types]),
+        chosen(actions.CALENDAR_HOME_EVENT_TYPE_FILTER),
     )
     # Slack rejects a static select with no options, so the nearby picker shows only when there is a region to pick.
     return [b for b in filter_inputs if b.action != actions.CALENDAR_HOME_NEARBY_REGIONS or nearby]
@@ -553,7 +584,7 @@ def build_home_form(
     metadata["filters_open"] = filters_open
 
     if filters_open:
-        filter_inputs = _fill_filter_options(filter_inputs, regions, scope_ids, logger)
+        filter_inputs = _fill_filter_options(filter_inputs, regions, scope_ids, logger, existing_filter_data)
         _input(filter_inputs, actions.CALENDAR_HOME_REGION_SEARCH).element.initial_value = [
             {"text": regions.name(i), "value": str(i)}
             for i in _int_values(existing_filter_data, actions.CALENDAR_HOME_REGION_SEARCH)
@@ -964,6 +995,7 @@ def handle_assign_q_form(
 
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
 OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
+Q_TAKEN_TEXT = "Someone has already taken this Q."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
 
 
@@ -1064,6 +1096,7 @@ def _update_preblast_post(
     posted_channel = PreblastService().resolve_posted_channel(
         preblast_info.event_record, get_preblast_channel(region_record, preblast_info)
     )
+    thread_channel, thread_ts = posted_channel, preblast_ts
     try:
         _send_preblast_blocks(
             client.chat_update,
@@ -1076,7 +1109,7 @@ def _update_preblast_post(
         )
     except Exception as e:
         logger.error(f"Error updating preblast post, posting a new one: {e}")
-        _send_preblast_blocks(
+        response, _ = _send_preblast_blocks(
             client.chat_postMessage,
             blocks,
             logger,
@@ -1084,15 +1117,19 @@ def _update_preblast_post(
             text="Event Preblast",
             metadata={"event_type": "preblast", "event_payload": metadata},
         )
+        # The HC announcement belongs in the new post's thread, since the old one is gone.
+        thread_channel, thread_ts = safe_get(response, "channel"), safe_get(response, "ts")
     if hc_action is not None:
         post_hc_thread_reply(
             client,
             logger,
             region_record,
-            posted_channel,
-            preblast_ts,
+            thread_channel,
+            thread_ts,
             slack_user_id,
             is_hc=hc_action,
+            # Lets the reply skip an HC or Un-HC it already announced, such as a repeated tap.
+            event_instance_id=event_instance_id,
             user_label=user_label,
         )
 
@@ -1238,6 +1275,14 @@ def _handle_other_region_event(
             logger.warning(f"Calendar Home refused Take Q on event instance {event_instance_id}: region turned it off")
             _push_notice(
                 client, body, "Take Q", [{"type": "section", "text": {"type": "mrkdwn", "text": TAKE_Q_OFF_TEXT}}]
+            )
+            build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+            return
+        if has_other_planned_q(event_instance_id, user_id):
+            # Someone took the Q after the calendar was drawn.
+            logger.warning(f"Calendar Home refused Take Q on event instance {event_instance_id}: Q already taken")
+            _push_notice(
+                client, body, "Take Q", [{"type": "section", "text": {"type": "mrkdwn", "text": Q_TAKEN_TEXT}}]
             )
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
             return

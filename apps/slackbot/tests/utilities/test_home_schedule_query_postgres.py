@@ -13,6 +13,7 @@ from f3_data_models.models import (
     Location,
     Org,
     Org_Type,
+    Series_Exception,
     User,
 )
 from sqlalchemy import text
@@ -342,3 +343,19 @@ def test_selections_outside_the_scope_are_dropped(three_regions):
         [1, 4],
     )
     assert special_queries.selections_in_scope([100, 200], [20], [51, 50], [3]) == ([20], [51, 50], [3])
+
+
+def test_closed_events_are_not_open_to_other_regions(three_regions):
+    with Session(three_regions) as session:
+        session.get(EventInstance, 21).series_exception = Series_Exception.closed
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(21) is False
+    assert special_queries.is_event_open_to_other_regions(22) is True
+
+
+def test_other_planned_q_counts_only_someone_elses_planned_q(schedule):
+    # Event 3: Chip (2) is HC and Q; the viewer (1) and Dale (3) are HCs. Event 1 has only Dale's HC.
+    assert special_queries.has_other_planned_q(3, 1) is True
+    assert special_queries.has_other_planned_q(3, 2) is False
+    assert special_queries.has_other_planned_q(1, 1) is False

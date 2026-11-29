@@ -18,6 +18,7 @@ from f3_data_models.models import (
     Role,
     Role_x_Permission,
     Role_x_User_x_Org,
+    Series_Exception,
     SlackUser,
     User,
 )
@@ -224,14 +225,39 @@ def get_event_region_id(event_instance_id: int) -> int | None:
 
 
 def is_event_open_to_other_regions(event_instance_id: int) -> bool:
-    """Whether members of other regions may see and act on an event: it is active and neither it nor its series is
-    private."""
+    """Whether members of other regions may act on an event: it is active, not closed, and neither it nor its series
+    is private."""
     with get_session() as session:
         return (
             session.scalar(
                 select(EventInstance.id).where(
-                    EventInstance.id == event_instance_id, EventInstance.is_active.is_(True), _public_event()
+                    EventInstance.id == event_instance_id,
+                    EventInstance.is_active.is_(True),
+                    or_(
+                        EventInstance.series_exception.is_(None),
+                        EventInstance.series_exception != Series_Exception.closed,
+                    ),
+                    _public_event(),
                 )
+            )
+            is not None
+        )
+
+
+def has_other_planned_q(event_instance_id: int, user_id: int) -> bool:
+    """Whether someone other than `user_id` is a planned Q or Co-Q of the event."""
+    with get_session() as session:
+        return (
+            session.scalar(
+                select(Attendance.id)
+                .join(Attendance_x_AttendanceType, Attendance_x_AttendanceType.attendance_id == Attendance.id)
+                .where(
+                    Attendance.event_instance_id == event_instance_id,
+                    Attendance.user_id != user_id,
+                    Attendance.is_planned.is_(True),
+                    Attendance_x_AttendanceType.attendance_type_id.in_(_Q_ATTENDANCE_TYPES),
+                )
+                .limit(1)
             )
             is not None
         )
@@ -297,8 +323,8 @@ class RegionMidpoint:
 def region_midpoints() -> list[RegionMidpoint]:
     """Every active region's centre: the average position of the active, mapped locations on the region and its AOs.
 
-    Matches `get_region_midpoint` in `features/calendar/nearby_events.py`, for all regions in one query. Regions with no
-    mapped location are left out.
+    A location at latitude or longitude 0 counts as unmapped, since a zero there marks a coordinate never set rather
+    than a real place. Regions with no mapped location are left out.
     """
     region = aliased(Org)
     region_id = case((Org.org_type == Org_Type.region, Org.id), else_=Org.parent_id)
@@ -313,7 +339,6 @@ def region_midpoints() -> list[RegionMidpoint]:
             Location.is_active,
             Location.latitude.is_not(None),
             Location.longitude.is_not(None),
-            # A zero coordinate counts as unmapped, as it does in get_region_midpoint.
             Location.latitude != 0,
             Location.longitude != 0,
         )
