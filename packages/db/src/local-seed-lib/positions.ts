@@ -7,9 +7,8 @@ export async function seedPositions(db: AppDb): Promise<void> {
   // 11. Positions — global standard F3 positions (orgId null = applies to all orgs)
   //
   // Each position keeps a global row. Rows with an org id under the same name
-  // are folded into it. When the name has exactly one global row and its org
-  // type differs from POSITIONS, the type is corrected, so re-running the seed
-  // fixes a database an older seed wrote. A name with several global rows is
+  // are folded into it. When the name has exactly one global row, that row's
+  // org type is kept equal to POSITIONS. A name with several global rows is
   // one the nation defines once per org type, and those rows are left alone.
   for (const position of POSITIONS) {
     const existing = await db
