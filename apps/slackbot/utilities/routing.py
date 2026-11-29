@@ -143,6 +143,11 @@ ACTION_MAPPER = {
     actions.CALENDAR_HOME_Q_FILTER: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_DATE_FILTER: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_EVENT_TYPE_FILTER: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_SHOW_MORE: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_SHOW_FIRST: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_FILTERS: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_NEARBY_REGIONS: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_REGION_SEARCH: (home.build_home_form, False, False),
     actions.EVENT_PREBLAST_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_UN_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_TAKE_Q: (event_preblast.handle_event_preblast_action, False, False),
@@ -189,7 +194,6 @@ ACTION_MAPPER = {
     event_tag.EVENT_TAG_EDIT_DELETE: (event_tag.handle_event_tag_edit_delete, False, False),
     event_tag.CALENDAR_MANAGE_EVENT_TAGS: (event_tag.manage_event_tags, False, False),
     actions.SECRET_MENU_REFRESH_SLACK_USERS: (db_admin.handle_slack_user_refresh, False, False),
-    actions.SECRET_MENU_UPDATE_BOT_TOKEN: (db_admin.handle_update_bot_token, False, False),
     connect.DENY_CONNECTION: (connect.handle_deny_connection, False, False),
     connect.APPROVE_CONNECTION: (connect.handle_approve_connection, False, False),
     user.IGNORE_EVENT: (builders.ignore_event, False, False),
@@ -270,6 +274,7 @@ OPTIONS_MAPPER = {
     connect.SELECT_REGION: (options.handle_request, False, False),
     actions.EMERGENCY_DR_USER_SELECT: (options.handle_request, False, False),
     actions.DOWNRANGE_REGION_SELECT: (options.handle_request, False, False),
+    actions.CALENDAR_HOME_REGION_SEARCH: (options.handle_request, False, False),
 }
 
 SHORTCUT_MAPPER = {

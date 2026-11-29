@@ -70,7 +70,11 @@ If multiple PRs are merged to `main` before the Release Please PR is merged, Rel
 
 The PR is purely mechanical (version + changelog). Review the changelog entries to make sure they're accurate. When ready, merge it into `main`.
 
-After the release PR has merged and deployed to Staging, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. For Staging it files the Staging test plan and the release plan that links it; after the Staging go/no-go, run it again for the Production release plan. It works only from a merged release PR, never an open one, which is only a running changelog.
+When the release PR merges, [`release-please.yml`](../.github/workflows/release-please.yml) starts [`release-plan.yml`](../.github/workflows/release-plan.yml), which runs the [`release`](../.agents/skills/release/SKILL.md) skill unattended with Claude Code. It files the Staging release plan and, when the release ships an app, the Staging test plan, linked to each other. The plans can appear before the Staging deploys finish, so the release plan's first step checks that they succeeded. A run that ends without those plans, linked, fails and comments on the release PR with a link to it. Run **Release Plan** again from the Actions page: it plans only the latest merged release PR, never refiles a plan that release already has, and files a missing release plan or link. It doesn't file a test plan for a release plan that already exists; have an agent run the skill for that. After the Staging go/no-go, have an agent run the same skill for the Production release plan; nothing files that one automatically. The skill works only from a merged release PR, never an open one, which is only a running changelog.
+
+Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. Each release plan gets one step per PR in the release whose section lists steps, or whose body predates the section and asks for some. The step links the PR for the Release lead to follow; the plan never copies the steps themselves.
+
+The workflow runs in the `release-plan` environment, which accepts runs from `main` alone. It authenticates to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation): the job exchanges its GitHub OIDC token for a short-lived token that acts as a Claude Console service account, so the workflow reads no stored Claude credential. The federation rule is set up on the Console's [Workload identity](https://platform.claude.com/settings/workload-identity-federation) page and acts as a service account (the Console's Service accounts page) that is a member of the workflow's workspace. The rule, organization, service account and workspace IDs are the `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` variables on the `release-plan` environment. The rule accepts only the subject `repo:F3-Nation/f3-nation:environment:release-plan`, so only a run in that environment, and therefore only from `main`, gets a token; renaming the repository or the environment means updating that subject in the Console. The service account belongs to a workspace with a spend limit that nothing else uses, so the limit caps only this workflow. When a run can't sign in, the Claude step fails and the run shows a warning; start from that step's log. If the token exchange reached the Console, the Authentication events tab on the Workload identity page also shows the rejected exchange and its reason. A failure before the exchange, such as a job that got no GitHub OIDC token, leaves no event there. What the run may do is set in [`release-plan.yml`](../.github/workflows/release-plan.yml): its `--allowedTools` list and each job's `permissions:`.
 
 ### 4. Release Please creates the tag
 
@@ -80,12 +84,13 @@ On merge of the Release Please PR, the workflow runs again and this time creates
 
 The tag triggers the corresponding deploy workflow:
 
-| Tag pattern  | Workflow                                | Environments                               |
-| ------------ | --------------------------------------- | ------------------------------------------ |
-| `me@*`       | `.github/workflows/deploy-me.yml`       | `me-staging` → `me.f3nation.com`           |
-| `admin@*`    | `.github/workflows/deploy-admin.yml`    | `admin-staging` → `admin.f3nation.com`     |
-| `auth@*`     | `.github/workflows/deploy-auth.yml`     | `auth-staging` → `auth.f3nation.com`       |
-| `slackbot@*` | `.github/workflows/deploy-slackbot.yml` | `slackbot-staging` → `slackbot-production` |
+| Tag pattern   | Workflow                                 | Environments                                 |
+| ------------- | ---------------------------------------- | -------------------------------------------- |
+| `me@*`        | `.github/workflows/deploy-me.yml`        | `me-staging` → `me.f3nation.com`             |
+| `admin@*`     | `.github/workflows/deploy-admin.yml`     | `admin-staging` → `admin.f3nation.com`       |
+| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth.f3nation.com`         |
+| `slackbot@*`  | `.github/workflows/deploy-slackbot.yml`  | `slackbot-staging` → `slackbot-production`   |
+| `analytics@*` | `.github/workflows/deploy-analytics.yml` | `analytics-nonprod` → `analytics-production` |
 
 Each deploy workflow:
 
@@ -94,10 +99,45 @@ Each deploy workflow:
 3. Deploys to the staging Cloud Run service
 4. Promotes the image and deploys to production
 
+A workflow that pins a runtime service account (`--service-account` in its
+`staging_flags` / `prod_flags`) deploys each revision as that account. The
+deploy fails, and the previous revision keeps serving, when the account doesn't
+exist in that environment's project or can't read a secret the service
+references. Create the account and its grants before the first release that
+pins it: for a new app, [GCP app setup § 4](GCP_APP_SETUP.md#4-create-runtime-service-accounts-and-cloud-run-services);
+for a service that already runs, [move an existing service to its own runtime account](GCP_APP_SETUP.md#move-an-existing-service-to-its-own-runtime-account).
+
 For `slackbot@*`, the workflow runs two deploy tracks from one tag:
 
 1. Main Slackbot Cloud Run service deploy (`f3-slackbot` in `f3-slackbot-staging` and `f3-slackbot`)
 2. Scripts Cloud Run Job deploy (`f3-slackbot-scripts` in `f3-slackbot-staging` and `f3-slackbot`)
+
+For `analytics@*`, the workflow deploys Cloud Run jobs in project `f3data`, in
+this order, each production step waiting for its own `analytics-production`
+approval:
+
+1. Publisher job: `analytics-etl-nonprod`, then `analytics-etl`
+2. Release cleanup job, with the publisher's image digest:
+   `analytics-release-gc-nonprod`, then `analytics-release-gc`
+
+A cleanup step finishes without updating its job, and logs a warning, when the
+release has no `apps/analytics/release-gc-job.args` (its CLI predates
+scheduled cleanup) or when the environment's publisher job no longer runs this
+release's digest (another release deployed it since). Deploying a job doesn't
+run it; see
+[Release cleanup operator](ANALYTICS_GCP_PROVISIONING.md#release-cleanup-operator).
+
+The [API deploy workflow](../.github/workflows/deploy-api.yml) configures an
+HTTP liveness probe on `/live`, independently of the TCP startup probe.
+Its [database recovery contract](specs/api-database-recovery.md) distinguishes
+the restart signal from `/health` dependency status. A traffic-shift rollback
+retains the selected revision's probe configuration and is the preferred rollback.
+The API workflow always configures `/live`; it cannot redeploy an image without
+that route safely. An authorized operator redeploying such an image must use a
+separate manual deployment, preserving the service's other settings and passing
+`gcloud run deploy f3-api --image=<pinned-image> --liveness-probe=""` with the
+correct project and region. The empty value clears the service's existing liveness
+probe; otherwise the missing route repeatedly restarts the image.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes
 directly to GitHub Pages. Its emitted check names must stay distinct from the CI
@@ -123,6 +163,11 @@ What this does not guarantee:
   job. A third run arriving while one is pending replaces it, and the replaced
   run shows as cancelled. A production job waiting for approval may hold its
   group until it is approved or rejected.
+- **Matching jobs across groups.** Jobs that must run the same image sit in
+  separate groups. The Analytics cleanup deploy checks the publisher job's
+  digest just before updating, which leaves a short window in which another
+  release can deploy the publisher. Reject a pending approval from an older
+  run rather than approving it after a newer one.
 
 The workflow-level `concurrency` in each Cloud Run `deploy-*.yml` caller is
 still keyed by tag; it only stops the same tag from building twice at once.
@@ -193,11 +238,12 @@ The changelogs live alongside each app's source and can be referenced during rel
 
 ## Configuration Files
 
-| File                                   | Purpose                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------- |
-| `.github/workflows/release-please.yml` | Runs on push to `main`; creates/updates release PRs and tags                          |
-| `release-please-config.json`           | Defines which packages are tracked, tag format, changelog sections                    |
-| `.release-please-manifest.json`        | Tracks the last-released version of each app; updated automatically by Release Please |
+| File                                   | Purpose                                                                                             |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `.github/workflows/release-please.yml` | Runs on push to `main`; creates/updates release PRs and tags                                        |
+| `.github/workflows/release-plan.yml`   | Started by `release-please.yml` when a release is cut; files the Staging test plan and release plan |
+| `release-please-config.json`           | Defines which packages are tracked, tag format, changelog sections                                  |
+| `.release-please-manifest.json`        | Tracks the last-released version of each app; updated automatically by Release Please               |
 
 **Do not manually edit `.release-please-manifest.json`.** Release Please owns this file.
 
@@ -209,7 +255,7 @@ The changelogs live alongside each app's source and can be referenced during rel
 2. Add the current version to `.release-please-manifest.json`
 3. Make sure the deploy workflow for that app triggers on the correct tag pattern (e.g. `newapp@*`)
 4. Add `newapp` to the `scope-enum` array in `commitlint.config.mjs`
-5. Add it to CI, the local port defaults in `scripts/lib/local-ports.sh` (if it runs locally), and the issue-form app options and `label-issues-by-app.yml`
+5. Add it to CI, the local port defaults in `scripts/lib/local-ports.sh` (if it runs locally), and the issue-form app options (a plain-language name ending in `(apps/newapp)`, the path the labeler reads) and `label-issues-by-app.yml`
 
 Removing an app cleans up the same places. A new package needs only the commitlint scope, plus release-please entries if it is versioned and released. Remove a `release-as` override in the release that consumes it, and use `fix`/`feat` when a change should deploy: `chore` and the other hidden types don't bump a version.
 

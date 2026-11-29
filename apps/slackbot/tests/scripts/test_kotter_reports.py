@@ -11,6 +11,7 @@ from slack_sdk.http_retry import RateLimitErrorRetryHandler
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from scripts import hourly_runner, kotter_reports
+from tests import log_privacy
 from utilities.database.orm import SlackSettings
 
 
@@ -18,7 +19,6 @@ def settings(**overrides):
     values = {
         "team_id": "T1",
         "org_id": 1,
-        "bot_token": "xoxb-token",
         "kotter_report_recipient_users": ["UDEST"],
     }
     values.update(overrides)
@@ -30,7 +30,6 @@ def config(**overrides):
         "enabled": True,
         "org_id": 1,
         "team_id": "T1",
-        "bot_token": "xoxb-token",
         "recipient_users": [],
         "include_admins": False,
         "include_site_qs": False,
@@ -154,7 +153,6 @@ def test_get_kotter_config_enablement_and_legacy_ao_flag():
         settings(kotter_reports_enabled=True, kotter_report_split_site_qs=True)
     )
     assert split_cfg.include_site_qs is True
-    assert kotter_reports.get_kotter_config(settings(kotter_reports_enabled=True, bot_token=None)).enabled is False
     assert kotter_reports.get_kotter_config(settings(kotter_reports_enabled=True, org_id=None)).enabled is False
 
 
@@ -571,7 +569,7 @@ def test_send_kotter_reports_schedule_guard(monkeypatch):
     monkeypatch.setattr(
         kotter_reports, "_send_delivery", lambda *args, **kwargs: calls.__setitem__("sent", calls["sent"] + 1)
     )
-    monkeypatch.setattr(kotter_reports, "WebClient", lambda *args, **kwargs: object())
+    monkeypatch.setattr(kotter_reports, "slack_client_for_team", lambda *args, **kwargs: object())
 
     kotter_reports.send_kotter_reports(now_cst=datetime(2026, 7, 6, 9))
     assert calls == {"rows": 0, "sent": 0}
@@ -614,12 +612,12 @@ def test_send_kotter_reports_configures_rate_limit_retry_handler(monkeypatch):
     )
     monkeypatch.setattr(kotter_reports, "_send_delivery", lambda *args, **kwargs: None)
 
-    def capture_web_client(**kwargs):
+    def capture_web_client(team_id, **kwargs):
         client = SimpleNamespace(retry_handlers=kwargs["retry_handlers"])
         clients.append(client)
         return client
 
-    monkeypatch.setattr(kotter_reports, "WebClient", capture_web_client)
+    monkeypatch.setattr(kotter_reports, "slack_client_for_team", capture_web_client)
 
     kotter_reports.send_kotter_reports(sample_report=True)
 
@@ -660,7 +658,7 @@ def test_send_kotter_reports_sample_report_uses_sample_rows(monkeypatch):
         "_send_delivery",
         lambda client, delivery, stats_url, org_id: sent_titles.append(delivery.title),
     )
-    monkeypatch.setattr(kotter_reports, "WebClient", lambda *args, **kwargs: object())
+    monkeypatch.setattr(kotter_reports, "slack_client_for_team", lambda *args, **kwargs: object())
 
     kotter_reports.send_kotter_reports(sample_report=True, now_cst=datetime(2026, 7, 6, 9))
 
@@ -677,7 +675,7 @@ def test_send_kotter_reports_continues_after_unexpected_delivery_failure(monkeyp
     monkeypatch.setattr(kotter_reports.DbManager, "find_join_records3", lambda *args, **kwargs: [(None, org, slack)])
     monkeypatch.setattr(kotter_reports, "get_sample_kotter_rows", lambda *args, **kwargs: [row(1)])
     monkeypatch.setattr(kotter_reports, "resolve_kotter_deliveries", lambda cfg, rows: deliveries)
-    monkeypatch.setattr(kotter_reports, "WebClient", lambda *args, **kwargs: object())
+    monkeypatch.setattr(kotter_reports, "slack_client_for_team", lambda *args, **kwargs: object())
 
     def send_delivery(client, delivery, stats_url, org_id):
         attempted.append(delivery.destination)
@@ -771,6 +769,11 @@ def test_build_kotter_message_bounds_long_title():
 
 def test_hourly_runner_calls_kotter_only_when_reporting(monkeypatch):
     kotter_calls = []
+    monkeypatch.setattr(
+        hourly_runner.refresh_slack_tokens,
+        "refresh_expiring_tokens",
+        lambda *args, **kwargs: {"refreshed": 0, "failed": 0, "skipped": 0},
+    )
     monkeypatch.setattr(hourly_runner.calendar_images, "generate_calendar_images", lambda *args, **kwargs: None)
     monkeypatch.setattr(hourly_runner.backblast_reminders, "send_backblast_reminders", lambda *args, **kwargs: None)
     monkeypatch.setattr(hourly_runner.preblast_reminders, "send_preblast_reminders", lambda *args, **kwargs: None)
@@ -792,3 +795,105 @@ def test_hourly_runner_calls_kotter_only_when_reporting(monkeypatch):
     assert kotter_calls == []
     hourly_runner.run_all_hourly_scripts(force=True, run_reporting=True, reporting_org_id=123)
     assert kotter_calls == [{"force": True, "run_org_id": 123}]
+
+
+def test_kotter_skips_uninstalled_workspace(monkeypatch):
+    org_one = SimpleNamespace(id=1, name="Uninstalled")
+    org_two = SimpleNamespace(id=2, name="Installed")
+    records = [
+        (
+            None,
+            org_one,
+            SimpleNamespace(settings=settings(team_id="T1", org_id=1, kotter_reports_enabled=True).__dict__),
+        ),
+        (
+            None,
+            org_two,
+            SimpleNamespace(settings=settings(team_id="T2", org_id=2, kotter_reports_enabled=True).__dict__),
+        ),
+    ]
+    monkeypatch.setattr(kotter_reports.DbManager, "find_join_records3", lambda *args, **kwargs: records)
+    monkeypatch.setattr(kotter_reports, "get_kotter_rows", lambda *args, **kwargs: [row(1)])
+    monkeypatch.setattr(
+        kotter_reports, "resolve_kotter_deliveries", lambda cfg, rows: [kotter_reports.Delivery("C1", rows)]
+    )
+    installed_client = object()
+    clients = {"T1": None, "T2": installed_client}
+    monkeypatch.setattr(kotter_reports, "slack_client_for_team", lambda team_id, **kwargs: clients[team_id])
+    sent = []
+    monkeypatch.setattr(
+        kotter_reports, "_send_delivery", lambda client, delivery, **kwargs: sent.append((client, kwargs["org_id"]))
+    )
+
+    kotter_reports.send_kotter_reports(force=True)
+
+    assert sent == [(installed_client, 2)]
+
+
+def test_failed_region_logs_privately_and_serves_the_next_region(monkeypatch, caplog, capsys):
+    orgs = [SimpleNamespace(id=org_id, name="Region") for org_id in (1, 2)]
+    slack = SimpleNamespace(settings=settings(kotter_reports_enabled=True).__dict__)
+    monkeypatch.setattr(
+        kotter_reports.DbManager, "find_join_records3", lambda *args, **kwargs: [(None, org, slack) for org in orgs]
+    )
+    queried = []
+
+    def get_rows(config, today):
+        queried.append(today)
+        if len(queried) == 1:
+            raise log_privacy.database_error()
+        return [row(1)]
+
+    monkeypatch.setattr(kotter_reports, "get_kotter_rows", get_rows)
+    monkeypatch.setattr(
+        kotter_reports, "resolve_kotter_deliveries", lambda cfg, rows: [kotter_reports.Delivery("C1", rows)]
+    )
+    sent = []
+    monkeypatch.setattr(kotter_reports, "_send_delivery", lambda client, delivery, **kwargs: sent.append(delivery))
+    monkeypatch.setattr(kotter_reports, "slack_client_for_team", lambda *args, **kwargs: object())
+
+    kotter_reports.send_kotter_reports(force=True, now_cst=datetime(2026, 7, 6, 8))
+
+    log_privacy.assert_private(caplog, capsys)
+    (record,) = log_privacy.error_events(caplog, "slack.kotter_reports.region_failed")
+    assert (record.json_fields["org_id"], record.json_fields["error_type"]) == (1, "StatementError")
+    assert len(queried) == 2
+    assert len(sent) == 1
+
+
+def test_failed_delivery_channel_logs_privately_and_sends_nothing(caplog, capsys):
+    class Client:
+        posted = []
+
+        def conversations_open(self, **kwargs):
+            raise ValueError(log_privacy.SENSITIVE_TEXT)
+
+        def chat_postMessage(self, **kwargs):
+            self.posted.append(kwargs)
+
+    delivery = kotter_reports.Delivery(
+        destination=None, destination_users=["U_SYNTHETIC_A", "U_SYNTHETIC_B"], rows=[row(1)]
+    )
+    kotter_reports._send_delivery(Client(), delivery, stats_url=None, org_id=42)
+
+    output = log_privacy.assert_private(caplog, capsys)
+    assert "U_SYNTHETIC_" not in output
+    (record,) = log_privacy.error_events(caplog, "slack.kotter_reports.delivery_failed")
+    assert record.json_fields["org_id"] == 42
+    assert record.json_fields["destination"] == "group_dm"
+    assert record.json_fields["recipients"] == 2
+    assert record.json_fields["error_type"] == "ValueError"
+    assert Client.posted == []
+
+
+def test_failed_channel_delivery_logs_the_channel_id(caplog, capsys):
+    class Client:
+        def chat_postMessage(self, **kwargs):
+            raise ValueError(log_privacy.SENSITIVE_TEXT)
+
+    kotter_reports._send_delivery(Client(), kotter_reports.Delivery("C123", [row(1)]), stats_url=None, org_id=42)
+
+    log_privacy.assert_private(caplog, capsys)
+    (record,) = log_privacy.error_events(caplog, "slack.kotter_reports.delivery_failed")
+    assert record.json_fields["destination"] == "C123"
+    assert "recipients" not in record.json_fields

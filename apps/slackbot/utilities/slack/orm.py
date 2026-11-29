@@ -279,19 +279,37 @@ class StaticSelectElement(BaseElement):
 
 
 @dataclass
+class OptionGroup:
+    label: str
+    options: List[SelectorOption]
+
+
+@dataclass
 class MultiStaticSelectElement(BaseElement):
     initial_value: List[str] = None
     options: List[SelectorOption] = None
     confirm: ConfirmObject = None
     action: str = None
     max_selected_items: int = None
+    # Labelled groups shown in place of `options` when set.
+    option_groups: List[OptionGroup] = None
 
     def as_form_field(self, action: str = None):
-        if not self.options:
-            self.options = as_selector_options(["Default"])
-
-        option_elements = [self.__make_option(o) for o in self.options]
-        j = {"type": "multi_static_select", "options": option_elements, "action_id": action or self.action}
+        j = {"type": "multi_static_select", "action_id": action or self.action}
+        if self.option_groups:
+            j["option_groups"] = [
+                {
+                    "label": {"type": "plain_text", "text": group.label[:75], "emoji": True},
+                    "options": [self.__make_option(o) for o in group.options],
+                }
+                for group in self.option_groups
+            ]
+            option_elements = [o for group in j["option_groups"] for o in group["options"]]
+        else:
+            if not self.options:
+                self.options = as_selector_options(["Default"])
+            option_elements = [self.__make_option(o) for o in self.options]
+            j["options"] = option_elements
         if self.placeholder:
             j.update(self.make_placeholder_field())
 
@@ -845,6 +863,16 @@ class ActionsBlock(BaseBlock):
         return j
 
 
+_JSON_POINTER = re.compile(r"\[json-pointer:([^\]]+)\]")
+
+
+def _slack_error_pointers(response) -> list[str]:
+    """The block paths Slack's validation messages name, e.g. "/view/blocks/1/type". Only the paths are kept: the
+    message text around them can quote the rejected content, which may be user- or org-supplied."""
+    messages = (response.get("response_metadata") or {}).get("messages") or []
+    return [pointer for message in messages for pointer in _JSON_POINTER.findall(str(message))]
+
+
 @dataclass
 class BlockView:
     blocks: List[BaseBlock]
@@ -965,8 +993,9 @@ class BlockView:
                 res = client.views_update(view_id=view_id, view=view)
         except SlackApiError as exc:
             logging.getLogger(__name__).error(
-                "slack.modal.update_failed error=%s",
+                "slack.modal.update_failed error=%s pointers=%s",
                 exc.response.get("error"),
+                _slack_error_pointers(exc.response),
             )
             if raise_on_error:
                 raise

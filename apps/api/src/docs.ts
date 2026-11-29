@@ -3,7 +3,11 @@ import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 
 import { router } from "@acme/api";
 import { UserRole } from "@acme/shared/app/enums";
-import { Permission, roleHasPermission } from "@acme/shared/app/permissions";
+import {
+  Permission,
+  ROLE_ORG_TYPES,
+  roleHasPermission,
+} from "@acme/shared/app/permissions";
 import { Client, Header } from "@acme/shared/common/enums";
 
 import { getBaseUrl } from "~/lib/get-base-url";
@@ -44,8 +48,8 @@ interface OpenAPISpec {
 }
 
 /**
- * The docs' role and permission table, built from `Permission` and
- * `ROLE_PERMISSIONS`, so it always matches the role map.
+ * The docs' role and permission table, built from `Permission`,
+ * `ROLE_PERMISSIONS` and `ROLE_ORG_TYPES`, so it always matches the role map.
  */
 const rolesAndPermissionsMarkdown = (): string => {
   const header = `| Permission | What it allows | ${UserRole.join(" | ")} |`;
@@ -64,6 +68,12 @@ const rolesAndPermissionsMarkdown = (): string => {
     ...rows,
     "",
     "A permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.",
+    "",
+    `Some roles can be given only on certain org types: ${Object.entries(
+      ROLE_ORG_TYPES,
+    )
+      .map(([role, orgTypes]) => `\`${role}\` (${orgTypes.join(", ")})`)
+      .join(", ")}.`,
   ].join("\n");
 };
 
@@ -285,6 +295,12 @@ A regional admin can create keys with roles on the organizations they administer
   // Add the Client header parameter reference to all operations except public ones.
   // /v1/status is unauthenticated — it overrides global bearer security with security: [].
   const PUBLIC_PATHS = new Set(["/v1/status"]);
+  // Operations served without a credential, where a key or session widens
+  // the results. The empty requirement `{}` marks the bearer token optional;
+  // other methods on the same path keep the global requirement.
+  const OPTIONAL_AUTH_OPERATIONS: Record<string, readonly string[]> = {
+    "/v1/event-instance": ["get"],
+  };
   const httpMethods = [
     "get",
     "post",
@@ -304,6 +320,9 @@ A regional admin can create keys with roles on the organizations they administer
             // Public endpoint: strip auth requirements so docs are accurate.
             operation.security = [];
           } else {
+            if (OPTIONAL_AUTH_OPERATIONS[path]?.includes(method)) {
+              operation.security = [{}, { bearerAuth: [] }];
+            }
             operation.parameters ??= [];
             // Add reference to the Client header parameter
             operation.parameters.unshift({

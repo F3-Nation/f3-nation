@@ -33,7 +33,9 @@ from sqlalchemy import and_, func
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+from utilities.constants import DEFAULT_F3VERSARY_ACTIVITY_DAYS, F3VERSARY_ACTIVITY_DAYS
 from utilities.database.orm import SlackSettings
+from utilities.slack_tokens.client import slack_client_for_team
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +61,10 @@ class F3versaryConfig:
     enabled: bool
     org_id: int
     team_id: str
-    bot_token: str | None
     channel: str | None
     lead_days: int
     last_processed_date: date | None
+    activity_days: int = DEFAULT_F3VERSARY_ACTIVITY_DAYS
 
 
 @dataclass(frozen=True)
@@ -136,11 +138,20 @@ def _load_settings(
     belongs_to_org = settings.org_id == org.id
     raw_lead_days = settings.f3versary_announcements_lead_days
     lead_days = _bounded_lead_days(raw_lead_days)
+    activity_days = settings.f3versary_announcements_activity_days
+    if type(activity_days) is not int or activity_days not in F3VERSARY_ACTIVITY_DAYS:
+        if activity_days is not None:
+            logger.warning(
+                "Invalid F3versary attendance requirement (org_id=%s, type=%s); using default",
+                org.id,
+                type(activity_days).__name__,
+            )
+        activity_days = DEFAULT_F3VERSARY_ACTIVITY_DAYS
     return F3versaryConfig(
+        activity_days=activity_days,
         enabled=belongs_to_org and bool(settings.f3versary_announcements_enabled),
         org_id=org.id,
         team_id=slack_space.team_id,
-        bot_token=slack_space.bot_token,
         channel=settings.f3versary_announcements_channel if belongs_to_org else None,
         lead_days=lead_days,
         last_processed_date=_parse_date(settings.f3versary_announcements_last_processed_date),
@@ -184,12 +195,21 @@ def select_f3versary_candidates(
     return sorted(candidates, key=lambda candidate: ((candidate.f3_name or "").casefold(), candidate.user_id))
 
 
-def get_f3versary_candidates(config: F3versaryConfig, target_date: date) -> list[F3versaryCandidate]:
+def get_f3versary_candidates(
+    config: F3versaryConfig,
+    target_date: date,
+    processing_date: date | None = None,
+) -> list[F3versaryCandidate]:
+    if processing_date is None:
+        processing_date = target_date - timedelta(days=config.lead_days)
     with get_session() as session:
         first_attendance = (
             session.query(
                 Attendance.user_id.label("user_id"),
                 func.min(EventInstance.start_date).label("first_attendance_date"),
+                func.max(EventInstance.start_date)
+                .filter(EventInstance.start_date <= processing_date)
+                .label("last_attendance_date"),
             )
             .select_from(Attendance)
             .join(EventInstance, EventInstance.id == Attendance.event_instance_id)
@@ -204,7 +224,7 @@ def get_f3versary_candidates(config: F3versaryConfig, target_date: date) -> list
             .group_by(Attendance.user_id)
             .subquery()
         )
-        rows = (
+        rows_query = (
             session.query(
                 User.id,
                 User.f3_name,
@@ -219,8 +239,12 @@ def get_f3versary_candidates(config: F3versaryConfig, target_date: date) -> list
             )
             .filter(User.home_region_id == config.org_id)
             .group_by(User.id, User.f3_name, first_attendance.c.first_attendance_date, User.meta)
-            .all()
         )
+        if config.activity_days != 0:
+            rows_query = rows_query.filter(
+                first_attendance.c.last_attendance_date >= processing_date - timedelta(days=config.activity_days)
+            )
+        rows = rows_query.all()
 
     return select_f3versary_candidates(rows, target_date)
 
@@ -448,7 +472,7 @@ def _config_matches(original: F3versaryConfig, current: F3versaryConfig) -> bool
         and original.team_id == current.team_id
         and original.channel == current.channel
         and original.lead_days == current.lead_days
-        and original.bot_token == current.bot_token
+        and original.activity_days == current.activity_days
     )
 
 
@@ -554,15 +578,19 @@ def _record_sent_page(claim: ClaimedPage, slack_ts: str | None) -> None:
         session.commit()
 
 
+def _slack_client(config: F3versaryConfig) -> WebClient | None:
+    return slack_client_for_team(config.team_id, timeout=SLACK_HTTP_TIMEOUT_SECONDS, retry_handlers=[])
+
+
 def _deliver_pages(
     run_id: int,
     org: Org,
     config: F3versaryConfig,
     processing_date: date,
+    client: WebClient,
     check_real_clock: bool = False,
 ) -> None:
     """No DB connection or lock remains open during any Slack HTTP request."""
-    client = WebClient(token=config.bot_token, timeout=SLACK_HTTP_TIMEOUT_SECONDS, retry_handlers=[])
     while True:
         claim = _claim_next_page(run_id, org, config, processing_date, check_real_clock)
         if claim is None:
@@ -621,10 +649,11 @@ def send_f3versary_announcements(
                             org.id,
                         )
                         continue
-                    if not config.bot_token:
-                        logger.warning("Skipping F3versary Announcements for org_id=%s: no bot token available", org.id)
+                    client = _slack_client(config)
+                    if client is None:
+                        logger.warning("Skipping F3versary Announcements for org_id=%s: no Slack installation", org.id)
                         continue
-                    _deliver_pages(run.id, org, config, processing_date, check_real_clock=now_cst is None)
+                    _deliver_pages(run.id, org, config, processing_date, client, check_real_clock=now_cst is None)
                     continue
                 if (current_slack_space.settings or {}).get(DELIVERY_PLAN_SETTING) is not None:
                     logger.warning(
@@ -649,12 +678,13 @@ def send_f3versary_announcements(
                 for page_number, (page_text, _) in enumerate(messages, start=1):
                     print(f"F3versary dry run for org {org.name} ({org.id}), page {page_number}\n{page_text}")
                 continue
-            if messages and not config.bot_token:
-                logger.warning("Skipping F3versary Announcements for org_id=%s: no bot token available", org.id)
+            client = _slack_client(config) if messages else None
+            if messages and client is None:
+                logger.warning("Skipping F3versary Announcements for org_id=%s: no Slack installation", org.id)
                 continue
             run_id = _create_run(org, slack_space.id, config, processing_date, target_date, messages)
             if run_id is not None and messages:
-                _deliver_pages(run_id, org, config, processing_date, check_real_clock=now_cst is None)
+                _deliver_pages(run_id, org, config, processing_date, client, check_real_clock=now_cst is None)
         except SlackApiError as error:
             logger.error(
                 "Slack error posting F3versary Announcements (org_id=%s, error=%s)",
