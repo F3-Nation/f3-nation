@@ -1046,7 +1046,8 @@ def upload_files_to_storage(
     logger: Logger,
     enforce_square: bool = False,
     max_height: int = None,
-    bucket_name: str = None,
+    *,
+    bucket_name: str,
     file_name: str = None,
     enforce_png: bool = False,
 ) -> Tuple[List[str], List[Dict[str, Any]], List[str], List[str]]:
@@ -1064,8 +1065,6 @@ def upload_files_to_storage(
     file_ids = [file["id"] for file in files]
     low_res_file_list = []
     from PIL import Image
-
-    bucket_name = bucket_name or "backblast-images"
 
     for file in files or []:
         stored_names = []
