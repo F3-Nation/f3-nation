@@ -279,8 +279,9 @@ def save_bot_locked(
         if expected_token is not _ANY_TOKEN and (row.bot_token if row is not None else None) != expected_token:
             raise TokenChanged(team_id)
         if row is None:
-            row = SlackSpace(team_id=team_id, workspace_name=workspace_name)
-            session.add(row)
+            new_row = SlackSpace(team_id=team_id, workspace_name=workspace_name)
+            session.add(new_row)
+            row = new_row
         elif not _guard_allows(row, bot):
             return False
         _write(row, bot)
