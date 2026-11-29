@@ -77,10 +77,11 @@ expect "deploys with the repo's args when the publisher runs this digest" \
 if grep -qx -- "--args=gc-releases,--apply" "$tmp_dir/deployed" &&
   grep -qx -- "--clear-secrets" "$tmp_dir/deployed" &&
   grep -qx -- "--clear-volumes" "$tmp_dir/deployed" &&
-  grep -qx -- "--clear-volume-mounts" "$tmp_dir/deployed"; then
-  echo "ok - deploy passes the args file and clears secrets and volumes"
+  grep -qx -- "--clear-volume-mounts" "$tmp_dir/deployed" &&
+  grep -qx -- "--set-cloudsql-instances=" "$tmp_dir/deployed"; then
+  echo "ok - deploy passes the args file and clears secrets, volumes and Cloud SQL"
 else
-  echo "not ok - deploy passes the args file and clears secrets and volumes"
+  echo "not ok - deploy passes the args file and clears secrets, volumes and Cloud SQL"
   sed 's/^/  /' "$tmp_dir/deployed"
   failures=$((failures + 1))
 fi

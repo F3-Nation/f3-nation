@@ -60,8 +60,10 @@ if [[ "${publisher_image##*@}" != "${IMAGE##*@}" ]]; then
   exit 0
 fi
 
-# The --clear-* flags drop secrets and volumes a hand-created job may carry:
-# cleanup needs neither, and gcloud keeps any setting a deploy doesn't name.
+# The --clear-* flags and the empty --set-cloudsql-instances drop secrets,
+# volumes and Cloud SQL connections a hand-created job may carry: cleanup needs
+# none of them, and gcloud keeps any setting a deploy doesn't name. `jobs
+# deploy` has no --clear-cloudsql-instances, so an empty set clears them.
 gcloud run jobs deploy "${JOB_NAME}" \
   --image "${IMAGE}" \
   --region "${REGION}" \
@@ -76,6 +78,7 @@ gcloud run jobs deploy "${JOB_NAME}" \
   --clear-secrets \
   --clear-volumes \
   --clear-volume-mounts \
+  --set-cloudsql-instances="" \
   --command=analytics-etl \
   --args="${args}" \
   --set-env-vars="ANALYTICS_ENVIRONMENT=${ANALYTICS_ENV},ANALYTICS_CATALOG_BUCKET=${BUCKET},ANALYTICS_PRODUCER_REVISION=${PRODUCER_REVISION}"

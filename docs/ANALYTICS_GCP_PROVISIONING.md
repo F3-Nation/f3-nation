@@ -249,7 +249,7 @@ and `analytics-release-gc`, which the Analytics tagged workflow deploys with the
 publisher's image digest. The job runs `analytics-etl` with the arguments in
 `apps/analytics/release-gc-job.args` at the release commit (`gc-releases
 --apply`, for every product), with no Cloud SQL connection or secrets: each
-deploy clears any secrets and volumes the job holds. A release without that
+deploy clears any secrets, volumes and Cloud SQL connections the job holds. A release without that
 file, or one whose publisher job has since moved to another image, leaves the
 cleanup job as it is. The GitHub deploy
 identities hold Cloud Run permissions on their own jobs only, not
