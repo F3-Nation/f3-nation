@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.8.0...pkg-shared@0.9.0) (2026-11-29)
+
+
+### Features
+
+* **api,slackbot,db,shared,admin:** accept API calls made on behalf of an F3 user ([#1868](https://github.com/F3-Nation/f3-nation/issues/1868)) ([9091836](https://github.com/F3-Nation/f3-nation/commit/90918367665228f4cc8130f9a8a4f2da35429bd8))
+
 ## [0.8.0](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.7.0...pkg-shared@0.8.0) (2026-11-24)
 
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.13.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.12.0...pkg-db@0.13.0) (2026-11-29)
+
+
+### Features
+
+* **api,slackbot,db,shared,admin:** accept API calls made on behalf of an F3 user ([#1868](https://github.com/F3-Nation/f3-nation/issues/1868)) ([9091836](https://github.com/F3-Nation/f3-nation/commit/90918367665228f4cc8130f9a8a4f2da35429bd8))
+
+
+### Bug Fixes
+
+* **api:** recover silent database connections ([#1804](https://github.com/F3-Nation/f3-nation/issues/1804)) ([a8bf075](https://github.com/F3-Nation/f3-nation/commit/a8bf075928fd61f26cae0193dece85e0372618ec))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/env bumped to 0.3.0
+    * @acme/shared bumped to 0.9.0
+
 ## [0.12.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.11.0...pkg-db@0.12.0) (2026-11-24)
 
 
