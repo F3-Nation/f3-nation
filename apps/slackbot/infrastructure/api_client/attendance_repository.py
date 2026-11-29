@@ -61,15 +61,18 @@ class ApiAttendanceRepository:
         raw = (result or {}).get("attendance") or (result or {}).get("result")
         return _parse_attendance(raw) if raw else attendance.model_copy()
 
-    def _create_planned(self, event_instance_id: int, user_id: int) -> AttendanceData:
-        result = self._client.post(
-            "/v1/attendance",
-            json={
-                "eventInstanceId": event_instance_id,
-                "userId": user_id,
-                "attendanceTypeIds": _type_ids(Attendance_Type.pax),
-            },
-        )
+    def _create_planned(
+        self, event_instance_id: int, user_id: int, acting_user_id: int | None = None
+    ) -> AttendanceData:
+        payload = {
+            "eventInstanceId": event_instance_id,
+            "userId": user_id,
+            "attendanceTypeIds": _type_ids(Attendance_Type.pax),
+        }
+        if acting_user_id is None:
+            result = self._client.post("/v1/attendance", json=payload)
+        else:
+            result = self._client.post("/v1/attendance", json=payload, acting_user_id=acting_user_id)
         raw = result.get("attendance") or result.get("result")
         if raw:
             return _parse_attendance(raw)
@@ -81,10 +84,12 @@ class ApiAttendanceRepository:
             attendance_type=Attendance_Type.pax,
         )
 
-    def add_hc(self, event_instance_id: int, user_id: int) -> AttendanceData:
+    def add_hc(self, event_instance_id: int, user_id: int, acting_user_id: int | None = None) -> AttendanceData:
         existing = self._find_planned(event_instance_id, user_id)
         if existing is None:
-            return self._create_planned(event_instance_id, user_id)
+            return self._create_planned(event_instance_id, user_id, acting_user_id=acting_user_id)
+        # Updating types doesn't accept an acting user yet, so it runs under
+        # the bot's own access.
         return self._update_types(existing, _type_ids(Attendance_Type.pax, existing.attendance_type))
 
     def remove_hc(self, event_instance_id: int, user_id: int) -> AttendanceData | None:

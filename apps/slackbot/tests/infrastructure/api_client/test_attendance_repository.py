@@ -66,6 +66,29 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
             json={"eventInstanceId": 10, "userId": 20, "attendanceTypeIds": [1]},
         )
 
+    def test_add_hc_creates_on_behalf_of_the_acting_user(self):
+        self.client.get.return_value = {"attendances": []}
+        self.client.post.return_value = {
+            "attendance": {"id": 2, "eventInstanceId": 10, "userId": 20, "attendanceTypes": [{"id": 1}]}
+        }
+        self.repo.add_hc(10, 20, acting_user_id=20)
+        self.client.post.assert_called_once_with(
+            "/v1/attendance",
+            json={"eventInstanceId": 10, "userId": 20, "attendanceTypeIds": [1]},
+            acting_user_id=20,
+        )
+
+    def test_add_hc_updates_existing_attendance_under_the_bots_own_access(self):
+        # Only creating planned attendance accepts an acting user so far.
+        self.client.get.return_value = {
+            "attendances": [
+                {"id": 1, "eventInstanceId": 10, "userId": 20, "isPlanned": True, "attendanceTypes": [{"id": 2}]}
+            ]
+        }
+        self.client.patch.return_value = {"success": True}
+        self.repo.add_hc(10, 20, acting_user_id=20)
+        self.client.patch.assert_called_once_with("/v1/attendance/1/types", json={"attendanceTypeIds": [1, 2]})
+
     def test_remove_hc_deletes_attendance_when_no_types_remain(self):
         self.client.get.return_value = {
             "attendance": [

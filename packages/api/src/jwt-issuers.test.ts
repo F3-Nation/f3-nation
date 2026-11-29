@@ -85,17 +85,21 @@ async function loadClient(env: {
   const { protectedProcedure } = await import("./shared");
   const { auditContext } = await import("@acme/db");
   const router = {
-    identity: protectedProcedure.handler(({ context }) => ({
-      id: context.session!.id,
-      auditActor: auditContext.getStore()?.userId,
-    })),
+    // Opted in, so a refused acting-user header is refused for its credential.
+    identity: protectedProcedure
+      .meta({ actsForUser: true })
+      .handler(({ context }) => ({
+        id: context.session!.id,
+        auditActor: auditContext.getStore()?.userId,
+      })),
   };
-  return (token: string) =>
+  return (token: string, headers: Record<string, string> = {}) =>
     createRouterClient(router, {
       context: () => ({
         reqHeaders: new Headers({
           client: "jwt-issuers-test",
           authorization: `Bearer ${token}`,
+          ...headers,
         }),
       }),
     }).identity();
@@ -197,7 +201,10 @@ describe("JWT verification across trusted issuers", () => {
   });
 
   describe("with both issuers in AUTH_TRUSTED_ISSUERS", () => {
-    let call: (token: string) => Promise<{ id: number }>;
+    let call: (
+      token: string,
+      headers?: Record<string, string>,
+    ) => Promise<{ id: number }>;
 
     beforeEach(async () => {
       call = await loadClient({
@@ -226,6 +233,14 @@ describe("JWT verification across trusted issuers", () => {
         auditActor: userId,
       });
       expect(mocks.fetched).toEqual([jwksUrl(AUTH3)]);
+    });
+
+    it("refuses the acting-user header with a valid user access token", async () => {
+      await expect(
+        call(await sign(PRIMARY, primaryKey), {
+          "acting-user-id": String(userId),
+        }),
+      ).rejects.toMatchObject({ code: "ACTING_USER_NOT_ALLOWED" });
     });
 
     it("attributes verified bearer user 1 without legacy-cookie ambiguity", async () => {

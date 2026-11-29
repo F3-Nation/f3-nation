@@ -35,7 +35,7 @@ unchanged.
 - **AC-1** — GIVEN an authenticated personal session not excluded by AC-2 WHEN
   a real API procedure writes a tracked row THEN history records that session's
   positive integer user id, including when the session carries it as a numeric string.
-- **AC-2** — GIVEN an API-key, anonymous, Development Mode, development-mock
+- **AC-2** — GIVEN an API-key (other than a delegated call, AC-22), anonymous, Development Mode, development-mock
   or invalid-identity request WHEN it writes a tracked row THEN history records
   NULL actor and the normalized source from AC-19. Accepted API actors are integers in `1..2147483647`; zero,
   negative, fractional, nonfinite and out-of-range values are not actors.
@@ -110,7 +110,8 @@ unchanged.
   `f3-me`, `f3-region-pages`, `f3-nation-slack-bot` and `orpc-ssg`, respectively.
   History queries that group by application must account for both forms; stored
   source values are not rewritten. Normalization can collapse distinct input
-  values to the same informational source.
+  values to the same informational source. A delegated call (AC-22) ignores the
+  header and records NULL source.
 - **AC-20** — GIVEN a request with `client: f3-map` or `client: f3-admin` WHEN the
   API selects its transport THEN it dispatches to RPC while keeping the Slackbot
   and Scalar identifiers on REST. Generic `orpc` remains RPC-compatible and records
@@ -123,6 +124,13 @@ unchanged.
   `f3-admin` while retaining their cookie and bearer authentication behavior.
   Map static generation retains `orpc-ssg`.
 
+- **AC-22** — GIVEN an API key holding the act-for-users role that names an
+  acting F3 user in the `acting-user-id` header WHEN the call writes a tracked
+  row THEN history records the acting user as actor and NULL source, whatever
+  the `client` header says: the calling app is taken only from the key's own
+  record, which records no app. A call from the same key without the header
+  records NULL actor (AC-2), never the key's owner.
+
 ## 5. Roles & authorization (RBAC)
 
 Existing procedure tiers and resource checks authorize source writes. Audit
@@ -131,13 +139,13 @@ not make a supplied user id proof of authentication. Any caller can send a
 client header, so the recorded source is a claim, not proof. History
 access continues to follow the database audit-history foundation's grants.
 
-| Action                            | Allowed                                                                               | Explicitly denied                                                                                |
-| --------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Change a source row               | Callers authorized by the existing procedure and resource checks                      | Callers rejected by those checks                                                                 |
-| Attribute a personal API write    | Resolved personal sessions with a positive integer actor and no attribution exclusion | API-key, anonymous, Development Mode/mock, invalid and ambiguous legacy user-1 cookie identities |
-| Record a claimed app              | Nonempty normalized client header, with or without an eligible actor                  | Missing or empty normalized header as a claimed app; any source as authority to grant access     |
-| Read history                      | Roles with existing explicit history grants                                           | Roles without the required history grants                                                        |
-| Establish context outside the API | Trusted server code using the helper and a hooked client                              | Client input as an independent authority to choose an actor                                      |
+| Action                            | Allowed                                                                                                                               | Explicitly denied                                                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Change a source row               | Callers authorized by the existing procedure and resource checks                                                                      | Callers rejected by those checks                                                                                              |
+| Attribute a personal API write    | Resolved personal sessions with a positive integer actor and no attribution exclusion; a delegated API-key call's acting user (AC-22) | API-key calls without an acting user, anonymous, Development Mode/mock, invalid and ambiguous legacy user-1 cookie identities |
+| Record a claimed app              | Nonempty normalized client header, with or without an eligible actor, except on a delegated call (AC-22), which records NULL source   | Missing or empty normalized header as a claimed app; any source as authority to grant access                                  |
+| Read history                      | Roles with existing explicit history grants                                                                                           | Roles without the required history grants                                                                                     |
+| Establish context outside the API | Trusted server code using the helper and a hooked client                                                                              | Client input as an independent authority to choose an actor                                                                   |
 
 ## 6. Out of scope / non-goals
 

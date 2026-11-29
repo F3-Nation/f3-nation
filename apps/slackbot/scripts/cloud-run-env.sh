@@ -49,6 +49,7 @@ declare -A SECRET_MAP=(
 ENV_FILE_VARS=(
   SLACK_CLIENT_ID
   F3_API_BASE_URL
+  F3_API_ACT_FOR_USERS
   STATS_URL
   MAP_REVALIDATION_URL
   FILE_BUCKET_PREFIX
@@ -355,13 +356,16 @@ for var in "${!PLAIN_VARS[@]}"; do
 done
 
 # Per-environment env vars (from env file, not secrets)
-# --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID goes to
-# --remove-env-vars.
+# --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID or
+# F3_API_ACT_FOR_USERS goes to --remove-env-vars; clearing the latter turns
+# acting for users off.
 REMOVE_ENV_VARS=()
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"
   [[ -n "$value" ]] && UPDATE_ARGS+=("${var}=${value}")
-  [[ -z "$value" && "$var" == "ADMIN_TEAM_ID" ]] && REMOVE_ENV_VARS+=("$var")
+  if [[ -z "$value" && ("$var" == "ADMIN_TEAM_ID" || "$var" == "F3_API_ACT_FOR_USERS") ]]; then
+    REMOVE_ENV_VARS+=("$var")
+  fi
 done
 
 # Deployment classification is derived from the selected target, never from
