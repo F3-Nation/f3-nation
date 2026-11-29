@@ -81,3 +81,9 @@ def test_nearby_regions_are_active_regions_within_range_nearest_first(regions):
 
 def test_region_with_no_mapped_location_has_no_nearby_regions(regions):
     assert nearby_events.get_nearby_regions(500, max_miles=25) == []
+
+
+def test_active_regions_leave_out_inactive_regions_aos_and_unknown_ids(regions):
+    found = special_queries.get_active_regions([HOME, 200, 600, 10, 999])
+
+    assert {org.id for org in found} == {HOME, 200}

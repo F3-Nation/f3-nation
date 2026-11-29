@@ -101,6 +101,10 @@ def _render(body: dict, *, admin: bool = False, events: list | None = None) -> d
         patch("features.calendar.home.home_schedule_query", return_value=_events() if events is None else events),
         patch("features.calendar.home.get_active_regions", side_effect=lambda ids: [r for r in REGIONS if r.id in ids]),
         patch("features.calendar.home.get_target_settings", return_value=None),
+        patch(
+            "features.calendar.home.selections_in_scope",
+            side_effect=lambda _scope, aos, locations, types: (aos, locations, types),
+        ),
         patch("features.calendar.home.get_nearby_regions", return_value=NEARBY),
     ):
         return capture_payload(

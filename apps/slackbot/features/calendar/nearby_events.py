@@ -60,21 +60,25 @@ def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def get_target_settings(region_org_id: int) -> Optional[SlackSettings]:
-    """Return SlackSettings for a region org, or None if not found or not on Slack."""
+def get_target_settings(region_org_id: int, stored: bool = False) -> Optional[SlackSettings]:
+    """Return SlackSettings for a region org, or None if not found or not on Slack.
+
+    By default this process's cached settings come first. `stored=True` reads the saved settings first instead, for a
+    check that must see a change saved through another instance, whose cache this process doesn't share."""
     ox = DbManager.find_first_record(Org_x_SlackSpace, [Org_x_SlackSpace.org_id == region_org_id])
     if not ox:
         return None
     slack_space = DbManager.get(SlackSpace, ox.slack_space_id)
     if not slack_space:
         return None
-    settings = REGION_RECORDS.get(slack_space.team_id)
-    if not settings and slack_space.settings:
+    saved = None
+    if slack_space.settings:
         try:
-            settings = SlackSettings(**slack_space.settings)
+            saved = SlackSettings(**slack_space.settings)
         except Exception:
             pass
-    return settings
+    cached = REGION_RECORDS.get(slack_space.team_id)
+    return (saved or cached) if stored else (cached or saved)
 
 
 def _get_event_preblast_channel(target_settings: Optional[SlackSettings], event: EventInstance) -> Optional[str]:

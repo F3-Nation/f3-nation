@@ -22,7 +22,7 @@ from f3_data_models.models import (
     User,
 )
 from f3_data_models.utils import _joinedloads, get_session
-from sqlalchemy import and_, case, func, nulls_last, or_, select
+from sqlalchemy import and_, case, exists, func, nulls_last, or_, select
 from sqlalchemy.orm import aliased, joinedload
 
 from utilities.constants import ALL_PERMISSIONS, PERMISSIONS
@@ -85,14 +85,29 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
     )
 
 
+def _public_event():
+    """Neither the event nor its series is private. Private events are hidden from everyone outside their region."""
+    return and_(
+        EventInstance.is_private.is_(False),
+        ~exists().where(Event.id == EventInstance.series_id, Event.is_private.is_(True)).correlate(EventInstance),
+    )
+
+
 def calendar_scope_filter(
-    region_ids: list[int] | None, ao_ids: list[int] | None = None, location_ids: list[int] | None = None
+    region_ids: list[int] | None,
+    ao_ids: list[int] | None = None,
+    location_ids: list[int] | None = None,
+    *,
+    home_region_id: int | None = None,
 ) -> list:
     """`home_schedule_query` filters for the calendar's scope: events of the given regions and their AOs (any region
-    when `region_ids` is None), narrowed, when any AOs or locations are selected, to events at one of them."""
+    when `region_ids` is None), narrowed, when any AOs or locations are selected, to events at one of them. With
+    `home_region_id`, other regions' private events are left out."""
     filters = []
     if region_ids is not None:
         filters.append(or_(EventInstance.org_id.in_(region_ids), Org.parent_id.in_(region_ids)))
+    if home_region_id is not None:
+        filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, _public_event()))
     selections = []
     if ao_ids:
         selections.append(or_(EventInstance.org_id.in_(ao_ids), Org.parent_id.in_(ao_ids)))
@@ -206,6 +221,57 @@ def get_event_region_id(event_instance_id: int) -> int | None:
     if row is None:
         return None
     return row[0] if row[1] == Org_Type.region else row[2]
+
+
+def is_event_open_to_other_regions(event_instance_id: int) -> bool:
+    """Whether members of other regions may see and act on an event: it is active and neither it nor its series is
+    private."""
+    with get_session() as session:
+        return (
+            session.scalar(
+                select(EventInstance.id).where(
+                    EventInstance.id == event_instance_id, EventInstance.is_active.is_(True), _public_event()
+                )
+            )
+            is not None
+        )
+
+
+def selections_in_scope(
+    scope_ids: list[int], ao_ids: list[int], location_ids: list[int], event_type_ids: list[int]
+) -> tuple[list[int], list[int], list[int]]:
+    """The AO, location and event-type selections that belong to a region in scope (event types may also be
+    nation-wide), each in the order given. A selection from a region that left the scope would otherwise keep
+    filtering the calendar with nothing on screen to clear it."""
+    kept_aos: set[int] = set()
+    kept_locations: set[int] = set()
+    kept_types: set[int] = set()
+    with get_session() as session:
+        if ao_ids:
+            kept_aos = set(session.scalars(select(Org.id).where(Org.id.in_(ao_ids), Org.parent_id.in_(scope_ids))))
+        if location_ids:
+            location_region = case((Org.org_type == Org_Type.region, Org.id), else_=Org.parent_id)
+            kept_locations = set(
+                session.scalars(
+                    select(Location.id)
+                    .join(Org, Org.id == Location.org_id)
+                    .where(Location.id.in_(location_ids), location_region.in_(scope_ids))
+                )
+            )
+        if event_type_ids:
+            kept_types = set(
+                session.scalars(
+                    select(EventType.id).where(
+                        EventType.id.in_(event_type_ids),
+                        or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None)),
+                    )
+                )
+            )
+    return (
+        [i for i in ao_ids if i in kept_aos],
+        [i for i in location_ids if i in kept_locations],
+        [i for i in event_type_ids if i in kept_types],
+    )
 
 
 def get_active_regions(org_ids: list[int]) -> list[Org]:

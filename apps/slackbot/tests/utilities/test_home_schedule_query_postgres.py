@@ -6,6 +6,7 @@ from f3_data_models.models import (
     Attendance_x_AttendanceType,
     AttendanceType,
     Base,
+    Event,
     EventInstance,
     EventType,
     EventType_x_EventInstance,
@@ -289,3 +290,55 @@ def test_event_region_is_its_aos_parent_or_its_own_region(three_regions):
     assert special_queries.get_event_region_id(40) == 200
     assert special_queries.get_event_region_id(5) == 100
     assert special_queries.get_event_region_id(999) is None
+
+
+@pytest.fixture
+def private_events(three_regions):
+    """Home event 5 and Brook event 21 are private; Brook event 22 belongs to a private series."""
+    with Session(three_regions) as session:
+        session.add(Event(id=1, org_id=20, name="Private series", start_date=START, is_private=True))
+        session.flush()
+        session.get(EventInstance, 5).is_private = True
+        session.get(EventInstance, 21).is_private = True
+        session.get(EventInstance, 22).series_id = 1
+        session.commit()
+    return three_regions
+
+
+def test_other_regions_private_events_are_left_out_and_the_home_regions_kept(private_events):
+    results = special_queries.home_schedule_query(1, _scope(region_ids=[100, 200], home_region_id=100), limit=20)
+
+    assert [r.event.id for r in results] == [5, 3, 4, 1, 2]
+
+
+def test_only_public_active_events_are_open_to_other_regions(private_events):
+    with Session(private_events) as session:
+        session.get(EventInstance, 31).is_active = False
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(3) is True
+    assert special_queries.is_event_open_to_other_regions(21) is False  # private event
+    assert special_queries.is_event_open_to_other_regions(22) is False  # private series
+    assert special_queries.is_event_open_to_other_regions(31) is False  # inactive
+    assert special_queries.is_event_open_to_other_regions(999) is False
+
+
+def test_selections_outside_the_scope_are_dropped(three_regions):
+    with Session(three_regions) as session:
+        session.add_all(
+            [
+                Location(id=51, org_id=20, name="Brook AO field", is_active=True),
+                Location(id=60, org_id=100, name="Home field", is_active=True),
+                EventType(id=3, name="Brook only", event_category="first_f", specific_org_id=200),
+                EventType(id=4, name="Home only", event_category="first_f", specific_org_id=100),
+            ]
+        )
+        session.commit()
+
+    # Brook (200) has left the scope: its AO, its locations (direct and through its AO) and its own type go.
+    assert special_queries.selections_in_scope([100, 300], [10, 20, 30], [50, 51, 60], [1, 3, 4]) == (
+        [10, 30],
+        [60],
+        [1, 4],
+    )
+    assert special_queries.selections_in_scope([100, 200], [20], [51, 50], [3]) == ([20], [51, 50], [3])

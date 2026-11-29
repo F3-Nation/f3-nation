@@ -97,9 +97,13 @@ def handle_request(
         actions.CALENDAR_HOME_REGION_SEARCH,
     ]:
         # Handle the home region selection
+        filters = [Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region]
+        if action_id == actions.CALENDAR_HOME_REGION_SEARCH:
+            # The calendar drops an inactive region from its scope, so it isn't offered there.
+            filters.append(Org.is_active.is_(True))
         org_records = DbManager.find_records(
             cls=Org,
-            filters=[and_(Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region)],
+            filters=[and_(*filters)],
             # TODO: add area / sector as description
         )
         options = []

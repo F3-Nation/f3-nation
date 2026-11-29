@@ -22,7 +22,7 @@ from f3_data_models.models import (
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from application.attendance import CO_Q_TYPE_ID, Q_TYPE_ID
@@ -53,6 +53,8 @@ from utilities.database.special_queries import (
     get_aoq_users,
     get_event_region_id,
     home_schedule_query,
+    is_event_open_to_other_regions,
+    selections_in_scope,
 )
 from utilities.helper_functions import (
     _parse_view_private_metadata,
@@ -210,12 +212,11 @@ def _int_values(filter_data: dict, key: str) -> list[int]:
     return [v for v in (safe_convert(x, int) for x in (safe_get(filter_data, key) or [])) if v is not None]
 
 
-def _group_selections(values: list[str], home_group_by: str) -> tuple[list[int], list[int], list[str]]:
-    """Split AO / location filter values (`ao:<id>`, `loc:<id>`) into AO ids, location ids and the cleaned values.
-    A bare id, saved before values carried their kind, is read with this region's grouping."""
+def _group_selections(values: list[str], home_group_by: str) -> tuple[list[int], list[int]]:
+    """Split AO / location filter values (`ao:<id>`, `loc:<id>`) into AO ids and location ids. A bare id, saved
+    before values carried their kind, is read with this region's grouping."""
     ao_ids: list[int] = []
     location_ids: list[int] = []
-    cleaned: list[str] = []
     for value in values:
         kind, _, raw_id = str(value).rpartition(":")
         kind = kind or ("ao" if home_group_by == "ao" else "loc")
@@ -223,8 +224,7 @@ def _group_selections(values: list[str], home_group_by: str) -> tuple[list[int],
         if group_id is None or kind not in ("ao", "loc"):
             continue
         (ao_ids if kind == "ao" else location_ids).append(group_id)
-        cleaned.append(f"{kind}:{group_id}")
-    return ao_ids, location_ids, cleaned
+    return ao_ids, location_ids
 
 
 def _fill_filter_options(
@@ -537,10 +537,18 @@ def build_home_form(
     scope_ids = [regions.home_id, *(org.id for org in other_regions)]
 
     home_group_by = regions.group_by(regions.home_id)
-    ao_ids, location_ids, group_values = _group_selections(
+    ao_ids, location_ids = _group_selections(
         safe_get(existing_filter_data, actions.CALENDAR_HOME_AO_FILTER) or [], home_group_by
     )
-    existing_filter_data[actions.CALENDAR_HOME_AO_FILTER] = group_values
+    event_type_ids = _int_values(existing_filter_data, actions.CALENDAR_HOME_EVENT_TYPE_FILTER)
+    if ao_ids or location_ids or event_type_ids:
+        # Drop selections from regions that left the scope: their options are gone, so nothing would show them.
+        ao_ids, location_ids, event_type_ids = selections_in_scope(scope_ids, ao_ids, location_ids, event_type_ids)
+    existing_filter_data[actions.CALENDAR_HOME_AO_FILTER] = [
+        *(f"ao:{i}" for i in ao_ids),
+        *(f"loc:{i}" for i in location_ids),
+    ]
+    existing_filter_data[actions.CALENDAR_HOME_EVENT_TYPE_FILTER] = [str(i) for i in event_type_ids]
     metadata["filters"] = {k: v for k, v in existing_filter_data.items() if v}
     metadata["filters_open"] = filters_open
 
@@ -570,11 +578,20 @@ def build_home_form(
         EventInstance.start_date >= start_date,
         EventInstance.is_active,
         # The user's own HCs and Qs count in every region, whatever regions are selected.
-        *calendar_scope_filter(None if only_users_events else scope_ids, ao_ids, location_ids),
+        *calendar_scope_filter(
+            None if only_users_events else scope_ids, ao_ids, location_ids, home_region_id=regions.home_id
+        ),
     ]
 
-    if safe_get(existing_filter_data, actions.CALENDAR_HOME_EVENT_TYPE_FILTER):
-        event_type_ids = [int(x) for x in safe_get(existing_filter_data, actions.CALENDAR_HOME_EVENT_TYPE_FILTER)]
+    if only_users_events:
+        # Bounds the attendance summary, which no longer has a region scope to bound it, to the user's own events.
+        filter.append(
+            EventInstance.id.in_(
+                select(Attendance.event_instance_id).where(Attendance.user_id == user_id, Attendance.is_planned)
+            )
+        )
+
+    if event_type_ids:
         filter.append(EventInstance.event_types.any(EventType.id.in_(event_type_ids)))
 
     if actions.FILTER_SPECIAL_EVENTS in selected_options:
@@ -1182,15 +1199,23 @@ def _handle_other_region_event(
     event_region_id: int,
 ):
     """HC, Un-HC, Take Q or read the preblast of another region's event, updating its post in that region's Slack."""
+    if action == "Event Closed":
+        return  # The menu item a closed event shows; it does nothing.
     if action not in OTHER_REGION_ACTIONS:
         logger.warning(f"Calendar Home refused an admin action on event instance {event_instance_id} of another region")
+        return
+    if not is_event_open_to_other_regions(event_instance_id):
+        logger.warning(f"Calendar Home refused an action on event instance {event_instance_id}: private or inactive")
         return
     target_settings = get_target_settings(event_region_id)
 
     if action in ("View Preblast", "Edit Preblast"):
-        # Shown read-only: the preblast form and its posting belong to the event's own workspace. Built without the
-        # viewer's body so nobody is looked up in the wrong workspace; mentions resolve against the viewer's.
-        preblast_info = build_preblast_info(None, client, logger, context, region_record, event_instance_id)
+        # Shown read-only: the preblast form and its posting belong to the event's own workspace. Q and HC mentions
+        # resolve against the viewer's workspace, where the modal shows; a preblast not yet written falls back to the
+        # event region's template, not the viewer's.
+        view_settings = copy.copy(region_record)
+        view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
+        preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
         note = "This event is in another region."
         if action == "Edit Preblast":
             note += " To edit its preblast, open it in that region's Slack."
@@ -1207,8 +1232,10 @@ def _handle_other_region_event(
     view_id = safe_get(body, "view", "id")
     hc_action: bool | None = None
     if action == "Take Q":
-        # Re-checked here: the region may have turned Take Q off since the calendar was drawn.
-        if not take_q_allowed(target_settings):
+        # Re-checked here from the saved settings: the region may have turned Take Q off since the calendar was drawn,
+        # possibly through another instance whose cache this one doesn't share.
+        if not take_q_allowed(get_target_settings(event_region_id, stored=True)):
+            logger.warning(f"Calendar Home refused Take Q on event instance {event_instance_id}: region turned it off")
             _push_notice(
                 client, body, "Take Q", [{"type": "section", "text": {"type": "mrkdwn", "text": TAKE_Q_OFF_TEXT}}]
             )
@@ -1226,21 +1253,29 @@ def _handle_other_region_event(
 
     if target_settings is None:
         return  # The region isn't on Slack, so it has no preblast post to update.
-    target_client = slack_client_for_team(target_settings.team_id)
-    if target_client is None:
-        logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
-        return
-    preblast_info = build_preblast_info(None, target_client, logger, context, target_settings, event_instance_id)
-    _update_preblast_post(
-        target_client,
-        logger,
-        target_settings,
-        preblast_info,
-        event_instance_id,
-        slack_user_id,
-        hc_action,
-        user_label=_user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
-    )
+    # The attendance is saved and the calendar redrawn, so a failure in the other workspace is logged, not raised:
+    # raising would tell the member their action failed.
+    try:
+        target_client = slack_client_for_team(target_settings.team_id)
+        if target_client is None:
+            logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
+            return
+        preblast_info = build_preblast_info(None, target_client, logger, context, target_settings, event_instance_id)
+        _update_preblast_post(
+            target_client,
+            logger,
+            target_settings,
+            preblast_info,
+            event_instance_id,
+            slack_user_id,
+            hc_action,
+            user_label=_user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
+        )
+    except Exception as e:
+        logger.error(
+            f"Error updating the preblast of event instance {event_instance_id} in the workspace of region "
+            f"{event_region_id}: {e}"
+        )
 
 
 def handle_event_instance_close(

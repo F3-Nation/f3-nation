@@ -110,3 +110,17 @@ def test_unlinked_home_actions_only_allow_viewing(monkeypatch, unlinked_identity
     database.create_record.assert_not_called()
     database.update_record.assert_not_called()
     database.delete_records.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["HC", "Un-HC", "Take Q"])
+def test_unlinked_member_cannot_act_on_another_regions_event(monkeypatch, unlinked_identity, action):
+    database = MagicMock()
+    monkeypatch.setattr(home, "DbManager", database)
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 200)
+    monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: True)
+    monkeypatch.setattr(home, "get_target_settings", lambda *_a, **_k: None)
+    body = {"user": {"id": "U_HIDDEN"}, "actions": [{"action_id": "event_7", "selected_option": {"value": action}}]}
+    with pytest.raises(helper_functions.UnlinkedSlackIdentityError):
+        home.handle_home_event(body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T_TEST", org_id=7))
+    database.create_record.assert_not_called()
+    database.delete_records.assert_not_called()

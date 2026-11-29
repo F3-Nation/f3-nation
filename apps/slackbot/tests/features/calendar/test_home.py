@@ -107,6 +107,9 @@ HANDLER_HOME_REGION = 1
 @pytest.fixture(autouse=True)
 def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: HANDLER_HOME_REGION)
+    # Database lookups covered by the Postgres tests: every event is public, every selection in scope.
+    monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: True)
+    monkeypatch.setattr(home, "selections_in_scope", lambda _scope, aos, locations, types: (aos, locations, types))
 
 
 def _region(org_id: int, name: str, **settings) -> SimpleNamespace:
@@ -1128,7 +1131,44 @@ def test_my_events_cover_every_region():
     _, schedule_query = _render([], body, regions=[BROOK])
 
     assert schedule_query.call_args.kwargs["only_users_events"] is True
-    assert not [f for f in _compiled_filters(schedule_query) if "parent_id IN (25273" in f]
+    filters = _compiled_filters(schedule_query)
+    assert not [f for f in filters if "parent_id IN (25273" in f]
+    # Bounded to the user's own planned attendance instead.
+    assert any("attendance.user_id = 1 AND attendance.is_planned" in f for f in filters)
+
+
+def test_other_regions_private_events_are_left_out():
+    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+
+    _, schedule_query = _render([], body, regions=[BROOK])
+
+    private_filter = next(f for f in _compiled_filters(schedule_query) if "is_private" in f)
+    assert private_filter.startswith(
+        "event_instances.org_id = 25273 OR orgs.parent_id = 25273 OR event_instances.is_private IS false AND NOT"
+    )
+    assert "events.is_private IS true" in private_filter
+
+
+def test_selections_from_a_region_that_left_the_scope_stop_filtering(monkeypatch):
+    # Brook's AO 20 and event type 9 were picked while Brook was selected; Brook is now deselected.
+    def in_scope(scope, aos, locations, types):
+        assert scope == [25273]
+        return [a for a in aos if a != 20], locations, [t for t in types if t != 9]
+
+    monkeypatch.setattr(home, "selections_in_scope", in_scope)
+    body = _region_body(
+        {actions.CALENDAR_HOME_AO_FILTER: ["ao:10", "ao:20"], actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["1", "9"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+
+    view, schedule_query = _render([], body, regions=[BROOK])
+
+    filters = _compiled_filters(schedule_query)
+    assert "event_instances.org_id IN (10) OR orgs.parent_id IN (10)" in filters
+    assert _summary(view) == "Showing: 1 AO · 1 event type"
+    saved = json.loads(view["private_metadata"])["filters"]
+    assert saved[actions.CALENDAR_HOME_AO_FILTER] == ["ao:10"]
+    assert saved[actions.CALENDAR_HOME_EVENT_TYPE_FILTER] == ["1"]
 
 
 def test_ao_and_location_options_are_grouped_by_region_with_each_regions_grouping():
@@ -1216,7 +1256,9 @@ def brook_event(monkeypatch):
     """Event 7 belongs to Brook (region 200), whose workspace has its own bot client and preblast post."""
     state = SimpleNamespace(settings=_brook_settings(), target_client=MagicMock())
     monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 200)
-    monkeypatch.setattr(home, "get_target_settings", lambda org_id: state.settings if org_id == 200 else None)
+    monkeypatch.setattr(
+        home, "get_target_settings", lambda org_id, stored=False: state.settings if org_id == 200 else None
+    )
     monkeypatch.setattr(
         home, "slack_client_for_team", lambda team_id: state.target_client if team_id == "T_200" else None
     )
@@ -1304,6 +1346,59 @@ def test_take_q_on_another_regions_event_is_refused_when_that_region_turned_it_o
     home.build_home_form.assert_called_once()
 
 
+def test_take_q_on_another_regions_event_follows_the_saved_setting_over_this_instances_cache(brook_event, monkeypatch):
+    # Saved as "Not allowed" through another instance; this instance still caches "Allowed".
+    saved = _brook_settings(downrange_allow_take_q=False)
+    monkeypatch.setattr(
+        home, "get_target_settings", lambda org_id, stored=False: saved if stored else brook_event.settings
+    )
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    assert "event instance 7" in logger.warning.call_args.args[0]
+
+
+@pytest.mark.parametrize("action", ["HC", "Take Q", "View Preblast"])
+def test_actions_on_another_regions_private_or_inactive_event_are_refused(brook_event, monkeypatch, action):
+    monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: False)
+    client = MagicMock()
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body(action), client, logger, {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    brook_event.build_preblast_info.assert_not_called()
+    client.views_push.assert_not_called()
+    home.build_home_form.assert_not_called()
+    assert logger.warning.call_args.args[0] == (
+        "Calendar Home refused an action on event instance 7: private or inactive"
+    )
+
+
+def test_event_closed_on_another_regions_event_does_nothing_quietly(brook_event):
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("Event Closed"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    logger.warning.assert_not_called()
+    brook_event.database.create_record.assert_not_called()
+
+
+def test_hc_on_another_regions_event_is_kept_when_that_workspace_rejects_the_update(brook_event):
+    brook_event.target_client.chat_update.side_effect = RuntimeError("not_in_channel")
+    brook_event.target_client.chat_postMessage.side_effect = RuntimeError("not_in_channel")
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    attendance = brook_event.database.create_record.call_args.args[0]
+    assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
+    home.build_home_form.assert_called_once()
+    assert "event instance 7 in the workspace of region 200" in logger.error.call_args.args[0]
+
+
 def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
     home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
@@ -1317,14 +1412,17 @@ def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
 @pytest.mark.parametrize("action", ["View Preblast", "Edit Preblast"])
 def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event, action):
     client = MagicMock()
-    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST", preblast_moleskin_template={"home": "template"})
+    brook_event.settings = _brook_settings(preblast_moleskin_template={"brook": "template"})
     brook_event.database.get.return_value = None
 
     home.handle_home_event(_home_event_body(action), client, MagicMock(), {}, region_record)
 
     home.build_event_preblast_form.assert_not_called()
     args = brook_event.build_preblast_info.call_args.args
-    assert (args[0], args[4]) == (None, region_record)
+    # Mentions resolve against the viewer's workspace; an unwritten preblast shows Brook's template, not the viewer's.
+    assert (args[0], args[4].team_id, args[4].preblast_moleskin_template) == (None, "T_TEST", {"brook": "template"})
+    assert region_record.preblast_moleskin_template == {"home": "template"}
     view = client.views_push.call_args.kwargs["view"]
     assert view["blocks"][0] == PREBLAST_SUMMARY
     note = json.dumps(view["blocks"][-1])
