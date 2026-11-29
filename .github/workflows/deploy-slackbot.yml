@@ -53,8 +53,6 @@ jobs:
         --add-volume-mount=volume=org-logos,mount-path=/mnt/org-logos
         --add-volume=name=oauth_states,type=cloud-storage,bucket=f3-slackbot-oauth-state-staging
         --add-volume-mount=volume=oauth_states,mount-path=/mnt/oauth_states
-        --add-volume=name=oauth_installations,type=cloud-storage,bucket=f3nation-bot-oauth-installation
-        --add-volume-mount=volume=oauth_installations,mount-path=/mnt/oauth_installations
         --add-volume=name=calendar-images,type=cloud-storage,bucket=f3nation-calendar-images
         --add-volume-mount=volume=calendar-images,mount-path=/mnt/calendar-images
         --update-env-vars=SLACKBOT_ENV=staging
@@ -72,8 +70,6 @@ jobs:
         --add-volume-mount=volume=org-logos,mount-path=/mnt/org-logos
         --add-volume=name=oauth_states,type=cloud-storage,bucket=f3-slackbot-oauth-state
         --add-volume-mount=volume=oauth_states,mount-path=/mnt/oauth_states
-        --add-volume=name=oauth_installations,type=cloud-storage,bucket=f3nation-prod-bot-oauth-installation
-        --add-volume-mount=volume=oauth_installations,mount-path=/mnt/oauth_installations
         --add-volume=name=calendar-images,type=cloud-storage,bucket=f3nation-calendar-images
         --add-volume-mount=volume=calendar-images,mount-path=/mnt/calendar-images
         --update-env-vars=SLACKBOT_ENV=production
