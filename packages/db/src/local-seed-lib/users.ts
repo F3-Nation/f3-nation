@@ -6,6 +6,7 @@ import { DEV_USERS, LOCAL_API_KEYS, LOCAL_OAUTH_CLIENTS } from "./data";
 interface RoleIds {
   adminId: number;
   editorId: number;
+  actForUsersId: number;
 }
 
 interface SeedUsersResult {
@@ -23,8 +24,15 @@ export async function seedDevUsers(
   regionIds: Record<string, number> = {},
 ): Promise<SeedUsersResult> {
   // 7. Roles — seed access-grant roles only; a signed-in user needs no role
-  // for member-tier access.
-  const SEED_ROLES = ["editor", "admin"] as const;
+  // for member-tier access. user.crupdate looks each role up by name, so a
+  // role without a row here can't be granted locally.
+  const SEED_ROLES = [
+    "editor",
+    "admin",
+    "password_manager",
+    "password_reader",
+    "act_for_users",
+  ] as const;
   const existingRoles = await db.select().from(schema.roles);
   const rolesToInsert = SEED_ROLES.filter(
     (r) => !existingRoles.some((e) => e.name === r),
@@ -39,7 +47,10 @@ export async function seedDevUsers(
   const allRoles = await db.select().from(schema.roles);
   const adminRole = allRoles.find((r) => r.name === "admin");
   const editorRole = allRoles.find((r) => r.name === "editor");
-  if (!adminRole || !editorRole) throw new Error("Roles missing after insert");
+  const actForUsersRole = allRoles.find((r) => r.name === "act_for_users");
+  if (!adminRole || !editorRole || !actForUsersRole) {
+    throw new Error("Roles missing after insert");
+  }
 
   // 8. Dev users
   let adminUserId: number | undefined;
@@ -83,6 +94,7 @@ export async function seedDevUsers(
     roleIds: {
       adminId: adminRole.id,
       editorId: editorRole.id,
+      actForUsersId: actForUsersRole.id,
     },
   };
 }
@@ -151,6 +163,12 @@ export async function seedApiKeys(
         await db
           .insert(schema.rolesXApiKeysXOrg)
           .values({ apiKeyId: keyId, roleId, orgId })
+          .onConflictDoNothing();
+      }
+      if (apiKey.actsForUsers) {
+        await db
+          .insert(schema.rolesXApiKeysXOrg)
+          .values({ apiKeyId: keyId, roleId: roleIds.actForUsersId, orgId })
           .onConflictDoNothing();
       }
     }

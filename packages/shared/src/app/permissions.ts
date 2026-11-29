@@ -1,4 +1,4 @@
-import type { UserRole } from "./enums";
+import type { OrgType, UserRole } from "./enums";
 
 export interface PermissionDefinition {
   /** The stable id, in `resource.action` form. */
@@ -35,6 +35,12 @@ export const Permission = {
     displayName: "Read personal information",
     description: "See people's personal information, such as email addresses.",
   },
+  UsersActFor: {
+    name: "users.act_for",
+    displayName: "Act for users",
+    description:
+      "Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it.",
+  },
 } as const satisfies Record<string, PermissionDefinition>;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];
@@ -51,6 +57,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   user: [],
   password_manager: [],
   password_reader: [],
+  // Granted only to API keys, never to people, and no other role includes it,
+  // so `admin` never implies acting for users.
+  act_for_users: [Permission.UsersActFor],
 };
 
 /**
@@ -64,3 +73,25 @@ export const roleHasPermission = (
 ): boolean =>
   Object.hasOwn(ROLE_PERMISSIONS, roleName) &&
   ROLE_PERMISSIONS[roleName].some(({ name }) => name === permission.name);
+
+/**
+ * The org types a role can be given on. A role not listed here can be given on
+ * an org of any type. The API refuses a grant outside these types, and the
+ * admin site offers each role only where it is allowed.
+ */
+export const ROLE_ORG_TYPES: Partial<Record<UserRole, readonly OrgType[]>> = {
+  // The password vault keeps one collection per region.
+  password_manager: ["region"],
+  password_reader: ["region"],
+};
+
+/** True when `roleName` can be given on an org of type `orgType`. */
+export const roleAllowedOnOrgType = (
+  roleName: UserRole,
+  orgType: OrgType,
+): boolean => {
+  const allowed = Object.hasOwn(ROLE_ORG_TYPES, roleName)
+    ? ROLE_ORG_TYPES[roleName]
+    : undefined;
+  return allowed === undefined || allowed.includes(orgType);
+};

@@ -15,6 +15,7 @@ from application.preblast.service import PreblastService
 from features.calendar import get_preblast_action_blocks
 from features.calendar.event_preblast import (
     PreblastInfo,
+    _format_attendance_user,
     build_event_preblast_select_form,
     build_preblast_info,
     get_preblast_channel,
@@ -864,10 +865,30 @@ def test_hc_un_hc_button_hcs_a_non_q_non_attendee():
     ):
         handle_event_preblast_action(_hc_un_hc_body(), MagicMock(), MagicMock(), {}, MagicMock())
 
-    preblast_service.add_hc.assert_called_once_with(42, 8)
+    # The member HCs themself, so the call is made on their behalf.
+    preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
     preblast_service.remove_hc.assert_not_called()
     thread_reply.assert_called_once()
     assert thread_reply.call_args.kwargs["is_hc"] is True
+
+
+def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():
+    preblast_service = MagicMock()
+    body = _hc_un_hc_body()
+    body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42}'}
+    body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_HC
+    info = SimpleNamespace(attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}))
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast._user_is_q", return_value=False),
+        patch("features.calendar.event_preblast.build_preblast_info", return_value=info),
+        patch("features.calendar.event_preblast.build_event_preblast_form"),
+    ):
+        handle_event_preblast_action(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+    preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
 
 
 @pytest.mark.parametrize("in_modal", [False, True])
@@ -908,3 +929,27 @@ def test_preblast_action_renders_requesting_workspace_identity(monkeypatch, in_m
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(("user_label", "named"), [(None, "<@U_ACTOR>"), ("Pickle", "Pickle")])
+def test_hc_thread_reply_names_the_user_by_the_label_given(user_label, named):
+    from features.calendar import event_preblast
+
+    client = MagicMock()
+    region_record = SimpleNamespace(hc_announce_option="standard", hc_announce_targets="both")
+
+    event_preblast.post_hc_thread_reply(
+        client, MagicMock(), region_record, "C_PREBLAST", "1700000000.000100", "U_ACTOR", is_hc=True,
+        user_label=user_label,
+    )  # fmt: skip
+
+    sent = client.chat_postMessage.call_args.kwargs
+    assert (sent["channel"], sent["thread_ts"]) == ("C_PREBLAST", "1700000000.000100")
+    assert sent["text"] == constants.HC_STANDARD_RESPONSE.format(user=named)
+
+
+def test_an_attendee_without_a_slack_account_is_named_by_escaped_f3_name():
+    attendance = SimpleNamespace(user_id=5, f3_name="Pickle <!here>")
+
+    assert _format_attendance_user(attendance, {}) == "@Pickle &lt;!here&gt;"
+    assert _format_attendance_user(attendance, {5: "U_FIVE"}) == "<@U_FIVE>"
