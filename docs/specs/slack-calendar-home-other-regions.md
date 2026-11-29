@@ -89,7 +89,8 @@ region decides whether PAX from other regions may take its Qs this way.
 - **AC-12** — GIVEN an HC or Un-HC on another region's event WHEN that region
   announces HCs in its preblast thread THEN the announcement names the member
   by a mention of their account in that workspace, or by their F3 name when
-  they have none there.
+  they have none there, or as "A PAX from another region" when they have no
+  F3 name.
 - **AC-13** — GIVEN View Preblast or Edit Preblast on another region's event
   WHEN chosen THEN the preblast opens read-only in the member's workspace with
   a note that the event is in another region; Edit Preblast adds that the
