@@ -864,10 +864,30 @@ def test_hc_un_hc_button_hcs_a_non_q_non_attendee():
     ):
         handle_event_preblast_action(_hc_un_hc_body(), MagicMock(), MagicMock(), {}, MagicMock())
 
-    preblast_service.add_hc.assert_called_once_with(42, 8)
+    # The member HCs themself, so the call is made on their behalf.
+    preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
     preblast_service.remove_hc.assert_not_called()
     thread_reply.assert_called_once()
     assert thread_reply.call_args.kwargs["is_hc"] is True
+
+
+def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():
+    preblast_service = MagicMock()
+    body = _hc_un_hc_body()
+    body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42}'}
+    body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_HC
+    info = SimpleNamespace(attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}))
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast._user_is_q", return_value=False),
+        patch("features.calendar.event_preblast.build_preblast_info", return_value=info),
+        patch("features.calendar.event_preblast.build_event_preblast_form"),
+    ):
+        handle_event_preblast_action(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+    preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
 
 
 @pytest.mark.parametrize("in_modal", [False, True])

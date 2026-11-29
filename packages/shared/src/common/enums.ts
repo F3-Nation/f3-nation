@@ -6,6 +6,8 @@ export enum Header {
   MobileVersion = "mobile_version",
   MobileBuild = "mobile_build",
   Source = "x-source",
+  /** The F3 user id a delegated API-key call acts for. */
+  ActingUser = "acting-user-id",
 }
 
 export enum Case {

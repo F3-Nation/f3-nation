@@ -53,6 +53,16 @@ describe("ROLE_PERMISSIONS", () => {
     expect(names("password_reader")).toEqual([]);
   });
 
+  it("gives act_for_users only the act-for-users permission, which no other role has", () => {
+    expect(names("act_for_users")).toEqual(["users.act_for"]);
+    const others = (Object.keys(ROLE_PERMISSIONS) as UserRole[]).filter(
+      (role) => role !== "act_for_users",
+    );
+    for (const role of others) {
+      expect(names(role)).not.toContain("users.act_for");
+    }
+  });
+
   it("only uses permissions defined in Permission", () => {
     const defined = new Set(Object.values(Permission));
     for (const permissions of Object.values(ROLE_PERMISSIONS)) {

@@ -442,7 +442,7 @@ function harness(over: Partial<LoadDeps> = {}) {
         rec("seedUsers", () =>
           Promise.resolve({
             adminUserId: 1,
-            roleIds: { adminId: 1, editorId: 2 },
+            roleIds: { adminId: 1, editorId: 2, actForUsersId: 3 },
           }),
         ),
       ),
@@ -526,7 +526,7 @@ describe("runLoad", () => {
     expect(deps.seeders.seedApiKeys).toHaveBeenCalledWith(
       1,
       1,
-      { adminId: 1, editorId: 2 },
+      { adminId: 1, editorId: 2, actForUsersId: 3 },
       { Boone: 9 },
     );
   });

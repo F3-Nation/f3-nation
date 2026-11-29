@@ -38,16 +38,18 @@ describe("resetAllSequences", () => {
 });
 
 describe("seedApiKeys", () => {
-  const roleIds = { adminId: 1, editorId: 2 };
+  const roleIds = { adminId: 1, editorId: 2, actForUsersId: 9 };
   const scoped = LOCAL_API_KEYS.filter((k) => k.regionName);
 
   // A db whose inserts record the keys they were given.
   const fakeDb = () => {
     const inserted: string[] = [];
+    const grants: unknown[] = [];
     const chain = (rows: unknown[]) => {
       const q: Record<string, unknown> = {};
-      q.values = (v: { key?: string }) => {
+      q.values = (v: { key?: string; roleId?: number }) => {
         if (v.key) inserted.push(v.key);
+        if (v.roleId !== undefined) grants.push(v);
         return q;
       };
       q.onConflictDoNothing = () => q;
@@ -57,9 +59,20 @@ describe("seedApiKeys", () => {
     };
     return {
       inserted,
+      grants,
       db: { insert: () => chain([{ id: 7 }]) } as never,
     };
   };
+
+  it("lets only the keys marked actsForUsers act for users, on their org", async () => {
+    const { db, grants } = fakeDb();
+    await seedApiKeys(db, 1, 1, roleIds, { Boone: 5 });
+    const actingKeys = LOCAL_API_KEYS.filter((k) => k.actsForUsers);
+    expect(actingKeys.map((k) => k.key)).toEqual(["local-slackbot-key"]);
+    expect(
+      grants.filter((g) => (g as { roleId: number }).roleId === 9),
+    ).toEqual([{ apiKeyId: 7, roleId: 9, orgId: 1 }]);
+  });
 
   it("throws on a missing region by default", async () => {
     const { db } = fakeDb();
@@ -151,6 +164,7 @@ describe("seedDevUsers", () => {
     { id: 2, name: "editor" },
     { id: 3, name: "password_manager" },
     { id: 4, name: "password_reader" },
+    { id: 5, name: "act_for_users" },
   ];
 
   it("inserts missing roles, upserts each dev user and attaches roles", async () => {
@@ -165,7 +179,7 @@ describe("seedDevUsers", () => {
     const result = await seedDevUsers(db, 1, { Boone: 5 });
     expect(result).toEqual({
       adminUserId: 10,
-      roleIds: { adminId: 1, editorId: 2 },
+      roleIds: { adminId: 1, editorId: 2, actForUsersId: 5 },
     });
     // roles, 4 users, and a role link for every user but the role-less one.
     expect(inserts).toHaveLength(1 + 4 + 3);
@@ -174,6 +188,7 @@ describe("seedDevUsers", () => {
       { name: "admin" },
       { name: "password_manager" },
       { name: "password_reader" },
+      { name: "act_for_users" },
     ]);
   });
 
