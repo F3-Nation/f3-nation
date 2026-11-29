@@ -123,15 +123,15 @@ blocklist of its own:
   the TypeScript gates while silently dropping ruff, mypy, pytest, and the
   Python formatter.
 - `globalDependencies` in `turbo.json` declares shared task inputs
-  (`.github/docker-images.json`, `.github/workflows/ci.yml`, `.gitignore`,
-  `.nvmrc`, `.prettierignore`,
-  `.python-version`, `apps/*/Dockerfile`, `apps/Dockerfile.*`, `pyproject.toml`,
-  `uv.lock`, and
+  (`.github/docker-images.json`, `.github/workflows/_deploy-cloudrun.yml`,
+  `.github/workflows/ci.yml`, `.github/workflows/deploy-*.yml`, `.gitignore`,
+  `.nvmrc`, `.prettierignore`, `.python-version`, `apps/*/Dockerfile`,
+  `apps/Dockerfile.*`, `pyproject.toml`, `uv.lock`, and
   `scripts/python-task.sh`). These shared dependencies contribute to cache
   hashing and affected selection. `.nvmrc` is included because every affected
-  job takes its Node version from it. The CI workflow and the Docker image
-  list are included because Slackbot's Docker contract tests read them; edits
-  to either must select those tests.
+  job takes its Node version from it. The CI and deploy workflows and the
+  Docker image list are included because Slackbot's Docker contract tests read
+  them; edits to any of them must select those tests.
   The app Dockerfiles cover the same tests' cross-app file-existence checks.
   These conservative inputs invalidate cache-enabled tasks when they change.
   Deleted app Dockerfiles additionally force full-workspace test selection:
@@ -260,6 +260,9 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
   adding it to the image list, to `docker-cache-refresh`'s matrix and to
   `ALL_IMAGES` in
   [`test_ci_docker_build.py`](../apps/slackbot/tests/scripts/test_ci_docker_build.py).
+  A Next.js app built from [`apps/Dockerfile.nextjs`](../apps/Dockerfile.nextjs)
+  also goes in that test's `NEXTJS_APPS` and its deploy mapping, and its
+  deploy workflow passes `app:`.
 - `docker-build` is **not** in the `main` ruleset's
   required checks — an image-only breakage can merge. `docker-cache-refresh`
   reports it on the push to `main`, and the deploy `build` job fails on it at

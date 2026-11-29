@@ -3,7 +3,9 @@
   "globalDependencies": [
     "**/.env",
     ".github/docker-images.json",
+    ".github/workflows/_deploy-cloudrun.yml",
     ".github/workflows/ci.yml",
+    ".github/workflows/deploy-*.yml",
     ".gitignore",
     ".nvmrc",
     ".prettierignore",

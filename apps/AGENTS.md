@@ -41,9 +41,9 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
 - Metadata routes (`robots.ts`, `sitemap.ts`) that read runtime env are
   `force-dynamic`, or the build-time URL ships to every environment; in the
   `apps/homepage` static export they're `force-static`.
-- Standalone images run from `/app/apps/<app>`; a file read through
-  `process.cwd()` reaches the image only through the app's
-  `outputFileTracingIncludes` in `next.config`.
+- Standalone images run from `/app/apps/<app>`; list a file read through
+  `process.cwd()` in the app's `outputFileTracingIncludes` in `next.config`
+  so it lands in the standalone output.
 - Error boundaries render `digest`, never `error.message`, and report in an
   effect wrapped so a failing reporter can't throw.
 - "API unavailable" covers network failures, your own timeouts and 5xx only.

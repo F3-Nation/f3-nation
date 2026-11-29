@@ -274,6 +274,46 @@ if [[ -x "$real_turbo" ]]; then
   assert_eq "Dockerfile-deletion plan contains a runnable Slackbot test and hash" "0" "$?"
   assert_eq "external Dockerfile deletion invalidates the Slackbot test hash" "changed" \
     "$(if [[ -n "$workflow_test_hash" && -n "$dockerfile_test_hash" && "$workflow_test_hash" != "$dockerfile_test_hash" ]]; then echo changed; else echo unchanged; fi)"
+
+  # An app's own Dockerfile is the other deleted-input pattern.
+  git -C "$integration_repo" rm --quiet apps/api/Dockerfile || exit 1
+  git -C "$integration_repo" \
+    -c user.email=test@example.com \
+    -c user.name="Turbo scope test" \
+    -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null \
+    commit --quiet -m "test: app Dockerfile deletion fixture" || exit 1
+  app_dockerfile_base="$(git -C "$integration_repo" rev-parse HEAD^)"
+  app_dockerfile_head="$(git -C "$integration_repo" rev-parse HEAD)"
+  (
+    cd "$integration_repo" || exit 1
+    TURBO_SCM_BASE="$app_dockerfile_base" \
+      TURBO_SCM_HEAD="$app_dockerfile_head" \
+      "$real_turbo" run test --affected --dry-run=json \
+      >"${tmp_dir}/app-dockerfile-affected-plan.json"
+  )
+  assert_eq "real Turbo calculates the app Dockerfile-deletion affected test plan" "0" "$?"
+  node -e 'const plan = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    if (!plan.tasks.some((task) => task.taskId === "f3-admin#test" &&
+        typeof task.command === "string" && task.command.trim().length > 0 &&
+        task.command !== "<NONEXISTENT>")) process.exit(1);' \
+    "${tmp_dir}/app-dockerfile-affected-plan.json"
+  assert_eq "app Dockerfile deletion has a runnable Admin task rather than an empty plan" "0" "$?"
+
+  : >"${tmp_dir}/real-github-env"
+  (
+    cd "$integration_repo" || exit 1
+    GITHUB_ENV="${tmp_dir}/real-github-env" \
+      TURBO_SCM_BASE="$app_dockerfile_base" \
+      TURBO_SCM_HEAD="$app_dockerfile_head" \
+      TURBO_SCOPE_TASK=test \
+      TURBO_SCOPE_TURBO_BIN="$real_turbo" \
+      bash "$scope_script" >"${tmp_dir}/real-app-dockerfile-output" 2>&1
+  )
+  assert_eq "selector handles app Dockerfile deletion successfully" "0" "$?"
+  assert_eq "app Dockerfile deletion selects the full test workspace" \
+    "TURBO_RUN_ARGS=" \
+    "$(grep '^TURBO_RUN_ARGS=' "${tmp_dir}/real-github-env")"
 elif [[ -n "${CI:-}" ]]; then
   echo "FAIL: real Turbo integration checks require installed dependencies in CI"
   failures=$((failures + 1))

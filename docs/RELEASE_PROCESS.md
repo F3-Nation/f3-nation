@@ -48,6 +48,8 @@ Release Please attributes a commit to a component based on **which files were ch
 
 This matters for shared packages: a `fix(api): ...` commit that only touches `packages/api/` will not appear in `apps/me`'s changelog and will not bump its version. To get a shared package change to trigger an app release, you must also touch a file in the app's directory — typically bumping the workspace dependency version in `apps/me/package.json` — in the same commit or a follow-up commit.
 
+The shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../apps/Dockerfile.nextjs), sits outside every app's directory, so the same applies to it: a change to it releases only the apps whose directories that commit or a follow-up also touches.
+
 ### 2. Release Please opens a PR automatically
 
 After a push to `main`, the `release-please.yml` workflow runs. It:
