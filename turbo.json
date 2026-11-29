@@ -2,6 +2,7 @@
   "$schema": "https://turborepo.org/schema.json",
   "globalDependencies": [
     "**/.env",
+    ".github/docker-images.json",
     ".github/workflows/ci.yml",
     ".gitignore",
     ".nvmrc",
@@ -89,7 +90,6 @@
     "NEXT_PUBLIC_CHANNEL",
     "NEXT_PUBLIC_POSTHOG_KEY",
     "NEXT_PUBLIC_POSTHOG_SESSION_RECORDING",
-    "GCS_CREDENTIALS",
     "GCS_EMULATOR_HOST",
     "NODE_TLS_REJECT_UNAUTHORIZED",
     "UV_PYTHON"

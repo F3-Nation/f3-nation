@@ -288,6 +288,13 @@
       "when": 1795435728224,
       "tag": "0040_slack_token_rotation",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795881861098,
+      "tag": "0041_add_act_for_users_role",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ eslint_suppressions_status=0
 python_task_status=0
 python_precommit_status=0
 turbo_scope_status=0
+docker_scope_status=0
 mirror_postgres_image_status=0
 pr_triage_status=0
 my_work_status=0
@@ -26,6 +27,7 @@ gh_check_status=0
 release_protections_status=0
 dockerfile_installs_status=0
 wait_check_runs_status=0
+release_steps_section_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
@@ -36,6 +38,7 @@ node scripts/check-eslint-suppressions.mjs || eslint_suppressions_status=$?
 bash scripts/python-task.test.sh || python_task_status=$?
 bash scripts/python-precommit.test.sh || python_precommit_status=$?
 bash scripts/select-turbo-scope.test.sh || turbo_scope_status=$?
+bash scripts/select-docker-images.test.sh || docker_scope_status=$?
 bash scripts/mirror-postgres-image.test.sh || mirror_postgres_image_status=$?
 bash scripts/pr-triage.test.sh || pr_triage_status=$?
 bash scripts/my-work.test.sh || my_work_status=$?
@@ -56,6 +59,7 @@ bash scripts/release-protections.test.sh || release_protections_status=$?
 node scripts/check-dockerfile-global-installs.mjs || dockerfile_installs_status=$?
 bash scripts/check-dockerfile-global-installs.test.sh || dockerfile_installs_status=$?
 bash scripts/wait-for-check-runs.test.sh || wait_check_runs_status=$?
+bash scripts/release-steps-section.test.sh || release_steps_section_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -87,6 +91,10 @@ fi
 
 if [ "$turbo_scope_status" -ne 0 ]; then
   exit "$turbo_scope_status"
+fi
+
+if [ "$docker_scope_status" -ne 0 ]; then
+  exit "$docker_scope_status"
 fi
 
 if [ "$mirror_postgres_image_status" -ne 0 ]; then
@@ -143,6 +151,10 @@ fi
 
 if [ "$wait_check_runs_status" -ne 0 ]; then
   exit "$wait_check_runs_status"
+fi
+
+if [ "$release_steps_section_status" -ne 0 ]; then
+  exit "$release_steps_section_status"
 fi
 
 if [ "$github_scripts_status" -ne 0 ]; then
