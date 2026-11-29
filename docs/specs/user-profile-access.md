@@ -65,20 +65,22 @@ Terms used below:
 - **AC-8** — GIVEN the admin app's user editor WHEN the signed-in admin is not a
   profile editor of the user THEN the profile fields are locked and the roles
   the admin may grant stay editable.
-- **AC-9** — GIVEN an API key whose act-for-users grant is on F3 Nation WHEN it
-  calls `me.updateProfile` on behalf of a member THEN only that member's own
-  row changes and audit history records the member as `changed_by`. GIVEN a
-  key with no act-for-users grant, or one whose grant is on a region, THEN the
-  call fails with `UNAUTHORIZED` and nothing is written.
 - **AC-9** — GIVEN the admin app's "my users" table WHEN a row's `piiVisible` is
   `false` THEN its email and phone cells read "Hidden".
+- **AC-10** — GIVEN an API key whose act-for-users grant is on F3 Nation WHEN it
+  calls `me.updateProfile` on behalf of a member THEN only that member's own
+  row changes and audit history records the member as `changed_by`. GIVEN a
+  key with no act-for-users grant calling on behalf of a member, THEN the call
+  fails with `ACTING_USER_NOT_ALLOWED`; GIVEN a key calling as itself or one
+  whose act-for-users grant is on a region, THEN the call fails with
+  `UNAUTHORIZED`. In all refused cases nothing is written.
 
 ## 5. Roles & authorization (RBAC)
 
 Every procedure here except `me.updateProfile` is an `editorProcedure` or
 `adminProcedure`, which proves only a role on some org; the per-user checks are
 below. `me.updateProfile` is a personal endpoint that only ever changes the
-caller's own row (AC-9).
+caller's own row (AC-10).
 
 | Action                                                                                                           | Allowed                                                                                                                                                                                                                                        | Explicitly denied                                                                                                                       |
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -94,7 +96,8 @@ caller's own row (AC-9).
 
 ## 6. Out of scope / non-goals
 
-- A user reading or changing their own PII, which the `me` endpoints serve.
+- A user reading their own PII (`me.profile`) or removing their own roles and
+  positions (`me.deleteRole`, `me.deletePosition`).
 - Assigning a home region to users who have none. Nation editors and admins
   handle them.
 

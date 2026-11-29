@@ -97,7 +97,7 @@ def test_user_form_saves_every_field_through_the_api_as_the_member(submit):
         file_name="42",
         enforce_png=True,
     )
-    result.save.assert_called_once_with(
+    assert result.save.call_args_list[0].args == (
         42,
         {
             "f3Name": "Synthetic Test Pax",
@@ -105,7 +105,6 @@ def test_user_form_saves_every_field_through_the_api_as_the_member(submit):
             "emergencyContact": "Synthetic Contact",
             "emergencyPhone": "555-0100",
             "emergencyNotes": "Synthetic notes",
-            "avatarUrl": "https://example.test/user-avatars/42.png",
             "meta": {
                 user.USER_EMERGENCY_INFO_SHARING: True,
                 user.USER_META_START_DATE: "2025-01-02",
@@ -115,7 +114,36 @@ def test_user_form_saves_every_field_through_the_api_as_the_member(submit):
             },
         },
     )
+    assert result.save.call_args_list[1].args == (42, {"avatarUrl": "https://example.test/user-avatars/42.png"})
+    assert result.save.call_count == 2
     result.send_error.assert_not_called()
+
+
+def test_user_form_skips_the_avatar_save_when_the_profile_already_points_at_the_upload(submit):
+    submit.save.return_value = {"user": {"id": 42, "avatarUrl": "https://example.test/user-avatars/42.png"}}
+
+    result = submit.run(_full_form_values())
+
+    result.upload.assert_called_once()
+    result.save.assert_called_once()
+    assert "avatarUrl" not in result.save.call_args.args[1]
+    result.send_error.assert_not_called()
+
+
+def test_user_form_tells_the_member_when_the_api_refuses_the_new_avatar_url(submit):
+    submit.save.side_effect = [
+        {"user": {"id": 42, "avatarUrl": None}},
+        F3ApiError(
+            400,
+            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+            '{"code":"invalid_format","path":["avatarUrl"],"message":"Invalid URL"}]}}',
+        ),
+    ]
+
+    result = submit.run(_full_form_values())
+
+    assert result.save.call_count == 2
+    result.send_error.assert_called_once_with(result.body, result.client, "Profile picture isn't valid.")
 
 
 def test_user_form_clears_empty_optional_fields_and_sends_no_avatar(submit):
@@ -179,6 +207,13 @@ def test_user_form_keeps_avatar_saves_profile_and_tells_user_when_photo_upload_f
             '{"code":"invalid_format","path":["avatarUrl"],"message":"Invalid URL"}]}}',
             "Profile picture isn't valid.",
         ),
+        (
+            400,
+            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+            '{"code":"custom","path":["meta","f3_name_origin"],"message":"Invalid"}]}}',
+            SAVE_FAILED,
+        ),
+        (400, "{}", SAVE_FAILED),
         (400, "not json", SAVE_FAILED),
     ],
 )
@@ -188,8 +223,49 @@ def test_user_form_tells_the_member_when_the_api_refuses_the_save(submit, status
     result = submit.run(_full_form_values())
 
     result.send_error.assert_called_once_with(result.body, result.client, shown)
+    result.upload.assert_not_called()
     logged = " ".join(str(call) for call in result.logger.method_calls)
     assert "Synthetic" not in logged and "555-0100" not in logged
+
+
+@pytest.mark.parametrize(
+    ("detail", "summary"),
+    [
+        (
+            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+            '{"code":"too_big","maximum":50,"path":["emergencyPhone"],"message":"Too big"}]}}',
+            "status=400 code=BAD_REQUEST issues=emergencyPhone:too_big fallback=false",
+        ),
+        (
+            '{"code":"BAD_REQUEST","status":400,"message":"Input validation failed","data":{"issues":['
+            '{"code":"custom","path":["meta","f3_name_origin"],"message":"Invalid"}]}}',
+            "status=400 code=BAD_REQUEST issues=meta:custom fallback=true",
+        ),
+        ("{}", "status=400 code=? fallback=true"),
+        ("not json", "status=400 code=? fallback=true"),
+    ],
+)
+def test_user_form_logs_why_the_api_refused_without_input_values(submit, detail, summary):
+    submit.save.side_effect = F3ApiError(400, detail)
+
+    result = submit.run(_full_form_values())
+
+    result.logger.warning.assert_called_once_with(f"slackbot.profile.save_refused {summary}")
+
+
+def test_user_form_refused_save_never_uploads_the_photo_or_reports_it(submit):
+    submit.upload.return_value = ([], [], [], [])
+    submit.save.side_effect = F3ApiError(
+        400,
+        '{"code":"BAD_REQUEST","status":400,"message":"Home region must be an active region with active ancestors"}',
+    )
+
+    result = submit.run(_full_form_values())
+
+    result.upload.assert_not_called()
+    result.send_error.assert_called_once_with(
+        result.body, result.client, "Home region must be an active region with active ancestors"
+    )
 
 
 @pytest.mark.parametrize("status", [0, 401, 403, 404, 500])

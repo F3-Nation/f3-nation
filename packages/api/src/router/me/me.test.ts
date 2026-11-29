@@ -12,11 +12,17 @@ import { vi } from "vitest";
 
 // Use vi.hoisted to ensure mockLimit is available when vi.mock runs (mocks are hoisted)
 const mockLimit = vi.hoisted(() => vi.fn());
+const logError = vi.hoisted(() => vi.fn());
 
 vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   MemoryRatelimiter: vi.fn(function () {
     return { limit: mockLimit };
   }),
+}));
+
+vi.mock("../../logger", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  logError,
 }));
 
 import type { Session } from "@acme/auth";
@@ -380,9 +386,14 @@ describe("Me Router", () => {
     it("wraps an unexpected database failure as INTERNAL_SERVER_ERROR", async () => {
       if (!globalThis.db)
         throw new Error("Database fixture was not initialized");
-      const spy = vi
-        .spyOn(globalThis.db, "transaction")
-        .mockRejectedValueOnce(new Error("Synthetic pool failure"));
+      logError.mockClear();
+      const spy = vi.spyOn(globalThis.db, "transaction").mockRejectedValueOnce(
+        new Error("Failed query: params: 555-0100", {
+          cause: Object.assign(new Error("Synthetic pool failure"), {
+            code: "08006",
+          }),
+        }),
+      );
       try {
         await expect(
           createDirectClient().me.updateProfile({ f3Name: "Not Saved" }),
@@ -393,6 +404,11 @@ describe("Me Router", () => {
       } finally {
         spy.mockRestore();
       }
+      expect(logError).toHaveBeenCalledWith("api.me.update_profile_tx_failed", {
+        userId: testUserId,
+        code: "08006",
+      });
+      expect(JSON.stringify(logError.mock.calls)).not.toContain("555-0100");
       expect(await storedProfile()).toEqual({
         f3Name: "TestPax",
         homeRegionId: regionOrgId,

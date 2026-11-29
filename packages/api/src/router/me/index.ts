@@ -250,7 +250,7 @@ export const meRouter = {
         "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile. " +
         "A changed, non-null homeRegionId must be an active region whose ancestors are all active: a missing org returns NOT_FOUND, " +
         "any other org returns BAD_REQUEST, and a hierarchy change during the save returns CONFLICT; the whole update is then rejected. " +
-        "An unchanged homeRegionId is not re-checked. Accepts calls an API key makes on behalf of a user whose act-for-users grant is on F3 Nation.",
+        "An unchanged homeRegionId is not re-checked. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
     })
     .output(
       z.object({
@@ -312,7 +312,11 @@ export const meRouter = {
                 "The profile or home region changed concurrently. Reload and try again.",
             });
           }
-          logError("api.me.update_profile_tx_failed", { userId }, error);
+          // The raw error carries the bound profile values, so only its SQLSTATE is logged.
+          logError("api.me.update_profile_tx_failed", {
+            userId,
+            code: getPgError(error)?.code,
+          });
           throw new ORPCError("INTERNAL_SERVER_ERROR", {
             message: "Unable to save profile",
           });
