@@ -27,6 +27,7 @@ gh_check_status=0
 release_protections_status=0
 dockerfile_installs_status=0
 wait_check_runs_status=0
+release_gc_deploy_status=0
 release_steps_section_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
@@ -59,6 +60,7 @@ bash scripts/release-protections.test.sh || release_protections_status=$?
 node scripts/check-dockerfile-global-installs.mjs || dockerfile_installs_status=$?
 bash scripts/check-dockerfile-global-installs.test.sh || dockerfile_installs_status=$?
 bash scripts/wait-for-check-runs.test.sh || wait_check_runs_status=$?
+bash scripts/deploy-analytics-release-gc.test.sh || release_gc_deploy_status=$?
 bash scripts/release-steps-section.test.sh || release_steps_section_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
@@ -151,6 +153,10 @@ fi
 
 if [ "$wait_check_runs_status" -ne 0 ]; then
   exit "$wait_check_runs_status"
+fi
+
+if [ "$release_gc_deploy_status" -ne 0 ]; then
+  exit "$release_gc_deploy_status"
 fi
 
 if [ "$release_steps_section_status" -ne 0 ]; then
