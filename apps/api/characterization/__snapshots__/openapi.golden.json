@@ -24,7 +24,7 @@
       "name": "F3 Nation",
       "url": "https://f3nation.com"
     },
-    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public reads)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/ping\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader |\n| --- | --- | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
+    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public reads)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/ping\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
     "title": "F3 Nation API",
     "version": "0.0.0-characterization"
   },
@@ -2209,7 +2209,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }
@@ -2445,6 +2446,147 @@
           }
         },
         "summary": "Create API key",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/act-for-users": {
+      "post": {
+        "description": "Grant an API key the act-for-users role on an organization. The key may then send the `acting-user-id` header to make calls on behalf of an F3 user, with that user's own permissions, on resources at or under that organization, and only on endpoints that accept it. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.grantActForUsers",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "orgId": {
+                    "description": "The organization the key may act for users at or under",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "orgId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Let an API key act for users",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/act-for-users/{orgId}": {
+      "delete": {
+        "description": "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds others, its delegated calls reach only resources at or under the organizations it still holds. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.revokeActForUsers",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "description": "The organization the key may act for users at or under",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    },
+                    "removed": {
+                      "description": "False when the key held no such grant on the org",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId",
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop an API key acting for users",
         "tags": [
           "api-key"
         ]
@@ -2837,12 +2979,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the planned attendance record, new or the user's existing one",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Whether the attendance was saved",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -4334,7 +4485,7 @@
     },
     "/v1/event-instance": {
       "get": {
-        "description": "Get a paginated list of event instances (individual occurrences)",
+        "description": "Get a paginated list of event instances (individual occurrences). Needs no credential. Without one, only active, non-private instances under active orgs, series and locations are listed, and `meta` is null.",
         "operationId": "eventInstance.all",
         "parameters": [
           {
@@ -4436,7 +4587,9 @@
             "in": "query",
             "name": "regionOrgId",
             "schema": {
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -4445,7 +4598,9 @@
             "in": "query",
             "name": "aoOrgId",
             "schema": {
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -4455,9 +4610,13 @@
             "in": "query",
             "name": "regionOrgIds",
             "schema": {
+              "description": "Region org IDs to filter by (at most 1000)",
               "items": {
-                "type": "number"
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
               },
+              "maxItems": 1000,
               "type": "array"
             },
             "style": "deepObject"
@@ -4469,9 +4628,13 @@
             "in": "query",
             "name": "aoOrgIds",
             "schema": {
+              "description": "AO org IDs to filter by (at most 1000)",
               "items": {
-                "type": "number"
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
               },
+              "maxItems": 1000,
               "type": "array"
             },
             "style": "deepObject"
@@ -4483,6 +4646,7 @@
             "name": "startDate",
             "schema": {
               "description": "Inclusive lower bound on the instance start date (YYYY-MM-DD). Only instances starting on or after this date are returned.",
+              "format": "date",
               "type": "string"
             }
           },
@@ -4493,6 +4657,7 @@
             "name": "startDateTo",
             "schema": {
               "description": "Inclusive upper bound on the instance start date (YYYY-MM-DD). Only instances starting on or before this date are returned.",
+              "format": "date",
               "type": "string"
             }
           },
@@ -4502,7 +4667,9 @@
             "in": "query",
             "name": "seriesId",
             "schema": {
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -4533,18 +4700,304 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "eventInstances": {
+                      "items": {
+                        "properties": {
+                          "aoName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Name of the instance's AO"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Event instance description"
+                          },
+                          "endDate": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "End date (YYYY-MM-DD)"
+                          },
+                          "endTime": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "End time (HHmm)"
+                          },
+                          "fngCount": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Number of FNGs who attended"
+                          },
+                          "highlight": {
+                            "description": "Whether the instance is highlighted",
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "description": "Event instance ID",
+                            "type": "number"
+                          },
+                          "isActive": {
+                            "description": "Whether the instance is active",
+                            "type": "boolean"
+                          },
+                          "isPrivate": {
+                            "description": "Whether the instance is private",
+                            "type": "boolean"
+                          },
+                          "location": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Display label: the location name, or the formatted address when the location has no name"
+                          },
+                          "locationAddress": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location street address"
+                          },
+                          "locationAddress2": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location street address, second line"
+                          },
+                          "locationCity": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location city"
+                          },
+                          "locationCountry": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location country"
+                          },
+                          "locationId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location ID"
+                          },
+                          "locationName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location name"
+                          },
+                          "locationState": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location state"
+                          },
+                          "meta": {
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Instance metadata, such as Slack channel settings. Null for callers without a credential."
+                          },
+                          "name": {
+                            "description": "Event instance name",
+                            "type": "string"
+                          },
+                          "orgId": {
+                            "description": "ID of the org that runs the instance",
+                            "type": "number"
+                          },
+                          "paxCount": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Number of PAX who attended"
+                          },
+                          "regionName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Name of the region above the instance's AO"
+                          },
+                          "seriesException": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "closed",
+                                  "different-time",
+                                  "miscellaneous"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "How the instance deviates from its series, if it does"
+                          },
+                          "seriesId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "ID of the series (recurring event), if any"
+                          },
+                          "startDate": {
+                            "description": "Start date (YYYY-MM-DD)",
+                            "type": "string"
+                          },
+                          "startTime": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Start time (HHmm)"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "description",
+                          "isActive",
+                          "aoName",
+                          "regionName",
+                          "locationId",
+                          "locationName",
+                          "locationAddress",
+                          "locationAddress2",
+                          "locationCity",
+                          "locationState",
+                          "locationCountry",
+                          "orgId",
+                          "seriesId",
+                          "seriesException",
+                          "startDate",
+                          "endDate",
+                          "startTime",
+                          "endTime",
+                          "highlight",
+                          "isPrivate",
+                          "paxCount",
+                          "fngCount",
+                          "location"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "totalCount": {
+                      "description": "Total number of instances matching the filters",
+                      "type": "number"
                     }
-                  ]
+                  },
+                  "required": [
+                    "eventInstances",
+                    "totalCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all event instances",
         "tags": [
           "event-instance"
@@ -11232,7 +11685,8 @@
                                   "editor",
                                   "admin",
                                   "password_manager",
-                                  "password_reader"
+                                  "password_reader",
+                                  "act_for_users"
                                 ],
                                 "type": "string"
                               }
@@ -11610,7 +12064,8 @@
                                   "editor",
                                   "admin",
                                   "password_manager",
-                                  "password_reader"
+                                  "password_reader",
+                                  "act_for_users"
                                 ],
                                 "type": "string"
                               }
@@ -21671,7 +22126,8 @@
                   "editor",
                   "admin",
                   "password_manager",
-                  "password_reader"
+                  "password_reader",
+                  "act_for_users"
                 ],
                 "type": "string"
               },
@@ -22016,7 +22472,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }
@@ -22246,7 +22703,8 @@
                             "editor",
                             "admin",
                             "password_manager",
-                            "password_reader"
+                            "password_reader",
+                            "act_for_users"
                           ],
                           "type": "string"
                         }
@@ -22787,7 +23245,8 @@
                                       "editor",
                                       "admin",
                                       "password_manager",
-                                      "password_reader"
+                                      "password_reader",
+                                      "act_for_users"
                                     ],
                                     "type": "string"
                                   }
@@ -23088,7 +23547,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }
@@ -23402,7 +23862,8 @@
                                       "editor",
                                       "admin",
                                       "password_manager",
-                                      "password_reader"
+                                      "password_reader",
+                                      "act_for_users"
                                     ],
                                     "type": "string"
                                   }
@@ -23479,7 +23940,8 @@
                   "editor",
                   "admin",
                   "password_manager",
-                  "password_reader"
+                  "password_reader",
+                  "act_for_users"
                 ],
                 "type": "string"
               },
@@ -23824,7 +24286,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }

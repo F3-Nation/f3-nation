@@ -11,8 +11,12 @@ class AttendanceService:
     def get_planned_for_event_instance(self, event_instance_id: int | str) -> list[AttendanceData]:
         return self._repository.get_planned_for_event_instance(int(event_instance_id))
 
-    def add_hc(self, event_instance_id: int | str, user_id: int | str) -> AttendanceData:
-        return self._repository.add_hc(int(event_instance_id), int(user_id))
+    def add_hc(
+        self, event_instance_id: int | str, user_id: int | str, acting_user_id: int | str | None = None
+    ) -> AttendanceData:
+        if acting_user_id is None:
+            return self._repository.add_hc(int(event_instance_id), int(user_id))
+        return self._repository.add_hc(int(event_instance_id), int(user_id), acting_user_id=int(acting_user_id))
 
     def remove_hc(self, event_instance_id: int | str, user_id: int | str) -> AttendanceData | None:
         return self._repository.remove_hc(int(event_instance_id), int(user_id))
