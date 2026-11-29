@@ -103,9 +103,17 @@ on:
         # z.enum(["true","false"]).optional(), which rejects an empty
         # string. An omitted input must still produce a schema-valid value.
         default: "false"
+      posthog_project_id:
+        description: "PostHog project ID for build-time source map uploads (paired with posthog_personal_api_key)"
+        required: false
+        type: string
+        default: ""
     secrets:
       posthog_key:
         description: "NEXT_PUBLIC_POSTHOG_KEY build-arg — Next.js inlines NEXT_PUBLIC_* vars into the bundle at build time, so this must be supplied here, not as a Cloud Run runtime env var. Exception: the api image (Hono bundle) turns it into an image ENV read at runtime, so a Cloud Run runtime value, even an empty one, overrides it"
+        required: false
+      posthog_personal_api_key:
+        description: "PostHog personal API key (error-tracking write only) mounted as a BuildKit secret during docker build for source map uploads; never baked into image layers"
         required: false
 
 jobs:
@@ -235,11 +243,15 @@ jobs:
 
       - name: Build and push Docker image
         env:
+          DOCKER_BUILDKIT: "1"
           DOCKERFILE: ${{ inputs.dockerfile }}
           BUILD_CONTEXT: ${{ inputs.build_context }}
           IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
           POSTHOG_KEY: ${{ secrets.posthog_key }}
           POSTHOG_SESSION_RECORDING: ${{ inputs.posthog_session_recording }}
+          POSTHOG_PROJECT_ID: ${{ inputs.posthog_project_id }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.posthog_personal_api_key }}
         run: |
           # Cloud Run only runs linux/amd64. The Dockerfile FROM lines no longer
           # pin --platform (BuildKit lint), so the target arch is set here.
@@ -255,11 +267,21 @@ jobs:
           # Dockerfile turns the key build arg into an image ENV that the
           # bundle reads from process.env at runtime, so a Cloud Run runtime
           # value (even an empty one) overrides it.
+          #
+          # Pass the PostHog personal API key only as a BuildKit secret so it
+          # never enters image layers or `docker history`.
+          SECRET_ARGS=()
+          if [[ -n "${POSTHOG_PERSONAL_API_KEY}" ]]; then
+            SECRET_ARGS=(--secret "id=posthog_personal_api_key,env=POSTHOG_PERSONAL_API_KEY")
+          fi
           docker build \
             --platform=linux/amd64 \
             --file "${DOCKERFILE}" \
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${POSTHOG_KEY}" \
             --build-arg NEXT_PUBLIC_POSTHOG_SESSION_RECORDING="${POSTHOG_SESSION_RECORDING}" \
+            --build-arg POSTHOG_PROJECT_ID="${POSTHOG_PROJECT_ID}" \
+            --build-arg RELEASE_VERSION="${VERSION}" \
+            "${SECRET_ARGS[@]}" \
             --tag "${IMAGE}" \
             "${BUILD_CONTEXT}"
           docker push "${IMAGE}"

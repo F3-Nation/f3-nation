@@ -37,7 +37,8 @@ RUN npm install -g corepack@${COREPACK_VERSION} && corepack enable
 # Install dependencies from pruned lockfile
 COPY --from=builder /app/out/json/ .
 COPY --from=builder /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
-RUN pnpm install --frozen-lockfile --ignore-scripts
+RUN pnpm install --frozen-lockfile --ignore-scripts && \
+    pnpm rebuild @posthog/cli
 
 # Copy source and build
 COPY --from=builder /app/out/full/ .
@@ -79,10 +80,23 @@ ENV NEXT_PUBLIC_POSTHOG_SESSION_RECORDING=$NEXT_PUBLIC_POSTHOG_SESSION_RECORDING
 # install above, so skip the redundant pre-run verification.
 RUN printf '\nverifyDepsBeforeRun: false\n' >> pnpm-workspace.yaml
 
-RUN pnpm turbo build --filter=f3-map
+# Optional build-time source map upload to PostHog. The personal API key arrives
+# only via a BuildKit secret mount on this RUN step (never ARG/ENV, so it stays
+# out of image layers and `docker history`). Keyless builds (local, previews,
+# forks) omit the secret and skip source map generation/upload.
+ARG POSTHOG_PROJECT_ID
+ARG RELEASE_VERSION
+RUN --mount=type=secret,id=posthog_personal_api_key \
+    POSTHOG_PERSONAL_API_KEY="$(cat /run/secrets/posthog_personal_api_key 2>/dev/null || true)" \
+    POSTHOG_PROJECT_ID="${POSTHOG_PROJECT_ID}" \
+    RELEASE_VERSION="${RELEASE_VERSION}" \
+    pnpm turbo build --filter=f3-map
 
 # Assert the next.config libvips tracing include landed (a zero-match glob is a silent no-op).
 RUN test -n "$(find apps/map/.next/standalone -name 'libvips-cpp*')"
+
+# Assert no .map files remain in client static assets so source maps are never served publicly.
+RUN test -z "$(find apps/map/.next/static -name '*.map' 2>/dev/null)"
 
 # ---------- Stage 3: Production runner ----------
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner
