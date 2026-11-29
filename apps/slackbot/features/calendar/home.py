@@ -575,8 +575,12 @@ def build_home_form(
     )
     event_type_ids = _int_values(existing_filter_data, actions.CALENDAR_HOME_EVENT_TYPE_FILTER)
     if ao_ids or location_ids or event_type_ids:
-        # Drop selections from regions that left the scope: their options are gone, so nothing would show them.
-        ao_ids, location_ids, event_type_ids = selections_in_scope(scope_ids, ao_ids, location_ids, event_type_ids)
+        # Drop selections the filter no longer offers (their region left the scope, they were deactivated, or their
+        # region changed its grouping), since nothing would show them.
+        location_grouped_ids = [r for r in scope_ids if regions.group_by(r) != "ao"]
+        ao_ids, location_ids, event_type_ids = selections_in_scope(
+            scope_ids, ao_ids, location_ids, event_type_ids, location_grouped_ids
+        )
     existing_filter_data[actions.CALENDAR_HOME_AO_FILTER] = [
         *(f"ao:{i}" for i in ao_ids),
         *(f"loc:{i}" for i in location_ids),
@@ -1338,20 +1342,16 @@ def _handle_other_region_event(
                 getattr(target_settings, "team_id", None),
                 getattr(preblast_info.event_record, "org_name", None),
             )
+            note = "This event is in another region."
+            if action == "Edit Preblast":
+                note += " To edit its preblast, open it in that region's Slack."
+            note_block = {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}
+            client.views_update(view_id=preblast_view_id, view=_notice_view("Preblast", [*preblast_blocks, note_block]))
         except Exception as e:
+            # Covers Slack rejecting the preblast view too, so the modal never stays on "Loading...".
             logger.error(f"Error loading the preblast of event instance {event_instance_id} of another region: {e}")
             error = {"type": "section", "text": {"type": "mrkdwn", "text": ":warning: This preblast couldn't load."}}
             client.views_update(view_id=preblast_view_id, view=_notice_view("Preblast", [error]))
-            return
-        note = "This event is in another region."
-        if action == "Edit Preblast":
-            note += " To edit its preblast, open it in that region's Slack."
-        client.views_update(
-            view_id=preblast_view_id,
-            view=_notice_view(
-                "Preblast", [*preblast_blocks, {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}]
-            ),
-        )
         return
 
     slack_user_id = safe_get(body, "user", "id")

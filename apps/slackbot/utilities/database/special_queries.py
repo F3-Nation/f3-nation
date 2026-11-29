@@ -270,24 +270,45 @@ def has_other_planned_q(event_instance_id: int, user_id: int) -> bool:
 
 
 def selections_in_scope(
-    scope_ids: list[int], ao_ids: list[int], location_ids: list[int], event_type_ids: list[int]
+    scope_ids: list[int],
+    ao_ids: list[int],
+    location_ids: list[int],
+    event_type_ids: list[int],
+    location_grouped_ids: list[int] | None = None,
 ) -> tuple[list[int], list[int], list[int]]:
-    """The AO, location and event-type selections that belong to a region in scope (event types may also be
-    nation-wide), each in the order given. A selection from a region that left the scope would otherwise keep
+    """The AO, location and event-type selections the filter still offers, each in the order given: active AOs of a
+    region in scope that lists AOs, active locations of a region in scope that lists locations
+    (`location_grouped_ids`), and event types of a region in scope or nation-wide. Any other selection would keep
     filtering the calendar with nothing on screen to clear it."""
+    location_grouped = set(location_grouped_ids or [])
+    ao_scope = [i for i in scope_ids if i not in location_grouped]
+    location_scope = [i for i in scope_ids if i in location_grouped]
     kept_aos: set[int] = set()
     kept_locations: set[int] = set()
     kept_types: set[int] = set()
     with get_session() as session:
         if ao_ids:
-            kept_aos = set(session.scalars(select(Org.id).where(Org.id.in_(ao_ids), Org.parent_id.in_(scope_ids))))
+            kept_aos = set(
+                session.scalars(
+                    select(Org.id).where(
+                        Org.id.in_(ao_ids),
+                        Org.parent_id.in_(ao_scope),
+                        Org.org_type == Org_Type.ao,
+                        Org.is_active.is_(True),
+                    )
+                )
+            )
         if location_ids:
             location_region = case((Org.org_type == Org_Type.region, Org.id), else_=Org.parent_id)
             kept_locations = set(
                 session.scalars(
                     select(Location.id)
                     .join(Org, Org.id == Location.org_id)
-                    .where(Location.id.in_(location_ids), location_region.in_(scope_ids))
+                    .where(
+                        Location.id.in_(location_ids),
+                        Location.is_active.is_(True),
+                        location_region.in_(location_scope),
+                    )
                 )
             )
         if event_type_ids:

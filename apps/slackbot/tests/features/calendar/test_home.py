@@ -115,7 +115,9 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
     # Un-HC goes through the F3 API's attendance service.
     monkeypatch.setattr(home, "_build_attendance_service", MagicMock())
-    monkeypatch.setattr(home, "selections_in_scope", lambda _scope, aos, locations, types: (aos, locations, types))
+    monkeypatch.setattr(
+        home, "selections_in_scope", lambda _scope, aos, locations, types, *_grouped: (aos, locations, types)
+    )
 
 
 def _region(org_id: int, name: str, **settings) -> SimpleNamespace:
@@ -1183,8 +1185,9 @@ def test_other_regions_private_events_are_left_out():
 
 def test_selections_from_a_region_that_left_the_scope_stop_filtering(monkeypatch):
     # Brook's AO 20 and event type 9 were picked while Brook was selected; Brook is now deselected.
-    def in_scope(scope, aos, locations, types):
+    def in_scope(scope, aos, locations, types, location_grouped=None):
         assert scope == [25273]
+        assert location_grouped == []
         return [a for a in aos if a != 20], locations, [t for t in types if t != 9]
 
     monkeypatch.setattr(home, "selections_in_scope", in_scope)
@@ -1325,7 +1328,7 @@ PREBLAST_SUMMARY = {"type": "section", "text": {"type": "mrkdwn", "text": "Brook
 
 
 def _brook_settings(**settings):
-    return SimpleNamespace(team_id="T_200", hc_announce_option="standard", **settings)
+    return SimpleNamespace(**{"org_id": 200, "team_id": "T_200", "hc_announce_option": "standard", **settings})
 
 
 @pytest.fixture
@@ -1503,8 +1506,8 @@ def test_hc_on_another_regions_event_posts_no_copy_when_its_preblast_cant_be_upd
     brook_event.database.create_record.assert_called_once()
     brook_event.target_client.chat_postMessage.assert_not_called()
     home.post_hc_thread_reply.assert_not_called()
-    assert logger.error.call_args.args[0].startswith(
-        "Error updating the preblast of event instance 7 in the workspace of region 200:"
+    assert logger.error.call_args.args[0] == (
+        "Error updating the preblast of event instance 7 in the workspace of region 200: message_not_found"
     )
 
 
@@ -1512,7 +1515,7 @@ def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(b
     client = MagicMock()
     client.chat_update.side_effect = RuntimeError("message_not_found")
     client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
-    settings = _brook_settings(org_id=200)
+    settings = _brook_settings()
 
     home._update_preblast_post(
         client, MagicMock(), settings, brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
@@ -1609,6 +1612,18 @@ def test_another_regions_preblast_shows_its_mentions_and_channel_links_as_text(b
     # Names are looked up among Brook's workspace members only.
     filters = brook_event.database.find_join_records2.call_args.args[2]
     assert "T_200" in str(filters[2].compile(compile_kwargs={"literal_binds": True}))
+
+
+def test_another_regions_preblast_that_slack_rejects_leaves_no_loading_view(brook_event):
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    client.views_update.side_effect = [SlackApiError("rejected", {"error": "invalid_blocks"}), {"ok": True}]
+
+    home.handle_home_event(_home_event_body("View Preblast"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    last = client.views_update.call_args.kwargs
+    assert last["view_id"] == "V_PREBLAST"
+    assert "couldn't load" in json.dumps(last["view"]["blocks"])
 
 
 def test_another_regions_preblast_that_fails_to_load_says_so(brook_event):

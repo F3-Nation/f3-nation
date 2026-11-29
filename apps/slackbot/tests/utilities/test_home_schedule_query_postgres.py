@@ -337,12 +337,11 @@ def test_selections_outside_the_scope_are_dropped(three_regions):
         session.commit()
 
     # Brook (200) has left the scope: its AO, its locations (direct and through its AO) and its own type go.
-    assert special_queries.selections_in_scope([100, 300], [10, 20, 30], [50, 51, 60], [1, 3, 4]) == (
-        [10, 30],
-        [60],
-        [1, 4],
-    )
-    assert special_queries.selections_in_scope([100, 200], [20], [51, 50], [3]) == ([20], [51, 50], [3])
+    assert special_queries.selections_in_scope([100, 300], [10, 20, 30], [], [1, 3, 4]) == ([10, 30], [], [1, 4])
+    assert special_queries.selections_in_scope([100, 300], [], [50, 51, 60], [], [100, 300]) == ([], [60], [])
+    # In scope, each kind is kept, in the order given.
+    assert special_queries.selections_in_scope([100, 200], [20], [], [3]) == ([20], [], [3])
+    assert special_queries.selections_in_scope([100, 200], [], [51, 50], [], [200]) == ([], [51, 50], [])
 
 
 def test_closed_events_are_not_open_to_other_regions(three_regions):
@@ -390,3 +389,16 @@ def test_events_under_an_inactive_ao_or_region_are_not_open_to_other_regions(thr
     assert special_queries.is_event_open_to_other_regions(21) is False
     assert special_queries.is_event_open_to_other_regions(31) is False
     assert special_queries.is_event_open_to_other_regions(3) is True
+
+
+def test_selections_the_filter_no_longer_offers_are_dropped(three_regions):
+    with Session(three_regions) as session:
+        session.add(Org(id=21, parent_id=200, org_type=Org_Type.ao, name="Closed AO", is_active=False))
+        session.add(Location(id=52, org_id=200, name="Old field", is_active=False))
+        session.commit()
+
+    # Brook lists AOs: its inactive AO 21 goes, and so does location 50, which the filter only offers when Brook
+    # lists locations.
+    assert special_queries.selections_in_scope([100, 200], [20, 21], [50], []) == ([20], [], [])
+    # Brook lists locations: its AO 20 goes, and so does inactive location 52.
+    assert special_queries.selections_in_scope([100, 200], [10, 20], [50, 52], [], [200]) == ([10], [50], [])

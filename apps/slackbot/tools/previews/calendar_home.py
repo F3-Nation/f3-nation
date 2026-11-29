@@ -103,7 +103,7 @@ def _render(body: dict, *, admin: bool = False, events: list | None = None) -> d
         patch("features.calendar.home.get_target_settings", return_value=None),
         patch(
             "features.calendar.home.selections_in_scope",
-            side_effect=lambda _scope, aos, locations, types: (aos, locations, types),
+            side_effect=lambda _scope, aos, locations, types, *_grouped: (aos, locations, types),
         ),
         patch("features.calendar.home.get_nearby_regions", return_value=NEARBY),
     ):
