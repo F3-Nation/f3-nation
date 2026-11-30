@@ -374,6 +374,13 @@ export interface ApiKeyInfo {
   orgIds: number[] | null;
 }
 
+export interface DelegationInfo {
+  /** The calling key. */
+  apiKeyId: number;
+  /** The orgs the key holds the act-for-users role on. */
+  scopeOrgIds: number[];
+}
+
 export interface OrgRole {
   orgId: number;
   orgName: string;
@@ -386,6 +393,12 @@ declare module "next-auth" {
     email: string | undefined;
     roles?: OrgRole[];
     apiKey?: ApiKeyInfo;
+    /**
+     * Set when an API key holding the act-for-users role names the acting F3
+     * user. `id`, `email` and `roles` are then that user's, with roles
+     * narrowed to `scopeOrgIds`; `apiKey` still names the calling key.
+     */
+    delegation?: DelegationInfo;
     devMode?: boolean;
   }
 }

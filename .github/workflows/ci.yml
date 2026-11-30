@@ -462,9 +462,13 @@ jobs:
           tests/utilities/slack_tokens/test_refresh_postgres.py
           tests/utilities/slack_tokens/test_store_postgres.py
           tests/scripts/test_import_slack_installations.py
+          tests/scripts/test_convert_slack_tokens.py
+          tests/scripts/test_rekey_slack_tokens.py
+          tests/scripts/test_refresh_slack_tokens.py
           tests/scripts/test_f3versary_activity_postgres.py
           tests/utilities/test_get_region_record_postgres.py
           tests/utilities/test_home_schedule_query_postgres.py
+          tests/features/calendar/test_nearby_regions_postgres.py
         env:
           SLACKBOT_POSTGRES_TESTS: "1"
           SLACKBOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449
@@ -600,36 +604,37 @@ jobs:
   # This surfaces those at PR time instead of at release. No image push —
   # building the image is the validation. PRs import the per-app GHCR layer
   # cache read-only; docker-cache-refresh updates it only from main.
-  docker-build:
+  # docker-select narrows the matrix to the images this PR affects; the image
+  # list and each image's inputs live in .github/docker-images.json.
+  docker-select:
     if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      count: ${{ steps.select.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Select affected Docker images
+        id: select
+        env:
+          DOCKER_SCOPE_BASE: ${{ github.event.pull_request.base.sha }}
+          DOCKER_SCOPE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/select-docker-images.sh
+
+  docker-build:
+    needs: docker-select
+    if: github.event_name == 'pull_request' && needs.docker-select.outputs.count != '0'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - app: admin
-            dockerfile: apps/admin/Dockerfile
-          - app: analytics
-            dockerfile: apps/analytics/Dockerfile
-          - app: api
-            dockerfile: apps/api/Dockerfile
-          - app: auth
-            dockerfile: apps/auth/Dockerfile
-          - app: map
-            dockerfile: apps/map/Dockerfile
-          - app: me
-            dockerfile: apps/me/Dockerfile
-          - app: region-pages
-            dockerfile: apps/region-pages/Dockerfile
-          - app: slackbot
-            dockerfile: apps/slackbot/Dockerfile
-          - app: slackbot-scripts
-            dockerfile: apps/slackbot/scripts/Dockerfile
-          - app: staging-refresh
-            dockerfile: tooling/scripts/Dockerfile.staging-refresh
+      matrix: ${{ fromJson(needs.docker-select.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -706,6 +711,8 @@ jobs:
         include:
           - app: admin
             dockerfile: apps/admin/Dockerfile
+          - app: analytics
+            dockerfile: apps/analytics/Dockerfile
           - app: api
             dockerfile: apps/api/Dockerfile
           - app: auth
@@ -720,6 +727,8 @@ jobs:
             dockerfile: apps/slackbot/Dockerfile
           - app: slackbot-scripts
             dockerfile: apps/slackbot/scripts/Dockerfile
+          - app: staging-refresh
+            dockerfile: tooling/scripts/Dockerfile.staging-refresh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

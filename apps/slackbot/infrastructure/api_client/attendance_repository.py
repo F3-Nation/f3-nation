@@ -61,11 +61,14 @@ class ApiAttendanceRepository:
         )
         return _parse_attendance(raw)
 
-    def _create_planned(self, event_instance_id: int, user_id: int, type_ids: list[int]) -> AttendanceData:
-        result = self._client.post(
-            "/v1/attendance",
-            json={"eventInstanceId": event_instance_id, "userId": user_id, "attendanceTypeIds": type_ids},
-        )
+    def _create_planned(
+        self, event_instance_id: int, user_id: int, type_ids: list[int], acting_user_id: int | None = None
+    ) -> AttendanceData:
+        payload = {"eventInstanceId": event_instance_id, "userId": user_id, "attendanceTypeIds": type_ids}
+        if acting_user_id is None:
+            result = self._client.post("/v1/attendance", json=payload)
+        else:
+            result = self._client.post("/v1/attendance", json=payload, acting_user_id=acting_user_id)
         raw = result.get("attendance") or result.get("result")
         if raw:
             return _parse_attendance(raw)
@@ -77,10 +80,12 @@ class ApiAttendanceRepository:
             attendance_type_ids=type_ids,
         )
 
-    def add_hc(self, event_instance_id: int, user_id: int) -> AttendanceData:
+    def add_hc(self, event_instance_id: int, user_id: int, acting_user_id: int | None = None) -> AttendanceData:
         existing = self._find_planned(event_instance_id, user_id)
         if existing is None:
-            return self._create_planned(event_instance_id, user_id, [HC_TYPE_ID])
+            return self._create_planned(event_instance_id, user_id, [HC_TYPE_ID], acting_user_id=acting_user_id)
+        # Updating types doesn't accept an acting user yet, so it runs under
+        # the bot's own access.
         type_ids = sorted({*existing.attendance_type_ids, HC_TYPE_ID})
         return self._update_types(existing, type_ids)
 

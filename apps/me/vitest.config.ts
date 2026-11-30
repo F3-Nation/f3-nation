@@ -17,10 +17,10 @@ export default defineConfig({
       exclude: coverageExclude,
       thresholds: {
         autoUpdate: true,
-        statements: 72.24,
+        statements: 72.27,
         branches: 62.89,
-        functions: 62.92,
-        lines: 72.61,
+        functions: 63.1,
+        lines: 72.64,
       },
     },
     setupFiles: ["./vitest.setup.ts"],

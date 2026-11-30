@@ -194,6 +194,7 @@ export const attendanceRouter = {
    * Used for HC/Q/Co-Q sign-ups from preblast
    */
   createPlanned: protectedProcedure
+    .meta({ actsForUser: true })
     .input(
       z.object({
         eventInstanceId: z.coerce.number(),

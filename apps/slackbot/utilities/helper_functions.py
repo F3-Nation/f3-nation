@@ -549,7 +549,7 @@ def update_local_slack_users(slack_user: SlackUser = None) -> None:
         _replace_cache_in_place(SLACK_USERS, selected)
 
 
-def _parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> SlackSettings | None:
+def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> SlackSettings | None:
     """The workspace's stored settings, or None if the row has none or they are invalid.
 
     Invalid settings are logged at ERROR (`slack.settings.invalid`) for an
@@ -590,7 +590,7 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
         )
         # Another process may have configured this workspace after this one
         # loaded its cache; its settings are the source of truth.
-        stored = _parse_stored_settings(slack_space_record, team_id)
+        stored = parse_stored_settings(slack_space_record, team_id)
         if stored:
             REGION_RECORDS[team_id] = stored
             return stored
@@ -1046,7 +1046,8 @@ def upload_files_to_storage(
     logger: Logger,
     enforce_square: bool = False,
     max_height: int = None,
-    bucket_name: str = None,
+    *,
+    bucket_name: str,
     file_name: str = None,
     enforce_png: bool = False,
 ) -> Tuple[List[str], List[Dict[str, Any]], List[str], List[str]]:
@@ -1064,8 +1065,6 @@ def upload_files_to_storage(
     file_ids = [file["id"] for file in files]
     low_res_file_list = []
     from PIL import Image
-
-    bucket_name = bucket_name or "backblast-images"
 
     for file in files or []:
         stored_names = []

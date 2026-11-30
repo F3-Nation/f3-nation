@@ -4,6 +4,7 @@ export const UserRole = [
   "admin",
   "password_manager",
   "password_reader",
+  "act_for_users",
 ] as const;
 export type UserRole = (typeof UserRole)[number];
 

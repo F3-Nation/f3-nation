@@ -12,6 +12,8 @@
 PR opened/updated
   │
   ├─ pr-title.yml ······· Conventional-Commit PR title lint [required to merge]
+  ├─ pr-release-steps.yml  PR description has a Release steps section
+  │                        (re-runs when the description is edited) [required to merge]
   └─ ci.yml
        ├─ format-check ·· pnpm format (Prettier)             [required to merge]
        ├─ lint ·········· pnpm lint (ESLint)                 [required to merge]
@@ -22,7 +24,8 @@ PR opened/updated
        │   └─ test-slackbot-postgres  Slackbot suites vs disposable postgres:18
        ├─ security-audit  pnpm audit --prod --level=high    [required to merge]
        ├─ db-schema-sync · Drizzle migration drift check    [required to merge]
-       ├─ docker-build ·· app + job images (matrix)        [advisory]
+       ├─ docker-select · picks the images the PR affects   [advisory]
+       │   └─ docker-build  app + job images (matrix)      [advisory]
        ├─ recent-package-watch · npm publish-date report    [advisory, comment]
        │
        ├─ (reserved) preview-env ·· per-PR Cloud Run deploy, opt-in label
@@ -30,9 +33,10 @@ PR opened/updated
   │
 merge queue ("Merge when ready"; PR + every PR queued ahead of it on main)
   ├─ pr-title.yml ······· reports green without linting (title linted on the PR)
+  ├─ pr-release-steps.yml  reports green without checking (description checked on the PR)
   └─ ci.yml ············· full-workspace required checks; a failure ejects the PR
   │
-merge to main (ruleset "main": PR required, merge queue required, the eight
+merge to main (ruleset "main": PR required, merge queue required, the nine
   │            checks above required, no force-push, no deletion)
   ├─ ci.yml ············· full-workspace required checks
   └─ docker-cache-refresh per-app GHCR cache repair/refresh
@@ -119,13 +123,14 @@ blocklist of its own:
   the TypeScript gates while silently dropping ruff, mypy, pytest, and the
   Python formatter.
 - `globalDependencies` in `turbo.json` declares shared task inputs
-  (`.github/workflows/ci.yml`, `.gitignore`, `.nvmrc`, `.prettierignore`,
+  (`.github/docker-images.json`, `.github/workflows/ci.yml`, `.gitignore`,
+  `.nvmrc`, `.prettierignore`,
   `.python-version`, `apps/*/Dockerfile`, `pyproject.toml`, `uv.lock`, and
   `scripts/python-task.sh`). These shared dependencies contribute to cache
   hashing and affected selection. `.nvmrc` is included because every affected
-  job takes its Node version from it. The CI workflow is included because
-  Slackbot's Docker contract tests read it; workflow edits must select those
-  tests.
+  job takes its Node version from it. The CI workflow and the Docker image
+  list are included because Slackbot's Docker contract tests read them; edits
+  to either must select those tests.
   The app Dockerfiles cover the same tests' cross-app file-existence checks.
   These conservative inputs invalidate cache-enabled tasks when they change.
   Deleted app Dockerfiles additionally force full-workspace test selection:
@@ -154,19 +159,20 @@ or unavailable affected set, but they cannot infer dependencies missing from
 the graph or detect a plausible nonempty selection that differs from the
 checked-out merge tree.
 
-| #   | Gate                   | What it runs                                                                                                                                                                                                                                                                                                                                       | What it catches                                                                                               | Merge-blocking (`main` ruleset) |
-| --- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| 1   | `format-check`         | `pnpm format` (affected workspaces and dependents on PRs; full workspace in the merge queue and on `main`)                                                                                                                                                                                                                                         | Prettier drift                                                                                                | ✅                              |
-| 2   | `lint`                 | `pnpm lint` (affected workspaces and dependents plus repository-wide safeguards on PRs; full workspace in the merge queue and on `main`)                                                                                                                                                                                                           | ESLint violations (incl. security rules)                                                                      | ✅                              |
-| 3   | `typecheck`            | `pnpm typecheck` (affected workspaces and dependents on PRs; full workspace in the merge queue and on `main`)                                                                                                                                                                                                                                      | Type errors in changed workspaces and their consumers                                                         | ✅                              |
-| 4   | `build`                | `pnpm build` (affected workspaces and dependents on PRs; full workspace in the merge queue and on `main`)                                                                                                                                                                                                                                          | Build breakage in changed workspaces and their consumers                                                      | ✅                              |
-| 5   | `test-coverage`        | `pnpm test` for affected workspaces and dependents on PRs or the full workspace in the merge queue and on `main`, plus the full API characterization suite and the disposable PostgreSQL Slackbot suites (Slack identity, token refresh, installation store, workspace settings and F3versary attendance), against `postgres:18`, in parallel jobs | Unit/integration regressions and API parity drift                                                             | ✅                              |
-| 6   | `security-audit`       | `pnpm audit --prod --audit-level=high`                                                                                                                                                                                                                                                                                                             | Known high/critical vulns in prod deps                                                                        | ✅                              |
-| 7   | `db-schema-sync`       | Regenerates Drizzle migrations from the schema and diffs them against committed output                                                                                                                                                                                                                                                             | Schema/migration drift                                                                                        | ✅                              |
-| 8   | `docker-build`         | Docker image builds (every app Dockerfile plus the Slackbot scripts and staging-refresh job images; matrix, `linux/amd64`, no image push, per-image GHCR layer cache)                                                                                                                                                                              | Dockerfile-specific breakage, including the Slackbot scripts image's Python, system and Chromium dependencies | ❌ advisory                     |
-| 9   | `docker-cache-refresh` | Per-app Docker validation plus GHCR layer-cache export (`main` pushes only)                                                                                                                                                                                                                                                                        | Refreshes the read-only cache consumed by PR builds                                                           | ❌ advisory                     |
-| 10  | `recent-package-watch` | npm publish-time report for all workspace deps (same-repo PRs only)                                                                                                                                                                                                                                                                                | Supply-chain freshness signal — flags deps published in the last 3 days; upserts a PR comment                 | ❌ advisory                     |
-| —   | `pr-title.yml`         | PR title lint (`lint-title`)                                                                                                                                                                                                                                                                                                                       | Non-Conventional-Commit squash titles                                                                         | ✅ (separate workflow)          |
+| #   | Gate                   | What it runs                                                                                                                                                                                                                                      | What it catches                                                                                               | Merge-blocking (`main` ruleset) |
+| --- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| 1   | `format-check`         | `pnpm format` (affected workspaces and dependents on PRs; full workspace in the merge queue and on `main`)                                                                                                                                        | Prettier drift                                                                                                | ✅                              |
+| 2   | `lint`                 | `pnpm lint` (affected workspaces and dependents plus repository-wide safeguards on PRs; full workspace in the merge queue and on `main`)                                                                                                          | ESLint violations (incl. security rules)                                                                      | ✅                              |
+| 3   | `typecheck`            | `pnpm typecheck` (affected workspaces and dependents on PRs; full workspace in the merge queue and on `main`)                                                                                                                                     | Type errors in changed workspaces and their consumers                                                         | ✅                              |
+| 4   | `build`                | `pnpm build` (affected workspaces and dependents on PRs; full workspace in the merge queue and on `main`)                                                                                                                                         | Build breakage in changed workspaces and their consumers                                                      | ✅                              |
+| 5   | `test-coverage`        | `pnpm test` for affected workspaces and dependents on PRs or the full workspace in the merge queue and on `main`, plus the full API characterization suite and the disposable PostgreSQL Slackbot suites, against `postgres:18`, in parallel jobs | Unit/integration regressions and API parity drift                                                             | ✅                              |
+| 6   | `security-audit`       | `pnpm audit --prod --audit-level=high`                                                                                                                                                                                                            | Known high/critical vulns in prod deps                                                                        | ✅                              |
+| 7   | `db-schema-sync`       | Regenerates Drizzle migrations from the schema and diffs them against committed output                                                                                                                                                            | Schema/migration drift                                                                                        | ✅                              |
+| 8   | `docker-build`         | Docker image builds for the images the PR affects (app Dockerfiles plus the Slackbot scripts and staging-refresh job images; matrix chosen by `docker-select`, `linux/amd64`, no image push, per-image GHCR layer cache)                          | Dockerfile-specific breakage, including the Slackbot scripts image's Python, system and Chromium dependencies | ❌ advisory                     |
+| 9   | `docker-cache-refresh` | Per-app Docker validation plus GHCR layer-cache export (`main` pushes only)                                                                                                                                                                       | Refreshes the read-only cache consumed by PR builds                                                           | ❌ advisory                     |
+| 10  | `recent-package-watch` | npm publish-time report for all workspace deps (same-repo PRs only)                                                                                                                                                                               | Supply-chain freshness signal — flags deps published in the last 3 days; upserts a PR comment                 | ❌ advisory                     |
+| —   | `pr-title.yml`         | PR title lint (`lint-title`)                                                                                                                                                                                                                      | Non-Conventional-Commit squash titles                                                                         | ✅ (separate workflow)          |
+| —   | `pr-release-steps.yml` | PR description check (`release-steps`): a Release steps section that says None or lists steps                                                                                                                                                     | Manual release steps written where the release plan would miss them                                           | ✅ (separate workflow)          |
 
 Local equivalents before pushing: `pnpm format`, `pnpm lint`, `pnpm typecheck`,
 `pnpm build`, `pnpm test` (see [`AGENTS.md`](../AGENTS.md#build-test-and-development-commands)).
@@ -177,9 +183,10 @@ as the slowest one:
 
 - `test-suites` runs `pnpm test` and then both API characterization legs
   against its `postgres:18` service.
-- `test-slackbot-postgres` always runs the Slackbot PostgreSQL suites (Slack
-  identity, token refresh, installation store, workspace settings and F3versary attendance) with
+- `test-slackbot-postgres` always runs the Slackbot PostgreSQL suites, the
+  test files its pytest step names in `.github/workflows/ci.yml`, with
   `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace selection.
+  A new PostgreSQL-backed test file runs in CI only once it is added there.
   Its `SLACKBOT_POSTGRES_IMAGE` override selects the same pinned GHCR mirror as
   the `test-suites` service. The fixture starts one container per pytest
   session and gives each test its own database, created before the test and
@@ -203,9 +210,9 @@ that app's thin `deploy-<app>.yml` caller into the shared
 1. **`ci-gate`** — fails unless the tag points at a commit on `main`, then
    waits (does not re-run) for the CI checks matched by its `check-regexp` to
    succeed on the tagged SHA. That is every required check except
-   `lint-title`, plus the jobs in `test-coverage`'s `needs` (see above).
-   `lint-title` runs only on pull requests and so never reports on a tagged
-   commit. The gate fails if a matching check concludes anything
+   `lint-title` and `release-steps`, plus the jobs in `test-coverage`'s
+   `needs` (see above). Those two check PR metadata, run only on pull
+   requests and so never report on a tagged commit. The gate fails if a matching check concludes anything
    other than `success` (including `failure` or `skipped`), or if no check
    matches at all. A required check that is missing on its own does not fail
    it, so redeploying a tag cut before a required check was added passes on
@@ -236,18 +243,34 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
 
 ## Observations
 
-- `docker-build` runs on every PR but is **not** in the `main` ruleset's
-  required checks — an image-only breakage can merge and will surface at
-  release time in the deploy `build` job.
+- `docker-build` builds only the images a PR affects.
+  [`scripts/select-docker-images.sh`](../scripts/select-docker-images.sh)
+  compares the PR head with its merge base, as Turbo's `--affected` does, and
+  selects an image when Turbo marks one of its packages affected, or when a
+  changed file is one of the extra inputs its Dockerfile copies; both lists
+  live in [`.github/docker-images.json`](../.github/docker-images.json). Every
+  image is built when a changed file matches the selector's global-input
+  pattern (build inputs several images share, such as lockfiles and toolchain
+  pins, plus any Dockerfile and the selector's own inputs), when an image-list
+  entry no longer names a workspace or file (reported as a warning), and when
+  detection fails. A PR that no image reads (docs only, for example) skips
+  `docker-build`. If `docker-select` itself fails, `docker-build` is skipped
+  and the red `docker-select` check is the only signal. Adding an image means
+  adding it to the image list, to `docker-cache-refresh`'s matrix and to
+  `ALL_IMAGES` in
+  [`test_ci_docker_build.py`](../apps/slackbot/tests/scripts/test_ci_docker_build.py).
+- `docker-build` is **not** in the `main` ruleset's
+  required checks — an image-only breakage can merge. `docker-cache-refresh`
+  reports it on the push to `main`, and the deploy `build` job fails on it at
+  release time (staging-refresh has no deploy build; only the manually run
+  `rebuild-staging-refresh.yml` workflow builds it).
 - The `slackbot-scripts` entry builds
   [`apps/slackbot/scripts/Dockerfile`](../apps/slackbot/scripts/Dockerfile)
   from the repository root, matching the scheduled-job release build. CI builds
   the image without running its hourly job. Its cache is separate from the
   Slackbot service image: `f3-nation-ci-cache-slackbot-scripts` is refreshed by
   the existing `main`-only cache job, while PRs only import it. The cache-refresh
-  matrix retains its six existing service images plus this scripts image;
-  analytics and staging-refresh are validated in PRs but have no cache-refresh
-  entry.
+  matrix builds every image, so each push to `main` validates all of them.
 - PR builds receive only `packages: read`: they may import each app's shared
   GHCR cache but cannot update it. Only the `docker-cache-refresh` job on pushes
   to `main` receives `packages: write` and exports new layers. If login or cache
@@ -274,9 +297,7 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
   that full run rather than a PR-scoped `--affected` run.
 - Queue entries run `ci.yml` but not `docker-build`, which is PR-only, so an
   image breakage that appears only once two PRs combine is not caught before
-  merge. The push-to-`main` `docker-cache-refresh` job (advisory) surfaces it
-  for every image except `analytics` and `staging-refresh`, which first fail
-  in the deploy `build` job.
+  merge. The push-to-`main` `docker-cache-refresh` job (advisory) surfaces it.
 - Merge-queue runs execute the PR's code in this repository, including code
   from forks, after a codeowner approves it and someone with write access
   queues it. `ci.yml` reads no
