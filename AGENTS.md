@@ -18,7 +18,8 @@ Code-review rules live in [`REVIEW.md`](REVIEW.md): review priorities,
 critical checks, reviewer conduct and "do not flag" decisions. **When you
 review a diff** (any assistant or tool), apply `REVIEW.md` together with the
 `AGENTS.md` files above each changed file. Claude Code Review reads
-`REVIEW.md` natively (Qodo does once its `enable_review_md` setting is on);
+`REVIEW.md` natively, and Qodo does through `enable_review_md` in
+[`.pr_agent.toml`](.pr_agent.toml);
 Copilot, CodeRabbit and Greptile are pointed at it by
 [`.github/copilot-instructions.md`](.github/copilot-instructions.md),
 [`.coderabbit.yaml`](.coderabbit.yaml) and

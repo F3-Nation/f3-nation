@@ -1,0 +1,18 @@
+# Qodo code review configuration (the qodo-code-review GitHub App).
+# Qodo reads this file from the default branch only, so changes take effect
+# after merge. Settings left out here fall back to the Qodo portal's
+# organization settings.
+
+[review_agent]
+# Apply the review rules in REVIEW.md.
+enable_review_md = true
+
+# Post each finding as an inline review comment on the changed line, so it
+# can be answered and resolved in its own thread, and keep the summary
+# comment as an overview. "summary" alone puts every finding in one
+# conversation comment that can't be replied to per finding.
+comments_location_policy = "both"
+
+# Post findings of every severity inline (3 = action required,
+# 2 = remediation recommended, 1 = informational).
+inline_comments_severity_threshold = 1
