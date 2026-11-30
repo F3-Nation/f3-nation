@@ -88,7 +88,11 @@ RUN printf '\nverifyDepsBeforeRun: false\n' >> pnpm-workspace.yaml
 ARG POSTHOG_PROJECT_ID
 ARG RELEASE_VERSION
 RUN --mount=type=secret,id=posthog_personal_api_key \
-    POSTHOG_PERSONAL_API_KEY="$(cat /run/secrets/posthog_personal_api_key 2>/dev/null || true)" \
+    key=""; \
+    if [ -f /run/secrets/posthog_personal_api_key ]; then \
+      key="$(cat /run/secrets/posthog_personal_api_key)" || exit 1; \
+    fi; \
+    POSTHOG_PERSONAL_API_KEY="${key}" \
     POSTHOG_PROJECT_ID="${POSTHOG_PROJECT_ID}" \
     RELEASE_VERSION="${RELEASE_VERSION}" \
     pnpm turbo build --filter=f3-map
@@ -97,7 +101,9 @@ RUN --mount=type=secret,id=posthog_personal_api_key \
 RUN test -n "$(find apps/map/.next/standalone -name 'libvips-cpp*')"
 
 # Assert no .map files remain in client static assets so source maps are never served publicly.
-RUN test -d apps/map/.next/static && test -z "$(find apps/map/.next/static -name '*.map')"
+RUN test -d apps/map/.next/static && \
+    maps="$(find apps/map/.next/static -name '*.map')" && \
+    test -z "${maps}"
 
 # ---------- Stage 3: Production runner ----------
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner

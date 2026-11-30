@@ -101,7 +101,8 @@ release version. Leave both credentials unset for local and preview builds:
 the build then skips source maps. Setting only one fails the build, and so
 does a failed upload, so a keyed release never ships without its maps.
 
-These are build-time only. In the deploy they come from GitHub (see
+These are build-time only. In the deploy they come from a repository-level
+GitHub variable and secret (see
 [the release process](../../docs/RELEASE_PROCESS.md#5-deploy-workflow-fires)),
 with the key passed to `docker build` as a BuildKit secret. Never set them in
 the Cloud Run runtime env.

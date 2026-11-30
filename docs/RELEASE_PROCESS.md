@@ -131,7 +131,9 @@ The [Map deploy workflow](../.github/workflows/deploy-map.yml) uploads the
 map's client and server source maps to PostHog while it builds the image, so
 production stack traces resolve to source. It reads the `POSTHOG_PROJECT_ID`
 variable and the `POSTHOG_PERSONAL_API_KEY` secret (a personal key scoped to
-error-tracking writes) from the repository or the `map-staging` environment.
+error-tracking writes). Set both at the repository level: `deploy-map.yml`
+passes them to the reusable workflow before its build job enters
+`map-staging`, so a value set only on that environment arrives empty.
 The key reaches `docker build` only as a BuildKit secret: it is never a build
 arg, an image layer or a Cloud Run setting. With both unset the build skips
 the upload. With only one set, or when PostHog rejects the upload, the build
