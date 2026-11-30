@@ -550,11 +550,7 @@ All tables are defined in `packages/db/drizzle/schema.ts` using Drizzle ORM's `p
 
 ### Docker
 
-Auth builds from the shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=auth`. It uses a 3-stage build:
-
-1. **Builder**: `node` alpine image (same version as `.nvmrc`) + corepack/pnpm + turbo prune for minimal workspace
-2. **Installer**: `pnpm install --frozen-lockfile` + `turbo build`
-3. **Runner**: Standalone Next.js output, non-root user (`nextjs`, UID 1001), port 8080 (Cloud Run default)
+Auth builds from the shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=auth`; that file describes its stages.
 
 ```bash
 # Build locally

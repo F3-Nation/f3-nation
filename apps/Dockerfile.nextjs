@@ -116,9 +116,9 @@ RUN addgroup --system --gid 1001 nodejs && \
 ARG APP
 WORKDIR /app
 
-# Copy standalone output. Files an app reads at runtime reach the image through
-# Next's standalone file trace (next.config outputFileTracingIncludes adds what
-# the trace misses), not a COPY here.
+# Copy standalone output. Files the server reads through process.cwd() reach
+# the image through Next's standalone file trace (next.config
+# outputFileTracingIncludes adds what the trace misses), not a COPY here.
 COPY --from=installer --chown=nextjs:nodejs /app/apps/${APP}/.next/standalone ./
 COPY --from=installer --chown=nextjs:nodejs /app/apps/${APP}/.next/static ./apps/${APP}/.next/static
 COPY --from=installer --chown=nextjs:nodejs /app/apps/${APP}/public ./apps/${APP}/public
@@ -129,8 +129,8 @@ ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080
 
-# The standalone server.js sits in the app's directory and changes into it on
-# start; running it from there keeps CMD in exec form, so node is PID 1 and
-# receives Cloud Run's SIGTERM.
+# Exec-form CMD can't expand ${APP}, so WORKDIR points at the app's directory
+# and CMD runs a fixed server.js. Shell form would make sh PID 1, and sh doesn't
+# pass Cloud Run's SIGTERM on to node.
 WORKDIR /app/apps/${APP}
 CMD ["node", "server.js"]

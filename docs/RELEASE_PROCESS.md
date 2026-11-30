@@ -101,6 +101,12 @@ Each deploy workflow:
 3. Deploys to the staging Cloud Run service
 4. Promotes the image and deploys to production
 
+A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
+commit with the workflow file from the branch chosen under **Use workflow
+from**. The build fails when that workflow names a Dockerfile the tag's commit
+doesn't have, so choose the tag itself there; each `*-production` environment
+accepts its app's release tags.
+
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The
 deploy fails, and the previous revision keeps serving, when the account doesn't
