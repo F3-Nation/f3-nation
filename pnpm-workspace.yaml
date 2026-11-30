@@ -59,7 +59,7 @@ catalog:
   "@tanstack/react-table": ^9.3.1
   "@tanstack/react-virtual": ^3.14.26
   "@tanstack/table-core": ^9.3.1
-  "@testing-library/jest-dom": ^7.0.1
+  "@testing-library/jest-dom": ^8.0.0
   "@testing-library/react": ^16.3.3
   "@testing-library/user-event": ^14.6.12
   "@turbo/gen": ^2.11.11
