@@ -112,6 +112,31 @@ describe("me instrumentation", () => {
       expect(flushObservability).toHaveBeenCalledTimes(1);
     });
 
+    it("waits for the observability flush before settling", async () => {
+      process.env.NEXT_RUNTIME = "nodejs";
+      let finishFlush!: () => void;
+      flushObservability.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishFlush = resolve;
+          }),
+      );
+      let settled = false;
+      const hook = Promise.resolve(callHook(new Error("boom"))).then(() => {
+        settled = true;
+      });
+
+      await vi.waitFor(() =>
+        expect(flushObservability).toHaveBeenCalledTimes(1),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+
+      finishFlush();
+      await hook;
+      expect(settled).toBe(true);
+    });
+
     it("does nothing outside the Node runtime", async () => {
       process.env.NEXT_RUNTIME = "edge";
       await callHook(new Error("boom"));
