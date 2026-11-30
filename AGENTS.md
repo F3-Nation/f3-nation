@@ -311,4 +311,4 @@ Before starting a PostHog task, run `posthog-cli api skill list` and check for a
 
 </posthog>
 
-Most contributors have no access to F3's PostHog project. If `posthog-cli` is not installed or not logged in, skip the steps above: don't install it, log in, or ask the user to. Use PostHog MCP if it is connected; otherwise tell the user the task needs PostHog access.
+Most contributors have no access to F3's PostHog project. If `posthog-cli` is not installed or has no usable PostHog credentials (a stored login, or `POSTHOG_CLI_API_KEY` and `POSTHOG_CLI_PROJECT_ID`), skip the steps above: don't install it, log in, or ask the user to. Use PostHog MCP if it is connected; otherwise tell the user the task needs PostHog access.
