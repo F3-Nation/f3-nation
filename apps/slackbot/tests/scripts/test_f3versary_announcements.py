@@ -18,7 +18,6 @@ def config(**overrides):
         "enabled": True,
         "org_id": 1,
         "team_id": "T1",
-        "bot_token": "xoxb-test",
         "channel": "C1",
         "lead_days": 14,
         "last_processed_date": None,
@@ -44,7 +43,6 @@ def slack_record(**setting_overrides):
     settings = {
         "team_id": "T1",
         "org_id": 1,
-        "bot_token": "xoxb-test",
         "f3versary_announcements_enabled": True,
         "f3versary_announcements_channel": "C1",
         "f3versary_announcements_lead_days": 14,
@@ -56,7 +54,6 @@ def slack_record(**setting_overrides):
         id=10,
         team_id="T1",
         workspace_name="Test Workspace",
-        bot_token="xoxb-test",
         settings=settings,
     )
     return (None, org, slack_space)
@@ -196,11 +193,10 @@ def test_load_settings_uses_workspace_json_and_ignores_legacy_unknown_keys():
         f3versary_announcements_lead_days=30,
         f3versary_announcements_delivery_plan={"next_page": 1},
     )
-    slack_space.bot_token = "xoxb-current"
 
     loaded = f3versary_announcements._load_settings(org, slack_space)
 
-    assert loaded == config(bot_token="xoxb-current", channel="C-settings", lead_days=30)
+    assert loaded == config(channel="C-settings", lead_days=30)
 
 
 def test_load_settings_uses_authoritative_workspace_team_id():
@@ -344,6 +340,9 @@ def test_paginated_message_rejects_a_single_oversized_member_line():
 
 def test_first_attendance_query_excludes_inactive_events_and_scopes_users(monkeypatch):
     first_query = MagicMock()
+    from sqlalchemy import column
+
+    first_query.subquery.return_value.c.last_attendance_date = column("last_attendance_date")
     rows_query = MagicMock()
     for method in ("select_from", "join", "filter", "group_by"):
         getattr(first_query, method).return_value = first_query
@@ -439,7 +438,7 @@ def test_dry_run_prints_without_slack_or_outbox_writes(monkeypatch, capsys):
     def reject_client(*args, **kwargs):
         raise AssertionError("dry run must not contact Slack")
 
-    monkeypatch.setattr(f3versary_announcements, "WebClient", reject_client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", reject_client)
 
     f3versary_announcements.send_f3versary_announcements(force=True, dry_run=True, now_cst=datetime(2026, 9, 1, 12))
 
@@ -479,7 +478,7 @@ def test_no_candidates_creates_complete_zero_page_run_without_posting(monkeypatc
     def reject_client(*args, **kwargs):
         raise AssertionError("empty delivery must not contact Slack")
 
-    monkeypatch.setattr(f3versary_announcements, "WebClient", reject_client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", reject_client)
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 12))
 
@@ -497,7 +496,7 @@ def test_successful_post_completes_run_and_uses_scoped_message_id(monkeypatch):
 
     class Client:
         def __init__(self, **kwargs):
-            assert kwargs == {"token": "xoxb-test", "timeout": 20, "retry_handlers": []}
+            assert kwargs == {"timeout": 20, "retry_handlers": []}
 
         def chat_postMessage(self, **kwargs):
             posts.append(kwargs)
@@ -505,7 +504,7 @@ def test_successful_post_completes_run_and_uses_scoped_message_id(monkeypatch):
 
     monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
     monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", lambda *args, **kwargs: [candidate()])
-    monkeypatch.setattr(f3versary_announcements, "WebClient", Client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda team_id, **kwargs: Client(**kwargs))
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 17))
 
@@ -548,7 +547,7 @@ def test_second_page_failure_retries_saved_unsent_page_without_requery(monkeypat
 
     monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
     monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", load_candidates)
-    monkeypatch.setattr(f3versary_announcements, "WebClient", Client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda team_id, **kwargs: Client(**kwargs))
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 17))
 
@@ -593,7 +592,7 @@ def test_admin_settings_change_pauses_saved_same_day_run(monkeypatch, changed_se
         raise AssertionError("old channel/lead-time plan must not post")
 
     monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", reject_candidates)
-    monkeypatch.setattr(f3versary_announcements, "WebClient", reject_client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", reject_client)
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 18))
 
@@ -624,7 +623,7 @@ def test_workspace_settings_apply_only_to_the_configured_region(monkeypatch):
 
     monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
     monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", lambda *args, **kwargs: [candidate()])
-    monkeypatch.setattr(f3versary_announcements, "WebClient", Client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda team_id, **kwargs: Client(**kwargs))
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 17))
 
@@ -664,7 +663,7 @@ def test_unfinished_prior_day_run_is_abandoned_and_new_day_proceeds(monkeypatch)
 
     monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
     monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", load_candidates)
-    monkeypatch.setattr(f3versary_announcements, "WebClient", reject_client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", reject_client)
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 2, 18))
 
@@ -700,6 +699,36 @@ def test_production_real_clock_stops_stale_day_before_claiming(monkeypatch):
         )
         is None
     )
+
+
+def test_activity_setting_change_pauses_before_claiming_page(monkeypatch, caplog):
+    org, slack_space = slack_record(f3versary_announcements_activity_days=0)[1:]
+    run = SimpleNamespace(
+        id=1,
+        slack_space_id=10,
+        org_id=1,
+        processing_date=date(2026, 9, 1),
+        target_date=date(2026, 9, 15),
+        channel="C1",
+        lead_days=14,
+        status="planned",
+    )
+    run_query, space_query = MagicMock(), MagicMock()
+    run_query.filter.return_value.with_for_update.return_value.one.return_value = run
+    space_query.filter.return_value.with_for_update.return_value.one.return_value = slack_space
+    session = MagicMock()
+    session.__enter__.return_value = session
+    queries = {
+        f3versary_announcements.F3versaryDeliveryRun: run_query,
+        f3versary_announcements.SlackSpace: space_query,
+    }
+    session.query.side_effect = lambda model: queries[model]
+    monkeypatch.setattr(f3versary_announcements, "get_session", lambda: session)
+
+    assert f3versary_announcements._claim_next_page(1, org, config(activity_days=90), date(2026, 9, 1)) is None
+    assert run.status == "planned"
+    session.commit.assert_not_called()
+    assert "settings changed" in caplog.text
 
 
 def test_active_claim_lease_blocks_reclaim_then_expired_claim_is_reused(monkeypatch):
@@ -833,11 +862,12 @@ def test_plan_save_failure_never_calls_slack(monkeypatch, caplog):
     def fail_create_run(*args, **kwargs):
         raise RuntimeError("database unavailable, member name and token")
 
-    def reject_client(*args, **kwargs):
-        raise AssertionError("Slack must not post before the plan commits")
+    class RejectingClient:
+        def chat_postMessage(self, **kwargs):
+            raise AssertionError("Slack must not post before the plan commits")
 
     monkeypatch.setattr(f3versary_announcements, "_create_run", fail_create_run)
-    monkeypatch.setattr(f3versary_announcements, "WebClient", reject_client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda *args, **kwargs: RejectingClient())
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 17))
 
@@ -868,7 +898,7 @@ def test_slack_success_and_failed_db_finalize_reuses_same_message_id_on_retry(mo
     monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
     monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", lambda *args, **kwargs: [candidate()])
     monkeypatch.setattr(f3versary_announcements, "_record_sent_page", record_sent)
-    monkeypatch.setattr(f3versary_announcements, "WebClient", Client)
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda team_id, **kwargs: Client(**kwargs))
 
     f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 17))
     assert len(posts) == 1
@@ -926,3 +956,103 @@ def test_unexpected_error_logs_safe_stack_without_exception_message(monkeypatch,
     assert "error_type=RuntimeError" in caplog.text
     assert "fail_run_read" in caplog.text
     assert "private member name" not in caplog.text
+
+
+def test_f3versary_skips_uninstalled_workspace(monkeypatch, caplog):
+    uninstalled = slack_record(team_id="T0")
+    uninstalled[2].id = 11
+    uninstalled[2].team_id = "T0"
+    installed = slack_record()
+    records = [uninstalled, installed]
+    outbox = FakeOutbox(monkeypatch, installed[2])
+    spaces = {record[2].id: record[2] for record in records}
+    monkeypatch.setattr(f3versary_announcements, "_read_slack_space", lambda space_id: spaces[space_id])
+    posts = []
+
+    class Client:
+        def chat_postMessage(self, **kwargs):
+            posts.append(kwargs)
+            return {"ts": "123.456"}
+
+    clients = {"T0": None, "T1": Client()}
+    monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
+    monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", lambda *args, **kwargs: [candidate()])
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda team_id, **kwargs: clients[team_id])
+
+    f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 17))
+
+    assert outbox.run_for_date(11, 1, date(2026, 9, 1)) is None
+    assert outbox.run_for_date(10, 1, date(2026, 9, 1)).status == "complete"
+    assert len(posts) == 1
+    assert "Error processing" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        (None, 90),
+        (0, 0),
+        (30, 30),
+        (60, 60),
+        (90, 90),
+        (180, 180),
+        (360, 360),
+        (True, 90),
+        (False, 90),
+        ("0", 90),
+        (90.0, 90),
+        (120, 90),
+        (-1, 90),
+        ({}, 90),
+    ],
+)
+def test_activity_settings_default_and_allowed_values(stored, expected):
+    _, org, space = slack_record(f3versary_announcements_activity_days=stored)
+    assert f3versary_announcements._load_settings(org, space).activity_days == expected
+
+
+def test_activity_change_invalidates_in_flight_config():
+    assert f3versary_announcements._config_matches(config(activity_days=90), config(activity_days=90))
+    assert not f3versary_announcements._config_matches(config(activity_days=90), config(activity_days=0))
+
+
+@pytest.mark.parametrize("stored", [True, False, "0", 90.0, 120, -1, {}])
+def test_invalid_activity_settings_warning_is_scoped_without_raw_value(stored, caplog):
+    _, org, space = slack_record(f3versary_announcements_activity_days=stored)
+    assert f3versary_announcements._load_settings(org, space).activity_days == 90
+    warnings = [record.message for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "org_id=1" in warnings[0]
+    assert f"type={type(stored).__name__}" in warnings[0]
+    assert "120" not in caplog.text
+
+
+@pytest.mark.parametrize("stored", [None, 0, 30, 60, 90, 180, 360])
+def test_valid_or_missing_activity_settings_do_not_warn(stored, caplog):
+    _, org, space = slack_record(f3versary_announcements_activity_days=stored)
+    f3versary_announcements._load_settings(org, space)
+    assert not [record for record in caplog.records if record.levelname == "WARNING"]
+
+
+def test_changed_attendance_requirement_resumes_saved_membership_on_later_invocation(monkeypatch):
+    records = [slack_record()]
+    org, space = records[0][1:]
+    outbox = FakeOutbox(monkeypatch, space)
+    messages = f3versary_announcements.build_f3versary_messages([candidate()], date(2026, 9, 15))
+    run_id = outbox.create_run(org, 10, config(activity_days=90), date(2026, 9, 1), date(2026, 9, 15), messages)
+    saved_page = outbox.pages[run_id][0]
+    expected_text, expected_id = saved_page.text, saved_page.client_msg_id
+    space.settings["f3versary_announcements_activity_days"] = 0
+    monkeypatch.setattr(f3versary_announcements.DbManager, "find_join_records3", lambda *args, **kwargs: records)
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"ts": "123.000001"}
+    monkeypatch.setattr(f3versary_announcements, "slack_client_for_team", lambda *args, **kwargs: client)
+
+    def reject_candidates(*args, **kwargs):
+        raise AssertionError("saved plan must not recompute membership")
+
+    monkeypatch.setattr(f3versary_announcements, "get_f3versary_candidates", reject_candidates)
+    f3versary_announcements.send_f3versary_announcements(force=True, now_cst=datetime(2026, 9, 1, 18))
+    assert client.chat_postMessage.call_args.kwargs["text"] == expected_text
+    assert client.chat_postMessage.call_args.kwargs["client_msg_id"] == expected_id
+    assert outbox.run_for_date(10, 1, date(2026, 9, 1)).status == "complete"

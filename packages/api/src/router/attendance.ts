@@ -175,6 +175,7 @@ export const attendanceRouter = {
    * Used for HC/Q/Co-Q sign-ups from preblast
    */
   createPlanned: protectedProcedure
+    .meta({ actsForUser: true })
     .input(
       z.object({
         eventInstanceId: z.coerce.number(),
@@ -190,6 +191,16 @@ export const attendanceRouter = {
       description:
         "Create a new planned attendance record with specified attendance types",
     })
+    .output(
+      z.object({
+        success: z.boolean().describe("Whether the attendance was saved"),
+        attendanceId: z
+          .number()
+          .describe(
+            "ID of the planned attendance record, new or the user's existing one",
+          ),
+      }),
+    )
     .handler(async ({ context: ctx, input }) => {
       await assertSelfOrEditorOnEventOrg({
         ctx,

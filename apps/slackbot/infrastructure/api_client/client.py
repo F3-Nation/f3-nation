@@ -13,6 +13,13 @@ Optional:
     F3_API_BASE_URL  –  Override the base URL (defaults to
                         https://api.f3nation.com).  Useful for local
                         testing against a dev API instance.
+    F3_API_ACT_FOR_USERS  –  ``true`` sends the acting user a caller names
+                        (the ``acting-user-id`` header), so the API checks
+                        that member's permissions and records them as the
+                        actor. Any other value sends calls under the bot's
+                        own key. Turn it on only once the key holds the
+                        act-for-users role: the API refuses the header from
+                        a key without it.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3A
 _DEFAULT_BASE_URL = "https://api.f3nation.com"
 _CLIENT_IDENTIFIER = "f3-nation-slack-bot"
 _DEFAULT_TIMEOUT_SECONDS = 8.0
+_ACTING_USER_HEADER = "acting-user-id"
 
 
 class F3ApiClient:
@@ -42,6 +50,7 @@ class F3ApiClient:
         timeout_raw = os.environ.get("F3_API_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS))
 
         self._base_url = base_url
+        self._acts_for_users = os.environ.get("F3_API_ACT_FOR_USERS") == "true"
         self._timeout_seconds = _DEFAULT_TIMEOUT_SECONDS
         try:
             self._timeout_seconds = float(timeout_raw)
@@ -64,8 +73,11 @@ class F3ApiClient:
     def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return self._request("get", path, params=params)
 
-    def post(self, path: str, json: dict[str, Any] | None = None) -> Any:
-        return self._request("post", path, json=json)
+    def post(self, path: str, json: dict[str, Any] | None = None, acting_user_id: int | None = None) -> Any:
+        """``acting_user_id`` is the F3 id the bot links to the Slack user Slack
+        authenticated on the request being handled; never an id a user typed
+        or one read back from view metadata."""
+        return self._request("post", path, acting_user_id=acting_user_id, json=json)
 
     def put(self, path: str, json: dict[str, Any] | None = None) -> Any:
         return self._request("put", path, json=json)
@@ -80,8 +92,10 @@ class F3ApiClient:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _request(self, method: str, path: str, **kwargs) -> Any:
+    def _request(self, method: str, path: str, acting_user_id: int | None = None, **kwargs) -> Any:
         request_fn = getattr(self._session, method)
+        if acting_user_id is not None and self._acts_for_users:
+            kwargs["headers"] = {_ACTING_USER_HEADER: str(acting_user_id)}
         url = f"{self._base_url}{path}"
         try:
             response = request_fn(url, timeout=self._timeout_seconds, **kwargs)

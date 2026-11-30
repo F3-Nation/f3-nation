@@ -148,6 +148,7 @@ and is accessed via `get_region_record(team_id)`.
 | `F3_API_KEY`             | Yes (API features) | —                          | Bearer token for F3 Nation REST API          |
 | `F3_API_BASE_URL`        | No                 | `https://api.f3nation.com` | Override API base URL                        |
 | `F3_API_TIMEOUT_SECONDS` | No                 | `8.0`                      | Per-request HTTP timeout                     |
+| `F3_API_ACT_FOR_USERS`   | No                 | off                        | `true` sends calls on behalf of the member   |
 | `SLACK_SIGNING_SECRET`   | Yes                | —                          | Verifies Slack request signatures            |
 | `SLACK_BOT_TOKEN`        | Yes (dev)          | —                          | Bot OAuth token                              |
 | `LOCAL_DEVELOPMENT`      | No                 | `false`                    | Disables Cloud Logging and OAuth when `true` |

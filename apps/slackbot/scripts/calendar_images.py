@@ -6,6 +6,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 import hashlib
 import json
+import logging
 import random
 import re
 from copy import deepcopy
@@ -31,7 +32,6 @@ from f3_data_models.models import (
     User,
 )
 from f3_data_models.utils import DbManager, get_session
-from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.models import blocks
 from sqlalchemy import Integer, and_, bindparam, func, or_, select
@@ -46,9 +46,12 @@ from utilities.constants import (
     WEEK_ALT_TEXT,
     WEEK_LABELS,
 )
-from utilities.helper_functions import current_date_cst, safe_convert, update_local_region_records
+from utilities.helper_functions import current_date_cst, log_error_event, safe_convert, update_local_region_records
 from utilities.slack import actions
 from utilities.slack.sdk_orm import image_or_link_block
+from utilities.slack_tokens.client import slack_client_for_team
+
+logger = logging.getLogger(__name__)
 
 DB_SCHEMA = os.getenv("DATABASE_SCHEMA", "f3_staging")
 CALENDAR_REGION_BIND_PARAMETER = "calendar_region_id"
@@ -246,7 +249,7 @@ def _remove_week_image(
         except FileNotFoundError:
             pass
         except Exception as e:
-            print(f"Error deleting stale file {filename} from storage: {e}")
+            log_error_event(logger, "slack.calendar_images.stale_image_delete_failed", e, region_id=region_id)
     return removed
 
 
@@ -288,7 +291,10 @@ def _slack_attempt_was_rejected(error: Exception) -> bool:
 
 def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunday_run: bool, session=None) -> None:
     print("Posting to Slack channel")
-    client = WebClient(token=slack_app_settings["bot_token"])
+    client = slack_client_for_team(slack_app_settings["team_id"])
+    if client is None:
+        print("No Slack installation for this region; skipping Slack post")
+        return
     block_list = [blocks.HeaderBlock(text=":calendar: Q Calendar")]
     for week in WEEK_LABELS[:num_weeks]:
         image_name = slack_app_settings.get(f"calendar_image_{week}")
@@ -328,7 +334,13 @@ def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunda
                     raise CalendarSlackPostError(safe_to_discard=response["ok"] is False)
             except Exception as e:
                 all_attempts_rejected = _slack_attempt_was_rejected(e)
-                print(f"Error updating Slack message, posting new message: {e}")
+                log_error_event(
+                    logger,
+                    "slack.calendar_images.message_update_failed",
+                    e,
+                    level=logging.WARNING,
+                    team_id=slack_app_settings["team_id"],
+                )
                 response = client.chat_postMessage(
                     channel=slack_app_settings["q_image_posting_channel"],
                     text="Q Sheet",
@@ -347,16 +359,12 @@ def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunda
                 raise CalendarSlackPostError(safe_to_discard=response["ok"] is False)
             slack_app_settings["q_image_posting_ts"] = response["ts"]
     except Exception as e:
-        print(f"Error posting to Slack channel: {e}")
+        log_error_event(logger, "slack.calendar_images.post_failed", e, team_id=slack_app_settings["team_id"])
         raise CalendarSlackPostError(safe_to_discard=all_attempts_rejected and _slack_attempt_was_rejected(e)) from e
 
 
 def slack_posting_enabled(slack_app_settings: dict) -> bool:
-    return bool(
-        slack_app_settings.get("q_image_posting_enabled")
-        and slack_app_settings.get("q_image_posting_channel")
-        and slack_app_settings.get("bot_token")
-    )
+    return bool(slack_app_settings.get("q_image_posting_enabled") and slack_app_settings.get("q_image_posting_channel"))
 
 
 def calendar_weeks_shown(slack_app_settings: dict) -> int:
@@ -779,7 +787,12 @@ def generate_calendar_images(force: bool = False):
                                     except FileNotFoundError:
                                         pass
                                     except Exception as cleanup_error:
-                                        print(f"Error deleting unposted calendar image: {cleanup_error}")
+                                        log_error_event(
+                                            logger,
+                                            "slack.calendar_images.unposted_image_delete_failed",
+                                            cleanup_error,
+                                            region_id=region_id,
+                                        )
                                 raise
 
                         # Settings hold the bot token and SMTP password; never print them.
@@ -828,11 +841,13 @@ def generate_calendar_images(force: bool = False):
                         except FileNotFoundError:
                             pass
                         except Exception as e:
-                            print(f"Error deleting old calendar image: {e}")
+                            log_error_event(
+                                logger, "slack.calendar_images.old_image_delete_failed", e, region_id=region_id
+                            )
 
             except Exception as e:
                 session.rollback()
-                print(f"Error processing region {region_id}: {e}")
+                log_error_event(logger, "slack.calendar_images.region_failed", e, region_id=region_id)
 
     update_local_region_records()
 
