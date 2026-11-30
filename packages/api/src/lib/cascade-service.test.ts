@@ -900,7 +900,7 @@ describe("Cascade Service", () => {
         recurrencePattern: null,
         dayOfWeek: "monday",
       });
-      // Every row gets a pattern now, including one with no weekday
+      // A one-off (no weekday) can still carry a pattern; it is not a series
       const [noWeekday] = await db
         .insert(schema.events)
         .values({

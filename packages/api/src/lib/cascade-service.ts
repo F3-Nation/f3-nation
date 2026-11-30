@@ -10,7 +10,7 @@ import { and, eq, gte, inArray, isNotNull, schema } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 
-// Type for a series (event with recurrence pattern)
+// Type for a series (event with a weekday)
 export interface SeriesData {
   id: number;
   orgId: number;
@@ -84,7 +84,7 @@ export async function softDeleteSeriesForOrg(
       and(
         eq(schema.events.orgId, orgId),
         eq(schema.events.isActive, true),
-        // Every row has a cadence, so only a weekday marks a series.
+        // One-offs can carry a cadence too, so only a weekday marks a series.
         isNotNull(schema.events.dayOfWeek),
       ),
     )

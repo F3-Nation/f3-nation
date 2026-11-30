@@ -1253,8 +1253,8 @@ export const eventRouter = {
           }
         }
 
-        // Handle event instance cascade operations for series (events with recurrence patterns).
-        // null recurrencePattern defaults to weekly in createEventInstancesForSeries.
+        // Handle event instance cascade operations for series (events with a weekday).
+        // crupdate defaults the cadence above, so it is never null here.
         if (result.dayOfWeek || transactionExistingEvent?.dayOfWeek) {
           const {
             isStructuralChange,

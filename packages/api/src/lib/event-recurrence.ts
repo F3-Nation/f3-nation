@@ -1,8 +1,9 @@
 import type { EventCadence } from "@acme/shared/app/enums";
 
 /**
- * Every event row has a cadence. When the caller gives none it is weekly,
- * every week: the same default createEventInstancesForSeries uses.
+ * When the caller gives no cadence it is weekly, every week: the same
+ * default createEventInstancesForSeries uses. Legacy rows can still be
+ * NULL until the backfill in #1768.
  */
 export function defaultRecurrence(row: {
   recurrencePattern: EventCadence | null | undefined;

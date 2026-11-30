@@ -5253,7 +5253,7 @@ describe("Event Router", () => {
               name: series.name,
               orgId: ao.id,
               seriesId: series.id,
-              startDate: "2027-01-06",
+              startDate: nextFutureMonday(2),
               startTime: "0530",
               endTime: "0615",
               isActive: true,
@@ -5295,6 +5295,65 @@ describe("Event Router", () => {
             .from(schema.eventInstances)
             .where(eq(schema.eventInstances.seriesId, series.id));
           expect(instances).toEqual([{ id: instance.id, name: renamed }]);
+        });
+
+        it("saves weekly / 1 for a one-off (no dayOfWeek)", async () => {
+          const { region, ao, eventType } = await setUp();
+
+          const result = await createTestClient().event.crupdate({
+            name: `One-off ${uniqueId()}`,
+            aoId: ao.id,
+            regionId: region.id,
+            locationId: null,
+            dayOfWeek: null,
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2027-01-01",
+            endDate: null,
+            highlight: false,
+            isActive: true,
+            eventTypeIds: [eventType.id],
+            email: null,
+          });
+          const id = result.event?.id ?? -1;
+          createdEventIds.push(id);
+
+          expect(await storedRecurrence(id)).toEqual({
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+          });
+        });
+
+        it("replaces an explicit null on a monthly / 2 series with weekly / 1", async () => {
+          const { region, ao, eventType } = await setUp();
+          const series = await insertSeries(ao.id, {
+            recurrencePattern: "monthly",
+            recurrenceInterval: 2,
+          });
+
+          await createTestClient().event.crupdate({
+            id: series.id,
+            name: series.name,
+            aoId: ao.id,
+            regionId: region.id,
+            locationId: null,
+            dayOfWeek: "wednesday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: series.startDate,
+            endDate: series.endDate,
+            recurrencePattern: null,
+            recurrenceInterval: null,
+            highlight: false,
+            isActive: true,
+            eventTypeIds: [eventType.id],
+            email: null,
+          });
+
+          expect(await storedRecurrence(series.id)).toEqual({
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+          });
         });
       });
 
