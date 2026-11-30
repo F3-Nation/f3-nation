@@ -126,15 +126,31 @@ describe("withPostHogSourceMaps", () => {
   });
 
   it("reads from process.env when env option is omitted", () => {
-    vi.stubEnv("POSTHOG_PERSONAL_API_KEY", "");
-    vi.stubEnv("POSTHOG_PROJECT_ID", "");
+    vi.stubEnv("POSTHOG_PERSONAL_API_KEY", "phx_env_key");
+    vi.stubEnv("POSTHOG_PROJECT_ID", "12345");
+    vi.stubEnv("RELEASE_VERSION", "9.9.9");
     try {
       const baseConfig = { output: "standalone" };
+      const wrappedConfig = { output: "standalone", wrapped: true };
+      mockWithPostHogConfig.mockReturnValue(wrappedConfig);
+
       const result = withPostHogSourceMaps(baseConfig, {
         releaseName: "f3-map",
       });
-      expect(result).toBe(baseConfig);
-      expect(mockWithPostHogConfig).not.toHaveBeenCalled();
+
+      expect(result).toBe(wrappedConfig);
+      expect(mockWithPostHogConfig).toHaveBeenCalledWith(baseConfig, {
+        personalApiKey: "phx_env_key",
+        projectId: "12345",
+        host: "https://us.posthog.com",
+        sourcemaps: {
+          enabled: true,
+          releaseName: "f3-map",
+          releaseVersion: "9.9.9",
+          deleteAfterUpload: true,
+          failOnError: true,
+        },
+      });
     } finally {
       vi.unstubAllEnvs();
     }

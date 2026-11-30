@@ -42,6 +42,10 @@ env:
   NEXT_PUBLIC_GOOGLE_API_KEY: ci-google-api-key-placeholder
   NEXT_PUBLIC_MAP_API_KEY: ci-map-api-key-placeholder
   F3_CHANNEL: ci
+  # PostHog source map upload (build-time only): empty keeps builds keyless.
+  POSTHOG_PERSONAL_API_KEY: ""
+  POSTHOG_PROJECT_ID: ""
+  RELEASE_VERSION: ""
 
 jobs:
   # The staging-refresh obfuscator hard-fails on any unclassified table, so a

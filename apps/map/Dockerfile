@@ -82,8 +82,9 @@ RUN printf '\nverifyDepsBeforeRun: false\n' >> pnpm-workspace.yaml
 
 # Optional build-time source map upload to PostHog. The personal API key arrives
 # only via a BuildKit secret mount on this RUN step (never ARG/ENV, so it stays
-# out of image layers and `docker history`). Keyless builds (local, previews,
-# forks) omit the secret and skip source map generation/upload.
+# out of image layers and `docker history`). When both the personal API key and
+# project ID are absent, the build skips source map generation and upload;
+# providing only one fails the build.
 ARG POSTHOG_PROJECT_ID
 ARG RELEASE_VERSION
 RUN --mount=type=secret,id=posthog_personal_api_key \
@@ -96,7 +97,7 @@ RUN --mount=type=secret,id=posthog_personal_api_key \
 RUN test -n "$(find apps/map/.next/standalone -name 'libvips-cpp*')"
 
 # Assert no .map files remain in client static assets so source maps are never served publicly.
-RUN test -z "$(find apps/map/.next/static -name '*.map' 2>/dev/null)"
+RUN test -d apps/map/.next/static && test -z "$(find apps/map/.next/static -name '*.map')"
 
 # ---------- Stage 3: Production runner ----------
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner

@@ -1,9 +1,9 @@
 // @ts-check
 // Shared Next.js configuration wrapper for PostHog source map uploads.
 //
-// Plain JS (with JSDoc types) on purpose: `next.config.js` in apps/map,
-// apps/admin and apps/auth is loaded by Node before any TypeScript tooling
-// runs, so it cannot import a `.ts` workspace package.
+// Plain JS (with JSDoc types) on purpose: Next.js loads `next.config.js` in
+// Node before any TypeScript tooling runs, so a config file cannot import a
+// `.ts` workspace package.
 
 import { withPostHogConfig } from "@posthog/nextjs-config";
 
