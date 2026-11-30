@@ -5337,8 +5337,8 @@ describe("Event Router", () => {
               dayOfWeek: "wednesday",
               startTime: "0530",
               endTime: "0615",
-              startDate: "2027-01-01",
-              endDate: "2027-03-31",
+              startDate: nextFutureMonday(1),
+              endDate: nextFutureMonday(13),
               indexWithinInterval: null,
               isActive: true,
               highlight: false,
@@ -5503,6 +5503,65 @@ describe("Event Router", () => {
             .from(schema.eventInstances)
             .where(eq(schema.eventInstances.seriesId, series.id));
           expect(instances).toEqual([{ id: instance.id, name: renamed }]);
+        });
+
+        it("reactivates a stored NULL cadence series sent as weekly / 1", async () => {
+          const { region, ao, eventType } = await setUp();
+          const series = await insertSeries(ao.id, {
+            recurrencePattern: null,
+            recurrenceInterval: null,
+          });
+          await db
+            .update(schema.events)
+            .set({ isActive: false })
+            .where(eq(schema.events.id, series.id));
+          const [instance] = await db
+            .insert(schema.eventInstances)
+            .values({
+              name: series.name,
+              orgId: ao.id,
+              seriesId: series.id,
+              startDate: nextFutureMonday(2),
+              startTime: "0530",
+              endTime: "0615",
+              isActive: false,
+              highlight: false,
+              isPrivate: false,
+            })
+            .returning({ id: schema.eventInstances.id });
+          if (!instance) throw new Error("Failed to create test instance");
+
+          await createTestClient().event.crupdate({
+            id: series.id,
+            name: series.name,
+            aoId: ao.id,
+            regionId: region.id,
+            locationId: null,
+            dayOfWeek: "wednesday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: series.startDate,
+            endDate: series.endDate,
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            highlight: false,
+            isActive: true,
+            eventTypeIds: [eventType.id],
+            email: null,
+          });
+
+          expect(await storedRecurrence(series.id)).toEqual({
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+          });
+          const instances = await db
+            .select({
+              id: schema.eventInstances.id,
+              isActive: schema.eventInstances.isActive,
+            })
+            .from(schema.eventInstances)
+            .where(eq(schema.eventInstances.seriesId, series.id));
+          expect(instances).toEqual([{ id: instance.id, isActive: true }]);
         });
 
         it("saves weekly / 1 for a one-off (no dayOfWeek)", async () => {
