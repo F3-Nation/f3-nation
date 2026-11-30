@@ -105,7 +105,10 @@ A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
 doesn't have, so choose the tag itself there; each `*-production` environment
-accepts its app's release tags.
+accepts its app's release tags. `deploy-auth3.yml` is the exception: its
+`auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
+from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
+Dockerfile the workflow on `main` names.
 
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The

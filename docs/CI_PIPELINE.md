@@ -122,21 +122,21 @@ blocklist of its own:
   workspace, and a change touching both Python and TypeScript would schedule
   the TypeScript gates while silently dropping ruff, mypy, pytest, and the
   Python formatter.
-- `globalDependencies` in `turbo.json` declares shared task inputs
-  (`.github/docker-images.json`, `.github/workflows/_deploy-cloudrun.yml`,
-  `.github/workflows/ci.yml`, `.github/workflows/deploy-*.yml`, `.gitignore`,
-  `.nvmrc`, `.prettierignore`, `.python-version`, `apps/*/Dockerfile`,
-  `apps/Dockerfile.*`, `pyproject.toml`, `uv.lock`, and
-  `scripts/python-task.sh`). These shared dependencies contribute to cache
-  hashing and affected selection. `.nvmrc` is included because every affected
-  job takes its Node version from it. The CI and deploy workflows and the
-  Docker image list are included because Slackbot's Docker contract tests read
-  them; edits to any of them must select those tests.
-  The app Dockerfiles cover the same tests' cross-app file-existence checks.
-  These conservative inputs invalidate cache-enabled tasks when they change.
-  Deleted app Dockerfiles additionally force full-workspace test selection:
-  Turbo's package-level affected plan can otherwise omit the cross-app tests
-  even though their cache key changes.
+- `globalDependencies` in [`turbo.json`](../turbo.json) declares shared task
+  inputs that no workspace owns. They contribute to cache hashing and affected
+  selection, so a change to one marks every workspace affected. `.nvmrc` is one
+  because every affected job takes its Node version from it. The CI workflow
+  and the Docker image list are there because Slackbot's Docker contract tests
+  read them; edits to either must select those tests. The app Dockerfiles
+  cover the same tests' cross-app file-existence checks.
+  [`scripts/select-turbo-scope.sh`](../scripts/select-turbo-scope.sh) adds two
+  guards that force full-workspace test selection without marking anything
+  else affected. A deleted app Dockerfile triggers one: Turbo's package-level
+  affected plan can otherwise omit the cross-app tests even though their cache
+  key changes. A changed deploy workflow (`_deploy-cloudrun.yml` or
+  `deploy-*.yml`), which the same contract tests read, triggers the other. As a
+  global dependency it would also rebuild every Docker image and rerun every
+  task.
 
 Python tasks routed through [`scripts/python-task.sh`](../scripts/python-task.sh)
 disable result caching in their per-package `turbo.json`, extending the root

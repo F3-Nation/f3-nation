@@ -3,7 +3,8 @@
 # failure, including malformed output, fails open to the full workspace so an
 # optimization can never block or silently empty a required CI check. Files
 # Turbo cannot attribute to a package are declared in turbo.json's global
-# dependencies; deleted cross-app Dockerfiles additionally use the guard below.
+# dependencies; deleted cross-app Dockerfiles and changed deploy workflows use
+# the guards below.
 set -uo pipefail
 
 turbo_bin="${TURBO_SCOPE_TURBO_BIN:-./node_modules/.bin/turbo}"
@@ -40,6 +41,17 @@ if [[ "$TURBO_SCOPE_TASK" == "test" ]]; then
   fi
   if [[ -n "$deleted_dockerfiles" ]]; then
     use_full_workspace "An app Dockerfile read by cross-app tests was removed"
+  fi
+  # The same contract reads the deploy workflows. As global dependencies they
+  # would mark every workspace (and every Docker image) affected, so only the
+  # test selection widens when one changes.
+  if ! changed_deploy_workflows="$(git diff --no-renames --name-only \
+    "$TURBO_SCM_BASE" "$TURBO_SCM_HEAD" -- \
+    .github/workflows/_deploy-cloudrun.yml ':(glob).github/workflows/deploy-*.yml')"; then
+    use_full_workspace "Unable to check deploy workflow test inputs"
+  fi
+  if [[ -n "$changed_deploy_workflows" ]]; then
+    use_full_workspace "A deploy workflow read by cross-app tests changed"
   fi
 fi
 
