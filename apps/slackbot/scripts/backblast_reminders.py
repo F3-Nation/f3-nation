@@ -232,7 +232,7 @@ def handle_backblast_reminder_dismiss(
                     label="Backblast reminder dismissed. To avoid confusion in the future, select your Q from the backblast dropdown vs. using the 'unscheduled event' option."  # noqa
                 ).as_form_field(),
                 orm.ImageBlock(
-                    image_url="https://storage.googleapis.com/backblast-images/BackblastSelectExample.png",
+                    image_url="https://storage.googleapis.com/f3-public-images/slackbot/BackblastSelectExample.png",
                     alt_text="Select Q Example",
                 ).as_form_field(),
             ],

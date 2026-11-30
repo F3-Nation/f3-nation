@@ -47,6 +47,7 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import event_attendance_query, get_admin_users, get_aoq_users
 from utilities.helper_functions import (
     current_date_cst,
+    escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
     get_location_display_name,
@@ -174,10 +175,13 @@ def post_hc_thread_reply(
     slack_user_id: str,
     is_hc: bool,
     event_instance_id: int | None = None,
+    user_label: str | None = None,
 ) -> None:
     """Post an optional announcement in the preblast thread when a user HCs or Un-HCs.
 
-    Uses ``PreblastService`` deduplication helpers to avoid duplicate replies.
+    Uses ``PreblastService`` deduplication helpers to avoid duplicate replies. The user is named by an ``@`` mention of
+    ``slack_user_id`` unless ``user_label`` (mrkdwn, already escaped) is given, as it must be when ``slack_user_id``
+    belongs to another workspace.
     """
     option = region_record.hc_announce_option
     if not option or option == "off" or not preblast_channel or not preblast_ts:
@@ -196,7 +200,7 @@ def post_hc_thread_reply(
         except Exception as e:
             logger.warning(f"HC dedupe check failed for event {event_instance_id}: {e}")
 
-    user_mention = f"<@{slack_user_id}>"
+    user_mention = user_label or f"<@{slack_user_id}>"
     if option == "snarky":
         responses = constants.HC_SNARKY_RESPONSES if is_hc else constants.UNHC_SNARKY_RESPONSES
         text = random.choice(responses).format(user=user_mention)
@@ -889,7 +893,8 @@ def _format_attendance_user(attendance: AttendanceData, attendance_slack_dict: d
     slack_id = attendance_slack_dict.get(attendance.user_id)
     if slack_id:
         return f"<@{slack_id}>"
-    return f"@{attendance.f3_name or 'Unknown'}"
+    # The F3 name is member-supplied, so it is escaped before going into mrkdwn.
+    return f"@{escape_mrkdwn(attendance.f3_name or 'Unknown')}"
 
 
 # ---------------------------------------------------------------------------
