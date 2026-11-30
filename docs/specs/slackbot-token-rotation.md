@@ -303,7 +303,8 @@ values, refresh tokens or key material, only the team ID.
 
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
 - `slack.token.refresh_failed`: team ID, path, Slack error code. `path` is
-  `save_bot_locked` when an install or conversion-retry save fails,
+  `save_bot_locked` when an install, a Bolt `save_bot`, or a rotation or
+  conversion save retry fails,
   `install` when an OAuth install hits a lock timeout or an encryption-key
   error, `convert_slack_tokens` when the conversion CLI's first save after
   an exchange fails, and `convert_slack_tokens.save_retry` when a conversion

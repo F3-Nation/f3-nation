@@ -110,7 +110,7 @@ def test_scripts_job_deploy_blocks_set_slackbot_environment_and_forward_flags():
 @pytest.mark.parametrize("job_name", ["deploy-main", "deploy-scripts"])
 @pytest.mark.parametrize("flag_name", ["staging_flags", "prod_flags"])
 def test_deploys_do_not_mount_the_retired_slack_installation_buckets(job_name: str, flag_name: str):
-    # Slack installations live in `slack_spaces`; the old file buckets hold stale plain-text tokens.
+    # Slack installations live in `slack_spaces`; the old file buckets hold plain-text copies of long-lived bot tokens.
     flags = _job(_workflow_jobs(CALLER_WORKFLOW), job_name)["with"][flag_name]
     assert "oauth_installations" not in flags
     assert "bot-oauth-installation" not in flags
