@@ -1,5 +1,6 @@
 import copy
 import datetime
+import hashlib
 import json
 import re
 import time
@@ -50,13 +51,16 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import (
     CalendarHomeQuery,
     calendar_scope_filter,
+    clear_calendar_home_view,
     get_active_regions,
     get_admin_users,
     get_aoq_users,
+    get_calendar_home_view,
     get_event_region_id,
     has_other_planned_q,
     home_schedule_query,
     is_event_open_to_other_regions,
+    save_calendar_home_view,
     selections_in_scope,
 )
 from utilities.helper_functions import (
@@ -91,7 +95,19 @@ IN_PLACE_ACTIONS = FILTER_ACTIONS | {
     actions.CALENDAR_HOME_SHOW_MORE,
     actions.CALENDAR_HOME_SHOW_FIRST,
     actions.CALENDAR_HOME_FILTERS,
+    actions.CALENDAR_HOME_SAVE_VIEW,
+    actions.CALENDAR_HOME_RESET_VIEW,
 }
+# The filters a saved view keeps. The start date is left out: a fixed date would soon hide every upcoming event.
+SAVED_VIEW_FILTERS = (
+    actions.CALENDAR_HOME_NEARBY_REGIONS,
+    actions.CALENDAR_HOME_REGION_SEARCH,
+    actions.CALENDAR_HOME_AO_FILTER,
+    actions.CALENDAR_HOME_EVENT_TYPE_FILTER,
+    actions.CALENDAR_HOME_Q_FILTER,
+)
+# Metadata key holding a fingerprint of the member's saved view, absent when they have none.
+SAVED_VIEW_DIGEST_KEY = "saved_view"
 OPTION_LABELS = {
     actions.FILTER_OPEN_Q: "Show only open Q slots",
     actions.FILTER_MY_EVENTS: "Show only my events",
@@ -101,6 +117,12 @@ OPTION_SUMMARIES = {
     actions.FILTER_OPEN_Q: "Open Q only",
     actions.FILTER_MY_EVENTS: "My events only",
     actions.FILTER_SPECIAL_EVENTS: "Special events only",
+}
+SAVED_VIEW_NOTES = {
+    "saved": ":white_check_mark: Saved as your default view.",
+    "reset": ":leftwards_arrow_with_hook: Your default view is cleared.",
+    "save_failed": ":warning: Couldn't save your view. Try again.",
+    "reset_failed": ":warning: Couldn't reset your view. Try again.",
 }
 LEGEND = ":muscle: you're Q · :white_check_mark: you're going · :pencil: preblast · :star: special event"
 
@@ -459,7 +481,7 @@ def _page_offset(body: dict, action_id: str | None, view_id: str | None) -> int:
     modal stacked on top (Assign Q, Close Event) arrives from that modal's view, so it returns to the first page."""
     if action_id == actions.CALENDAR_HOME_SHOW_MORE:
         return max(safe_convert(safe_get(body, "actions", 0, "value"), int) or 0, 0)
-    if action_id in FILTER_ACTIONS or action_id == actions.CALENDAR_HOME_SHOW_FIRST:
+    if action_id in FILTER_ACTIONS or action_id in (actions.CALENDAR_HOME_SHOW_FIRST, actions.CALENDAR_HOME_RESET_VIEW):
         return 0
     if view_id and safe_get(body, "view", "id") == view_id:
         return max(safe_convert(safe_get(_parse_view_private_metadata(body), "offset"), int) or 0, 0)
@@ -485,10 +507,34 @@ def _filters_open(action_id: str | None, were_shown: bool) -> bool:
 
 
 def _home_state(body: dict) -> dict:
-    """The calendar's filters and filter visibility, for a modal opened on top of it to hand back when it redraws the
-    calendar."""
+    """The calendar's filters, filter visibility and saved-view fingerprint, for a modal opened on top of it to hand
+    back when it redraws the calendar."""
     stored = _parse_view_private_metadata(body)
-    return {"filters": safe_get(stored, "filters") or {}, "filters_open": bool(safe_get(stored, "filters_open"))}
+    state = {"filters": safe_get(stored, "filters") or {}, "filters_open": bool(safe_get(stored, "filters_open"))}
+    if safe_get(stored, SAVED_VIEW_DIGEST_KEY):
+        state[SAVED_VIEW_DIGEST_KEY] = stored[SAVED_VIEW_DIGEST_KEY]
+    return state
+
+
+def _saveable_filters(filter_data: dict | None) -> dict[str, list[str]]:
+    """The filters a saved view keeps, as lists of strings, leaving out empty ones and unknown options."""
+    view = {}
+    for key in SAVED_VIEW_FILTERS:
+        values = safe_get(filter_data, key)
+        if not isinstance(values, list):
+            continue
+        values = [str(v) for v in values if isinstance(v, (str, int))]
+        if key == actions.CALENDAR_HOME_Q_FILTER:
+            values = [v for v in values if v in OPTION_LABELS]
+        if values:
+            view[key] = values
+    return view
+
+
+def _view_digest(view: dict[str, list[str]]) -> str:
+    """A short fingerprint of a saved view that ignores the order of its selections."""
+    canonical = json.dumps({k: sorted(v) for k, v in view.items()}, sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 def _filters_button_label(filters_open: bool, active_count: int) -> str:
@@ -510,6 +556,26 @@ def handle_event_preblast_select_button(
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
 
 
+def _load_saved_view(slack_user_pk: int, logger: Logger) -> dict | None:
+    """The member's saved view, or None when they have none or it can't be read: the calendar then opens unfiltered."""
+    try:
+        return get_calendar_home_view(slack_user_pk)
+    except Exception as e:
+        logger.error(f"Error reading the saved Calendar Home view of slack user {slack_user_pk}: {e}")
+        return None
+
+
+def _write_saved_view(write, slack_user_pk: int, logger: Logger, *args) -> bool:
+    """Save or clear the member's saved view; False, after logging, when the write fails or finds no row."""
+    try:
+        if write(slack_user_pk, *args):
+            return True
+        logger.error(f"No slack user {slack_user_pk} to write a saved Calendar Home view to")
+    except Exception as e:
+        logger.error(f"Error writing the saved Calendar Home view of slack user {slack_user_pk}: {e}")
+    return False
+
+
 def build_home_form(
     body: dict,
     client: WebClient,
@@ -522,7 +588,8 @@ def build_home_form(
     if action_id == actions.CALENDAR_HOME_DATE_FILTER and not safe_get(body, "actions", 0, "selected_date"):
         return
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    user_id = get_user(slack_user_id, region_record, client, logger, require_link=False).user_id
+    slack_user = get_user(slack_user_id, region_record, client, logger, require_link=False)
+    user_id = slack_user.user_id
 
     metadata = safe_convert(safe_get(body, "view", "metadata", "event_payload"), json.loads) or {}
     user_is_admin = safe_get(metadata, "user_is_admin")
@@ -559,6 +626,21 @@ def build_home_form(
     else:
         existing_filter_data = dict(safe_get(stored, "filters") or {})
 
+    # Every calendar this module draws stores `filters_open`, so state without it means the calendar was just opened.
+    newly_opened = "filters_open" not in (stored or {})
+    saved_digest = None if newly_opened else safe_get(stored, SAVED_VIEW_DIGEST_KEY)
+    note = None
+    saved_view = None
+    if newly_opened:
+        saved_view = _load_saved_view(slack_user.id, logger)
+        if saved_view is not None:
+            existing_filter_data = _saveable_filters(saved_view)
+    elif action_id == actions.CALENDAR_HOME_RESET_VIEW:
+        if _write_saved_view(clear_calendar_home_view, slack_user.id, logger):
+            existing_filter_data, saved_digest, note = {}, None, "reset"
+        else:
+            note = "reset_failed"
+
     # Regions in scope: this region, then the selected regions that are still active, by name.
     nearby_ids = _int_values(existing_filter_data, actions.CALENDAR_HOME_NEARBY_REGIONS)
     search_ids = _int_values(existing_filter_data, actions.CALENDAR_HOME_REGION_SEARCH)
@@ -588,6 +670,21 @@ def build_home_form(
     existing_filter_data[actions.CALENDAR_HOME_EVENT_TYPE_FILTER] = [str(i) for i in event_type_ids]
     metadata["filters"] = {k: v for k, v in existing_filter_data.items() if v}
     metadata["filters_open"] = filters_open
+
+    current_view = _saveable_filters(existing_filter_data)
+    if newly_opened and saved_view is not None:
+        # Fingerprint the view as it applies now, so ids dropped since it was saved don't offer Save view again.
+        saved_digest = _view_digest(current_view)
+    elif action_id == actions.CALENDAR_HOME_SAVE_VIEW and current_view:
+        if _write_saved_view(save_calendar_home_view, slack_user.id, logger, current_view):
+            saved_digest, note = _view_digest(current_view), "saved"
+        else:
+            note = "save_failed"
+    if saved_digest:
+        metadata[SAVED_VIEW_DIGEST_KEY] = saved_digest
+    else:
+        metadata.pop(SAVED_VIEW_DIGEST_KEY, None)
+    show_save = bool(current_view) and _view_digest(current_view) != saved_digest
 
     if filters_open:
         filter_inputs = _fill_filter_options(filter_inputs, regions, scope_ids, logger, existing_filter_data)
@@ -651,10 +748,30 @@ def build_home_form(
                     value="hide" if filters_open else "show",
                     action=actions.CALENDAR_HOME_FILTERS,
                 ),
+                *(
+                    [orm.ButtonElement(":pushpin: Save view", value="save", action=actions.CALENDAR_HOME_SAVE_VIEW)]
+                    if show_save
+                    else []
+                ),
+                *(
+                    [
+                        orm.ButtonElement(
+                            ":leftwards_arrow_with_hook: Reset to default",
+                            value="reset",
+                            action=actions.CALENDAR_HOME_RESET_VIEW,
+                        )
+                    ]
+                    if saved_digest
+                    else []
+                ),
             ]
         ),
         *(filter_inputs if filters_open else []),
-        orm.ContextBlock(element=orm.ContextElement(initial_value=f"{showing}\n{LEGEND}")),
+        orm.ContextBlock(
+            element=orm.ContextElement(
+                initial_value="\n".join([showing, *([SAVED_VIEW_NOTES[note]] if note else []), LEGEND])
+            )
+        ),
     ]
 
     # Run the query

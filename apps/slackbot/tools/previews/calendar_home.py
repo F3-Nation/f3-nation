@@ -1,5 +1,5 @@
-"""Calendar Home with sample events: a member's view, the filters open, an admin's view, no events, and another
-region's events alongside this one's."""
+"""Calendar Home with sample events: a member's view, the filters open, an admin's view, no events, another
+region's events alongside this one's, and a member opening on their saved view."""
 
 import datetime
 import json
@@ -89,10 +89,11 @@ def _find_records(model, *_args, **_kwargs) -> list:
     return list(SAMPLE_RECORDS[model.__name__])
 
 
-def _render(body: dict, *, admin: bool = False, events: list | None = None) -> dict:
+def _render(body: dict, *, admin: bool = False, events: list | None = None, saved_view: dict | None = None) -> dict:
     region = SimpleNamespace(org_id=HOME_REGION_ID, team_id="T_PREVIEW", calendar_group_by_option="ao")
     with (
-        patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=1, user_id=1)),
+        patch("features.calendar.home.get_calendar_home_view", return_value=saved_view),
         patch("features.calendar.home.get_admin_users", return_value=[]),
         patch("features.calendar.home.get_aoq_users", return_value=[]),
         patch("features.calendar.home.constants.ALL_USERS_ARE_ADMINS", admin),
@@ -162,10 +163,23 @@ def other_region() -> dict:
     return _render(body, admin=True, events=sorted([*_events(), *visiting], key=lambda e: e.event.start_date))
 
 
+def saved_view() -> dict:
+    """A member who saved "open Q only" at two AOs opens the calendar: it starts there and offers Reset to default."""
+    chosen = (AOS[1], AOS[4])
+    saved = {
+        actions.CALENDAR_HOME_AO_FILTER: [f"ao:{ao.id}" for ao in chosen],
+        actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_OPEN_Q],
+    }
+    # The query is mocked, so apply the saved filters to the sample rows here, as the real query would.
+    events = [e for e in _events() if e.org.name in {ao.name for ao in chosen} and not e.planned_qs]
+    return _render(OPENED, events=events, saved_view=saved)
+
+
 SCENARIOS = {
     "member": lambda: _render(OPENED),
     "filters": filters_open,
     "admin": lambda: _render(OPENED, admin=True),
     "empty": lambda: _render(OPENED, events=[]),
     "regions": other_region,
+    "saved": saved_view,
 }

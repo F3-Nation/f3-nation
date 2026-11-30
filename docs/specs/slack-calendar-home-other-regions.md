@@ -136,7 +136,8 @@ apply only to that region's events.
 ## 6. Out of scope / non-goals
 
 - Editing another region's preblast from the member's workspace.
-- Saving a member's selected regions as their default.
+- Saving a member's selected regions as their default: see
+  [`slack-calendar-home-saved-view.md`](slack-calendar-home-saved-view.md).
 - The Nearby Special Events view.
 
 ## 7. Critical-path test cases
