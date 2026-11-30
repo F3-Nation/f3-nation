@@ -26,7 +26,7 @@ vi.mock("../../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, eq, schema } from "@acme/db";
+import { and, eq, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import { Client, Header } from "@acme/shared/common/enums";
 import { createRouterClient } from "@orpc/server";
@@ -75,6 +75,14 @@ const createDirectClient = () => {
       }),
   });
 };
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 const uniqueEmail = () =>
   `me-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
@@ -430,6 +438,86 @@ describe("Me Router", () => {
         f3Name: "Still Editable",
         homeRegionId: inactiveRegionId,
       });
+    });
+
+    it("keeps an overlapping move off an unchanged inactive region", async () => {
+      await db
+        .update(schema.users)
+        .set({ homeRegionId: inactiveRegionId })
+        .where(eq(schema.users.id, testUserId));
+      if (!globalThis.db)
+        throw new Error("Database fixture was not initialized");
+      const firstRead = deferred<void>();
+      const release = deferred<void>();
+      const secondPid = deferred<number>();
+      const transaction = db.transaction.bind(db);
+      const spy = vi
+        .spyOn(globalThis.db, "transaction")
+        // Pause the first save after its member read, before its UPDATE runs.
+        .mockImplementationOnce((callback, config) =>
+          transaction((tx) => {
+            const update = tx.update.bind(tx);
+            vi.spyOn(tx, "update").mockImplementationOnce(((
+              table: Parameters<typeof update>[0],
+            ) => {
+              const builder = update(table);
+              return {
+                set: (values: Parameters<typeof builder.set>[0]) => ({
+                  where: (
+                    condition: Parameters<
+                      ReturnType<typeof builder.set>["where"]
+                    >[0],
+                  ) => {
+                    firstRead.resolve();
+                    return release.promise.then(() =>
+                      builder.set(values).where(condition),
+                    );
+                  },
+                }),
+              };
+            }) as unknown as typeof tx.update);
+            return callback(tx);
+          }, config),
+        )
+        .mockImplementationOnce((callback, config) =>
+          transaction(async (tx) => {
+            const [row] = await tx.execute<{ pid: number }>(
+              sql`SELECT pg_backend_pid() AS pid`,
+            );
+            if (!row) throw new Error("Missing second save's backend");
+            secondPid.resolve(row.pid);
+            return callback(tx);
+          }, config),
+        );
+      const first = createDirectClient().me.updateProfile({
+        f3Name: "Kept",
+        homeRegionId: inactiveRegionId,
+      });
+      let second: Promise<unknown> | undefined;
+      try {
+        await firstRead.promise;
+        second = createDirectClient().me.updateProfile({
+          homeRegionId: activeRegionId,
+        });
+        const pid = await secondPid.promise;
+        await vi.waitFor(async () => {
+          const [row] = await db.execute<{ blocked: boolean }>(
+            sql`SELECT cardinality(pg_blocking_pids(${pid})) > 0 AS blocked`,
+          );
+          expect(row?.blocked).toBe(true);
+        });
+        release.resolve();
+        await first;
+        await second;
+        expect(await storedProfile()).toEqual({
+          f3Name: "Kept",
+          homeRegionId: activeRegionId,
+        });
+      } finally {
+        release.resolve();
+        await Promise.allSettled([first, ...(second ? [second] : [])]);
+        spy.mockRestore();
+      }
     });
   });
 
