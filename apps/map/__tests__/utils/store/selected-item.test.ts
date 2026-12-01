@@ -13,6 +13,7 @@ import { modalStore, ModalType, openModal } from "~/utils/store/modal";
 import {
   closePanel,
   selectedItemStore,
+  setPanelLayout,
   setSelectedItem,
 } from "~/utils/store/selected-item";
 
@@ -69,5 +70,48 @@ describe("setSelectedItem with Filters open", () => {
     appStore.setState({ isMobileDeviceWidth: true });
     setSelectedItem({ locationId: 4, eventId: 9, showPanel: true });
     expect(filterStore.get("allFilters")).toBe(true);
+  });
+});
+
+describe("setPanelLayout", () => {
+  beforeEach(() => {
+    modalStore.setState({ modals: [] });
+    selectedItemStore.setState({ panelLocationId: null, panelEventId: null });
+  });
+
+  it("moves a workout open on the phone layout into the panel on widening", () => {
+    setPanelLayout(true);
+    setSelectedItem({ locationId: 4, eventId: 9, showPanel: true });
+    expect(selectedItemStore.get("panelLocationId")).toBeNull();
+
+    setPanelLayout(false);
+
+    expect(appStore.get("isMobileDeviceWidth")).toBe(false);
+    expect(selectedItemStore.get("panelLocationId")).toBe(4);
+    expect(selectedItemStore.get("panelEventId")).toBe(9);
+  });
+
+  it("leaves the panel closed when no workout is open", () => {
+    setPanelLayout(true);
+    openModal(ModalType.SETTINGS);
+    setPanelLayout(false);
+    expect(selectedItemStore.get("panelLocationId")).toBeNull();
+  });
+
+  it("keeps the workout already in the panel", () => {
+    setPanelLayout(false);
+    setSelectedItem({ locationId: 4, eventId: 9, showPanel: true });
+    openModal(ModalType.WORKOUT_DETAILS, { locationId: 6, eventId: 60 });
+    setPanelLayout(false);
+    expect(selectedItemStore.get("panelLocationId")).toBe(4);
+    expect(selectedItemStore.get("panelEventId")).toBe(9);
+  });
+
+  it("sets the phone layout flag without touching the panel", () => {
+    setPanelLayout(false);
+    setSelectedItem({ locationId: 4, eventId: 9, showPanel: true });
+    setPanelLayout(true);
+    expect(appStore.get("isMobileDeviceWidth")).toBe(true);
+    expect(modalTypes()).toContain(ModalType.WORKOUT_DETAILS);
   });
 });
