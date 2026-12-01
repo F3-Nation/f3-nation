@@ -36,7 +36,7 @@ export interface ScheduleDay {
   meets: boolean;
   /** The most urgent upcoming status of any workout on this day. */
   status: MapStatus;
-  /** The day's start time differs from the row's headline time. */
+  /** The day meets at a time other than the row's headline time. */
   differs: boolean;
 }
 
@@ -189,6 +189,9 @@ export function summarizeAoSchedule(
         (e) => isAm(e.startTime) !== isAm(main),
       );
       if (crossesPeriod) {
+        // The day keeps its headline time but also meets at another, which
+        // the line under the strip names; the dot ties the day to it.
+        differsDays.add(day);
         for (const e of extras) {
           alsoByTime.set(e.startTime, [
             ...(alsoByTime.get(e.startTime) ?? []),
