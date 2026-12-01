@@ -33,7 +33,8 @@ jobs:
       staging_project: f3-authentication-staging
       prod_project: f3-authentication
       tag_prefix: auth@
-      dockerfile: apps/auth/Dockerfile
+      dockerfile: apps/Dockerfile.nextjs
+      app: auth
       staging_environment: auth-staging
       prod_environment: auth-production
       staging_url: https://staging.auth2.f3nation.com
