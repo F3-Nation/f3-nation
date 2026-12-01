@@ -106,7 +106,7 @@ test.describe("map browse & search (anonymous)", () => {
     ).toBeVisible();
 
     // The back link returns to the nearby list.
-    await page.getByRole("button", { name: "Close location panel" }).click();
+    await page.getByRole("button", { name: "Nearby workouts" }).click();
     await expect(panel).not.toBeVisible();
     await expect(page.getByTestId("nearby-locations")).toBeVisible();
   });
