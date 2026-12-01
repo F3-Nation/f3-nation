@@ -453,7 +453,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Verify Slack identity and token refresh against Postgres
+      - name: Verify Slack identity, token refresh and attendance types against Postgres
         working-directory: apps/slackbot
         run: >-
           uv run --frozen pytest
@@ -466,6 +466,10 @@ jobs:
           tests/scripts/test_refresh_slack_tokens.py
           tests/scripts/test_f3versary_activity_postgres.py
           tests/utilities/test_get_region_record_postgres.py
+          tests/utilities/test_attendance_type_queries_postgres.py
+          tests/features/test_attendance_type_handlers_postgres.py
+          tests/scripts/test_attendance_type_scripts_postgres.py
+          tests/scripts/test_calendar_query_postgres.py
           tests/utilities/test_home_schedule_query_postgres.py
           tests/features/calendar/test_nearby_regions_postgres.py
         env:
@@ -666,6 +670,9 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          # apps/Dockerfile.nextjs builds the app APP names; the other
+          # Dockerfiles ignore it.
+          build-args: APP=${{ matrix.app }}
           # Cloud Run only runs linux/amd64. The Dockerfile FROM lines no longer
           # pin --platform (BuildKit lint), so the target arch is set here.
           platforms: linux/amd64
@@ -682,6 +689,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
       # A cache import failure must not prevent an otherwise valid image build.
@@ -691,6 +699,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
 
@@ -709,19 +718,19 @@ jobs:
       matrix:
         include:
           - app: admin
-            dockerfile: apps/admin/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: analytics
             dockerfile: apps/analytics/Dockerfile
           - app: api
             dockerfile: apps/api/Dockerfile
           - app: auth
-            dockerfile: apps/auth/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: map
-            dockerfile: apps/map/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: me
-            dockerfile: apps/me/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: region-pages
-            dockerfile: apps/region-pages/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: slackbot
             dockerfile: apps/slackbot/Dockerfile
           - app: slackbot-scripts
@@ -760,6 +769,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
           cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
@@ -772,6 +782,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
       # A cached build or export failure must not prevent image validation.
@@ -786,6 +797,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
           cache-to: type=registry,ref=${{ steps.cache.outputs.ref }},mode=max,oci-mediatypes=true,image-manifest=true
@@ -798,5 +810,6 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false

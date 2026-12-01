@@ -53,7 +53,7 @@ jobs:
         --add-volume-mount=volume=org-logos,mount-path=/mnt/org-logos
         --add-volume=name=oauth_states,type=cloud-storage,bucket=f3-slackbot-oauth-state-staging
         --add-volume-mount=volume=oauth_states,mount-path=/mnt/oauth_states
-        --add-volume=name=calendar-images,type=cloud-storage,bucket=f3nation-calendar-images
+        --add-volume=name=calendar-images,type=cloud-storage,bucket=f3-public-images-staging,mount-options=only-dir=calendar-images
         --add-volume-mount=volume=calendar-images,mount-path=/mnt/calendar-images
         --update-env-vars=SLACKBOT_ENV=staging
       prod_flags: >-
@@ -96,7 +96,7 @@ jobs:
         --memory=4Gi
         --cpu=1
         --set-cloudsql-instances=f3data:us-central1:f3data-nonprod
-        --add-volume=name=calendar-images,type=cloud-storage,bucket=f3nation-calendar-images
+        --add-volume=name=calendar-images,type=cloud-storage,bucket=f3-public-images-staging,mount-options=only-dir=calendar-images
         --add-volume-mount=volume=calendar-images,mount-path=/mnt/calendar-images
         --task-timeout=6h
         --max-retries=0
