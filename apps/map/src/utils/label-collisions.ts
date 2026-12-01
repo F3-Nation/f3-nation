@@ -13,8 +13,8 @@ export interface LabelCandidate {
   segments: number;
   /**
    * Set for the open or hovered location: placed before every other pin, the
-   * lowest rank first. The first one is always labeled; a later one that would
-   * cover it stays a plain pin.
+   * lowest rank first. Rank 0 is always labeled and reserves the raised size;
+   * a later one that would cover it stays a plain pin.
    */
   pinRank?: number;
 }
@@ -26,7 +26,9 @@ const LABEL_HEIGHT = 32;
 const GAP = 2;
 /**
  * The open location's label is drawn raised: `scale-110`, lifted 4px and
- * outlined with a 2px ring (`FeatureMarker`). Pinned labels reserve that size.
+ * outlined with a 2px ring (`FeatureMarker`). Rank 0 reserves that size. A
+ * hovered label keeps its plain box, so hovering can't drop a label that fit,
+ * which would end the hover and bring it back in a loop.
  */
 const RAISED_SCALE = 1.1;
 const RAISED_LIFT = 4;
@@ -66,15 +68,15 @@ export function pickLabeledPins(
   const labeled = new Set<number>();
   for (const pin of order) {
     const { x, y } = toPixel(pin.lat, pin.lng, zoom);
-    const pinned = pin.pinRank != null;
-    const scale = pinned ? RAISED_SCALE : 1;
-    const pad = pinned ? RAISED_RING : 0;
+    const raised = pin.pinRank === 0;
+    const scale = raised ? RAISED_SCALE : 1;
+    const pad = raised ? RAISED_RING : 0;
     const halfWidth =
       (Math.max(pin.segments, 1) * LABEL_SEGMENT_WIDTH * scale) / 2 + pad;
     const halfHeight = (LABEL_HEIGHT * scale) / 2 + pad;
     // The label sits above its point, centered on it, and scales about its
     // own center.
-    const centerY = y - LABEL_HEIGHT / 2 - (pinned ? RAISED_LIFT : 0);
+    const centerY = y - LABEL_HEIGHT / 2 - (raised ? RAISED_LIFT : 0);
     const box = {
       left: x - halfWidth,
       right: x + halfWidth,
@@ -122,11 +124,16 @@ export function labeledPinIds({
       mapStatus: MapStatus;
     }[];
   }[];
-  /** The open, then the hovered location; see `LabelCandidate.pinRank`. */
+  /**
+   * The open, then the hovered location; see `LabelCandidate.pinRank`. Empty
+   * entries are skipped, so with nothing open the hovered one ranks first (on
+   * touch devices that's the raised one).
+   */
   pinnedIds: readonly (number | null | undefined)[];
   zoom: number;
 }): Set<number> {
   if (zoom < DAY_LABEL_ZOOM) return new Set();
+  const ranked = pinnedIds.filter((id) => id != null);
   const eventsById = new Map(locationMarkers.map((m) => [m.id, m.events]));
   const positions = new Map<number, { lat: number; lng: number }>();
   for (const feature of clusters) {
@@ -144,7 +151,7 @@ export function labeledPinIds({
       lat,
       lng,
       segments: dayLabelSegments(eventsById.get(id) ?? []).length,
-      pinRank: pinnedIds.includes(id) ? pinnedIds.indexOf(id) : undefined,
+      pinRank: ranked.includes(id) ? ranked.indexOf(id) : undefined,
     })),
     zoom,
   );
