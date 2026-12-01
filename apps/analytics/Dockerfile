@@ -12,7 +12,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PROJECT_ENVIRONMENT=/app/.venv \
     PATH="/app/.venv/bin:$PATH" \
     DUCKDB_EXTENSION_DIR=/opt/duckdb/extensions \
-    DUCKDB_POSTGRES_EXTENSION_PATH=/opt/duckdb/extensions/v2.0.0/linux_amd64/postgres_scanner.duckdb_extension
+    DUCKDB_POSTGRES_EXTENSION_PATH=/opt/duckdb/extensions/v2.0.1/linux_amd64/postgres_scanner.duckdb_extension
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
@@ -24,15 +24,15 @@ COPY apps/analytics ./apps/analytics
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --package f3-nation-analytics --no-dev --no-editable
 
-# DuckDB 2.0.0's platform-matched postgres_scanner artifact is installed at
+# DuckDB 2.0.1's platform-matched postgres_scanner artifact is installed at
 # image build time using DuckDB's signed extension repository. This is more
 # reliable than guessing a release artifact's platform identifier. Signature
 # verification remains enabled: runtime LOAD validates the installed file.
-# linux_amd64 artifact SHA-256: 39e661c5cfb678c9472f5acd88235f84f3ef4126e7444c7c8a01214d9b291601
+# linux_amd64 artifact SHA-256: fc02378900c0a1bafcc6c4d4cf4ab59f0b7dcbe4c87022792dc8cde97a5256bf
 RUN mkdir -p "$DUCKDB_EXTENSION_DIR" && \
     python -c "import duckdb; c=duckdb.connect(':memory:'); c.execute(\"SET extension_directory = '/opt/duckdb/extensions'\"); c.execute('INSTALL postgres'); c.close()" && \
     test -f "$DUCKDB_POSTGRES_EXTENSION_PATH" && \
-    echo "39e661c5cfb678c9472f5acd88235f84f3ef4126e7444c7c8a01214d9b291601  $DUCKDB_POSTGRES_EXTENSION_PATH" | sha256sum --check --status && \
+    echo "fc02378900c0a1bafcc6c4d4cf4ab59f0b7dcbe4c87022792dc8cde97a5256bf  $DUCKDB_POSTGRES_EXTENSION_PATH" | sha256sum --check --status && \
     chmod 0555 "$DUCKDB_POSTGRES_EXTENSION_PATH"
 
 RUN groupadd --gid 1000 analytics && \
