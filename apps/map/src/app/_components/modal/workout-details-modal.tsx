@@ -4,8 +4,7 @@ import { Dialog, DialogContent, DialogHeader } from "@acme/ui/dialog";
 import type { DataType, ModalType } from "~/utils/store/modal";
 import { orpc, useQuery } from "~/orpc/react";
 import { appStore } from "~/utils/store/app";
-import { closeModal } from "~/utils/store/modal";
-import { selectedItemStore } from "~/utils/store/selected-item";
+import { closePanel, selectedItemStore } from "~/utils/store/selected-item";
 import {
   formatTime,
   getShortDayOfWeek,
@@ -82,7 +81,10 @@ export const WorkoutDetailsModal = ({
     shortDayOfWeek && formattedTime ? `${shortDayOfWeek} ${formattedTime}` : "";
 
   return (
-    <Dialog open={true} onOpenChange={closeModal}>
+    // closePanel drops this dialog and the panel's copy of the workout, which
+    // stays set when the window narrows with a workout open; otherwise
+    // widening again would bring back a workout already closed here.
+    <Dialog open={true} onOpenChange={(open) => !open && closePanel()}>
       <DialogContent
         style={{ zIndex: Z_INDEX.WORKOUT_DETAILS_MODAL }}
         className="mb-40 max-h-[85dvh] max-w-[95vw] overflow-y-auto rounded-lg px-4 sm:px-6"
@@ -115,7 +117,7 @@ export const WorkoutDetailsModal = ({
         <div className="flex w-full flex-col justify-center gap-4">
           <button
             className="flex h-10 cursor-pointer flex-row items-center justify-center gap-2 rounded-full border border-input text-xs font-bold tracking-wider uppercase hover:bg-muted"
-            onClick={() => closeModal()}
+            onClick={closePanel}
           >
             Close
           </button>
