@@ -33,7 +33,8 @@ jobs:
       staging_project: f3-admin-portal-staging
       prod_project: f3-admin-portal
       tag_prefix: admin@
-      dockerfile: apps/admin/Dockerfile
+      dockerfile: apps/Dockerfile.nextjs
+      app: admin
       staging_environment: admin-staging
       prod_environment: admin-production
       staging_url: https://staging.admin.f3nation.com

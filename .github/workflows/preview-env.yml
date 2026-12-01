@@ -157,11 +157,13 @@ jobs:
             --tag "${{ steps.meta.outputs.image_api }}" \
             .
           docker build --platform=linux/amd64 \
-            --file apps/auth/Dockerfile \
+            --file apps/Dockerfile.nextjs \
+            --build-arg APP=auth \
             --tag "${{ steps.meta.outputs.image_auth }}" \
             .
           docker build --platform=linux/amd64 \
-            --file apps/map/Dockerfile \
+            --file apps/Dockerfile.nextjs \
+            --build-arg APP=map \
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${{ secrets.PREVIEW_POSTHOG_KEY }}" \
             --tag "${{ steps.meta.outputs.image_map }}" \
             .

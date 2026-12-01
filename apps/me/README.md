@@ -74,7 +74,6 @@ apps/me/
 │       └── types.ts              # TypeScript interfaces
 ├── __tests__/                    # Test suite
 ├── scripts/                      # Deployment scripts
-├── Dockerfile                    # Production container build
 ├── apphosting.yaml               # Cloud Run resource config (cpu, memory, etc.)
 ```
 
