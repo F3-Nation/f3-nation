@@ -53,7 +53,9 @@ again.
   AO, location or event type no longer offered, or an unknown option WHEN
   Calendar Home opens THEN that selection is left out and the rest apply. The
   saved view itself is not changed, and Save view is not offered until the
-  member changes a filter.
+  member changes a filter. A saved nearby region that is still active but no
+  longer listed as nearby shows under other regions when the filter inputs
+  open.
 - **AC-5** — GIVEN Calendar Home is open WHEN it redraws (a filter change,
   paging, the Filters button, an event action, or a modal opened from it
   closing) THEN the saved view is not applied again: the filters on screen
@@ -88,7 +90,8 @@ see and do on each event follows
 
 - Saving the start date, or whether the filter inputs are shown.
 - Resetting the saved view from the user settings form.
-- Removing stale ids from a saved view when it loads.
+- Rewriting a stored saved view to remove selections that no longer apply
+  (AC-4 leaves them out on load without changing the stored view).
 
 ## 7. Critical-path test cases
 

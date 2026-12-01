@@ -1982,3 +1982,48 @@ def test_an_unreadable_saved_view_opens_the_calendar_unfiltered():
     assert _summary(view) == "Showing: all upcoming events"
     assert _top_row_actions(view) == [actions.OPEN_CALENDAR_IMAGE_BUTTON, actions.CALENDAR_HOME_FILTERS]
     assert home.SAVED_VIEW_DIGEST_KEY not in json.loads(view["private_metadata"])
+
+
+def test_a_saved_nearby_region_no_longer_nearby_shows_under_other_regions():
+    saved = {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"]}
+    body = _calendar_body(actions.CALENDAR_HOME_FILTERS, saved, saved_view_digest=home._view_digest(saved))
+
+    # Cedar is still active but no longer offered as nearby.
+    view, schedule_query = _render([], body, nearby=[], regions=[CEDAR])
+
+    assert actions.CALENDAR_HOME_NEARBY_REGIONS not in [b.get("block_id") for b in view["blocks"]]
+    search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
+    assert [o["value"] for o in search["element"]["initial_options"]] == ["300"]
+    assert json.loads(view["private_metadata"])["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["300"]
+    assert "event_instances.org_id IN (25273, 300) OR orgs.parent_id IN (25273, 300)" in _compiled_filters(
+        schedule_query
+    )
+    # Moving the region doesn't make the view look changed.
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+
+
+DB_ERROR = RuntimeError("[parameters: ao:11 U_SECRET]")
+
+
+def _assert_logs_only_the_row_id(logger):
+    (message,), _ = logger.error.call_args
+    assert str(SLACK_USER_PK) in message
+    assert message.endswith(": RuntimeError")
+    assert "ao:11" not in message and "U_SECRET" not in message
+
+
+def test_a_failed_saved_view_read_logs_the_row_id_but_not_the_error_text(monkeypatch):
+    monkeypatch.setattr(home, "get_calendar_home_view", MagicMock(side_effect=DB_ERROR))
+    logger = MagicMock()
+
+    assert home._load_saved_view(SLACK_USER_PK, logger) is None
+
+    _assert_logs_only_the_row_id(logger)
+
+
+def test_a_failed_saved_view_write_logs_the_row_id_but_not_the_error_text():
+    logger = MagicMock()
+
+    assert home._write_saved_view(MagicMock(side_effect=DB_ERROR), SLACK_USER_PK, logger, SAVED_VIEW) is False
+
+    _assert_logs_only_the_row_id(logger)

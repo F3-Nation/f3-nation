@@ -279,7 +279,8 @@ def _fill_filter_options(
     selected: dict | None = None,
 ) -> list[orm.InputBlock]:
     """Fill in the options that depend on the regions in scope, and return the inputs to show. `selected` maps a
-    filter's action id to its selected values, which are kept when a list is cut to Slack's limit."""
+    filter's action id to its selected values, which are kept when a list is cut to Slack's limit. A selected nearby
+    region that is no longer offered as nearby is moved to the other regions in `selected`, so it stays selected."""
 
     def chosen(action: str) -> set[str]:
         return {str(v) for v in (safe_get(selected, action) or [])}
@@ -289,6 +290,14 @@ def _fill_filter_options(
     except Exception as e:
         logger.error(f"Error finding regions near region {regions.home_id}: {e}")
         nearby = []
+    if selected is not None:
+        offered = {str(r.org_id) for r in nearby}
+        picked = [str(v) for v in safe_get(selected, actions.CALENDAR_HOME_NEARBY_REGIONS) or []]
+        moved = [v for v in picked if v not in offered]
+        if moved:
+            selected[actions.CALENDAR_HOME_NEARBY_REGIONS] = [v for v in picked if v in offered]
+            searched = [str(v) for v in safe_get(selected, actions.CALENDAR_HOME_REGION_SEARCH) or []]
+            selected[actions.CALENDAR_HOME_REGION_SEARCH] = list(dict.fromkeys(searched + moved))
     _input(filter_inputs, actions.CALENDAR_HOME_NEARBY_REGIONS).element.options = _cap_options(
         orm.as_selector_options(
             names=[f"{r.name} ({r.distance_miles:.0f} mi)" for r in nearby], values=[str(r.org_id) for r in nearby]
@@ -534,7 +543,12 @@ def _saveable_filters(filter_data: dict | None) -> dict[str, list[str]]:
 
 
 def _view_digest(view: dict[str, list[str]]) -> str:
-    """A short fingerprint of a saved view that ignores the order of its selections."""
+    """A short fingerprint of a saved view that ignores the order of its selections, and whether a region was picked
+    as nearby or searched for, since a nearby region no longer offered moves to the other regions."""
+    view = dict(view)
+    regions = view.pop(actions.CALENDAR_HOME_NEARBY_REGIONS, []) + view.pop(actions.CALENDAR_HOME_REGION_SEARCH, [])
+    if regions:
+        view["regions"] = list(set(regions))
     canonical = json.dumps({k: sorted(v) for k, v in view.items()}, sort_keys=True)
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
@@ -563,7 +577,8 @@ def _load_saved_view(slack_user_pk: int, logger: Logger) -> dict | None:
     try:
         return get_calendar_home_view(slack_user_pk)
     except Exception as e:
-        logger.error(f"Error reading the saved Calendar Home view of slack user {slack_user_pk}: {e}")
+        # The exception's type only: a database error's text can carry the saved filters.
+        logger.error(f"Error reading the saved Calendar Home view of slack user {slack_user_pk}: {type(e).__name__}")
         return None
 
 
@@ -574,7 +589,8 @@ def _write_saved_view(write, slack_user_pk: int, logger: Logger, *args) -> bool:
             return True
         logger.error(f"No slack user {slack_user_pk} to write a saved Calendar Home view to")
     except Exception as e:
-        logger.error(f"Error writing the saved Calendar Home view of slack user {slack_user_pk}: {e}")
+        # The exception's type only: a database error's text can carry the filters being saved.
+        logger.error(f"Error writing the saved Calendar Home view of slack user {slack_user_pk}: {type(e).__name__}")
     return False
 
 
@@ -674,7 +690,6 @@ def build_home_form(
         *(f"loc:{i}" for i in location_ids),
     ]
     existing_filter_data[actions.CALENDAR_HOME_EVENT_TYPE_FILTER] = [str(i) for i in event_type_ids]
-    metadata["filters"] = {k: v for k, v in existing_filter_data.items() if v}
     metadata["filters_open"] = filters_open
 
     current_view = _saveable_filters(existing_filter_data)
@@ -700,6 +715,7 @@ def build_home_form(
             {"text": regions.name(i), "value": str(i)}
             for i in _int_values(existing_filter_data, actions.CALENDAR_HOME_REGION_SEARCH)
         ] or None
+    metadata["filters"] = {k: v for k, v in existing_filter_data.items() if v}
     split_time = time.time()
     logger.debug(f"Region, AO and Event Type query time: {split_time - start_time:.2f} seconds")
     start_time = time.time()
