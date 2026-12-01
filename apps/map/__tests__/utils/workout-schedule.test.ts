@@ -69,13 +69,16 @@ describe("groupLocationWorkouts", () => {
     expect(groups).toHaveLength(2);
   });
 
-  it("keeps series with different start or end dates apart", () => {
-    const groups = groupLocationWorkouts([
-      event({ id: 1, endDate: "2026-12-15" }),
-      event({ id: 2, dayOfWeek: "thursday" }),
-      event({ id: 3, dayOfWeek: "saturday", startDate: "2027-01-02" }),
-      event({ id: 4, dayOfWeek: "friday", endDate: "2026-12-15" }),
-    ]);
+  it("keeps series with different end dates or future starts apart", () => {
+    const groups = groupLocationWorkouts(
+      [
+        event({ id: 1, endDate: "2026-12-15" }),
+        event({ id: 2, dayOfWeek: "thursday" }),
+        event({ id: 3, dayOfWeek: "saturday", startDate: "2027-01-02" }),
+        event({ id: 4, dayOfWeek: "friday", endDate: "2026-12-15" }),
+      ],
+      "2026-11-18",
+    );
     expect(groups.map((g) => g.events.map((e) => e.id))).toEqual([
       [1, 4],
       [2],
@@ -85,6 +88,19 @@ describe("groupLocationWorkouts", () => {
       startDate: null,
       endDate: "2026-12-15",
     });
+  });
+
+  it("folds series that started on different past dates", () => {
+    // Every series has a start date: the day it was created.
+    const groups = groupLocationWorkouts(
+      [
+        event({ id: 1, startDate: "2025-01-07" }),
+        event({ id: 2, dayOfWeek: "thursday", startDate: "2026-03-12" }),
+      ],
+      "2026-11-18",
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.days).toEqual(["tuesday", "thursday"]);
   });
 
   it("never folds one-off instances", () => {
