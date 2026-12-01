@@ -49,6 +49,20 @@ describe("getMapEventStatusDetail", () => {
     expect(detail?.closedThrough).toBe("2026-11-29");
   });
 
+  it("ends a closure range at an occurrence that still meets", () => {
+    const detail = getMapEventStatusDetail(
+      series,
+      lookup([
+        { seriesException: "closed", startDate: "2026-11-29" },
+        { seriesException: "different-time", startDate: "2026-11-25" },
+        { seriesException: "closed", startDate: "2026-11-22" },
+      ]),
+      TODAY,
+    );
+    expect(detail?.date).toBe("2026-11-22");
+    expect(detail?.closedThrough).toBeNull();
+  });
+
   it("reads a series ending inside the 30-day horizon as ending", () => {
     const detail = getMapEventStatusDetail(
       { id: 1, startDate: null, endDate: "2026-12-01" },
@@ -68,12 +82,14 @@ describe("getMapEventStatusDetail", () => {
     ).toBeNull();
   });
 
-  it("agrees with getMapEventStatus", () => {
+  it("gives getMapEventStatus the same status as the detail", () => {
     const instances = lookup([
-      { seriesException: null, startDate: "2026-11-20" },
+      { seriesException: "different-time", startDate: "2026-11-20" },
+      { seriesException: "closed", startDate: "2026-11-27" },
     ]);
-    expect(getMapEventStatus(series, instances, TODAY)).toBe(
-      getMapEventStatusDetail(series, instances, TODAY)?.status,
+    expect(getMapEventStatus(series, instances, TODAY)).toBe("different-time");
+    expect(getMapEventStatusDetail(series, instances, TODAY)?.status).toBe(
+      "different-time",
     );
   });
 });
