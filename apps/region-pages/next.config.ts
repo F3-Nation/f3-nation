@@ -58,11 +58,6 @@ const nextConfig: NextConfig = {
       {
         protocol: "https",
         hostname: "storage.googleapis.com",
-        pathname: "/backblast-images/**",
-      },
-      {
-        protocol: "https",
-        hostname: "storage.googleapis.com",
         pathname: "/f3-public-images/**",
       },
       {

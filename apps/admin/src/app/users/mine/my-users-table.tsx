@@ -35,7 +35,7 @@ import type { RouterOutputs } from "~/orpc/types";
 import { useAdminSession } from "~/lib/auth/client";
 import {
   ROLE_DISPLAY,
-  ROLES_IN_DISPLAY_ORDER,
+  PERSON_ROLES_IN_DISPLAY_ORDER,
   uniqueOrgNames,
 } from "~/lib/roles";
 import { RoleBadges } from "~/app/_components/role-badges";
@@ -76,7 +76,7 @@ const UserRoleFilter = ({
             <CommandInput placeholder="Search roles..." />
             <CommandEmpty>No roles found.</CommandEmpty>
             <CommandGroup>
-              {ROLES_IN_DISPLAY_ORDER.map((role) => (
+              {PERSON_ROLES_IN_DISPLAY_ORDER.map((role) => (
                 <CommandItem
                   key={role}
                   value={role}

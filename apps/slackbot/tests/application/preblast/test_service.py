@@ -341,6 +341,12 @@ class PreblastServiceTest(unittest.TestCase):
         attendance_service.remove_q.assert_called_once_with("55", "20")
         attendance_service.assign_qs.assert_called_once_with("55", "20", ["30"])
 
+    def test_add_hc_passes_the_acting_user_on(self):
+        attendance_service = MagicMock()
+        service = PreblastService(attendance_service=attendance_service)
+        service.add_hc("55", "20", acting_user_id="20")
+        attendance_service.add_hc.assert_called_once_with("55", "20", acting_user_id="20")
+
     def test_attendance_transitions_raise_without_attendance_service(self):
         for method_name, args in [
             ("add_hc", ("55", "20")),

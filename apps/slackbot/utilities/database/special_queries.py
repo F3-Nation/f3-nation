@@ -3,7 +3,7 @@ from typing import Any, List
 
 from f3_data_models.models import (
     Attendance,
-    Attendance_x_AttendanceType,
+    Attendance_Type,
     Event,
     EventInstance,
     EventTag,
@@ -18,14 +18,15 @@ from f3_data_models.models import (
     Role,
     Role_x_Permission,
     Role_x_User_x_Org,
+    Series_Exception,
     SlackUser,
     User,
 )
 from f3_data_models.utils import _joinedloads, get_session
-from sqlalchemy import and_, case, func, nulls_last, or_, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy import and_, case, exists, func, nulls_last, or_, select
+from sqlalchemy.orm import aliased, joinedload
 
-from utilities.constants import ALL_PERMISSIONS, PERMISSIONS
+from utilities.constants import ALL_PERMISSIONS, LEADER_ATTENDANCE_TYPES, PERMISSIONS
 
 
 @dataclass
@@ -40,9 +41,6 @@ class CalendarHomeQuery:
     hc_count: int = None
 
 
-_Q_ATTENDANCE_TYPES = [2, 3]  # Q and Co-Q
-
-
 def _home_attendance_summary(user_id: int, event_ids_stmt):
     """Per-event planned Qs, planned headcount and the viewer's HC / Q flags, for the event ids selected."""
     return (
@@ -53,7 +51,7 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
                     (
                         and_(
                             Attendance.is_planned,
-                            Attendance_x_AttendanceType.attendance_type_id.in_(_Q_ATTENDANCE_TYPES),
+                            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
                         ),
                         User.f3_name,
                     ),
@@ -68,7 +66,7 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
                     (
                         and_(
                             Attendance.user_id == user_id,
-                            Attendance_x_AttendanceType.attendance_type_id.in_(_Q_ATTENDANCE_TYPES),
+                            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
                         ),
                         1,
                     ),
@@ -78,11 +76,43 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
         )
         .select_from(Attendance)
         .join(User, User.id == Attendance.user_id)
-        .join(Attendance_x_AttendanceType, Attendance.id == Attendance_x_AttendanceType.attendance_id)
         .where(Attendance.event_instance_id.in_(event_ids_stmt))
         .group_by(Attendance.event_instance_id)
         .subquery()
     )
+
+
+def _public_event():
+    """Neither the event nor its series is private. Private events are hidden from everyone outside their region."""
+    return and_(
+        EventInstance.is_private.is_(False),
+        ~exists().where(Event.id == EventInstance.series_id, Event.is_private.is_(True)).correlate(EventInstance),
+    )
+
+
+def calendar_scope_filter(
+    region_ids: list[int] | None,
+    ao_ids: list[int] | None = None,
+    location_ids: list[int] | None = None,
+    *,
+    home_region_id: int | None = None,
+) -> list:
+    """`home_schedule_query` filters for the calendar's scope: events of the given regions and their AOs (any region
+    when `region_ids` is None), narrowed, when any AOs or locations are selected, to events at one of them. With
+    `home_region_id`, other regions' private events are left out."""
+    filters = []
+    if region_ids is not None:
+        filters.append(or_(EventInstance.org_id.in_(region_ids), Org.parent_id.in_(region_ids)))
+    if home_region_id is not None:
+        filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, _public_event()))
+    selections = []
+    if ao_ids:
+        selections.append(or_(EventInstance.org_id.in_(ao_ids), Org.parent_id.in_(ao_ids)))
+    if location_ids:
+        selections.append(EventInstance.location_id.in_(location_ids))
+    if selections:
+        filters.append(or_(*selections))
+    return filters
 
 
 def home_schedule_query(
@@ -176,6 +206,177 @@ def home_schedule_query(
     ]
 
 
+def get_event_region_id(event_instance_id: int) -> int | None:
+    """The region an event belongs to: its org when that is a region, otherwise its org's parent. None when there is
+    no such event."""
+    with get_session() as session:
+        row = session.execute(
+            select(Org.id, Org.org_type, Org.parent_id)
+            .join(EventInstance, EventInstance.org_id == Org.id)
+            .where(EventInstance.id == event_instance_id)
+        ).first()
+    if row is None:
+        return None
+    return row[0] if row[1] == Org_Type.region else row[2]
+
+
+def is_event_open_to_other_regions(event_instance_id: int) -> bool:
+    """Whether members of other regions may act on an event: it, its org and its org's parent (when there is one) are
+    active, it is not closed, and neither it nor its series is private."""
+    parent = aliased(Org)
+    with get_session() as session:
+        return (
+            session.scalar(
+                select(EventInstance.id)
+                .join(Org, Org.id == EventInstance.org_id)
+                .outerjoin(parent, parent.id == Org.parent_id)
+                .where(
+                    EventInstance.id == event_instance_id,
+                    EventInstance.is_active.is_(True),
+                    Org.is_active.is_(True),
+                    or_(Org.parent_id.is_(None), parent.is_active.is_(True)),
+                    or_(
+                        EventInstance.series_exception.is_(None),
+                        EventInstance.series_exception != Series_Exception.closed,
+                    ),
+                    _public_event(),
+                )
+            )
+            is not None
+        )
+
+
+def has_other_planned_q(event_instance_id: int, user_id: int) -> bool:
+    """Whether someone other than `user_id` is a planned Q or Co-Q of the event."""
+    with get_session() as session:
+        return (
+            session.scalar(
+                select(Attendance.id)
+                .where(
+                    Attendance.event_instance_id == event_instance_id,
+                    Attendance.user_id != user_id,
+                    Attendance.is_planned.is_(True),
+                    Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+
+def selections_in_scope(
+    scope_ids: list[int],
+    ao_ids: list[int],
+    location_ids: list[int],
+    event_type_ids: list[int],
+    location_grouped_ids: list[int] | None = None,
+) -> tuple[list[int], list[int], list[int]]:
+    """The AO, location and event-type selections the filter still offers, each in the order given: active AOs of a
+    region in scope that lists AOs, active locations of a region in scope that lists locations
+    (`location_grouped_ids`), and event types of a region in scope or nation-wide. Any other selection would keep
+    filtering the calendar with nothing on screen to clear it."""
+    location_grouped = set(location_grouped_ids or [])
+    ao_scope = [i for i in scope_ids if i not in location_grouped]
+    location_scope = [i for i in scope_ids if i in location_grouped]
+    kept_aos: set[int] = set()
+    kept_locations: set[int] = set()
+    kept_types: set[int] = set()
+    with get_session() as session:
+        if ao_ids:
+            kept_aos = set(
+                session.scalars(
+                    select(Org.id).where(
+                        Org.id.in_(ao_ids),
+                        Org.parent_id.in_(ao_scope),
+                        Org.org_type == Org_Type.ao,
+                        Org.is_active.is_(True),
+                    )
+                )
+            )
+        if location_ids:
+            location_region = case((Org.org_type == Org_Type.region, Org.id), else_=Org.parent_id)
+            kept_locations = set(
+                session.scalars(
+                    select(Location.id)
+                    .join(Org, Org.id == Location.org_id)
+                    .where(
+                        Location.id.in_(location_ids),
+                        Location.is_active.is_(True),
+                        location_region.in_(location_scope),
+                    )
+                )
+            )
+        if event_type_ids:
+            kept_types = set(
+                session.scalars(
+                    select(EventType.id).where(
+                        EventType.id.in_(event_type_ids),
+                        or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None)),
+                    )
+                )
+            )
+    return (
+        [i for i in ao_ids if i in kept_aos],
+        [i for i in location_ids if i in kept_locations],
+        [i for i in event_type_ids if i in kept_types],
+    )
+
+
+def get_active_regions(org_ids: list[int]) -> list[Org]:
+    """The active regions among `org_ids`, in no particular order; other ids are left out."""
+    if not org_ids:
+        return []
+    with get_session() as session:
+        return list(
+            session.scalars(
+                select(Org).where(Org.id.in_(org_ids), Org.org_type == Org_Type.region, Org.is_active)
+            ).all()
+        )
+
+
+@dataclass
+class RegionMidpoint:
+    org_id: int
+    name: str
+    latitude: float
+    longitude: float
+
+
+def region_midpoints() -> list[RegionMidpoint]:
+    """Every active region's centre: the average position of the active, mapped locations on the region and its AOs.
+
+    A location at latitude or longitude 0 counts as unmapped, since a zero there marks a coordinate never set rather
+    than a real place. Regions with no mapped location are left out.
+    """
+    region = aliased(Org)
+    region_id = case((Org.org_type == Org_Type.region, Org.id), else_=Org.parent_id)
+    located = (
+        select(
+            region_id.label("region_id"),
+            Location.latitude,
+            Location.longitude,
+        )
+        .join(Org, Org.id == Location.org_id)
+        .where(
+            Location.is_active,
+            Location.latitude.is_not(None),
+            Location.longitude.is_not(None),
+            Location.latitude != 0,
+            Location.longitude != 0,
+        )
+        .subquery()
+    )
+    query = (
+        select(region.id, region.name, func.avg(located.c.latitude), func.avg(located.c.longitude))
+        .join(located, located.c.region_id == region.id)
+        .where(region.org_type == Org_Type.region, region.is_active)
+        .group_by(region.id, region.name)
+    )
+    with get_session() as session:
+        rows = session.execute(query).all()
+    return [RegionMidpoint(org_id=r[0], name=r[1], latitude=float(r[2]), longitude=float(r[3])) for r in rows]
+
+
 @dataclass
 class EventExtended:
     event: EventInstance
@@ -197,7 +398,6 @@ def event_attendance_query(attendance_filter: List[Any] = None, event_filter: Li
     with get_session() as session:
         attendance_subquery = (
             select(Attendance.event_instance_id.distinct().label("event_instance_id"))
-            .options(joinedload(Attendance.attendance_types))
             .filter(*(attendance_filter or []))
             .alias()
         )
@@ -214,24 +414,20 @@ def event_attendance_query(attendance_filter: List[Any] = None, event_filter: Li
 
 def event_instances_without_attendance_types(
     *,
-    excluded_attendance_type_ids: list[int],
+    excluded_attendance_types: list[Attendance_Type],
     event_filter: List[Any] = None,
     limit: int = 20,
 ) -> List[EventInstance]:
     """
-    Returns EventInstances where there are NO Attendance records with any of the given attendance type IDs.
+    Returns EventInstances where there are NO Attendance records with any of the given attendance types.
     This includes events with zero Attendance rows.
     """
     with get_session() as session:
         # Correlated subquery: TRUE if the event has any of the excluded attendance types
         has_excluded_type = (
             select(Attendance.id)
-            .join(
-                Attendance_x_AttendanceType,
-                Attendance_x_AttendanceType.attendance_id == Attendance.id,
-            )
             .where(
-                Attendance_x_AttendanceType.attendance_type_id.in_(excluded_attendance_type_ids),
+                Attendance.attendance_type.in_(excluded_attendance_types),
                 Attendance.event_instance_id == EventInstance.id,
             )
             .correlate(EventInstance)
@@ -467,18 +663,12 @@ def missing_backblasts_query(
     with get_session() as session:
         q_rows = (
             session.query(Attendance.event_instance_id, SlackUser.slack_id)
-            .join(
-                Attendance_x_AttendanceType,
-                and_(
-                    Attendance_x_AttendanceType.attendance_id == Attendance.id,
-                    Attendance_x_AttendanceType.attendance_type_id.in_([2, 3]),
-                ),
-            )
             .join(User, User.id == Attendance.user_id)
             .join(SlackUser, and_(SlackUser.user_id == User.id, SlackUser.slack_team_id == slack_team_id))
             .filter(
                 Attendance.event_instance_id.in_(event_ids),
                 Attendance.is_planned,
+                Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
             )
             .all()
         )

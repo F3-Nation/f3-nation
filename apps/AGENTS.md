@@ -9,7 +9,8 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
 
 - `NEXT_PUBLIC_*` values are inlined at `next build`. A value that differs per
   environment in a prebuilt image reaches the client at runtime (for example a
-  server prop). A new one needs an `ARG`/`ENV` in the app's Dockerfile and a
+  server prop). A new one needs an `ARG`/`ENV` in the app's Dockerfile
+  ([`Dockerfile.nextjs`](Dockerfile.nextjs) for the Cloud Run apps) and a
   build arg in its deploy workflow (`apps/homepage`: the workflow's build env),
   with a default that passes `env.ts` (never `""` for an enum).
 - Only public-read keys may be `NEXT_PUBLIC_*` or sit in the `apps/homepage`
@@ -40,8 +41,9 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
 - Metadata routes (`robots.ts`, `sitemap.ts`) that read runtime env are
   `force-dynamic`, or the build-time URL ships to every environment; in the
   `apps/homepage` static export they're `force-static`.
-- Standalone images run from `/app/apps/<app>`; files read through
-  `process.cwd()` are copied there.
+- Standalone images run from `/app/apps/<app>`; list a file read through
+  `process.cwd()` in the app's `outputFileTracingIncludes` in `next.config`
+  so it lands in the standalone output.
 - Error boundaries render `digest`, never `error.message`, and report in an
   effect wrapped so a failing reporter can't throw.
 - "API unavailable" covers network failures, your own timeouts and 5xx only.

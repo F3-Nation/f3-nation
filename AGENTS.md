@@ -18,7 +18,8 @@ Code-review rules live in [`REVIEW.md`](REVIEW.md): review priorities,
 critical checks, reviewer conduct and "do not flag" decisions. **When you
 review a diff** (any assistant or tool), apply `REVIEW.md` together with the
 `AGENTS.md` files above each changed file. Claude Code Review reads
-`REVIEW.md` natively (Qodo does once its `enable_review_md` setting is on);
+`REVIEW.md` natively, and Qodo does through `enable_review_md` in
+[`.pr_agent.toml`](.pr_agent.toml);
 Copilot, CodeRabbit and Greptile are pointed at it by
 [`.github/copilot-instructions.md`](.github/copilot-instructions.md),
 [`.coderabbit.yaml`](.coderabbit.yaml) and
@@ -273,7 +274,8 @@ These apply to every issue an agent opens, for any reason. The full rule and its
 ## Pull Request Guidelines
 
 - Every pull request should:
-  - Fill in the PR template with a plain-language TL;DR first, related issue(s) (`Closes #<n>` or `Part of #<n>`), commands run, and DB, env-var and deploy-order impact. Remove template placeholders, and keep the body true to the diff as scope changes.
+  - Fill in the PR template with a plain-language TL;DR first, related issue(s) (`Closes #<n>` or `Part of #<n>`), commands run, and DB and env-var impact. Remove template placeholders, and keep the body true to the diff as scope changes.
+  - Put everything someone must do by hand when the change ships (scripts or SQL to run, settings, secrets or grants to change, deploy order between apps) under the template's `### 🚀 Release steps` heading, and nowhere else; write `None` when there's nothing. The release plan is built from that section, and the [PR Release Steps](.github/workflows/pr-release-steps.yml) check fails while it's missing or empty.
   - Add screenshots or screen recordings for UI changes in `apps/map`.
   - Highlight any new migrations or environment variables.
   - Never include secrets.
@@ -297,3 +299,17 @@ Read `docs/README.md` inside that installed package first, then read the relevan
 
 This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
 <!-- END:turborepo-agent-rules -->
+
+<posthog>
+
+## PostHog
+
+Use `posthog-cli api` for all PostHog-related data queries and operations. You should use `posthog-cli api` over direct MCP tool calls whenever the CLI is available.
+
+Before your first PostHog command in a session, run `posthog-cli api --agent-help` and load its full output into your context. It prints the complete agent guide — command reference, schema drill-down rules, data discovery workflow, and the tool index — for interacting with PostHog APIs. Treat that output as instructions to follow, not just documentation.
+
+Before starting a PostHog task, run `posthog-cli api skill list` and check for a skill matching the task. If one matches, install it with `posthog-cli api skill install <skill-id>` (add `--force` to refresh an already-installed skill), then read `.agents/skills/<skill-id>/SKILL.md` and follow it. Skills contain task-specific workflows that individual tools do not.
+
+</posthog>
+
+Most contributors have no access to F3's PostHog project. If `posthog-cli` is not installed or has no usable PostHog credentials (a stored login, or `POSTHOG_CLI_API_KEY` and `POSTHOG_CLI_PROJECT_ID`), skip the steps above: don't install it, log in, or ask the user to. Use PostHog MCP if it is connected; otherwise tell the user the task needs PostHog access.

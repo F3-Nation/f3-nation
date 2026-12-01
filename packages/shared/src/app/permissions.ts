@@ -35,6 +35,12 @@ export const Permission = {
     displayName: "Read personal information",
     description: "See people's personal information, such as email addresses.",
   },
+  UsersActFor: {
+    name: "users.act_for",
+    displayName: "Act for users",
+    description:
+      "Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it.",
+  },
 } as const satisfies Record<string, PermissionDefinition>;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];
@@ -51,6 +57,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   user: [],
   password_manager: [],
   password_reader: [],
+  // Granted only to API keys, never to people, and no other role includes it,
+  // so `admin` never implies acting for users.
+  act_for_users: [Permission.UsersActFor],
 };
 
 /**
