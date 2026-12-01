@@ -5,6 +5,7 @@ import type { RouterOutputs } from "~/orpc/types";
 import { getQueryData, orpc } from "~/orpc/react";
 import { appStore } from "./app";
 import { filterStore } from "./filter";
+import type { DataType } from "./modal";
 import { closeModal, modalStore, ModalType, openModal } from "./modal";
 
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
@@ -152,6 +153,29 @@ export const closePanel = () => {
   ) {
     closeModal(undefined, ModalType.WORKOUT_DETAILS);
   }
+};
+
+/**
+ * Records whether the window is on the phone layout. The phone layout shows a
+ * workout in the details modal, which `ModalSwitcher` doesn't draw on the
+ * panel layout, so on widening (a phone turned sideways) the open workout
+ * moves into the panel instead of disappearing.
+ */
+export const setPanelLayout = (isMobileDeviceWidth: boolean) => {
+  appStore.setState({ isMobileDeviceWidth });
+  if (isMobileDeviceWidth || selectedItemStore.get("panelLocationId") != null) {
+    return;
+  }
+  const details = modalStore
+    .get("modals")
+    .find((modal) => modal.type === ModalType.WORKOUT_DETAILS)?.data as
+    DataType[ModalType.WORKOUT_DETAILS] | undefined;
+  if (details?.locationId == null) return;
+  selectedItemStore.setState({
+    hideSelectedItem: true,
+    panelLocationId: details.locationId,
+    panelEventId: details.eventId ?? null,
+  });
 };
 
 export const delayedDeselect = () => {
