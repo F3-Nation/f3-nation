@@ -136,10 +136,13 @@ converts the ratchet into a fixed floor that never rises, which is the exact
 regression guard it exists to provide.
 
 [`scripts/check-vitest-thresholds.mjs`](../scripts/check-vitest-thresholds.mjs)
-enforces this. It fails any config with a `thresholds` block that lacks
-`autoUpdate: true`, and runs both as a `pre-commit` job (scoped to staged
-`vitest.config.*` files) and inside `pnpm lint`, which is what the `lint` CI
-check executes. The pre-commit job is fast local feedback; the `lint` job is the
+enforces these rules. It fails a workspace's `vitest.config.*` when the config
+has no `thresholds` block, when the block lacks a number for any of
+`statements`, `branches`, `functions` or `lines`, when it lacks
+`autoUpdate: true`, or when the workspace's `test` script doesn't pass
+`--coverage`. It runs both as a `pre-commit` job (scoped to staged
+`vitest.config.*` and `package.json` files) and inside `pnpm lint`, which is
+what the `lint` CI check executes. The pre-commit job is fast local feedback; the `lint` job is the
 backstop that `--no-verify` cannot skip.
 
 ## Characterization suite (apps/api)
