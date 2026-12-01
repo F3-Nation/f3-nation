@@ -6,6 +6,8 @@
  * and soft-deleting them when series or orgs are deleted.
  */
 
+import { isDeepStrictEqual } from "node:util";
+
 import type { AnyColumn, SQL } from "@acme/db";
 import { and, eq, gte, inArray, isNotNull, or, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
@@ -276,7 +278,7 @@ async function createEventInstancesForSeriesInTransaction(
   }
 
   const seriesStartDate = parseDate(series.startDate);
-  const today = fromDate ? parseDate(fromDate) : getCurrentDate();
+  const today = parseDate(fromDate ?? getCurrentDate());
 
   // Start from the later of series start date or today
   const startDate = seriesStartDate > today ? seriesStartDate : new Date(today);
@@ -642,4 +644,103 @@ async function recreateFutureInstancesInTransaction(
   );
 
   return { deleted, created };
+}
+
+/** A series row with its event type and tag ids, as it stood at one moment. */
+export type SeriesSnapshot = SeriesData & {
+  eventTypeIds: number[];
+  eventTagIds: number[];
+};
+
+/**
+ * Read a series with its event type and tag ids. `lock` takes a row lock so a
+ * concurrent edit can't slip between this read and the caller's write.
+ */
+export async function loadSeriesSnapshot(
+  db: AppDb,
+  seriesId: number,
+  options?: { lock?: boolean },
+): Promise<SeriesSnapshot | undefined> {
+  const query = db
+    .select()
+    .from(schema.events)
+    .where(eq(schema.events.id, seriesId));
+  const [event] = await (options?.lock ? query.for("update") : query);
+  if (!event) return undefined;
+
+  const typeRows = await db
+    .select({ id: schema.eventsXEventTypes.eventTypeId })
+    .from(schema.eventsXEventTypes)
+    .where(eq(schema.eventsXEventTypes.eventId, seriesId));
+  const tagRows = await db
+    .select({ id: schema.eventTagsXEvents.eventTagId })
+    .from(schema.eventTagsXEvents)
+    .where(eq(schema.eventTagsXEvents.eventId, seriesId));
+
+  return {
+    ...event,
+    meta: event.meta,
+    eventTypeIds: typeRows.map(({ id }) => id).sort((a, b) => a - b),
+    eventTagIds: tagRows.map(({ id }) => id).sort((a, b) => a - b),
+  };
+}
+
+const sameIds = (a: number[], b: number[]) =>
+  a.length === b.length && a.every((id, i) => id === b[i]);
+
+/**
+ * Bring a series' current and future instances in line with an edit written
+ * outside event.crupdate, given the series as it was before the edit. A
+ * schedule change regenerates the dates, as crupdate does. Any other change
+ * writes only the fields that changed (unlike crupdate, which rewrites every
+ * detail field), so a date with a series exception keeps its own value for
+ * the overridable ones. A one-off that becomes a series gets dates from today
+ * or its start, whichever is later. An inactive series or a one-off event has
+ * no schedule to follow and is left alone.
+ */
+export async function syncFutureInstancesAfterSeriesEdit(
+  db: AppDb,
+  before: SeriesSnapshot,
+): Promise<void> {
+  const after = await loadSeriesSnapshot(db, before.id);
+  if (!after?.isActive || !after.dayOfWeek) return;
+
+  if (!before.dayOfWeek) {
+    // No cutoff: dates start at today or the series' start, whichever is later.
+    await createEventInstancesForSeries(db, after);
+    return;
+  }
+  if (isStructuralChange(before, after)) {
+    await recreateFutureInstances(db, after);
+    return;
+  }
+
+  type Field = NonNullable<
+    NonNullable<Parameters<typeof updateFutureInstances>[3]>["fields"]
+  >[number];
+  const fields: Field[] = (
+    [
+      "locationId",
+      "startTime",
+      "endTime",
+      "description",
+      "name",
+      "orgId",
+      "isPrivate",
+      "highlight",
+    ] as const
+  ).filter((field) => before[field] !== after[field]);
+  if (!isDeepStrictEqual(before.meta, after.meta)) fields.push("meta");
+  if (!sameIds(before.eventTypeIds, after.eventTypeIds)) {
+    fields.push("eventTypeIds");
+  }
+  if (!sameIds(before.eventTagIds, after.eventTagIds)) {
+    fields.push("eventTagIds");
+  }
+  if (fields.length === 0) return;
+
+  await updateFutureInstances(db, after, undefined, {
+    fields,
+    previous: before,
+  });
 }
