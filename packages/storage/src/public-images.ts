@@ -78,7 +78,11 @@ function createClient(auth: PublicImageStorageAuth): Storage {
   // The client resolves a project before every request and never reads it
   // from `credentials`; without this it falls back to the GCE metadata
   // server and fails anywhere that server is absent.
-  return new Storage({ credentials: key, projectId: key.project_id });
+  return new Storage({
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the risk is an unvalidated credential config; parseServiceAccountKey keeps only a service-account email and key
+    credentials: key,
+    projectId: key.project_id,
+  });
 }
 
 export function createPublicImageStorage(config: {
