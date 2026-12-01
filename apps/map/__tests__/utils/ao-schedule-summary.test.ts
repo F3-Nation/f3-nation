@@ -95,8 +95,8 @@ describe("summarizeAoSchedule (row schedules)", () => {
     const summary = summarizeAoSchedule(events);
     expect(summary.time).toBe("5:30 AM");
     expect(summary.detail).toBe("Tue and Thu also 6:00 PM");
-    // An extra evening workout doesn't change the day's morning time.
-    expect(strip(events)).toBe("sMTWTfs");
+    // The days the line names get a dot, as every day at another time does.
+    expect(strip(events)).toBe("sMT*WT*fs");
   });
 
   it("6. a plain two-day row", () => {

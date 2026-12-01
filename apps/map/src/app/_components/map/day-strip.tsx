@@ -7,8 +7,8 @@ import { getStatusSolidBg } from "~/utils/map-status-colors";
 
 /**
  * S M T W T F S with the meeting days filled in F3 red. A day with an upcoming
- * change takes its status color instead, and a dot marks a day whose start
- * time differs from the row's.
+ * change takes its status color instead, and a dot marks a day that meets at
+ * a time other than the row's.
  */
 export const DayStrip = ({
   days,
