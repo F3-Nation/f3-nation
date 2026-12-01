@@ -371,9 +371,19 @@ export const WorkoutDetailsContent = ({
     toast.success("Link copied to clipboard");
   }, [event?.id, location?.id]);
 
+  // The location's own AO fields come from the first workout the API joined,
+  // so at a location shared by several AOs they can be another AO's. A
+  // recurring workout borrows them only when they are its own AO's; for a
+  // selected instance, `location` already carries that instance's orgs.
+  const borrowsLocationAo =
+    location != null &&
+    (selectedInstance != null ||
+      event == null ||
+      event.aoId === location.parentId);
+
   const aoContact = useMemo(
     () =>
-      location
+      location && borrowsLocationAo
         ? {
             website: location.parentWebsite,
             email: location.parentEmail,
@@ -383,7 +393,7 @@ export const WorkoutDetailsContent = ({
             instagram: location.parentInstagram,
           }
         : null,
-    [location],
+    [location, borrowsLocationAo],
   );
 
   const endDateLabel = useMemo(
@@ -481,8 +491,10 @@ export const WorkoutDetailsContent = ({
     return <DeletedWorkoutWarning text="Event is unavailable." />;
   }
 
-  const title =
-    location.parentName ?? event?.aoName ?? event?.name ?? "Workout";
+  const aoName = borrowsLocationAo
+    ? location.parentName
+    : (event?.aoName ?? null);
+  const title = aoName ?? event?.aoName ?? event?.name ?? "Workout";
   const regionTitle = location.regionName
     ? /^f3\b/i.test(location.regionName)
       ? location.regionName
@@ -495,8 +507,12 @@ export const WorkoutDetailsContent = ({
     .filter(Boolean)
     .join(" · ");
   const headerLogo =
-    location.parentLogo ?? location.regionLogo ?? "/f3_logo.png";
-  const aoPageUrl = safeExternalUrl(event?.aoWebsite ?? location.parentWebsite);
+    (borrowsLocationAo ? location.parentLogo : event?.aoLogo) ??
+    location.regionLogo ??
+    "/f3_logo.png";
+  const aoPageUrl = safeExternalUrl(
+    event?.aoWebsite ?? (borrowsLocationAo ? location.parentWebsite : null),
+  );
   const statusTag = whenException
     ? {
         status: whenException.status,
@@ -518,10 +534,10 @@ export const WorkoutDetailsContent = ({
           className="shrink-0 cursor-pointer"
           onClick={() =>
             openModal(ModalType.FULL_IMAGE, {
-              title: `${location.parentName} logo`,
+              title: `${aoName ?? "F3"} logo`,
               src: headerLogo,
               fallbackSrc: "/f3_logo.png",
-              alt: `Logo for ${location.parentName ?? "F3"}`,
+              alt: `Logo for ${aoName ?? "F3"}`,
             })
           }
         >
@@ -532,7 +548,7 @@ export const WorkoutDetailsContent = ({
             loading="lazy"
             width={56}
             height={56}
-            alt={`Logo for ${location.parentName ?? "F3"}`}
+            alt={`Logo for ${aoName ?? "F3"}`}
             className="size-14 rounded-md border border-border bg-black object-contain"
           />
         </button>
@@ -733,7 +749,7 @@ export const WorkoutDetailsContent = ({
 
       {aoContact && Object.values(aoContact).some(Boolean) ? (
         <section className="flex flex-col gap-2">
-          <SectionLabel>Contact {location.parentName ?? "the AO"}</SectionLabel>
+          <SectionLabel>Contact {aoName ?? "the AO"}</SectionLabel>
           <ContactLinks contact={aoContact} iconSize="sm" />
         </section>
       ) : null}
@@ -792,7 +808,7 @@ export const WorkoutDetailsContent = ({
           rel="noopener noreferrer"
           className="inline-flex w-fit items-center gap-1 text-[11px] font-bold tracking-wider uppercase hover:text-primary"
         >
-          {location.parentName ?? "AO"} page
+          {aoName ?? "AO"} page
           <ArrowRight aria-hidden className="size-3.5" />
         </Link>
       ) : null}

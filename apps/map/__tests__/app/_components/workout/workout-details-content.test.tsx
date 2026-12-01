@@ -572,6 +572,8 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     describe("at a location that also has a recurring workout", () => {
       const recurringOrgs = {
         ...orgsFor(1, "Alpha AO", "Metro"),
+        // The location's AO is its recurring workout's (`locationEvent`).
+        parentId: 5,
         parentName: "Alpha AO",
         regionName: "Metro",
         parentLogo: "https://alpha-ao.example/logo.png",
@@ -633,8 +635,8 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
       });
 
       const expectOrgs = (
-        selected: typeof recurringOrgs,
-        other: typeof recurringOrgs,
+        selected: typeof oneOffOrgs,
+        other: typeof oneOffOrgs,
       ) => {
         expect(
           screen
@@ -921,6 +923,70 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(
       screen.getByRole("link", { name: /alpha ao page/i }).getAttribute("href"),
     ).toBe("https://alpha.example/");
+  });
+
+  describe("at a location shared by two AOs", () => {
+    // The location's AO fields come from whichever workout the API joined
+    // first: Alpha's here.
+    const shared = (bravoWebsite: string | null) =>
+      locationWorkout(
+        [
+          locationEvent(),
+          locationEvent({
+            id: 2,
+            name: "Bravo Run",
+            dayOfWeek: "wednesday",
+            aoId: 6,
+            aoName: "Bravo AO",
+            aoLogo: "https://img.example/bravo.png",
+            aoWebsite: bravoWebsite,
+          }),
+        ],
+        [],
+        {
+          parentWebsite: "alpha.example",
+          parentEmail: "alpha@example.com",
+          parentLogo: "https://img.example/alpha.png",
+        },
+      );
+
+    it("heads another AO's workout with that AO, not the location's first", () => {
+      queryStates.set("locationWorkout", { data: shared(null) });
+      renderPanel(2);
+      expect(
+        screen.getByRole("heading", { level: 2, name: "Bravo AO" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByAltText("Logo for Bravo AO").getAttribute("src"),
+      ).toContain("bravo.png");
+      // Alpha's website and contacts aren't Bravo's.
+      expect(screen.queryByRole("link", { name: /ao page/i })).toBeNull();
+      expect(screen.queryByText(/^Contact /)).toBeNull();
+    });
+
+    it("links the selected AO's own website", () => {
+      queryStates.set("locationWorkout", { data: shared("bravo.example") });
+      renderPanel(2);
+      expect(
+        screen
+          .getByRole("link", { name: /bravo ao page/i })
+          .getAttribute("href"),
+      ).toBe("https://bravo.example/");
+    });
+
+    it("keeps the location's AO fields for that AO's own workout", () => {
+      queryStates.set("locationWorkout", { data: shared(null) });
+      renderPanel(1);
+      expect(
+        screen.getByRole("heading", { level: 2, name: "Alpha AO" }),
+      ).toBeTruthy();
+      expect(
+        screen
+          .getByRole("link", { name: /alpha ao page/i })
+          .getAttribute("href"),
+      ).toBe("https://alpha.example/");
+      expect(screen.getByText("Contact Alpha AO")).toBeTruthy();
+    });
   });
 
   it("points first-timers at f3nation.com's what-to-expect page", () => {
