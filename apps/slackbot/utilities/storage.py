@@ -8,7 +8,8 @@ records about each object, so files written straight to its data folder may not 
 served.
 
 Every function takes the mount directory name (e.g. ``"user-avatars"``) and a file
-name; the directory decides which bucket and object name back the file.
+name; the directory decides which bucket and object name back the file, and for
+calendar images so does ``SLACKBOT_ENV``.
 """
 
 import os
@@ -39,9 +40,11 @@ def _emulator_base() -> str | None:
 
 
 def _bucket_and_object(directory: str, name: str) -> tuple[str, str]:
-    # The calendar volume mounts a whole bucket; every other volume mounts one
-    # folder (`only-dir`) of the FILE_BUCKET_PREFIX bucket.
-    if directory == CALENDAR_IMAGES:
+    # Production's calendar volume mounts the whole calendar bucket, whose file
+    # names websites embed. Every other volume, Staging's calendar volume
+    # included, mounts one folder (`only-dir`) of the FILE_BUCKET_PREFIX bucket,
+    # so Staging never writes to or deletes from Production's calendar images.
+    if directory == CALENDAR_IMAGES and constants.is_production_deployment():
         return CALENDAR_IMAGES_BUCKET, name
     return constants.FILE_BUCKET_PREFIX, f"{directory}/{name}"
 
