@@ -1,33 +1,40 @@
 /**
  * Runs `pnpm db:repair:series-drift`'s real queries against the reset test
- * database and asserts the rows it finds and writes. It lives here because
- * this suite's global setup resets the test database before every run.
+ * database and asserts the changes it plans and the rows it writes.
  */
-import { eq, inArray, schema, sql } from "@acme/db";
-import type { DriftOptions } from "@acme/db/repair-series-drift";
+import type { DayOfWeek } from "@acme/shared/app/enums";
+import { and, asc, eq, inArray, schema, sql } from "@acme/db";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import type { DriftOptions, RepairPlan } from "../scripts/series-drift-repair";
 import {
   AUDIT_SOURCE,
   connectionDeps,
   findDrift,
+  NO_OPTIONS,
   runRepair,
-} from "@acme/db/repair-series-drift";
-import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
+} from "../scripts/series-drift-repair";
 import { createMixedOrgTree, db, uniqueId } from "./test-utils";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl) throw new Error("TEST_DATABASE_URL is not set");
 
-const isoDay = (offsetDays: number) =>
-  new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+/** The UTC calendar date `offset` days from today, as the repair counts it. */
+const day = (offset: number) =>
+  new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
-const defaults: DriftOptions = {
-  allSeries: false,
-  skipLocation: false,
-  skipName: false,
-  skipAo: false,
-};
+const WEEKDAYS: DayOfWeek[] = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+const weekday = (offset: number) =>
+  WEEKDAYS[new Date(`${day(offset)}T00:00:00Z`).getUTCDay()]!;
 
 describe("series drift repair against Postgres", () => {
   const client = postgres(testDatabaseUrl, { max: 1 });
@@ -37,29 +44,52 @@ describe("series drift repair against Postgres", () => {
   const requestIds: string[] = [];
   const tag = uniqueId();
 
+  let region: number;
   let ao1: number;
   let ao2: number;
-  let otherAo: number;
   let home: number;
   let away: number;
+  let eventType: number | undefined;
+  const series = {} as Record<
+    "s" | "e" | "f" | "g" | "h" | "m" | "r" | "d",
+    number
+  >;
   const ids = {} as Record<
-    "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "clean",
+    | "t0"
+    | "a"
+    | "b"
+    | "c"
+    | "d"
+    | "clean"
+    | "e"
+    | "f"
+    | "g"
+    | "h"
+    | "r1"
+    | "r2"
+    | "r3"
+    | "dd0"
+    | "dd1",
     number
   >;
 
-  async function insertSeries(orgId: number, isActive = true) {
+  async function insertSeries(
+    orgId: number,
+    values: Partial<typeof schema.events.$inferInsert> = {},
+  ) {
     const [row] = await db
       .insert(schema.events)
       .values({
         orgId,
         locationId: home,
-        isActive,
+        isActive: true,
         highlight: false,
-        startDate: isoDay(-30),
-        dayOfWeek: "monday",
+        startDate: day(-28),
+        dayOfWeek: weekday(0),
         startTime: "0515",
         endTime: "0600",
         name: `Series ${tag}`,
+        ...values,
       })
       .returning({ id: schema.events.id });
     if (!row) throw new Error("Missing series");
@@ -70,6 +100,7 @@ describe("series drift repair against Postgres", () => {
   async function insertDate(
     seriesId: number,
     values: Partial<typeof schema.eventInstances.$inferInsert> = {},
+    types: number[] = [],
   ) {
     const [row] = await db
       .insert(schema.eventInstances)
@@ -79,7 +110,7 @@ describe("series drift repair against Postgres", () => {
         locationId: home,
         isActive: true,
         highlight: false,
-        startDate: isoDay(7),
+        startDate: day(0),
         startTime: "0515",
         endTime: "0600",
         name: `Series ${tag}`,
@@ -87,18 +118,26 @@ describe("series drift repair against Postgres", () => {
       })
       .returning({ id: schema.eventInstances.id });
     if (!row) throw new Error("Missing date");
+    for (const eventTypeId of types) {
+      await db
+        .insert(schema.eventInstancesXEventTypes)
+        .values({ eventInstanceId: row.id, eventTypeId });
+    }
     return row.id;
   }
 
   async function approve(
-    regionId: number,
     target: { eventId?: number; aoId?: number },
-    requestType: "edit_event" | "move_ao_to_new_location" = "edit_event",
+    requestType:
+      | "edit_event"
+      | "create_event"
+      | "delete_event"
+      | "move_ao_to_new_location" = "edit_event",
   ) {
     const [row] = await db
       .insert(schema.updateRequests)
       .values({
-        regionId,
+        regionId: region,
         ...target,
         submittedBy: "repair-test",
         requestType,
@@ -116,18 +155,56 @@ describe("series drift repair against Postgres", () => {
       .where(eq(schema.eventInstances.id, id))
       .then(([row]) => row);
 
-  const mine = async (options: Partial<DriftOptions> = {}) => {
-    const all = Object.values(ids);
-    const rows = await findDrift(client, { ...defaults, ...options });
-    return rows.filter((row) => all.includes(row.id));
+  const typesOf = async (id: number) =>
+    (
+      await db
+        .select({ id: schema.eventInstancesXEventTypes.eventTypeId })
+        .from(schema.eventInstancesXEventTypes)
+        .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, id))
+    ).map((row) => row.id);
+
+  /** A series' active dates, earliest first. */
+  const datesOf = (seriesId: number) =>
+    db
+      .select({
+        id: schema.eventInstances.id,
+        startDate: schema.eventInstances.startDate,
+      })
+      .from(schema.eventInstances)
+      .where(
+        and(
+          eq(schema.eventInstances.seriesId, seriesId),
+          eq(schema.eventInstances.isActive, true),
+        ),
+      )
+      .orderBy(asc(schema.eventInstances.startDate));
+
+  /** The plan, limited to this suite's series. */
+  const mine = async (
+    options: Partial<DriftOptions> = {},
+  ): Promise<RepairPlan> => {
+    const all = Object.values(series);
+    const plan = await findDrift(client, { ...NO_OPTIONS, ...options });
+    const keep = <T extends { seriesId: number }>(rows: T[]) =>
+      rows.filter((row) => all.includes(row.seriesId));
+    return {
+      drifted: keep(plan.drifted),
+      missing: keep(plan.missing),
+      offSchedule: keep(plan.offSchedule),
+      deleted: keep(plan.deleted),
+    };
   };
+
+  const sorted = (values: number[]) => [...values].sort((x, y) => x - y);
+  const driftedIds = (plan: RepairPlan) =>
+    sorted(plan.drifted.map(({ id }) => id));
 
   beforeAll(async () => {
     const tree = await createMixedOrgTree(orgIds);
-    const region = tree.territoryBranch.region.id;
+    region = tree.territoryBranch.region.id;
     ao1 = tree.territoryBranch.ao.id;
     ao2 = tree.directBranch.ao.id;
-    otherAo = tree.unrelatedBranch.ao.id;
+    const otherAo = tree.unrelatedBranch.ao.id;
     const locations = await db
       .insert(schema.locations)
       .values([
@@ -137,49 +214,91 @@ describe("series drift repair against Postgres", () => {
       .returning({ id: schema.locations.id });
     [home, away] = locations.map(({ id }) => id) as [number, number];
     locationIds.push(home, away);
+    const [type] = await db
+      .insert(schema.eventTypes)
+      .values({ name: `Repair ${tag}`, eventCategory: "first_f" })
+      .returning({ id: schema.eventTypes.id });
+    if (!type) throw new Error("Missing event type");
+    eventType = type.id;
 
-    // A series named by an approved event request, which also records its AO.
-    const series = await insertSeries(ao1);
-    await approve(region, { eventId: series, aoId: ao1 });
-    ids.a = await insertDate(series, {
+    // A weekly series named by an approved event request, which also records
+    // its AO, with a date every week from today through four weeks out.
+    series.s = await insertSeries(ao1);
+    await db
+      .insert(schema.eventsXEventTypes)
+      .values({ eventId: series.s, eventTypeId: eventType });
+    await approve({ eventId: series.s, aoId: ao1 });
+    ids.t0 = await insertDate(series.s, {}, [eventType]);
+    ids.a = await insertDate(series.s, {
+      startDate: day(7),
       startTime: "0530",
       endTime: "0615",
       locationId: away,
       name: "Q title",
+      description: "custom",
     });
-    ids.b = await insertDate(series, {
+    ids.b = await insertDate(series.s, {
+      startDate: day(14),
       seriesException: "different-time",
       startTime: "0600",
       endTime: "0645",
       orgId: ao2,
+      description: "own",
     });
-    ids.c = await insertDate(series, {
-      startDate: isoDay(-7),
+    ids.c = await insertDate(series.s, {
+      startDate: day(-7),
       startTime: "0530",
     });
-    ids.d = await insertDate(series, { isActive: false, startTime: "0530" });
-    ids.clean = await insertDate(series, { startDate: isoDay(14) });
+    ids.d = await insertDate(series.s, {
+      startDate: day(21),
+      isActive: false,
+      startTime: "0530",
+    });
+    ids.clean = await insertDate(series.s, { startDate: day(28) }, [eventType]);
 
-    // An inactive series with an approved request.
-    const inactive = await insertSeries(ao1, false);
-    await approve(region, { eventId: inactive });
-    ids.e = await insertDate(inactive, { startTime: "0530" });
+    // An inactive series whose request didn't delete it.
+    series.e = await insertSeries(ao1, { isActive: false });
+    await approve({ eventId: series.e });
+    ids.e = await insertDate(series.e, { startTime: "0530" });
 
     // An active series with no request on it or its AO.
-    const unrequested = await insertSeries(otherAo);
-    ids.f = await insertDate(unrequested, {
-      orgId: otherAo,
-      startTime: "0530",
-    });
-
-    // Another series at that AO: the event request doesn't bring it in.
-    const sibling = await insertSeries(ao1);
-    ids.h = await insertDate(sibling, { startTime: "0530" });
+    series.f = await insertSeries(otherAo);
+    ids.f = await insertDate(series.f, { orgId: otherAo, startTime: "0530" });
 
     // A series in scope only through an AO-level request.
-    const aoLevel = await insertSeries(ao2);
-    await approve(region, { aoId: ao2 }, "move_ao_to_new_location");
-    ids.g = await insertDate(aoLevel, { orgId: ao2, startTime: "0530" });
+    series.g = await insertSeries(ao2);
+    await approve({ aoId: ao2 }, "move_ao_to_new_location");
+    ids.g = await insertDate(series.g, { orgId: ao2, startTime: "0530" });
+
+    // Another series at series s's AO: the event request doesn't bring it in.
+    series.h = await insertSeries(ao1);
+    ids.h = await insertDate(series.h, { startTime: "0530" });
+
+    // A series created through a map request, with no dates at all.
+    series.m = await insertSeries(ao1, { startDate: day(0), endDate: day(21) });
+    await db
+      .insert(schema.eventsXEventTypes)
+      .values({ eventId: series.m, eventTypeId: eventType });
+    await approve({ eventId: series.m }, "create_event");
+
+    // A series moved to the next weekday whose dates stayed on the old one.
+    series.r = await insertSeries(ao1, {
+      dayOfWeek: weekday(1),
+      startDate: day(-27),
+    });
+    await approve({ eventId: series.r });
+    ids.r1 = await insertDate(series.r);
+    ids.r2 = await insertDate(series.r, { startDate: day(7) });
+    ids.r3 = await insertDate(series.r, {
+      startDate: day(14),
+      seriesException: "closed",
+    });
+
+    // A workout deleted through a map request whose dates stayed active.
+    series.d = await insertSeries(ao1, { isActive: false });
+    await approve({ eventId: series.d }, "delete_event");
+    ids.dd0 = await insertDate(series.d, { startDate: day(-7) });
+    ids.dd1 = await insertDate(series.d, { startDate: day(7) });
   });
 
   afterAll(async () => {
@@ -190,12 +309,32 @@ describe("series drift repair against Postgres", () => {
         .where(inArray(schema.updateRequests.id, requestIds));
     }
     if (seriesIds.length > 0) {
-      await db
-        .delete(schema.eventInstances)
+      const dates = await db
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
         .where(inArray(schema.eventInstances.seriesId, seriesIds));
+      const dateIds = dates.map(({ id }) => id);
+      if (dateIds.length > 0) {
+        await db
+          .delete(schema.eventInstancesXEventTypes)
+          .where(
+            inArray(schema.eventInstancesXEventTypes.eventInstanceId, dateIds),
+          );
+        await db
+          .delete(schema.eventInstances)
+          .where(inArray(schema.eventInstances.id, dateIds));
+      }
+      await db
+        .delete(schema.eventsXEventTypes)
+        .where(inArray(schema.eventsXEventTypes.eventId, seriesIds));
       await db
         .delete(schema.events)
         .where(inArray(schema.events.id, seriesIds));
+    }
+    if (eventType !== undefined) {
+      await db
+        .delete(schema.eventTypes)
+        .where(eq(schema.eventTypes.id, eventType));
     }
     if (locationIds.length > 0) {
       await db
@@ -207,69 +346,156 @@ describe("series drift repair against Postgres", () => {
     }
   });
 
-  it("finds future active dates of requested series, by the cascade's rules", async () => {
-    const rows = await mine();
-    expect(rows.sort((x, y) => x.id - y.id)).toEqual(
-      [
-        {
-          id: ids.a,
-          seriesId: expect.any(Number) as number,
-          time: true,
-          location: true,
-          org: false,
-          name: true,
-        },
-        // An exception date keeps its own time but follows the series' AO.
-        {
-          id: ids.b,
-          seriesId: expect.any(Number) as number,
-          time: false,
-          location: false,
-          org: true,
-          name: false,
-        },
-        {
-          id: ids.g,
-          seriesId: expect.any(Number) as number,
-          time: true,
-          location: false,
-          org: false,
-          name: false,
-        },
-      ].sort((x, y) => x.id - y.id),
+  it("plans every kind of change by the cascade's rules", async () => {
+    const plan = await mine();
+    expect(plan.drifted.find(({ id }) => id === ids.a)).toEqual({
+      id: ids.a,
+      seriesId: series.s,
+      time: true,
+      location: true,
+      org: false,
+      name: true,
+      description: true,
+      eventTypes: true,
+    });
+    // An exception date keeps its own time and description, but follows the
+    // series' AO and event types.
+    expect(plan.drifted.find(({ id }) => id === ids.b)).toEqual({
+      id: ids.b,
+      seriesId: series.s,
+      time: false,
+      location: false,
+      org: true,
+      name: false,
+      description: false,
+      eventTypes: true,
+    });
+    expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.b, ids.g]));
+    expect(
+      plan.missing.map(({ seriesId, startDate }) => [seriesId, startDate]),
+    ).toEqual([
+      [series.m, day(0)],
+      [series.m, day(7)],
+      [series.m, day(14)],
+      [series.m, day(21)],
+      [series.r, day(1)],
+      [series.r, day(8)],
+    ]);
+    expect(plan.offSchedule.map(({ id }) => id)).toEqual([ids.r1, ids.r2]);
+    expect(plan.deleted.map(({ id }) => id)).toEqual([ids.dd1]);
+  });
+
+  it("widens to every series with allSeries", async () => {
+    const plan = await mine({ allSeries: true });
+    expect(driftedIds(plan)).toEqual(
+      sorted([ids.a, ids.b, ids.f, ids.g, ids.h]),
+    );
+    expect(sorted(plan.deleted.map(({ id }) => id))).toEqual(
+      sorted([ids.e, ids.dd1]),
     );
   });
 
-  it("widens to unrequested series with allSeries", async () => {
-    const found = (await mine({ allSeries: true })).map(({ id }) => id);
-    expect(found.sort()).toEqual([ids.a, ids.b, ids.f, ids.g, ids.h].sort());
-  });
-
-  it("leaves each skipped field out of the drift", async () => {
-    const rows = await mine({
+  it("leaves each skipped field and the schedule alone", async () => {
+    const plan = await mine({
       skipLocation: true,
       skipName: true,
       skipAo: true,
+      skipDescription: true,
+      skipEventTypes: true,
+      skipSchedule: true,
     });
-    expect(rows.map(({ id }) => id).sort()).toEqual([ids.a, ids.g].sort());
-    expect(rows.find(({ id }) => id === ids.a)).toMatchObject({
+    expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.g]));
+    expect(plan.drifted.find(({ id }) => id === ids.a)).toMatchObject({
       time: true,
       location: false,
       name: false,
+      description: false,
+      eventTypes: false,
+    });
+    expect(plan.missing).toEqual([]);
+    expect(plan.offSchedule).toEqual([]);
+    expect(plan.deleted.map(({ id }) => id)).toEqual([ids.dd1]);
+  });
+
+  it("turns off only the field each skip flag names", async () => {
+    const full = await mine();
+    const cases = [
+      ["skipLocation", "location"],
+      ["skipName", "name"],
+      ["skipDescription", "description"],
+      ["skipEventTypes", "eventTypes"],
+      ["skipAo", "org"],
+    ] as const;
+    const fields = [
+      "time",
+      "location",
+      "org",
+      "name",
+      "description",
+      "eventTypes",
+    ] as const;
+    for (const [option, field] of cases) {
+      // Each flag clears its own field on every date and nothing else; a
+      // date left with no drifted field drops out.
+      const drifted = full.drifted
+        .map((row) => ({ ...row, [field]: false }))
+        .filter((row) => fields.some((f) => row[f]));
+      expect({ option, plan: await mine({ [option]: true }) }).toEqual({
+        option,
+        plan: { ...full, drifted },
+      });
+    }
+    expect(
+      full.drifted.some((row) => row.location) &&
+        full.drifted.some((row) => row.org),
+    ).toBe(true);
+
+    expect(await mine({ skipSchedule: true })).toEqual({
+      ...full,
+      missing: [],
+      offSchedule: [],
     });
   });
 
-  it("writes only the drifted fields and records the audit source", async () => {
-    const before = {
-      c: await read(ids.c),
-      d: await read(ids.d),
-      e: await read(ids.e),
-      f: await read(ids.f),
-      h: await read(ids.h),
-    };
+  it("rolls back without writing when the plan changed since the dry run", async () => {
+    const planned = await findDrift(client, NO_OPTIONS);
+    // Fix one drifted date by hand after the dry run.
+    await db
+      .update(schema.eventInstances)
+      .set({ startTime: "0515" })
+      .where(eq(schema.eventInstances.id, ids.g));
+    const keys = Object.keys(ids) as (keyof typeof ids)[];
+    const before = await Promise.all(keys.map((key) => read(ids[key])));
+    try {
+      await expect(
+        connectionDeps(client).inTransaction(async (repair) => {
+          await repair(NO_OPTIONS, planned);
+        }),
+      ).rejects.toThrow(/differ from the dry run/);
+
+      expect(await Promise.all(keys.map((key) => read(ids[key])))).toEqual(
+        before,
+      );
+      expect(await datesOf(series.m)).toEqual([]);
+      const history = await db.execute<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM public_history.event_instances
+        WHERE changed_via = ${AUDIT_SOURCE}
+          AND row_id IN ${keys.map((key) => String(ids[key]))}`);
+      expect([...history][0]?.n).toBe(0);
+    } finally {
+      await db
+        .update(schema.eventInstances)
+        .set({ startTime: "0530" })
+        .where(eq(schema.eventInstances.id, ids.g));
+    }
+  });
+
+  it("writes the planned changes and records the audit source", async () => {
+    const untouched = ["c", "d", "e", "f", "h", "dd0", "r3"] as const;
+    const before = await Promise.all(untouched.map((key) => read(ids[key])));
 
     const outcome = await runRepair(
-      { ...defaults, apply: true, skipName: true },
+      { ...NO_OPTIONS, apply: true, skipName: true },
       {
         database: "f3_test",
         isTTY: true,
@@ -286,25 +512,57 @@ describe("series drift repair against Postgres", () => {
       locationId: home,
       orgId: ao1,
       name: "Q title",
+      description: null,
     });
+    expect(await typesOf(ids.a)).toEqual([eventType]);
     expect(await read(ids.b)).toMatchObject({
       seriesException: "different-time",
       startTime: "0600",
       endTime: "0645",
       orgId: ao1,
+      description: "own",
     });
+    expect(await typesOf(ids.b)).toEqual([eventType]);
     expect(await read(ids.g)).toMatchObject({ startTime: "0515" });
-    expect(await read(ids.c)).toEqual(before.c);
-    expect(await read(ids.d)).toEqual(before.d);
-    expect(await read(ids.e)).toEqual(before.e);
-    expect(await read(ids.f)).toEqual(before.f);
-    expect(await read(ids.h)).toEqual(before.h);
+
+    // Missing dates get the series' values and event types.
+    const created = await datesOf(series.m);
+    expect(created.map(({ startDate }) => startDate)).toEqual([
+      day(0),
+      day(7),
+      day(14),
+      day(21),
+    ]);
+    expect(await read(created[0]!.id)).toMatchObject({
+      orgId: ao1,
+      locationId: home,
+      startTime: "0515",
+      name: `Series ${tag}`,
+      isActive: true,
+    });
+    expect(await typesOf(created[0]!.id)).toEqual([eventType]);
+
+    // The rescheduled series moves to its new weekday; its closed date stays.
+    expect((await datesOf(series.r)).map(({ startDate }) => startDate)).toEqual(
+      [day(1), day(8), day(14)],
+    );
+    expect(await read(ids.r1)).toMatchObject({ isActive: false });
+    expect(await read(ids.dd1)).toMatchObject({ isActive: false });
+
+    expect(await Promise.all(untouched.map((key) => read(ids[key])))).toEqual(
+      before,
+    );
 
     const history = await db.execute<{ changed_via: string | null }>(sql`
       SELECT changed_via FROM public_history.event_instances
       WHERE row_id = ${String(ids.a)} AND op = 'U'`);
     expect([...history].map((row) => row.changed_via)).toEqual([AUDIT_SOURCE]);
 
-    expect(await mine({ skipName: true })).toEqual([]);
+    expect(await mine({ skipName: true })).toEqual({
+      drifted: [],
+      missing: [],
+      offSchedule: [],
+      deleted: [],
+    });
   });
 });

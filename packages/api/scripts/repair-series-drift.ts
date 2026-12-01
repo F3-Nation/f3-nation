@@ -1,32 +1,29 @@
 /**
- * `pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location]
- * [--skip-name] [--skip-ao]`: set the future dates of a recurring series back
- * to the series' time, location, AO and name. See repair-series-drift-lib.ts
- * for which dates it changes.
+ * `pnpm db:repair:series-drift [--apply] [--all-series] [--skip-...]`: bring
+ * the future dates of recurring series back in line with the series. See
+ * src/scripts/series-drift-repair.ts for which dates it changes.
  *
- * Connects to DATABASE_URL (packages/db/.env, unless you export another one
+ * Connects to DATABASE_URL (packages/env/.env, unless you export another one
  * first) and prints only the database name, series ids and counts. Without
  * `--apply` it only reads.
  */
 import { createInterface } from "node:readline/promises";
 import postgres from "postgres";
 
-import { logError } from "./lib/logging";
+import { logError } from "../src/logger";
 import {
   askOrDecline,
   connectionDeps,
   parseArgs,
   runRepair,
-} from "./repair-series-drift-lib";
-import { poolOptions, postgresArgs } from "./utils/functions";
+} from "../src/scripts/series-drift-repair";
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is not set");
 
-  const { url, hostOptions } = postgresArgs(databaseUrl);
-  const sql = postgres(url, { ...poolOptions(hostOptions), max: 1 });
+  const sql = postgres(databaseUrl, { max: 1 });
   try {
     const [row] = await sql<
       { database: string }[]
