@@ -120,6 +120,7 @@ accurate while regions retain control over their own data.
 - **AC-16** — GIVEN an approved `delete_ao` or `delete_event` request THEN the
   AO/event (and, for `delete_ao`, its events) are deactivated
   (`is_active = false`), never hard-deleted, and no longer render on the map.
+  Their dates from today on are deactivated too; past dates are unchanged.
 - **AC-17** — GIVEN an editor clicks Approve on a request that touches an org
   they cannot edit WHEN the approval is processed THEN nothing is applied and
   the approve fails with UNAUTHORIZED — the UI surfaces the error, telling the
@@ -134,12 +135,17 @@ accurate while regions retain control over their own data.
   email. A key with neither role counts as no credential and gets the
   anonymous UNAUTHORIZED.
 - **AC-19** — GIVEN an applied `edit_event`, `move_event_to_different_ao`,
-  `move_event_to_new_ao` or `move_event_to_new_location` request on an active
-  series THEN its dates from today on follow the change, by the same rules as
-  a series edit in `event.crupdate`: a changed day of week, recurrence or
-  start/end date regenerates those dates; any other change rewrites only the
-  changed fields, and a date marked with a series exception keeps its own
-  value for them. Past dates are unchanged.
+  `move_event_to_new_ao`, `move_event_to_new_location`,
+  `move_ao_to_new_location` or `move_ao_to_different_location` request on an
+  active series THEN its dates from today on follow the change, by the same
+  rules as a series edit in `event.crupdate`: a changed day of week,
+  recurrence or start/end date regenerates those dates; any other change
+  rewrites only the changed fields, and a date marked with a series exception
+  keeps its own value for them. Past dates are unchanged.
+- **AC-20** — GIVEN an applied `create_event` or
+  `create_ao_and_location_and_event` request THEN the new series gets its
+  dates, with its event types, from today or its start date, whichever is
+  later.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -198,6 +204,8 @@ Tiers from `packages/api/src/shared.ts`; per-org scoping via
 10. An applied event edit or move updates the series' future dates, keeps a
     date marked different-time on its own time, and leaves past dates alone
     (AC-19).
+11. An applied create request gives the new series its dates (AC-20), and an
+    applied delete deactivates only today's and later dates (AC-16).
 
 ## 9. Observability
 

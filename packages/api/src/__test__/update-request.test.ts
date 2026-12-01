@@ -96,6 +96,9 @@ vi.mock("../lib/event-handlers", () => ({
 vi.mock("../lib/cascade-service", () => ({
   loadSeriesSnapshot: vi.fn().mockResolvedValue(undefined),
   syncFutureInstancesAfterSeriesEdit: vi.fn(),
+  createEventInstancesForSeries: vi.fn(),
+  softDeleteFutureInstancesForSeries: vi.fn(),
+  softDeleteFutureInstancesForOrg: vi.fn(),
 }));
 
 beforeEach(() => {

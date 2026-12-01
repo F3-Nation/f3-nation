@@ -1,7 +1,7 @@
 /**
- * An approved map update request rewrites a series row directly, outside
- * event.crupdate. These tests check that its current and future dates follow
- * the series the same way they do after a crupdate edit.
+ * An approved map update request writes event rows directly, outside
+ * event.crupdate. These tests check that a series' current and future dates
+ * follow each request the same way they follow a crupdate.
  */
 
 import { and, asc, eq, gte, inArray, lt, schema } from "@acme/db";
@@ -11,7 +11,13 @@ import type { Context } from "../shared";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
 import { createEventInstancesForSeries } from "./cascade-service";
 import {
+  handleCreateEvent,
+  handleCreateLocationAndEvent,
+  handleDeleteAO,
+  handleDeleteEvent,
   handleEditEvent,
+  handleMoveAOToDifferentLocation,
+  handleMoveAOToNewLocation,
   handleMoveEventToDifferentAO,
 } from "./update-request-handlers";
 
@@ -310,5 +316,200 @@ describe("approved move_event_to_different_ao request", () => {
         ),
       );
     expect(pastAfter).toMatchObject({ orgId: ao.id, locationId: location.id });
+  });
+});
+
+const instancesOf = (seriesId: number) =>
+  db
+    .select()
+    .from(schema.eventInstances)
+    .where(eq(schema.eventInstances.seriesId, seriesId))
+    .orderBy(asc(schema.eventInstances.startDate));
+
+const isWednesday = (date: string) =>
+  new Date(`${date}T12:00:00Z`).getUTCDay() === 3;
+
+const location = {
+  locationLat: 36.1,
+  locationLng: -86.7,
+  locationAddress: "100 Main Street",
+  locationCity: "Nashville",
+  locationState: "TN",
+  locationZip: "37201",
+  locationCountry: "US",
+};
+
+describe("approved create requests", () => {
+  it("create_event generates the new series' dates from today with its event types", async () => {
+    const { region, ao, location: loc, eventType } = await createSeries();
+
+    const { eventId } = await handleCreateEvent(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "create_event",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      originalLocationId: loc.id,
+      eventName: "Brand New Beatdown",
+      eventDayOfWeek: "wednesday",
+      eventStartTime: "0600",
+      eventEndTime: "0645",
+      eventTypeIds: [eventType.id],
+    });
+
+    const dates = await instancesOf(eventId!);
+    expect(dates.length).toBeGreaterThan(150);
+    expect(dates[0]!.startDate >= today()).toBe(true);
+    expect(dates.every((i) => isWednesday(i.startDate))).toBe(true);
+    expect(dates[0]).toMatchObject({
+      name: "Brand New Beatdown",
+      orgId: ao.id,
+      locationId: loc.id,
+      startTime: "0600",
+      endTime: "0645",
+      isActive: true,
+    });
+    const types = await db
+      .select({ eventTypeId: schema.eventInstancesXEventTypes.eventTypeId })
+      .from(schema.eventInstancesXEventTypes)
+      .where(
+        eq(schema.eventInstancesXEventTypes.eventInstanceId, dates[0]!.id),
+      );
+    expect(types).toEqual([{ eventTypeId: eventType.id }]);
+  });
+
+  it("create_ao_and_location_and_event generates the new series' dates", async () => {
+    const { region } = await createRegionAndAo();
+    const eventType = await createEventType();
+
+    const { eventId, aoId, locationId } = await handleCreateLocationAndEvent(
+      ctx,
+      {
+        id: crypto.randomUUID(),
+        requestType: "create_ao_and_location_and_event",
+        submittedBy: "editor@example.com",
+        originalRegionId: region.id,
+        aoName: `New AO ${uniqueId()}`,
+        eventName: "Brand New Beatdown",
+        eventDayOfWeek: "wednesday",
+        eventStartTime: "0600",
+        eventEndTime: "0645",
+        eventTypeIds: [eventType.id],
+        ...location,
+      },
+    );
+
+    const dates = await instancesOf(eventId!);
+    expect(dates.length).toBeGreaterThan(150);
+    expect(dates[0]!.startDate >= today()).toBe(true);
+    expect(dates[0]).toMatchObject({
+      orgId: aoId,
+      locationId,
+      startTime: "0600",
+    });
+  });
+});
+
+describe("approved delete requests", () => {
+  it("delete_event deactivates the series' dates from today on and leaves past dates alone", async () => {
+    const { series, past, region } = await createSeries();
+
+    await handleDeleteEvent(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "delete_event",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalEventId: series.id,
+    });
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    expect(future.every((i) => !i.isActive)).toBe(true);
+    const [pastAfter] = await db
+      .select({ isActive: schema.eventInstances.isActive })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter?.isActive).toBe(true);
+  });
+
+  it("delete_ao deactivates its series' dates from today on and leaves other AOs alone", async () => {
+    const { series, past, region, ao } = await createSeries();
+    const other = await createSeries();
+
+    await handleDeleteAO(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "delete_ao",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+    });
+
+    const future = await futureInstances(series.id);
+    expect(future.every((i) => !i.isActive)).toBe(true);
+    const [pastAfter] = await db
+      .select({ isActive: schema.eventInstances.isActive })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter?.isActive).toBe(true);
+    const otherFuture = await futureInstances(other.series.id);
+    expect(otherFuture.every((i) => i.isActive)).toBe(true);
+  });
+});
+
+describe("approved AO location moves", () => {
+  it("move_ao_to_new_location moves the AO's future dates to the new location", async () => {
+    const { series, past, region, ao, location: oldLoc } = await createSeries();
+
+    const { locationId } = await handleMoveAOToNewLocation(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_ao_to_new_location",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      originalLocationId: oldLoc.id,
+      ...location,
+    });
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    expect(future.every((i) => i.locationId === locationId)).toBe(true);
+    const [pastAfter] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter?.locationId).toBe(oldLoc.id);
+  });
+
+  it("move_ao_to_different_location moves future dates but keeps a date marked with an exception", async () => {
+    const { series, region, ao, location: oldLoc } = await createSeries();
+    const destination = await createRegionAndAo();
+    const elsewhere = await createRegionAndAo();
+    const [, exceptionDate] = await futureInstances(series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({
+        locationId: elsewhere.location.id,
+        seriesException: "miscellaneous",
+      })
+      .where(eq(schema.eventInstances.id, exceptionDate!.id));
+
+    await handleMoveAOToDifferentLocation(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_ao_to_different_location",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      originalLocationId: oldLoc.id,
+      newLocationId: destination.location.id,
+    });
+
+    const future = await futureInstances(series.id);
+    const byId = new Map(future.map((i) => [i.id, i]));
+    expect(byId.get(exceptionDate!.id)?.locationId).toBe(elsewhere.location.id);
+    expect(
+      future
+        .filter((i) => i.id !== exceptionDate!.id)
+        .every((i) => i.locationId === destination.location.id),
+    ).toBe(true);
   });
 });

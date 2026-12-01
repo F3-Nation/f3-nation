@@ -24,7 +24,10 @@ import type { UpdateRequestData } from "./types";
 import { logError, logInfo } from "../logger";
 import { createAO, updateAO } from "./ao-handlers";
 import {
+  createEventInstancesForSeries,
   loadSeriesSnapshot,
+  softDeleteFutureInstancesForOrg,
+  softDeleteFutureInstancesForSeries,
   syncFutureInstancesAfterSeriesEdit,
 } from "./cascade-service";
 import { insertEvent, updateEvent, updateEventTypes } from "./event-handlers";
@@ -338,21 +341,59 @@ const withTxCtx = <T>(
   );
 
 /**
- * Runs `fn`, which rewrites the event row, and then brings the event's current
- * and future dates in line with it, all in one transaction. Without this an
- * approved request changes the series but leaves its dates on the old values.
+ * Runs `fn`, which rewrites the given event rows, and then brings each
+ * series' current and future dates in line with it. Call inside a
+ * transaction. Without this an approved request changes the series but
+ * leaves its dates on the old values.
  */
+const syncSeriesAround = async <T>(
+  txCtx: Context,
+  eventIds: number[],
+  fn: () => Promise<T>,
+): Promise<T> => {
+  const before = [];
+  for (const eventId of eventIds) {
+    const snapshot = await loadSeriesSnapshot(txCtx.db, eventId, {
+      lock: true,
+    });
+    if (snapshot) before.push(snapshot);
+  }
+  const result = await fn();
+  for (const snapshot of before) {
+    await syncFutureInstancesAfterSeriesEdit(txCtx.db, snapshot);
+  }
+  return result;
+};
+
+/** `syncSeriesAround` for one event, in its own transaction. */
 const withSeriesSync = <T>(
   ctx: Context,
   eventId: number,
   fn: (txCtx: Context) => Promise<T>,
 ): Promise<T> =>
-  withTxCtx(ctx, async (txCtx) => {
-    const before = await loadSeriesSnapshot(txCtx.db, eventId, { lock: true });
-    const result = await fn(txCtx);
-    if (before) await syncFutureInstancesAfterSeriesEdit(txCtx.db, before);
-    return result;
-  });
+  withTxCtx(ctx, (txCtx) =>
+    syncSeriesAround(txCtx, [eventId], () => fn(txCtx)),
+  );
+
+const eventIdsOfAo = async (ctx: Context, aoId: number) =>
+  (
+    await ctx.db
+      .select({ id: schema.events.id })
+      .from(schema.events)
+      .where(eq(schema.events.orgId, aoId))
+  ).map(({ id }) => id);
+
+/**
+ * Generates the dates of an event just inserted with its event types, from
+ * today or its start date, whichever is later. A one-off event (no day of
+ * week) gets none.
+ */
+const createSeriesInstances = async (txCtx: Context, eventId: number) => {
+  const series = await loadSeriesSnapshot(txCtx.db, eventId);
+  if (series?.isActive && series.dayOfWeek) {
+    await createEventInstancesForSeries(txCtx.db, series);
+  }
+};
 
 const lockAOForUpdate = async (ctx: Context, aoId: number) => {
   const [ao] = await ctx.db
@@ -415,6 +456,7 @@ export const handleCreateLocationAndEvent = async (
       eventId,
       eventTypeIds: request.eventTypeIds,
     });
+    await createSeriesInstances(txCtx, eventId);
 
     return { locationId, aoId, eventId };
   });
@@ -441,6 +483,7 @@ export const handleCreateEvent = async (
       eventId: event.id,
       eventTypeIds: request.eventTypeIds,
     });
+    await createSeriesInstances(txCtx, event.id);
 
     return { eventId: event.id };
   });
@@ -539,10 +582,15 @@ export const handleMoveAOToNewLocation = async (
 
     const locationId = location.id;
 
-    await txCtx.db
-      .update(schema.events)
-      .set({ locationId })
-      .where(eq(schema.events.orgId, request.originalAoId));
+    await syncSeriesAround(
+      txCtx,
+      await eventIdsOfAo(txCtx, request.originalAoId),
+      () =>
+        txCtx.db
+          .update(schema.events)
+          .set({ locationId })
+          .where(eq(schema.events.orgId, request.originalAoId)),
+    );
 
     // Keep the AO's default location in sync with its events.
     await txCtx.db
@@ -581,10 +629,15 @@ export const handleMoveAOToDifferentLocation = async (
       createdLocationId = location.id;
     }
 
-    await txCtx.db
-      .update(schema.events)
-      .set({ locationId })
-      .where(eq(schema.events.orgId, request.originalAoId));
+    await syncSeriesAround(
+      txCtx,
+      await eventIdsOfAo(txCtx, request.originalAoId),
+      () =>
+        txCtx.db
+          .update(schema.events)
+          .set({ locationId })
+          .where(eq(schema.events.orgId, request.originalAoId)),
+    );
 
     // Keep the AO's default location in sync with its events.
     await txCtx.db
@@ -687,10 +740,13 @@ export const handleDeleteEvent = async (
   ctx: Context,
   request: DeleteEventType,
 ) => {
-  await ctx.db
-    .update(schema.events)
-    .set({ isActive: false })
-    .where(eq(schema.events.id, request.originalEventId));
+  await withTxCtx(ctx, async (txCtx) => {
+    await txCtx.db
+      .update(schema.events)
+      .set({ isActive: false })
+      .where(eq(schema.events.id, request.originalEventId));
+    await softDeleteFutureInstancesForSeries(txCtx.db, request.originalEventId);
+  });
 };
 
 export const handleDeleteAO = async (ctx: Context, request: DeleteAOType) => {
@@ -704,5 +760,6 @@ export const handleDeleteAO = async (ctx: Context, request: DeleteAOType) => {
       .update(schema.events)
       .set({ isActive: false })
       .where(eq(schema.events.orgId, request.originalAoId));
+    await softDeleteFutureInstancesForOrg(txCtx.db, request.originalAoId);
   });
 };
