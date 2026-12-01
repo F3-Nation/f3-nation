@@ -172,6 +172,7 @@ overrides:
   "browserslist@<=4.28.6": "4.29.6" # GHSA-c83g-rgw3-j3cx (unbounded memory growth) / GHSA-73wf-gq98-2v4g (prototype write crash via browserslist-stats.json)
   "seroval@<1.6.3": "1.8.1" # GHSA-p6vx-979v-rg4c (fromJSON thenable callable bypass) / GHSA-jp82-f5mq-hwhp (TypedArray memory exhaustion); via solid-js in @tanstack/query-devtools
   "source-map-js@<1.2.2": "1.2.2" # GHSA-68fv-2mgg-jv7q (indexed source-map offset event-loop DoS); via next>postcss
+  "esbuild@<=0.24.2": "0.28.2" # GHSA-67mh-4wv8-2f99 (dev server accepts cross-origin requests); via better-auth>drizzle-kit>@esbuild-kit/core-utils, which pins ~0.18.20 with no patched release. Keep in lockstep with the `esbuild` catalog entry: a second patched version splits the esbuild peer of vite and esbuild-register in packages/db.
 peerDependencyRules:
   allowedVersions:
     eslint-plugin-react>eslint: "10"
