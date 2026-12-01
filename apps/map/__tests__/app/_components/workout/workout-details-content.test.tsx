@@ -1146,6 +1146,41 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(ics).toContain("DTSTART:20261128T070000");
   });
 
+  it("puts dates held elsewhere and dates with a note in the file", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        // Tuesday Nov 24 meets at another location.
+        roostDate({
+          id: 52,
+          seriesId: 1,
+          startDate: "2026-11-24",
+          seriesException: null,
+          locationId: 20,
+          fullAddress: "9 Elm St, Charlotte, NC",
+        }),
+        roostDate({
+          id: 53,
+          startDate: "2026-12-03",
+          seriesException: "miscellaneous",
+          description: "Bring a ruck",
+        }),
+      ],
+    });
+    renderPanel(1);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("RECURRENCE-ID:20261124T051500");
+    expect(ics).toContain("LOCATION:9 Elm St\\, Charlotte\\, NC");
+    expect(ics).toContain("RECURRENCE-ID:20261203T051500");
+    expect(ics.some((l) => l.startsWith("DESCRIPTION:Bring a ruck\\n"))).toBe(
+      true,
+    );
+  });
+
   const roostThursdaySeries: EventById = {
     event: {
       id: 2,

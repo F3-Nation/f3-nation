@@ -38,7 +38,7 @@ import {
 } from "~/utils/workout-schedule";
 import { getEndDateLabel } from "~/utils/get-end-date-label";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
-import { instanceNotes } from "~/utils/instance-notes";
+import { calloutNote, instanceNotes } from "~/utils/instance-notes";
 import { reportQueryError } from "~/utils/report-query-error";
 import { useUpdateEventSearchParams } from "~/utils/hooks/use-update-event-search-params";
 import { ModalType, openModal } from "~/utils/store/modal";
@@ -468,9 +468,9 @@ export const WorkoutDetailsContent = ({
       url: `${window.location.origin}/?locationId=${location.id}&eventId=${event.id}`,
     };
     const startTime = selectedInstance?.startTime ?? event.startTime;
-    // A selected date is that one date at its own time. Otherwise every
-    // schedule the banner shows repeats weekly, minus the known closures and
-    // with the known time changes.
+    // A selected date is that one date at its own time and place. Otherwise
+    // every schedule the banner shows repeats weekly, minus the known
+    // closures and with every other known change on its own date.
     const workouts: IcsWorkout[] = selectedInstance
       ? startTime
         ? [
@@ -484,6 +484,7 @@ export const WorkoutDetailsContent = ({
               endDate: null,
               oneOff: true,
               ...shared,
+              location: selectedInstance.fullAddress ?? location.fullAddress,
             },
           ]
         : []
@@ -504,20 +505,19 @@ export const WorkoutDetailsContent = ({
               startDate: first.startDate,
               endDate: first.endDate,
               oneOff: first.id < 0,
-              closedDates: changes
-                .filter((i) => i.seriesException === "closed")
-                .map((i) => i.startDate),
-              timeChanges: changes.flatMap((i) =>
-                i.seriesException === "different-time" && i.startTime
-                  ? [
-                      {
-                        date: i.startDate,
-                        startTime: i.startTime,
-                        endTime: i.endTime,
-                      },
-                    ]
-                  : [],
-              ),
+              // Every change the map knows of: the next 30 days, the span
+              // the upcoming-instance list covers.
+              exceptions: changes.map((i) => ({
+                date: i.startDate,
+                closed: i.seriesException === "closed",
+                startTime: i.startTime,
+                endTime: i.endTime,
+                location:
+                  i.locationId != null && i.locationId !== location.id
+                    ? (i.fullAddress ?? "Another location")
+                    : null,
+                note: calloutNote(i),
+              })),
               ...shared,
             },
           ];
