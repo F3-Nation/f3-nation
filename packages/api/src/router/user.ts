@@ -21,6 +21,7 @@ import {
   checkHasRoleOnAllOrgs,
   checkHasRoleOnOrg,
 } from "../check-has-role-on-org";
+import { ACT_FOR_USERS_ROLE } from "../acting-user";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
@@ -530,6 +531,16 @@ export const userRouter = {
           ),
       );
       logDebug("api.user.roles_to_delete", { rolesToDelete });
+
+      // Acting for users is granted only to API keys, by a nation admin
+      // through apiKey.grantActForUsers, never to a person.
+      if (
+        newRolesToInsert.some((role) => role.roleName === ACT_FOR_USERS_ROLE)
+      ) {
+        throw new ORPCError("BAD_REQUEST", {
+          message: `The ${ACT_FOR_USERS_ROLE} role can only be given to an API key`,
+        });
+      }
 
       const requireAdminOn = async (orgIds: number[], message: string) => {
         if (

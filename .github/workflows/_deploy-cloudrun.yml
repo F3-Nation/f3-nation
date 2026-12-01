@@ -37,6 +37,11 @@ on:
         description: "Path to the app Dockerfile"
         required: true
         type: string
+      app:
+        description: "Directory under apps/ that apps/Dockerfile.nextjs builds (its APP build arg); empty for an app with its own Dockerfile"
+        required: false
+        type: string
+        default: ""
       build_context:
         description: "Docker build context path"
         required: false
@@ -172,8 +177,7 @@ jobs:
 
       # lint-title is deliberately excluded: it never runs on `push`
       # (pr-title.yml triggers only on `pull_request` and `merge_group`), so a
-      # commit that reached main outside the merge queue has no check-run for
-      # it -- waiting on it here would hang until timeout, not deploy.
+      # commit that reached main outside the merge queue has no check-run for it.
       #
       # NOTE: wait-on-check-action only fails when the filtered check list is
       # completely empty (fail-on-no-checks). Redeploying a tag older than the
@@ -185,7 +189,7 @@ jobs:
         with:
           ref: ${{ steps.release.outputs.sha }}
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-          check-regexp: "^(build|lint|typecheck|format-check|test-coverage|security-audit|db-schema-sync)$"
+          check-regexp: "^(build|lint|typecheck|format-check|test-coverage|test-suites|test-slackbot-postgres|security-audit|db-schema-sync)$"
           wait-interval: 15
           allowed-conclusions: success
 
@@ -237,6 +241,7 @@ jobs:
       - name: Build and push Docker image
         env:
           DOCKERFILE: ${{ inputs.dockerfile }}
+          APP: ${{ inputs.app }}
           BUILD_CONTEXT: ${{ inputs.build_context }}
           IMAGE: ${{ steps.meta.outputs.image }}
           POSTHOG_KEY: ${{ secrets.posthog_key }}
@@ -256,9 +261,13 @@ jobs:
           # Dockerfile turns the key build arg into an image ENV that the
           # bundle reads from process.env at runtime, so a Cloud Run runtime
           # value (even an empty one) overrides it.
+          #
+          # APP picks the app apps/Dockerfile.nextjs builds; the other
+          # Dockerfiles ignore it.
           docker build \
             --platform=linux/amd64 \
             --file "${DOCKERFILE}" \
+            --build-arg APP="${APP}" \
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${POSTHOG_KEY}" \
             --build-arg NEXT_PUBLIC_POSTHOG_SESSION_RECORDING="${POSTHOG_SESSION_RECORDING}" \
             --tag "${IMAGE}" \

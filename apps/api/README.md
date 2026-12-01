@@ -25,7 +25,7 @@ Interactive API docs (via [`@scalar/hono-api-reference`](https://github.com/scal
 
 ## Authentication
 
-Every endpoint is protected except `/v1/ping`, `/v1/status`, `/docs`, and `/docs/openapi.json`. Protected endpoints accept any of:
+Operational routes (`/health` and `/live`) and documentation are public. Authentication for `/v1/*` procedures is declared in the [shared router](../../packages/api/src/router) through its public and protected procedure definitions. Protected endpoints accept any of:
 
 - A session cookie, for browser clients already signed in via [`apps/auth`](../auth)
 - A verified JWT bearer token, for first-party clients (F3 Me and Admin). Tokens are RS256 access tokens from a trusted issuer: one of the origins in the comma-separated `AUTH_TRUSTED_ISSUERS`. Unset, no JWT is accepted. Each is verified against `<issuer>/.well-known/jwks.json` for the issuer its `iss` claim names; a token from any other issuer is rejected without a key fetch, and a malformed `AUTH_TRUSTED_ISSUERS` entry fails startup. The token's `client_id` must also be one of the comma-separated `AUTH_TRUSTED_CLIENT_IDS`: a trusted issuer signs access tokens for every OAuth client registered with it, so a token issued to any other client (such as a third-party app the user signed in to) is rejected. Unset, no JWT is accepted.
@@ -38,6 +38,31 @@ curl -X GET "https://api.f3nation.com/v1/org" \
 ```
 
 API keys have their own role assignments (**Editor** or **Admin**, per org) configured at creation time — they do not inherit the roles of the user who owns them. The owner is recorded for accountability only. Generate and manage keys at `admin.f3nation.com/api-keys` if you're an admin on a region or the F3 Nation organization. See `/docs` for the full auth contract, error responses, and rate limits.
+
+#### Calls on behalf of an F3 user
+
+A first-party app that another platform signs people in to, such as the Slack bot, can make a call on behalf of one F3 user by adding an `acting-user-id` header with that user's id ([ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md)). The API then authorizes the call with that user's own roles, read for the request, and records them as the actor in audit history; the key's own roles add nothing. The call must pass all of these, or it is refused:
+
+- The key holds the **act-for-users** role (`act_for_users`). The org it is granted on is the delegation's scope: the call reaches only resources at or under that org, and an endpoint acting on the user's own record needs it granted on F3 Nation.
+- The endpoint accepts delegated calls. Most don't, and API-key management and nation-admin endpoints never do.
+- The acting user exists and is active.
+
+The header with any other credential (a signed-in session, a user access token, a key without the role) is refused with `ACTING_USER_NOT_ALLOWED`; an unknown or inactive user with `ACTING_USER_INVALID`; a malformed id with `BAD_REQUEST`.
+
+Only an F3 Nation admin, signed in with their own account, can grant or remove the role, and never through the key-creation form:
+
+```bash
+# Grant: the key may act for users at or under org 1 (F3 Nation)
+curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"orgId": 1}'
+
+# Remove the grant on org 1. With no other grant left, the key's next call naming an acting user is refused
+curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users/1" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+```
+
+No path that grants roles to people accepts this role.
 
 ## Local Development
 

@@ -19,12 +19,12 @@ from dataclasses import dataclass
 from logging import Logger
 from typing import Any
 
-from f3_data_models.models import Attendance, AttendanceType, EventInstance, Org
+from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_
 
-from application.attendance import CO_Q_TYPE_ID, Q_TYPE_ID, AttendanceData
+from application.attendance import AttendanceData
 from application.attendance.service import AttendanceService
 from application.event_instance import EventInstanceData
 from application.event_instance.service import EventInstanceService
@@ -42,10 +42,12 @@ from infrastructure.api_client import (
 from utilities import constants, storage
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form, update_submission_wait_view
+from utilities.constants import LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import event_attendance_query, get_admin_users, get_aoq_users
 from utilities.helper_functions import (
     current_date_cst,
+    escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
     get_location_display_name,
@@ -173,10 +175,13 @@ def post_hc_thread_reply(
     slack_user_id: str,
     is_hc: bool,
     event_instance_id: int | None = None,
+    user_label: str | None = None,
 ) -> None:
     """Post an optional announcement in the preblast thread when a user HCs or Un-HCs.
 
-    Uses ``PreblastService`` deduplication helpers to avoid duplicate replies.
+    Uses ``PreblastService`` deduplication helpers to avoid duplicate replies. The user is named by an ``@`` mention of
+    ``slack_user_id`` unless ``user_label`` (mrkdwn, already escaped) is given, as it must be when ``slack_user_id``
+    belongs to another workspace.
     """
     option = region_record.hc_announce_option
     if not option or option == "off" or not preblast_channel or not preblast_ts:
@@ -195,7 +200,7 @@ def post_hc_thread_reply(
         except Exception as e:
             logger.warning(f"HC dedupe check failed for event {event_instance_id}: {e}")
 
-    user_mention = f"<@{slack_user_id}>"
+    user_mention = user_label or f"<@{slack_user_id}>"
     if option == "snarky":
         responses = constants.HC_SNARKY_RESPONSES if is_hc else constants.UNHC_SNARKY_RESPONSES
         text = random.choice(responses).format(user=user_mention)
@@ -280,7 +285,7 @@ def build_event_preblast_select_form(
         attendance_filter=[
             Attendance.user_id == user_id,
             Attendance.is_planned,
-            Attendance.attendance_types.any(AttendanceType.id.in_([Q_TYPE_ID, CO_Q_TYPE_ID])),
+            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
         ],
         event_filter=[
             EventInstance.start_date >= current_date_cst(),
@@ -518,7 +523,7 @@ def _build_and_show_preblast_form(
     initial_coq_slack_ids = [
         preblast_info.attendance_slack_dict[attendance["user_id"]]
         for attendance in preblast_info.attendance_records
-        if CO_Q_TYPE_ID in attendance.get("attendance_type_ids", [])
+        if attendance.get("attendance_type") == Attendance_Type.co_q
         and preblast_info.attendance_slack_dict
         and attendance["user_id"] in preblast_info.attendance_slack_dict
     ]
@@ -678,7 +683,7 @@ def handle_event_preblast_edit(
                 (
                     attendance.user_id
                     for attendance in planned_attendance
-                    if Q_TYPE_ID in attendance.attendance_type_ids
+                    if attendance.attendance_type == Attendance_Type.q
                 ),
                 None,
             )
@@ -888,7 +893,8 @@ def _format_attendance_user(attendance: AttendanceData, attendance_slack_dict: d
     slack_id = attendance_slack_dict.get(attendance.user_id)
     if slack_id:
         return f"<@{slack_id}>"
-    return f"@{attendance.f3_name or 'Unknown'}"
+    # The F3 name is member-supplied, so it is escaped before going into mrkdwn.
+    return f"@{escape_mrkdwn(attendance.f3_name or 'Unknown')}"
 
 
 # ---------------------------------------------------------------------------
@@ -921,17 +927,13 @@ def send_preblast(
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
     q_attendance = next(
-        (r for r in preblast_info.attendance_records if Q_TYPE_ID in r.get("attendance_type_ids", [])),
+        (r for r in preblast_info.attendance_records if r.get("attendance_type") == Attendance_Type.q),
         None,
     )
     q_slack_id = None
     if q_attendance and preblast_info.attendance_slack_dict:
         q_slack_id = preblast_info.attendance_slack_dict.get(q_attendance["user_id"])
-    q_list = [
-        r
-        for r in preblast_info.attendance_records
-        if bool({Q_TYPE_ID, CO_Q_TYPE_ID}.intersection(r.get("attendance_type_ids", [])))
-    ]
+    q_list = [r for r in preblast_info.attendance_records if r.get("attendance_type") in LEADER_ATTENDANCE_TYPES]
 
     blocks = list(preblast_info.preblast_blocks)
     blocks.extend(
@@ -1137,15 +1139,11 @@ def build_preblast_info(
         )
         user_id = user_obj.user_id
         user_is_q = any(
-            att.user_id == user_id
-            for att in attendance_data
-            if bool({Q_TYPE_ID, CO_Q_TYPE_ID}.intersection(att.attendance_type_ids))
+            att.user_id == user_id for att in attendance_data if att.attendance_type in LEADER_ATTENDANCE_TYPES
         )
 
     # Build Q list with Slack mentions
-    q_attendance = [
-        att for att in attendance_data if bool({Q_TYPE_ID, CO_Q_TYPE_ID}.intersection(att.attendance_type_ids))
-    ]
+    q_attendance = [att for att in attendance_data if att.attendance_type in LEADER_ATTENDANCE_TYPES]
     q_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in q_attendance]
     q_list = " ".join(q_mentions) if q_mentions else "Open!"
     if not q_attendance:
@@ -1308,9 +1306,7 @@ def _user_is_q(event_instance_id: int, user_id: int) -> bool:
     only refreshed when the preblast message is rewritten.
     """
     attendance = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
-    return any(
-        att.user_id == user_id and {Q_TYPE_ID, CO_Q_TYPE_ID}.intersection(att.attendance_type_ids) for att in attendance
-    )
+    return any(att.user_id == user_id and att.attendance_type in LEADER_ATTENDANCE_TYPES for att in attendance)
 
 
 def handle_event_preblast_action(
@@ -1322,6 +1318,8 @@ def handle_event_preblast_action(
     )
     event_instance_id = safe_get(metadata, "event_instance_id")
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    # The F3 user linked to the Slack user Slack authenticated on this request,
+    # so it may name them as the acting user when they HC themself.
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
     view_id = safe_get(body, "view", "id")
 
@@ -1331,9 +1329,10 @@ def handle_event_preblast_action(
         # In-modal actions
         if action_id == actions.EVENT_PREBLAST_HC:
             try:
-                svc.add_hc(event_instance_id, user_id)
+                svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
             except Exception as e:
-                logger.warning(f"Error HC for event {event_instance_id}: {e}")
+                # The API's error body says why, e.g. ACTING_USER_NOT_ALLOWED.
+                logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
                 post_hc_failure_ephemeral(
                     body,
                     client,
@@ -1375,8 +1374,7 @@ def handle_event_preblast_action(
                 b.as_form_field()
                 for b in get_preblast_action_blocks(
                     has_q=any(
-                        bool({Q_TYPE_ID, CO_Q_TYPE_ID}.intersection(r.get("attendance_type_ids", [])))
-                        for r in preblast_info.attendance_records
+                        r.get("attendance_type") in LEADER_ATTENDANCE_TYPES for r in preblast_info.attendance_records
                     ),
                     event_instance_id=event_instance_id,
                 )
@@ -1465,9 +1463,9 @@ def handle_event_preblast_action(
                     return
             else:
                 try:
-                    svc.add_hc(event_instance_id, user_id)
+                    svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
-                    logger.warning(f"Error HC for event {event_instance_id}: {e}")
+                    logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
                     post_hc_failure_ephemeral(
                         body,
                         client,
@@ -1482,7 +1480,7 @@ def handle_event_preblast_action(
             q_id_list = [
                 r.get("user_id")
                 for r in preblast_info.attendance_records
-                if bool({Q_TYPE_ID, CO_Q_TYPE_ID}.intersection(r.get("attendance_type_ids", [])))
+                if r.get("attendance_type") in LEADER_ATTENDANCE_TYPES
             ]
             metadata = {
                 "event_instance_id": event_instance_id,

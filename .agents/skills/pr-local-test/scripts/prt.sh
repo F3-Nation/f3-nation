@@ -124,7 +124,7 @@ group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 resolve_node() {
   local sha="$1" versions d
   NODE_NOTE="" NODE_BIN="" PNPM_DIR=""
-  versions=$(git -C "$MAIN" grep -h '^FROM node:' "$sha" -- 'apps/*/Dockerfile' 2>/dev/null \
+  versions=$(git -C "$MAIN" grep -h '^FROM node:' "$sha" -- 'apps/*/Dockerfile' 'apps/Dockerfile.*' 2>/dev/null \
     | sed -E 's/^FROM node:([^ ]+).*/\1/' | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/' | sort -u || true)
   if [ "$(printf '%s\n' "$versions" | grep -c .)" = 1 ] && [[ "$versions" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     NODE_V=$versions

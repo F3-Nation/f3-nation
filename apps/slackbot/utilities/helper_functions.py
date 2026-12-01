@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import threading
 import traceback
 import uuid
 from collections.abc import Mapping
@@ -30,7 +31,6 @@ from f3_data_models.models import (
 from f3_data_models.utils import DbManager, session_scope
 from slack_bolt.oauth.oauth_settings import OAuthSettings
 from slack_sdk.errors import SlackApiError
-from slack_sdk.oauth.installation_store import FileInstallationStore
 from slack_sdk.oauth.state_store import FileOAuthStateStore
 from slack_sdk.web import SlackResponse, WebClient
 from sqlalchemy import select, text
@@ -39,9 +39,42 @@ from sqlalchemy.dialects.postgresql import insert
 from utilities import constants, storage
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
+from utilities.slack_tokens.store import SlackSpaceInstallationStore
 
 REGION_RECORDS: Dict[str, SlackSettings] = {}
 SLACK_USERS: Dict[tuple[str, str], SlackUser] = {}
+_REGION_RECORDS_REFRESH_LOCK = threading.RLock()
+_SLACK_USERS_REFRESH_LOCK = threading.RLock()
+
+
+def _replace_cache_in_place(cache: dict, fresh: dict) -> None:
+    """Replace cache entries in place without ever leaving the dict empty.
+
+    Callers import `SLACK_USERS` and `REGION_RECORDS` by reference and read
+    them without the refresh lock. Calling `.clear()` before `.update()`
+    exposes an empty dict to concurrent threads: direct `.get()` readers see
+    a miss, and `ensure_*_loaded` callers miss the fast path and block on
+    the refresh lock.
+    """
+    cache.update(fresh)
+    for stale_key in list(cache.keys() - fresh.keys()):
+        cache.pop(stale_key, None)
+
+
+def ensure_slack_users_loaded() -> None:
+    if SLACK_USERS:
+        return
+    with _SLACK_USERS_REFRESH_LOCK:
+        if not SLACK_USERS:
+            update_local_slack_users()
+
+
+def ensure_region_records_loaded() -> None:
+    if REGION_RECORDS:
+        return
+    with _REGION_RECORDS_REFRESH_LOCK:
+        if not REGION_RECORDS:
+            update_local_region_records()
 
 
 def get_location_display_name(location: Location) -> str:
@@ -127,7 +160,8 @@ def get_oauth_settings():
             client_id=os.environ[constants.SLACK_CLIENT_ID],
             client_secret=os.environ[constants.SLACK_CLIENT_SECRET],
             scopes=os.environ[constants.SLACK_SCOPES].split(","),
-            installation_store=FileInstallationStore(base_dir="/mnt/oauth_installations"),
+            installation_store=SlackSpaceInstallationStore(),
+            installation_store_bot_only=True,
             state_store=FileOAuthStateStore(expiration_seconds=600, base_dir="/mnt/oauth_states"),
         )
 
@@ -327,15 +361,13 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
     if not team_id:
         raise ValueError("Slack team ID is required")
     if not constants.is_production_deployment():
-        if not SLACK_USERS:
-            update_local_slack_users()
+        ensure_slack_users_loaded()
         cached_user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
         if cached_user and safe_get(cached_user, "user_id"):
             return cached_user
         return create_user({"id": slack_user_id}, region_record.org_id, team_id=team_id)
 
-    if not SLACK_USERS:
-        update_local_slack_users()
+    ensure_slack_users_loaded()
 
     user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
     # An unlinked cached identity can be linked when a member email becomes available.
@@ -502,29 +534,67 @@ def update_local_slack_users(slack_user: SlackUser = None) -> None:
     if slack_user:
         SLACK_USERS[(slack_user.slack_team_id, slack_user.slack_id)] = slack_user
         return
-    slack_users: List[SlackUser] = DbManager.find_records(SlackUser, filters=[True])
-    selected = {}
-    for user in sorted(
-        slack_users,
-        key=lambda user: (
-            safe_get(user, "slack_updated") is None,
-            -(safe_get(user, "slack_updated") or 0),
-            safe_get(user, "id") or 0,
-        ),
-    ):
-        selected.setdefault((user.slack_team_id, user.slack_id), user)
-    SLACK_USERS.clear()
-    SLACK_USERS.update(selected)
+    with _SLACK_USERS_REFRESH_LOCK:
+        slack_users: List[SlackUser] = DbManager.find_records(SlackUser, filters=[True])
+        selected = {}
+        for user in sorted(
+            slack_users,
+            key=lambda user: (
+                safe_get(user, "slack_updated") is None,
+                -(safe_get(user, "slack_updated") or 0),
+                safe_get(user, "id") or 0,
+            ),
+        ):
+            selected.setdefault((user.slack_team_id, user.slack_id), user)
+        _replace_cache_in_place(SLACK_USERS, selected)
+
+
+def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> SlackSettings | None:
+    """The workspace's stored settings, or None if the row has none or they are invalid.
+
+    Invalid settings are logged at ERROR (`slack.settings.invalid`) for an
+    operator to repair; the caller runs the workspace on starter settings.
+    """
+    settings = safe_get(slack_space, "settings")
+    if settings is None:
+        return None
+    error_type = None
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except (TypeError, json.JSONDecodeError) as e:
+            error_type = type(e).__name__
+    if error_type is None and (not isinstance(settings, Mapping) or settings.get("team_id") != team_id):
+        error_type = "team_id_mismatch" if isinstance(settings, Mapping) else "not_an_object"
+    if error_type is None:
+        try:
+            return SlackSettings(**settings)
+        except (TypeError, ValueError) as e:
+            error_type = type(e).__name__
+    event = "slack.settings.invalid"
+    logging.getLogger(__name__).error(
+        event, extra={"json_fields": {"event": event, "team_id": team_id, "error_type": error_type}}
+    )
+    return None
 
 
 def get_region_record(team_id: str, body, context, client, logger) -> SlackSettings:
-    if not REGION_RECORDS:
-        update_local_region_records()
+    ensure_region_records_loaded()
 
     region_record: SlackSettings | None = safe_get(REGION_RECORDS, team_id)
     team_domain = safe_get(body, "team", "domain")
 
     if not region_record:
+        slack_space_record: SlackSpace | None = DbManager.find_first_record(
+            SlackSpace, filters=[SlackSpace.team_id == team_id]
+        )
+        # Another process may have configured this workspace after this one
+        # loaded its cache; its settings are the source of truth.
+        stored = parse_stored_settings(slack_space_record, team_id)
+        if stored:
+            REGION_RECORDS[team_id] = stored
+            return stored
+
         try:
             team_info = client.team_info()
             team_name = team_info["team"]["name"]
@@ -537,7 +607,6 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
 
         settings_starters = {
             "team_id": team_id,
-            "bot_token": context["bot_token"],
             "workspace_name": team_name,
         }
         region_record = SlackSettings(**settings_starters)
@@ -545,13 +614,18 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
             settings_starters.update({"org_id": org_record.id})
             region_record = SlackSettings(**settings_starters)
 
-        slack_space_record = SlackSpace(
-            team_id=team_id,
-            workspace_name=team_name,
-            bot_token=context["bot_token"],
-            settings=region_record.__dict__,
-        )
-        slack_space_record: SlackSpace = DbManager.create_record(slack_space_record)
+        # The installation store creates the row (with its token) at install time,
+        # so normally this only fills in the settings; the token is never written here.
+        # Settings that exist but failed to parse are left for an operator to repair.
+        if slack_space_record:
+            if slack_space_record.settings is None:
+                DbManager.update_record(
+                    SlackSpace, slack_space_record.id, {SlackSpace.settings: region_record.__dict__}
+                )
+        else:
+            slack_space_record = DbManager.create_record(
+                SlackSpace(team_id=team_id, workspace_name=team_name, settings=region_record.__dict__)
+            )
 
         if org_record and LOCAL_DEVELOPMENT:
             # Connect the org to the slack space
@@ -578,17 +652,6 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
 
         org_id = org_record.id if org_record else None
         populate_users(client, team_id, org_id)
-
-    else:
-        # Update the bot token if it has changed
-        if context.get("bot_token") and context.get("bot_token") != region_record.bot_token:
-            region_record.bot_token = context["bot_token"]
-            DbManager.update_record(
-                SlackSpace,
-                safe_get(DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id]), "id"),
-                {SlackSpace.settings: region_record.__dict__, SlackSpace.bot_token: context["bot_token"]},
-            )
-            REGION_RECORDS[team_id] = region_record
 
     return region_record
 
@@ -671,29 +734,28 @@ def get_request_type(body: dict) -> Tuple[str]:
 
 def update_local_region_records() -> None:
     print("Updating local region records...")
-    slack_space_records: List[SlackSpace] = DbManager.find_records(SlackSpace, filters=[True])
-    region_records = []
-    for slack_space in slack_space_records:
-        settings = safe_get(slack_space, "settings")
-        if isinstance(settings, str):
+    with _REGION_RECORDS_REFRESH_LOCK:
+        slack_space_records: List[SlackSpace] = DbManager.find_records(SlackSpace, filters=[True])
+        region_records = []
+        for slack_space in slack_space_records:
+            settings = safe_get(slack_space, "settings")
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except (TypeError, json.JSONDecodeError):
+                    settings = None
+
+            team_id = safe_get(slack_space, "team_id")
+            if not isinstance(settings, Mapping) or not settings.get("team_id") or settings.get("team_id") != team_id:
+                logging.getLogger(__name__).warning("Skipping Slack workspace with invalid settings")
+                continue
+
             try:
-                settings = json.loads(settings)
-            except (TypeError, json.JSONDecodeError):
-                settings = None
+                region_records.append(SlackSettings(**settings))
+            except (TypeError, ValueError):
+                logging.getLogger(__name__).warning("Skipping Slack workspace with invalid settings")
 
-        team_id = safe_get(slack_space, "team_id")
-        if not isinstance(settings, Mapping) or not settings.get("team_id") or settings.get("team_id") != team_id:
-            logging.getLogger(__name__).warning("Skipping Slack workspace with invalid settings")
-            continue
-
-        try:
-            region_records.append(SlackSettings(**settings))
-        except (TypeError, ValueError):
-            logging.getLogger(__name__).warning("Skipping Slack workspace with invalid settings")
-
-    global REGION_RECORDS
-    REGION_RECORDS.clear()
-    REGION_RECORDS.update({region.team_id: region for region in region_records})
+        _replace_cache_in_place(REGION_RECORDS, {region.team_id: region for region in region_records})
 
 
 def parse_rich_block(
@@ -984,7 +1046,8 @@ def upload_files_to_storage(
     logger: Logger,
     enforce_square: bool = False,
     max_height: int = None,
-    bucket_name: str = None,
+    *,
+    bucket_name: str,
     file_name: str = None,
     enforce_png: bool = False,
 ) -> Tuple[List[str], List[Dict[str, Any]], List[str], List[str]]:
@@ -1002,8 +1065,6 @@ def upload_files_to_storage(
     file_ids = [file["id"] for file in files]
     low_res_file_list = []
     from PIL import Image
-
-    bucket_name = bucket_name or "backblast-images"
 
     for file in files or []:
         stored_names = []
@@ -1195,4 +1256,45 @@ def error_stack(exc: BaseException) -> str:
     return " <- ".join(
         f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}"
         for f in reversed(traceback.extract_tb(exc.__traceback__)[-5:])
+    )
+
+
+def _bounded_slack_error(error: SlackApiError) -> str:
+    """Slack's short error code, or ``unclassified`` when it doesn't look like one."""
+    try:
+        code = error.response.get("error")
+    except Exception:
+        # A missing or unreadable response must not replace the caller's handling with a new failure.
+        code = None
+    if (
+        isinstance(code, str)
+        and re.fullmatch(r"[a-z0-9_]{1,64}", code)
+        and not code.startswith(("xox", "xapp", "secret"))
+    ):
+        return code
+    return "unclassified"
+
+
+def log_error_event(
+    logger: Logger, event: str, error: BaseException, *, level: int = logging.ERROR, **context: str | int | None
+) -> None:
+    """Log a caught error as a fixed event with the caller's IDs, at ERROR unless the caller recovers from it.
+
+    The exception message, Slack response and SQL parameters can carry credentials or member data, so only
+    the class name, a bounded Slack error code and the frame locations from `error_stack` are kept. Callers
+    pass IDs in `context`, never names.
+    """
+    name = type(error).__name__
+    fields: dict[str, Any] = {
+        **context,
+        "error_type": name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception",
+    }
+    if isinstance(error, SlackApiError):
+        fields["slack_error"] = _bounded_slack_error(error)
+    message = " ".join([event, *(f"{key}={value}" for key, value in fields.items())])
+    logger.log(
+        level,
+        "%s",
+        message,
+        extra={"json_fields": {"event": event, **fields, "error_stack": error_stack(error)}},
     )

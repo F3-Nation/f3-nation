@@ -18,15 +18,19 @@ Different developers use different assistants. To keep one source of truth, this
 repo uses the **`AGENTS.md` standard** as canonical and adds thin pointer files
 so each tool resolves to the same content:
 
-| Tool                         | Entry point it reads                                                    | What it contains                    |
-| ---------------------------- | ----------------------------------------------------------------------- | ----------------------------------- |
-| **All / standard**           | [`AGENTS.md`](../AGENTS.md) (root + per-app)                            | Canonical conventions               |
-| **Claude** (Claude Code)     | [`AGENTS.md`](../AGENTS.md) (root + per-app)                            | Read directly; no `CLAUDE.md`       |
-| **Claude Code Review, Qodo** | `REVIEW.md` (Qodo: with `enable_review_md`)                             | Code-review rules                   |
-| **GitHub Copilot**           | `.github/copilot-instructions.md`                                       | Pointer → `AGENTS.md` + `REVIEW.md` |
-| **CodeRabbit**               | `AGENTS.md` (root + per-area) + `REVIEW.md` via `.coderabbit.yaml`      | Conventions + code-review rules     |
-| **Greptile**                 | `AGENTS.md` + per-area files and `REVIEW.md` via `.greptile/files.json` | Conventions + code-review rules     |
-| **Cursor**                   | `.cursor/rules/*.mdc`                                                   | Pointer → `AGENTS.md` + this guide  |
+| Tool                     | Entry point it reads                                                    | What it contains                    |
+| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------- |
+| **All / standard**       | [`AGENTS.md`](../AGENTS.md) (root + per-app)                            | Canonical conventions               |
+| **Claude** (Claude Code) | [`AGENTS.md`](../AGENTS.md) (root + per-app)                            | Read directly; no `CLAUDE.md`       |
+| **Claude Code Review**   | `REVIEW.md`                                                             | Code-review rules                   |
+| **Qodo**                 | `REVIEW.md` via `.pr_agent.toml`                                        | Code-review rules                   |
+| **GitHub Copilot**       | `.github/copilot-instructions.md`                                       | Pointer → `AGENTS.md` + `REVIEW.md` |
+| **CodeRabbit**           | `AGENTS.md` (root + per-area) + `REVIEW.md` via `.coderabbit.yaml`      | Conventions + code-review rules     |
+| **Greptile**             | `AGENTS.md` + per-area files and `REVIEW.md` via `.greptile/files.json` | Conventions + code-review rules     |
+| **Cursor**               | `.cursor/rules/*.mdc`                                                   | Pointer → `AGENTS.md` + this guide  |
+
+`.pr_agent.toml` also sets where Qodo posts its findings: inline on the
+changed lines, so each can be answered in its own thread, plus a summary.
 
 `.coderabbit.yaml` also holds per-path review instructions and pre-merge
 checks, and `.greptile/config.json` holds Greptile's scoped rules. Each names
@@ -83,13 +87,25 @@ guarantees:
 | `publicProcedure`           | No auth. Rate-limited only, no `ctx.db`. Safe for truly public data that needs no DB access (e.g. `ping`).                                                                                                                                                                                                                                                                              |
 | `publicReadProcedure`       | No auth required; session is resolved if present but never asserted, `ctx.db` is available. Safe for public surfaces (e.g. the map's browse/search) whose response — or, for the rare write on this tier, effect — is fine for an anonymous caller. Audit the payload before adding an endpoint here: no user emails, no data scoped to "mine" without a real session to define "mine". |
 | `protectedProcedure`        | A valid session/credential exists; an API key with no editor or admin role counts as no credential. **Does _not_ check what that user may touch.**                                                                                                                                                                                                                                      |
-| `personalUserProcedure`     | A user session or Auth access token exists; rejects API-key sessions. Personal handlers must still scope resources to that user.                                                                                                                                                                                                                                                        |
+| `personalUserProcedure`     | A user session or Auth access token exists; rejects API-key sessions, except a delegated call whose act-for-users grant is on F3 Nation. Personal handlers must still scope resources to that user.                                                                                                                                                                                     |
 | `editorProcedure`           | Caller has editor or admin role on **any** org. Resource-scoped auth (`checkHasRoleOnOrg`) is still required for specific resources.                                                                                                                                                                                                                                                    |
 | `adminProcedure`            | Caller has admin role on **any** org. Resource-scoped auth still required.                                                                                                                                                                                                                                                                                                              |
 | `permissionProcedure(...p)` | For each of `p` (`Permission`s from `@acme/shared/app/permissions`), the caller has some role on **any** org that includes it; different roles and orgs may supply different permissions. The handler must still call `ctx.assertPermissionsOnOrg(orgId)` for the org it acts on, which checks the same list. The API docs list `p` on the endpoint automatically.                      |
 | `nationAdminProcedure`      | Caller has the nation-level admin role specifically.                                                                                                                                                                                                                                                                                                                                    |
 | `revalidateAuthProcedure`   | Accepts either a valid `SUPER_ADMIN_API_KEY` header or a nation admin session. Used for cache revalidation.                                                                                                                                                                                                                                                                             |
 | `apiKeyProcedure`           | Accepts a valid API key (`x-api-key` header), either the super-admin key or a DB-registered key.                                                                                                                                                                                                                                                                                        |
+
+A request carrying the `acting-user-id` header (an API key acting for an F3
+user, [ADR 0006](adr/0006-first-party-app-acts-for-a-user.md)) is refused on
+every procedure unless it opts in with `.meta({ actsForUser: true })`. Opt in
+only where the API itself enforces every rule that governs the action, and
+never on API-key management or nation-admin procedures. On a delegated call
+`ctx.session` holds the acting user's id and roles, narrowed to the key's
+scope, while `ctx.session.apiKey` still names the key, so every check that
+refuses API keys keeps refusing it unless it says otherwise:
+`personalUserProcedure` admits a delegated call whose grant is on F3 Nation. A check that treats the caller as "self"
+accepts a delegated call only when it checks the resource is inside the
+scope (`isOrgInDelegationScope`).
 
 ### The critical pitfall: `protectedProcedure` ≠ authorized
 

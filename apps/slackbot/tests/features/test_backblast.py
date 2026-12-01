@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pytest
-from f3_data_models.models import EventInstance, EventType_x_EventInstance, Org
+from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_EventInstance, Org
 
 from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
 from utilities.slack import actions, forms
@@ -489,3 +489,122 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
     assert view["callback_id"] == actions.BACKBLAST_EDIT_CALLBACK_ID
     assert "submit" in view
     assert event_record.event_types == original_event_types
+
+
+def test_downrange_cross_post_continues_after_a_client_lookup_error(
+    region_record, submission_body, posting_context, monkeypatch
+):
+    event_record = SimpleNamespace(
+        id=42,
+        start_date=datetime.date(2026, 9, 30),
+        org=posting_context.ao_record,
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        location_id=None,
+        meta={},
+    )
+    submission_body["view"]["callback_id"] = actions.BACKBLAST_EDIT_CALLBACK_ID
+    submission_body["view"]["private_metadata"] = json.dumps(
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456"}
+    )
+    for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
+        del submission_body["view"]["state"]["values"][action]
+
+    # Two PAX whose home regions (100, 200) both accept downrange cross-posts.
+    spaces = {
+        1: SimpleNamespace(
+            id=1,
+            team_id="T_FIRST",
+            settings={"team_id": "T_FIRST", "downrange_channel_posting": "enabled", "downrange_channel": "C_DR1"},
+        ),
+        2: SimpleNamespace(
+            id=2,
+            team_id="T_SECOND",
+            settings={"team_id": "T_SECOND", "downrange_channel_posting": "enabled", "downrange_channel": "C_DR2"},
+        ),
+    }
+    links = iter([SimpleNamespace(slack_space_id=1), SimpleNamespace(slack_space_id=2)])
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        if model is Org:
+            return SimpleNamespace(id=10, name="Test Region")
+        return spaces[record_id]
+
+    def find_records(model, *args, **kwargs):
+        if getattr(model, "__name__", "") == "User":
+            return [
+                SimpleNamespace(id=1, home_region_id=100, f3_name="One"),
+                SimpleNamespace(id=2, home_region_id=200, f3_name="Two"),
+            ]
+        return []
+
+    db_manager = posting_context.db_manager
+    db_manager.get.side_effect = get_record
+    db_manager.find_records.side_effect = find_records
+    db_manager.find_first_record.side_effect = lambda *args, **kwargs: next(links)
+
+    second_client = MagicMock()
+    second_client.chat_postMessage.return_value = {"channel": "C_DR2", "ts": "999.000"}
+
+    def client_for_team(team_id):
+        if team_id == "T_FIRST":
+            raise RuntimeError("lookup failed")
+        return second_client
+
+    monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
+    monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    second_client.chat_postMessage.assert_called_once()
+    assert second_client.chat_postMessage.call_args.kwargs["channel"] == "C_DR2"
+
+
+def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={},
+        backblast_ts=None,
+        pax_count=None,
+        backblast_rich=None,
+        backblast=None,
+    )
+
+    def attendance(slack_id, attendance_type):
+        return MagicMock(
+            attendance_type=attendance_type,
+            slack_users=[SimpleNamespace(slack_id=slack_id, slack_team_id=region_record.team_id)],
+        )
+
+    client = MagicMock()
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = lambda model, *_a, **_k: (
+            event_record if model is EventInstance else SimpleNamespace(id=10, event_types=[])
+        )
+        db_manager.find_records.return_value = [
+            attendance("U_PAX", Attendance_Type.pax),
+            attendance("U_COQ", Attendance_Type.co_q),
+            attendance("U_Q", Attendance_Type.q),
+        ]
+
+        build_backblast_form(
+            body={"user": {"id": "U_PAX"}, "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}]},
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = (client.views_update.call_args or client.views_open.call_args).kwargs["view"]
+    elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
+    assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
+    assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]

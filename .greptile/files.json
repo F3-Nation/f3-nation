@@ -1,6 +1,16 @@
 {
   "files": [
     {
+      "path": "docs/specs/api-database-recovery.md",
+      "description": "API-only database pool recovery, timeout progress tracking, bounded health probes and platform liveness. Acceptance criteria and operational boundaries.",
+      "scope": [
+        "apps/api/**",
+        "packages/db/**",
+        "packages/api/src/__test__/**",
+        ".github/workflows/deploy-api.yml"
+      ]
+    },
+    {
       "path": "docs/specs/admin-user-home-region.md",
       "description": "Source-admin home-region correction permissions, active destination validation, concurrency, confirmation and attribution; no member notifications.",
       "scope": [
@@ -240,6 +250,11 @@
       "scope": ["packages/api/**"]
     },
     {
+      "path": "docs/specs/slack-calendar-home-other-regions.md",
+      "description": "Feature spec: Slack Calendar Home showing other regions' events. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -267,6 +282,11 @@
     {
       "path": "docs/specs/slackbot-series-time-exceptions.md",
       "description": "Feature spec: Slackbot series time exceptions. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slackbot-token-rotation.md",
+      "description": "Feature spec: Slackbot token rotation. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
     },
     {

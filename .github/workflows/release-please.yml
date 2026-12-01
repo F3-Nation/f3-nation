@@ -19,10 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: release-please
     outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
       prs_created: ${{ steps.release.outputs.prs_created }}
       prs: ${{ steps.release.outputs.prs }}
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         id: app-token
         with:
           app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
@@ -33,6 +34,23 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  # Starts release-plan.yml, which files the Staging plans for the release
+  # this push cut. claude-code-action doesn't run on push events, so the plans
+  # are filed from a workflow_dispatch run.
+  request-release-plan:
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # start release-plan.yml
+    steps:
+      - name: Start release-plan.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.sha }}
+        run: gh workflow run release-plan.yml --repo "$REPO" --ref main -f merge_sha="$MERGE_SHA"
 
   # `uv lock` can run build backends named in the release PR branch. The
   # release-branches ruleset (scripts/release-protections.sh) lets only the
@@ -57,7 +75,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.8"
+          version: "0.13.9"
           enable-cache: false
 
       # locked-at records the commit the lock was built from, so push-uv-lock
@@ -95,7 +113,7 @@ jobs:
           name: uv-lock-${{ matrix.pr.number }}
           path: ${{ runner.temp }}/uv-lock
 
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         id: app-token
         with:
           app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}

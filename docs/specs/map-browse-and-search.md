@@ -47,7 +47,7 @@ city X" to "this workout, this address, this time" in a few interactions.
   WHEN the user clicks the cluster THEN the map zooms toward its contents and
   the cluster splits into smaller clusters or individual pins.
 
-- **AC-21** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
+- **AC-24** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
   a workout there has an upcoming change); from zoom 12 up each pin shows its
   workout days once each in week order ("Tu Th Sa"), a day in its status
@@ -98,10 +98,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   nearby list shows a "No locations found matching your filters" message.
   The button shows how many filter groups (day, time, type) are active, and
   "Show N workouts" closes the filters. When filtering leaves only one AO at a
-  shared location, its nearby-list row uses the remaining workouts' AO name
-  and logo. A missing name falls back to the AO name assigned to the pin; a
-  missing logo uses the pin's logo only when the AO names match. Otherwise,
-  or when neither has a logo, the default F3 image is shown.
+  shared location, its nearby-list row uses the remaining workouts' AO name;
+  a missing name falls back to the AO name assigned to the pin. Every
+  nearby-list row at a shared location, filtered or not, uses its own AO's
+  logo; a missing or empty logo uses the pin's logo only when the AO names
+  match. Otherwise, or when neither has a logo, the default F3 image is shown.
 - **AC-13** — GIVEN the Morning time filter is active WHEN the user picks
   Evening THEN Morning deactivates (one time-of-day choice, "Any time"
   clears it), and Reset restores the unfiltered pin set.
@@ -153,9 +154,25 @@ their own query schedule.
   error page. Google disables its markers when it rejects a key, so the map is
   not kept on screen without them.
 
+### Notes for one date
+
+- **AC-20** — GIVEN a series date in the next 30 days that shows as an
+  upcoming change (closed, different time, or a different location) and whose
+  description differs from the series' description WHEN its workout's panel is
+  open THEN that description shows under the date's row in the upcoming-changes
+  box, with URLs as links. When the parent series' panel is open, its Notes
+  continue to show the series description.
+- **AC-21** — GIVEN a series date whose description is blank or matches the
+  series' description, ignoring surrounding whitespace and line-ending style,
+  THEN no note shows under its row. (Generated dates carry a copy of the
+  series description.)
+- **AC-22** — GIVEN a one-off instance with a description WHEN its pin's
+  panel or hover card is open THEN the description shows as its Notes, and the
+  upcoming-changes box doesn't repeat it.
+
 ### Nearby list
 
-- **AC-20** — GIVEN the nearby list THEN it shows one row per AO at a
+- **AC-23** — GIVEN the nearby list THEN it shows one row per AO at a
   location: logo (AO, then region, then F3), name and type(s), address, an
   S M T W T F S strip with the meeting days filled, and the most common start
   time. Days at another time get one line under the strip ("Saturday starts at

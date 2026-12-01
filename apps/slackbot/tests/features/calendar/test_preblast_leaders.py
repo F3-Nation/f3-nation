@@ -1,0 +1,201 @@
+"""The preblast finds the Q and Co-Qs in the records `build_preblast_info` returns.
+
+Those records are `AttendanceData.model_dump()` dicts, so each test builds them the same way:
+a PAX, then a Co-Q, then a Q, so "the first record" is never the Q by accident.
+"""
+
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from f3_data_models.models import Attendance_Type
+
+from application.attendance import AttendanceData
+from application.event_instance import EventInstanceData
+from application.preblast import PostMode, PreblastPostDecision
+from features.calendar import event_preblast
+from utilities.slack import actions
+
+EVENT_ID = 42
+Q_USER, CO_Q_USER, PAX_USER = 10, 11, 12
+SLACK_IDS = {Q_USER: "U10", CO_Q_USER: "U11", PAX_USER: "U12"}
+SENDER = "U_SENDER"
+
+
+def _records(*members: tuple[int, Attendance_Type]) -> list[dict]:
+    return [
+        AttendanceData(id=n, event_instance_id=EVENT_ID, user_id=user_id, attendance_type=attendance_type).model_dump()
+        for n, (user_id, attendance_type) in enumerate(members, start=1)
+    ]
+
+
+WITH_LEADERS = [(PAX_USER, Attendance_Type.pax), (CO_Q_USER, Attendance_Type.co_q), (Q_USER, Attendance_Type.q)]
+PAX_ONLY = [(PAX_USER, Attendance_Type.pax)]
+
+
+def _info(members, preblast_ts=None) -> event_preblast.PreblastInfo:
+    return event_preblast.PreblastInfo(
+        event_record=EventInstanceData(
+            id=EVENT_ID,
+            name="The Grind",
+            org_id=10,
+            start_date="2026-11-02",
+            start_time="0530",
+            end_time="0615",
+            event_type_ids=[5],
+            event_tag_ids=[],
+            meta={},
+            preblast_ts=preblast_ts,
+        ),
+        attendance_records=_records(*members),
+        preblast_blocks=[{"type": "section", "text": {"type": "mrkdwn", "text": "Preblast"}}],
+        action_blocks=[],
+        attendance_slack_dict=SLACK_IDS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("members", "qs", "sent_as"),
+    [(WITH_LEADERS, [CO_Q_USER, Q_USER], SLACK_IDS[Q_USER]), (PAX_ONLY, [], SENDER)],
+)
+def test_send_preblast_posts_as_the_q_and_records_the_leaders(members, qs, sent_as):
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"ts": "1761800000.000100"}
+    svc = MagicMock()
+    svc.decide_post_mode.return_value = PreblastPostDecision(
+        mode=PostMode.POST_NEW, desired_channel_id="C_AO", posted_channel_id="C_AO", existing_preblast_ts=None
+    )
+
+    with (
+        patch.object(event_preblast, "build_preblast_info", return_value=_info(members)),
+        patch.object(event_preblast, "_build_preblast_service", return_value=svc),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
+        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])) as names,
+        patch.object(event_preblast, "get_preblast_action_blocks", return_value=[]) as buttons,
+        patch.object(event_preblast, "post_bot_log"),
+        patch.object(event_preblast, "update_submission_wait_view"),
+    ):
+        event_preblast.send_preblast(
+            body={"user": {"id": SENDER}, "view": {"id": "V_SUBMIT"}},
+            client=client,
+            logger=MagicMock(),
+            region_record=MagicMock(team_id="T1"),
+            event_instance_id=EVENT_ID,
+        )
+
+    assert names.call_args.args[0] == [sent_as]
+    assert buttons.call_args.kwargs["has_q"] is bool(qs)
+    assert client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]["qs"] == qs
+
+
+@pytest.mark.parametrize(("members", "qs"), [(WITH_LEADERS, [CO_Q_USER, Q_USER]), (PAX_ONLY, [])])
+def test_hc_refresh_records_the_leaders(members, qs):
+    client = MagicMock()
+    body = {
+        "actions": [{"action_id": actions.EVENT_PREBLAST_HC_UN_HC}],
+        "user": {"id": SENDER},
+        "message": {
+            "ts": "1761800000.000100",
+            "metadata": {"event_payload": {"event_instance_id": EVENT_ID, "attendees": [], "qs": []}},
+        },
+    }
+
+    with (
+        patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=PAX_USER)),
+        patch.object(event_preblast, "_user_is_q", return_value=False),
+        patch.object(event_preblast, "_build_preblast_service", return_value=MagicMock()),
+        patch.object(event_preblast, "build_preblast_info", return_value=_info(members, 1761800000.0001)),
+        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
+        patch.object(event_preblast, "get_preblast_action_blocks", return_value=[]) as buttons,
+        patch.object(event_preblast, "post_hc_thread_reply"),
+        patch.object(event_preblast, "build_event_preblast_form"),
+    ):
+        event_preblast.handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+
+    assert buttons.call_args.kwargs["has_q"] is bool(qs)
+    assert client.chat_update.call_args.kwargs["metadata"]["event_payload"]["qs"] == qs
+
+
+def test_build_and_show_preblast_form_prefills_only_co_qs():
+    build_form = MagicMock(return_value=MagicMock())
+
+    with (
+        patch.object(event_preblast, "build_preblast_info", return_value=_info(WITH_LEADERS)),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
+        patch.object(event_preblast, "_build_preblast_service", return_value=MagicMock()),
+        patch.object(event_preblast, "_build_event_type_service") as event_type_svc,
+        patch("application.location.service.LocationService") as location_svc,
+        patch("application.event_tag.service.EventTagService") as tag_svc,
+        patch("infrastructure.api_client.get_api_location_repository"),
+        patch("infrastructure.api_client.get_api_event_tag_repository"),
+        patch.object(event_preblast.PreblastViews, "build_preblast_form", build_form),
+    ):
+        event_type_svc.return_value.get_all_event_types_for_org.return_value = []
+        location_svc.return_value.get_org_locations.return_value = []
+        tag_svc.return_value.get_all_tags_for_org.return_value = []
+
+        event_preblast._build_and_show_preblast_form(
+            body={},
+            client=MagicMock(),
+            logger=MagicMock(),
+            context={},
+            region_record=MagicMock(org_id=10, preblast_moleskin_template=None),
+            event_instance_id=EVENT_ID,
+            loading_view_id="V_LOAD",
+            update_view_id=None,
+        )
+
+    assert build_form.call_args.kwargs["initial_coq_slack_ids"] == [SLACK_IDS[CO_Q_USER]]
+
+
+@pytest.mark.parametrize(
+    ("viewer", "expected_is_q", "expected_actions"),
+    [
+        (Q_USER, True, [actions.EVENT_PREBLAST_REMOVE_Q]),
+        (CO_Q_USER, True, [actions.EVENT_PREBLAST_REMOVE_Q]),
+        (PAX_USER, False, [actions.EVENT_PREBLAST_UN_HC]),
+    ],
+)
+def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expected_is_q, expected_actions):
+    event = EventInstanceData(
+        id=EVENT_ID,
+        name="The Grind",
+        org_id=10,
+        start_date=date(2026, 11, 2),
+        start_time="0530",
+        end_time="0615",
+        event_type_ids=[5],
+        event_tag_ids=[],
+        meta={},
+    )
+    attendance_data = [
+        AttendanceData(id=n, event_instance_id=EVENT_ID, user_id=uid, attendance_type=att_type)
+        for n, (uid, att_type) in enumerate(WITH_LEADERS, start=1)
+    ]
+
+    with (
+        patch.object(event_preblast, "_build_event_instance_service") as evt_svc,
+        patch.object(event_preblast, "_build_attendance_service") as att_svc,
+        patch("f3_data_models.utils.DbManager.find_records") as find_records,
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=viewer)),
+    ):
+        evt_svc.return_value.get_by_id.return_value = event
+        att_svc.return_value.get_planned_for_event_instance.return_value = attendance_data
+        find_records.return_value = [SimpleNamespace(user_id=uid, slack_id=sid) for uid, sid in SLACK_IDS.items()]
+
+        info = event_preblast.build_preblast_info(
+            body={"user": {"id": SLACK_IDS[viewer]}},
+            client=MagicMock(),
+            logger=MagicMock(),
+            context={},
+            region_record=MagicMock(team_id="T1", preblast_moleskin_template=None),
+            event_instance_id=EVENT_ID,
+        )
+
+    lines = info.preblast_blocks[0]["text"]["text"].splitlines()
+    assert f"*Q:* <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
+    assert f"*HCs:* <@{SLACK_IDS[PAX_USER]}> <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
+    assert info.user_is_q is expected_is_q
+    assert [block["action_id"] for block in info.action_blocks] == expected_actions

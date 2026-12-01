@@ -2,8 +2,15 @@ import os
 from enum import StrEnum
 
 import dotenv
+from f3_data_models.models import Attendance_Type
 
 dotenv.load_dotenv()
+
+F3VERSARY_ACTIVITY_DAYS = (0, 30, 60, 90, 180, 360)
+DEFAULT_F3VERSARY_ACTIVITY_DAYS = 90
+
+# The attendance types that lead an event: the Q and any Co-Qs.
+LEADER_ATTENDANCE_TYPES = (Attendance_Type.q, Attendance_Type.co_q)
 
 
 def is_production_deployment() -> bool:
@@ -22,6 +29,14 @@ SLACK_CLIENT_SECRET = "SLACK_CLIENT_SECRET"
 SLACK_SCOPES = "SLACK_SCOPES"
 PASSWORD_ENCRYPT_KEY = "PASSWORD_ENCRYPT_KEY"
 APP_URL = "APP_URL"
+
+# Tables holding Slack-only state, which the bot may keep writing directly.
+# Every other table is shared F3 data and is written through the F3 API.
+# tests/shared_table_writes.py checks the bot's code against this list. The
+# bot's database login can be limited to these tables once the baseline in
+# tests/shared_table_writes_baseline.json is empty.
+BOT_OWNED_TABLES = frozenset({"slack_spaces", "slack_users", "orgs_x_slack_spaces"})
+BOT_OWNED_SCHEMA = "slackbot"
 
 DATABASE_HOST = "DATABASE_HOST"
 ADMIN_DATABASE_USER = "ADMIN_DATABASE_USER"

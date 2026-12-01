@@ -43,6 +43,13 @@ export const ROLE_DISPLAY = {
     badgeClassName: "bg-teal-100 text-teal-700 border-teal-200",
     assignable: true,
   },
+  // Granted only to API keys, by a nation admin through the API.
+  act_for_users: {
+    label: "Acts for users",
+    description: "The key can make calls on behalf of F3 users",
+    badgeClassName: "bg-slate-100 text-slate-700 border-slate-200",
+    assignable: false,
+  },
   user: {
     label: "User",
     description: "Users have no extra access",
@@ -53,6 +60,11 @@ export const ROLE_DISPLAY = {
 
 /** Every role in display order, most access first. */
 export const ROLES_IN_DISPLAY_ORDER = Object.keys(ROLE_DISPLAY) as UserRole[];
+
+/** The roles a person can hold, for filtering users by role. */
+export const PERSON_ROLES_IN_DISPLAY_ORDER = ROLES_IN_DISPLAY_ORDER.filter(
+  (role) => role !== "act_for_users",
+);
 
 const FALLBACK_BADGE_CLASS = "bg-muted text-muted-foreground border-muted";
 
