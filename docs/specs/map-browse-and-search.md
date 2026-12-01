@@ -76,7 +76,7 @@ city X" to "this workout, this address, this time" in a few interactions.
   list (`data-testid="panel"`), showing the AO and workout name, event
   type(s), schedule (day/time), address with a Google Maps directions link, an
   "Add to calendar" (.ics) control, and the region section; the "Nearby
-  workouts" back link ("Close location panel") returns to the list. Below
+  workouts" back link returns to the list. Below
   768px the details open in a dialog.
 - **AC-9** — GIVEN a location with multiple workouts WHEN its panel is open
   THEN all of that location's workouts are listed, one entry per workout with

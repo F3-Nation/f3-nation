@@ -63,7 +63,6 @@ export const DesktopLocationPanelContent = () => {
     >
       <button
         type="button"
-        aria-label="Close location panel"
         className="mb-4 flex w-fit flex-row items-center gap-1 text-[10px] font-bold tracking-widest text-muted-foreground uppercase hover:text-foreground"
         onClick={(e) => {
           closePanel();
