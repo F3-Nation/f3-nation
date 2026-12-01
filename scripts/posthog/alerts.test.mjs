@@ -344,3 +344,26 @@ test("a PostHog response that stalls mid-body times out", async () => {
     server.close();
   }
 });
+
+test("blocks that come back with reordered keys aren't drift", () => {
+  const desired = desiredAlerts(committed, 42);
+  const reorder = (value) =>
+    Array.isArray(value)
+      ? value.map(reorder)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.keys(value)
+              .reverse()
+              .map((k) => [k, reorder(value[k])]),
+          )
+        : value;
+  const live = desired.map((d, i) => {
+    const body = structuredClone(d.body);
+    body.inputs.blocks.value = reorder(body.inputs.blocks.value);
+    return { id: `id${i}`, ...body };
+  });
+  assert.deepEqual(
+    planAlerts(desired, live).map((p) => p.action),
+    ["none", "none", "none"],
+  );
+});

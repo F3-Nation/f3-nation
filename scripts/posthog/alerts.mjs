@@ -261,6 +261,21 @@ export function diffObject(live, desired, prefix = "") {
     );
 }
 
+// Sorts object keys, keeping array order. PostHog stores alert inputs as
+// Postgres jsonb, which doesn't keep key order, so a stored block can come
+// back with its keys reordered and must still compare equal.
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical(value[key])]),
+    );
+  }
+  return value;
+}
+
 // Only the fields this script owns are compared; PostHog adds bytecode and
 // other derived fields to `filters` and `inputs` that must not count as drift.
 export function comparableAlert(fn) {
@@ -278,8 +293,8 @@ export function comparableAlert(fn) {
     ]),
     slack: inputs.slack_workspace?.value ?? null,
     channel: inputs.channel?.value ?? null,
-    text: inputs.text?.value ?? null,
-    blocks: inputs.blocks?.value ?? null,
+    text: canonical(inputs.text?.value ?? null),
+    blocks: canonical(inputs.blocks?.value ?? null),
   });
 }
 
