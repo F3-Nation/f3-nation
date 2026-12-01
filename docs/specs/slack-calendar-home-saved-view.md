@@ -37,7 +37,10 @@ again.
 - **AC-1** — GIVEN Calendar Home is open with at least one of the nearby
   regions, other regions, AO / location, event type or "Other options" filters
   set, and those filters differ from the member's saved view (or they have
-  none) WHEN it renders THEN its top row shows a "Save view" button.
+  none) WHEN it renders THEN its top row shows a "Save view" button. The
+  comparison, and whether Reset to default shows, use the saved view as this
+  calendar last read or wrote it; a save or reset made in another open
+  calendar shows once Calendar Home is opened again.
 - **AC-2** — GIVEN the member presses Save view WHEN the save succeeds THEN
   the nearby regions, other regions, AO / location, event type and "Other
   options" selections are stored for this member in this workspace, replacing

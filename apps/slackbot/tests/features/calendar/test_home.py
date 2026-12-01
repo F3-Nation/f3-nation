@@ -1997,8 +1997,44 @@ def test_a_saved_nearby_region_no_longer_nearby_shows_under_other_regions():
     assert [o["value"] for o in search["element"]["initial_options"]] == ["300"]
     assert json.loads(view["private_metadata"])["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["300"]
     assert _events_at_or_under("25273, 300") in _compiled_filters(schedule_query)
-    # Moving the region doesn't make the view look changed.
+    # Moving the region doesn't make the view look changed, now or on a later redraw that sees it as searched for.
     assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+    metadata = {**json.loads(view["private_metadata"]), "filters_open": False}
+    again = _filter_body({}, action_id=actions.CALENDAR_HOME_SHOW_FIRST, private_metadata=json.dumps(metadata))
+    view, _ = _render([], again, nearby=[], regions=[CEDAR])
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+
+
+def test_a_moved_nearby_region_joins_the_regions_already_searched_for():
+    saved = {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"], actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}
+    body = _calendar_body(actions.CALENDAR_HOME_FILTERS, saved, saved_view_digest=home._view_digest(saved))
+
+    view, _ = _render([], body, nearby=[], regions=[BROOK, CEDAR])
+
+    search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
+    assert [o["value"] for o in search["element"]["initial_options"]] == ["200", "300"]
+    assert json.loads(view["private_metadata"])["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["200", "300"]
+
+
+REGION_VIEW = {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"], actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}
+CEDAR_NEARBY = [SimpleNamespace(org_id=300, name="Cedar", distance_miles=6.9)]
+
+
+def test_save_view_stores_nearby_and_searched_regions():
+    _, schedule_query = _render(
+        [], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, REGION_VIEW), nearby=CEDAR_NEARBY, regions=[BROOK, CEDAR]
+    )
+
+    schedule_query.save_view.assert_called_once_with(SLACK_USER_PK, REGION_VIEW)
+
+
+def test_a_newly_opened_calendar_applies_saved_regions():
+    view, schedule_query = _render(
+        [], saved_view=REGION_VIEW, update_view_id=None, nearby=CEDAR_NEARBY, regions=[BROOK, CEDAR]
+    )
+
+    assert _events_at_or_under("25273, 200, 300") in _compiled_filters(schedule_query)
+    assert _summary(view) == "Showing: 2 more regions"
 
 
 DB_ERROR = RuntimeError("[parameters: ao:11 U_SECRET]")
