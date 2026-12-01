@@ -261,9 +261,9 @@ export function diffObject(live, desired, prefix = "") {
     );
 }
 
-// Sorts object keys, keeping array order. PostHog stores alert inputs as
-// Postgres jsonb, which doesn't keep key order, so a stored block can come
-// back with its keys reordered and must still compare equal.
+// Sorts object keys, keeping array order. PostHog doesn't promise to return
+// stored JSON with its keys in the order they were sent, so a block that only
+// comes back reordered must still compare equal.
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object") {
