@@ -992,6 +992,7 @@ def test_local_development_exports_to_mount_and_removes_replaced_image_after_com
 def test_emulator_uploads_copies_and_deletes_calendar_images_over_http(calendar_generation, monkeypatch):
     run, row, settings, session = calendar_generation
     monkeypatch.setenv("GCS_EMULATOR_HOST", "localhost:9023")
+    monkeypatch.setenv("SLACKBOT_ENV", "production")
     monkeypatch.setattr(calendar_images, "DB_SCHEMA", "f3_prod")
     calls = []
 
