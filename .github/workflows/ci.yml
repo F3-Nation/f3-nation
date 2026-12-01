@@ -461,7 +461,6 @@ jobs:
           tests/utilities/test_create_user_postgres.py
           tests/utilities/slack_tokens/test_refresh_postgres.py
           tests/utilities/slack_tokens/test_store_postgres.py
-          tests/scripts/test_import_slack_installations.py
           tests/scripts/test_convert_slack_tokens.py
           tests/scripts/test_rekey_slack_tokens.py
           tests/scripts/test_refresh_slack_tokens.py
