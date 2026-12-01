@@ -168,7 +168,7 @@ const icsText = (value: string) =>
     .replace(/;/g, "\\;");
 
 /** One date of a weekly workout that doesn't run as scheduled. */
-export interface IcsException {
+interface IcsException {
   /** `YYYY-MM-DD`. */
   date: string;
   /** The workout doesn't meet that day. */
