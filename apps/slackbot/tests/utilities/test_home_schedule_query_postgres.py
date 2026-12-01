@@ -282,8 +282,8 @@ def test_scope_over_several_regions_lists_each_regions_events(three_regions):
 @pytest.mark.parametrize("kwargs", [{"region_ids": [100, 200]}, {"region_ids": [100], "ao_ids": [10]}])
 def test_region_and_ao_scope_filter_only_on_the_events_org_id(kwargs):
     """Each scope filter is one `event_instances.org_id IN (...)` condition, so Postgres can find a region's events
-    through the org_id index. An OR that also reads the outer `orgs` join can't use any index and reads every future
-    event in the nation, which made Calendar Home take seconds."""
+    through the org_id index. An OR that also reads the outer `orgs` join can't use any index, so Postgres would read
+    every future event in the nation."""
     for clause in special_queries.calendar_scope_filter(**kwargs):
         assert clause.left.compare(EventInstance.__table__.c.org_id), str(clause)
         assert clause.operator is in_op, str(clause)
