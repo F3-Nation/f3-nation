@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.19.1](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.19.0...pkg-api@0.19.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **api:** keep per-date changes when a series is edited ([#1753](https://github.com/F3-Nation/f3-nation/issues/1753)) ([9481ca1](https://github.com/F3-Nation/f3-nation/commit/9481ca18bad4971f956923e2be367e25887b0e68))
+* **api:** keep series dates in sync when map update requests are applied ([#1916](https://github.com/F3-Nation/f3-nation/issues/1916)) ([a59fa45](https://github.com/F3-Nation/f3-nation/commit/a59fa45e1c20997ee9f2a954dc00fca1c1ed4b80))
+* **map,api:** show a date's own note on the map ([#1751](https://github.com/F3-Nation/f3-nation/issues/1751)) ([669188a](https://github.com/F3-Nation/f3-nation/commit/669188a97600f187767f07119cf14a2d4eaf383c))
+
 ## [0.19.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.18.0...pkg-api@0.19.0) (2026-11-29)
 
 
