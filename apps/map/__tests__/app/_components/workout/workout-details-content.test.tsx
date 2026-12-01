@@ -1245,6 +1245,35 @@ describe("WorkoutDetailsContent panel content", () => {
       screen.queryByRole("button", { name: "Add to calendar" }),
     ).toBeNull();
   });
+
+  it("copies a link to the selected date, not its series", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          startTime: "0600",
+          endTime: "0645",
+          seriesException: "different-time",
+        }),
+      ],
+    });
+    queryStates.set("eventById", { data: roostThursdaySeries });
+    renderPanel(-50);
+
+    fireEvent.click(screen.getByText("Copy Link to Event"));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+
+    expect(writeText.mock.calls[0]?.[0]).toMatch(
+      /\?locationId=10&eventId=-50$/,
+    );
+  });
 });
 
 describe("createWorkoutEventFromInstance", () => {

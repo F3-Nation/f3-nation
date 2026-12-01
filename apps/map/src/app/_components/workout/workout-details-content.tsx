@@ -347,10 +347,13 @@ export const WorkoutDetailsContent = ({
     if (location?.id == null || event?.id == null) {
       toast.error("No location or event found");
     }
-    const url = `${window.location.origin}/?locationId=${location?.id}&eventId=${event?.id}`;
+    // A selected date of a series here resolves `event` to the series, so
+    // link the date itself or the copied link would open the series.
+    const eventId = selectedInstance ? -selectedInstance.id : event?.id;
+    const url = `${window.location.origin}/?locationId=${location?.id}&eventId=${eventId}`;
     await navigator.clipboard.writeText(url);
     toast.success("Link copied to clipboard");
-  }, [event?.id, location?.id]);
+  }, [event?.id, location?.id, selectedInstance]);
 
   // The location's own AO fields come from the first workout the API joined,
   // so at a location shared by several AOs they can be another AO's. A
