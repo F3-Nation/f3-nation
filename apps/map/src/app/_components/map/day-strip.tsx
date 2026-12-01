@@ -2,6 +2,7 @@ import { cn } from "@acme/ui";
 
 import type { ScheduleDay } from "~/utils/ao-schedule-summary";
 import { STRIP_DAYS } from "~/utils/ao-schedule-summary";
+import { statusLabel } from "~/utils/event-status-map";
 import { getStatusSolidBg } from "~/utils/map-status-colors";
 
 /**
@@ -16,18 +17,22 @@ export const DayStrip = ({
   days: ScheduleDay[];
   className?: string;
 }) => {
-  const meetingDays = days
-    .filter((d) => d.meets)
-    .map((d) => STRIP_DAYS.find((s) => s.day === d.day)?.short ?? d.day);
+  const short = (d: ScheduleDay) =>
+    STRIP_DAYS.find((s) => s.day === d.day)?.short ?? d.day;
+  const meetingDays = days.filter((d) => d.meets).map(short);
+  // The colors and dots, spelled out for screen readers.
+  const label = [
+    meetingDays.length ? `Meets ${meetingDays.join(", ")}` : "No weekly days",
+    ...days.flatMap((d) =>
+      d.status ? [`${short(d)}: ${statusLabel(d.status).toLowerCase()}`] : [],
+    ),
+    ...days.flatMap((d) => (d.differs ? [`${short(d)} at another time`] : [])),
+  ].join(". ");
   return (
     <div
       className={cn("flex flex-row items-center gap-[3px]", className)}
       role="img"
-      aria-label={
-        meetingDays.length
-          ? `Meets ${meetingDays.join(", ")}`
-          : "No weekly days"
-      }
+      aria-label={label}
     >
       {days.map((d) => (
         <span

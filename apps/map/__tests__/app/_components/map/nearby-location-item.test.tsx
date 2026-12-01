@@ -73,7 +73,9 @@ describe("NearbyLocationItem", () => {
     expect(screen.getByText("5:15 AM")).toBeTruthy();
     expect(screen.getByText("Saturday starts at 6:30 AM")).toBeTruthy();
     expect(
-      screen.getByRole("img", { name: "Meets Tue, Thu, Sat" }),
+      screen.getByRole("img", {
+        name: "Meets Tue, Thu, Sat. Sat at another time",
+      }),
     ).toBeTruthy();
     expect(day("tuesday").dataset.meets).toBe("true");
     expect(day("monday").dataset.meets).toBe("false");
@@ -124,6 +126,22 @@ describe("NearbyLocationItem", () => {
     expect(screen.getByText("6:00 AM").className).toContain("line-through");
     expect(screen.getByText("Closed Sat Nov 28")).toBeTruthy();
     expect(day("saturday").dataset.status).toBe("closed");
+  });
+
+  it("reads each day's change in the strip's accessible name", () => {
+    render(
+      <NearbyLocationItem
+        item={item([
+          event({ id: 1, dayOfWeek: "tuesday", mapStatus: "different-time" }),
+          event({ id: 2, dayOfWeek: "thursday", mapStatus: "closed" }),
+        ])}
+      />,
+    );
+    expect(
+      screen.getByRole("img", {
+        name: "Meets Tue, Thu. Tue: different time. Thu: closed",
+      }),
+    ).toBeTruthy();
   });
 
   it("reads Times vary when no start time repeats", () => {
