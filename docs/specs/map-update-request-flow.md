@@ -137,11 +137,13 @@ accurate while regions retain control over their own data.
 - **AC-19** — GIVEN an applied `edit_event`, `move_event_to_different_ao`,
   `move_event_to_new_ao`, `move_event_to_new_location`,
   `move_ao_to_new_location` or `move_ao_to_different_location` request on an
-  active series THEN its dates from today on follow the change, by the same
-  rules as a series edit in `event.crupdate`: a changed day of week,
-  recurrence or start/end date regenerates those dates; any other change
-  rewrites only the changed fields, and a date marked with a series exception
-  keeps its own value for them. Past dates are unchanged.
+  active series THEN its dates from today on follow the change: a changed day
+  of week, recurrence or start/end date regenerates those dates, as in
+  `event.crupdate`. Any other change rewrites only the fields the request
+  changed, so a date that drifted in another field keeps that value (unlike an
+  in-place `event.crupdate` edit, which rewrites every detail field). A date
+  marked with a series exception keeps its own value for a changed field, by
+  the same rule as `event.crupdate`. Past dates are unchanged.
 - **AC-20** — GIVEN an applied `create_event` or
   `create_ao_and_location_and_event` request THEN the new series gets its
   dates, with its event types, from today or its start date, whichever is
