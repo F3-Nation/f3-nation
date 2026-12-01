@@ -1,3 +1,4 @@
+import { DAY_LABEL_ZOOM } from "@acme/shared/app/constants";
 import type { DayOfWeek } from "@acme/shared/app/enums";
 
 import type { MapStatus } from "~/utils/types";
@@ -98,7 +99,7 @@ export function pickLabeledPins(
 /**
  * The labeled pins among what the map draws: supercluster's point features
  * (clusters are skipped) plus pins moved in edit mode, with each pin's label
- * size taken from its workouts.
+ * size taken from its workouts. Below DAY_LABEL_ZOOM every pin is plain.
  */
 export function labeledPinIds({
   clusters,
@@ -125,6 +126,7 @@ export function labeledPinIds({
   pinnedIds: readonly (number | null | undefined)[];
   zoom: number;
 }): Set<number> {
+  if (zoom < DAY_LABEL_ZOOM) return new Set();
   const eventsById = new Map(locationMarkers.map((m) => [m.id, m.events]));
   const positions = new Map<number, { lat: number; lng: number }>();
   for (const feature of clusters) {
