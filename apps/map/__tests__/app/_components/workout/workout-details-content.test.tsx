@@ -1145,6 +1145,31 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(ics).toContain("DTSTART:20261128T070000");
   });
 
+  const roostThursdaySeries: EventById = {
+    event: {
+      id: 2,
+      name: "The Roost",
+      description: null,
+      isActive: true,
+      isPrivate: false,
+      location: "The Roost",
+      locationId: 10,
+      startDate: null,
+      endDate: null,
+      dayOfWeek: "thursday",
+      startTime: "0515",
+      endTime: "0600",
+      email: null,
+      highlight: false,
+      created: "2026-01-01",
+      meta: null,
+      aos: [{ aoId: 5, aoName: "The Roost" }],
+      regions: [{ regionId: 2, regionName: "Metro" }],
+      eventTypes: [{ eventTypeId: 1, eventTypeName: "Bootcamp" }],
+      eventTagIds: [],
+    },
+  };
+
   it("downloads a selected date as that one date at its own time", async () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
@@ -1158,32 +1183,7 @@ describe("WorkoutDetailsContent panel content", () => {
         }),
       ],
     });
-    queryStates.set("eventById", {
-      data: {
-        event: {
-          id: 2,
-          name: "The Roost",
-          description: null,
-          isActive: true,
-          isPrivate: false,
-          location: "The Roost",
-          locationId: 10,
-          startDate: null,
-          endDate: null,
-          dayOfWeek: "thursday",
-          startTime: "0515",
-          endTime: "0600",
-          email: null,
-          highlight: false,
-          created: "2026-01-01",
-          meta: null,
-          aos: [{ aoId: 5, aoName: "The Roost" }],
-          regions: [{ regionId: 2, regionName: "Metro" }],
-          eventTypes: [{ eventTypeId: 1, eventTypeName: "Bootcamp" }],
-          eventTagIds: [],
-        },
-      } satisfies EventById,
-    });
+    queryStates.set("eventById", { data: roostThursdaySeries });
     renderPanel(-50);
 
     const ics = await downloadedIcs();
@@ -1191,6 +1191,20 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(ics).toContain("DTSTART:20261126T060000");
     expect(ics).toContain("DTEND:20261126T064500");
     expect(ics.some((l) => l.startsWith("RRULE"))).toBe(false);
+  });
+
+  it("offers no calendar file for a selected date that is closed", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", { data: [roostDate({})] });
+    queryStates.set("eventById", { data: roostThursdaySeries });
+    renderPanel(-50);
+
+    expect(screen.getByText("Copy Link to Event")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
   });
 });
 
