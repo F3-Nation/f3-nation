@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { DriftedDate, RepairDeps } from "./repair-series-drift-lib";
 import {
+  askOrDecline,
   AUDIT_SOURCE,
   connectionDeps,
   findDrift,
@@ -75,14 +76,26 @@ describe("parseArgs", () => {
       apply: false,
       allSeries: false,
       skipLocation: false,
+      skipName: false,
+      skipAo: false,
     });
   });
 
-  it("reads --apply, --all-series and --skip-location", () => {
-    expect(parseArgs(["--all-series", "--skip-location", "--apply"])).toEqual({
+  it("reads every flag", () => {
+    expect(
+      parseArgs([
+        "--all-series",
+        "--skip-location",
+        "--skip-name",
+        "--skip-ao",
+        "--apply",
+      ]),
+    ).toEqual({
       apply: true,
       allSeries: true,
       skipLocation: true,
+      skipName: true,
+      skipAo: true,
     });
   });
 
@@ -114,55 +127,33 @@ describe("summarize and formatSummary", () => {
   });
 });
 
+// The drift rules themselves run against Postgres in
+// packages/api/src/__tests__/repair-series-drift.test.ts.
 describe("findDrift", () => {
-  it("flags each field by the cascade's rules", async () => {
+  it("returns the query's rows and passes every option to it", async () => {
     const rows = [date(1, 5, { time: true })];
     const { tag, run } = fakeSql([rows]);
     await expect(
       findDrift(tag as unknown as postgres.Sql, {
-        allSeries: false,
+        allSeries: true,
         skipLocation: false,
+        skipName: true,
+        skipAo: false,
       }),
     ).resolves.toEqual(rows);
     expect(run).toHaveLength(1);
-    const text = squash(run[0]!.text);
-    expect(text).toContain("s.is_active AND s.day_of_week IS NOT NULL");
-    expect(text).toContain("ur.event_id = s.id AND ur.status = 'approved'");
-    expect(text).toContain(
-      "AND ei.is_active AND ei.start_date >= (now() AT TIME ZONE 'UTC')::date",
-    );
-    // Time, location and name keep an exception date's own values ...
-    expect(text).toContain(
-      "(ei.series_exception IS NULL AND ( ei.start_time IS DISTINCT FROM s.start_time OR ei.end_time IS DISTINCT FROM s.end_time )) AS time_drift",
-    );
-    expect(text).toContain(
-      "ei.series_exception IS NULL AND ei.location_id IS DISTINCT FROM s.location_id ) AS location_drift",
-    );
-    expect(text).toContain(
-      "(ei.series_exception IS NULL AND ei.name IS DISTINCT FROM s.name ) AS name_drift",
-    );
-    // ... while the AO follows the series on every date.
-    expect(text).toContain(
-      "(ei.org_id IS DISTINCT FROM s.org_id) AS org_drift",
-    );
-    expect(run[0]!.values).toEqual([false, false]);
-  });
-
-  it("passes --skip-location and --all-series to the query", async () => {
-    const { tag, run } = fakeSql([[]]);
-    await findDrift(tag as unknown as postgres.Sql, {
-      allSeries: true,
-      skipLocation: true,
-    });
-    expect(squash(run[0]!.text)).toContain(
-      "(NOT $1::boolean AND ei.series_exception IS NULL",
-    );
-    expect(run[0]!.values).toEqual([true, true]);
+    // In query order: --skip-location, --skip-ao, --skip-name, --all-series.
+    expect(run[0]!.values).toEqual([false, false, true, true]);
   });
 });
 
 describe("repairDrift", () => {
-  const options = { allSeries: false, skipLocation: false };
+  const options = {
+    allSeries: false,
+    skipLocation: false,
+    skipName: false,
+    skipAo: false,
+  };
   const current = [date(10, 3, { time: true }), date(11, 3, { org: true })];
 
   it("locks, checks the reviewed dates and updates only those", async () => {
@@ -178,11 +169,6 @@ describe("repairDrift", () => {
     ]);
     expect(run[1]!.values).toEqual([AUDIT_SOURCE]);
     expect(squash(run[2]!.text).trim()).toMatch(/\) d FOR UPDATE$/);
-    const update = squash(run[3]!.text);
-    expect(update).toContain(
-      "SET start_time = CASE WHEN d.time_drift THEN d.start_time ELSE ei.start_time END, end_time = CASE WHEN d.time_drift THEN d.end_time ELSE ei.end_time END, location_id = CASE WHEN d.location_drift THEN d.location_id ELSE ei.location_id END, org_id = d.org_id, name = CASE WHEN d.name_drift THEN d.name ELSE ei.name END,",
-    );
-    expect(update).toContain("WHERE ei.id = d.id AND ei.id = ANY(");
     expect(run[3]!.values.at(-1)).toEqual([11, 10]);
   });
 
@@ -211,7 +197,12 @@ describe("connectionDeps", () => {
     const begin = vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(tag));
     const sql = Object.assign(tag, { begin }) as unknown as postgres.Sql;
     const deps = connectionDeps(sql);
-    const options = { allSeries: false, skipLocation: true };
+    const options = {
+      allSeries: false,
+      skipLocation: true,
+      skipName: false,
+      skipAo: false,
+    };
 
     await expect(deps.findDrift(options)).resolves.toEqual(found);
     expect(begin).not.toHaveBeenCalled();
@@ -249,7 +240,13 @@ function makeDeps(overrides: Partial<RepairDeps> = {}) {
   return { deps, repair, output };
 }
 
-const defaults = { apply: false, allSeries: false, skipLocation: false };
+const defaults = {
+  apply: false,
+  allSeries: false,
+  skipLocation: false,
+  skipName: false,
+  skipAo: false,
+};
 
 describe("runRepair", () => {
   it("only reads on a dry run", async () => {
@@ -258,6 +255,8 @@ describe("runRepair", () => {
     expect(deps.findDrift).toHaveBeenCalledWith({
       allSeries: false,
       skipLocation: false,
+      skipName: false,
+      skipAo: false,
     });
     expect(deps.confirm).not.toHaveBeenCalled();
     expect(repair).not.toHaveBeenCalled();
@@ -268,10 +267,15 @@ describe("runRepair", () => {
 
   it("passes the options through to the check and the write", async () => {
     const { deps, repair, output } = makeDeps();
-    const options = { allSeries: true, skipLocation: true };
+    const options = {
+      allSeries: true,
+      skipLocation: true,
+      skipName: true,
+      skipAo: false,
+    };
     await runRepair({ ...options, apply: true }, deps);
     expect(output[0]).toBe(
-      "Database f3_prod, checking every active series, leaving locations alone.",
+      "Database f3_prod, checking every active series, leaving locations and names alone.",
     );
     expect(deps.findDrift).toHaveBeenCalledWith(options);
     expect(repair).toHaveBeenCalledWith(options, [1, 2, 3]);
@@ -310,7 +314,7 @@ describe("runRepair", () => {
       "applied",
     );
     expect(repair).toHaveBeenCalledWith(
-      { allSeries: false, skipLocation: false },
+      { allSeries: false, skipLocation: false, skipName: false, skipAo: false },
       [1, 2, 3],
     );
     expect(output.at(-1)).toContain("3 dates in 2 series updated");
@@ -327,5 +331,32 @@ describe("runRepair", () => {
       /connection lost during COMMIT/,
     );
     expect(output.join("\n")).not.toContain("updated");
+  });
+});
+
+describe("askOrDecline", () => {
+  it("returns the typed answer", async () => {
+    const prompt = {
+      question: vi.fn(() => Promise.resolve("f3_prod")),
+      once: vi.fn(),
+    };
+    await expect(askOrDecline(prompt, "Type f3_prod: ")).resolves.toBe(
+      "f3_prod",
+    );
+    expect(prompt.question).toHaveBeenCalledWith("Type f3_prod: ");
+  });
+
+  it("answers empty when input closes before an answer", async () => {
+    let close = () => undefined as void;
+    const prompt = {
+      // question() never settles once input has closed.
+      question: () => new Promise<string>(() => undefined),
+      once: (_event: "close", listener: () => void) => {
+        close = listener;
+      },
+    };
+    const answer = askOrDecline(prompt, "Type f3_prod: ");
+    close();
+    await expect(answer).resolves.toBe("");
   });
 });

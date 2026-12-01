@@ -1,7 +1,8 @@
 /**
- * `pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location]`: set the future dates
- * of a recurring series back to the series' time, location, AO and name. See
- * repair-series-drift-lib.ts for which dates it changes.
+ * `pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location]
+ * [--skip-name] [--skip-ao]`: set the future dates of a recurring series back
+ * to the series' time, location, AO and name. See repair-series-drift-lib.ts
+ * for which dates it changes.
  *
  * Connects to DATABASE_URL (packages/db/.env, unless you export another one
  * first) and prints only the database name, series ids and counts. Without
@@ -12,6 +13,7 @@ import postgres from "postgres";
 
 import { logError } from "./lib/logging";
 import {
+  askOrDecline,
   connectionDeps,
   parseArgs,
   runRepair,
@@ -41,7 +43,7 @@ async function main() {
           output: process.stdout,
         });
         try {
-          return await rl.question(question);
+          return await askOrDecline(rl, question);
         } finally {
           rl.close();
         }

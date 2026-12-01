@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
     "./testing": "./src/utils/reset-test-db.ts",
+    "./repair-series-drift": "./src/repair-series-drift-lib.ts",
     "./schema/schema": "./drizzle/schema.ts",
     "./schema/relations": "./drizzle/relations.ts"
   },

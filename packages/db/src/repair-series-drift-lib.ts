@@ -3,29 +3,37 @@
  * future dates of a recurring series whose time, location, AO or name no
  * longer match the series, and set them back to the series' values.
  *
- * Which values a date must share with its series follows the API's series
- * cascade (`updateFutureInstances` in packages/api/src/lib/cascade-service.ts):
- * the AO always follows the series; time, location and name follow it unless
- * the date carries a `series_exception`, which keeps the date's own values.
- * Past dates, inactive dates and inactive series are left alone.
+ * Which values a date must share with its series is a conservative subset of
+ * the API's series cascade (`updateFutureInstances` in
+ * packages/api/src/lib/cascade-service.ts): the AO always follows the series;
+ * time, location and name follow it only on dates without a
+ * `series_exception` (the series' earlier values aren't stored, so every
+ * exception date keeps its own). Description, privacy, highlight, meta and
+ * event types are not checked. Past dates, inactive dates and inactive series
+ * are left alone.
  *
- * A date at another location without an exception is also how the map shows
- * a one-off away workout, so the dry run counts location differences per
- * series for review, and `--skip-location` leaves locations untouched.
+ * Some differences are deliberate per-date edits made without an exception:
+ * a one-off away workout's location, a Q's preblast title (the Slack preblast
+ * form saves a name without setting an exception), or a date moved to another
+ * AO. The dry run counts each field per series for review, and
+ * `--skip-location`, `--skip-name` and `--skip-ao` leave that field untouched.
  *
- * By default only series with an approved map update request are checked,
- * which keeps the write away from per-date edits on unrelated series.
+ * By default only series with an approved map update request, on the series
+ * itself or on its AO, are checked, which keeps the write away from per-date
+ * edits on unrelated series.
  * `--all-series` checks every active series; review its list for deliberate
  * per-date edits made without an exception before applying it.
  */
 import type postgres from "postgres";
 
 export const USAGE =
-  "Usage: pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location]\n" +
+  "Usage: pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location] [--skip-name] [--skip-ao]\n" +
   "  (default)        dry run: print how many dates each series would change, by field\n" +
   "  --apply          write the changes in one transaction, after you type the database name\n" +
   "  --all-series     check every active series, not only those with an approved update request\n" +
-  "  --skip-location  leave every date's location as it is";
+  "  --skip-location  leave every date's location as it is\n" +
+  "  --skip-name      leave every date's name as it is (keeps Q preblast titles)\n" +
+  "  --skip-ao        leave every date's AO as it is";
 
 /** Recorded as `app.source` so audit history shows these writes came from here. */
 export const AUDIT_SOURCE = "series-drift-repair";
@@ -36,6 +44,8 @@ type Queryable = postgres.Sql | postgres.TransactionSql;
 export interface DriftOptions {
   allSeries: boolean;
   skipLocation: boolean;
+  skipName: boolean;
+  skipAo: boolean;
 }
 
 export interface RepairArgs extends DriftOptions {
@@ -47,11 +57,15 @@ export function parseArgs(argv: string[]): RepairArgs {
     apply: false,
     allSeries: false,
     skipLocation: false,
+    skipName: false,
+    skipAo: false,
   };
   for (const arg of argv) {
     if (arg === "--apply") args.apply = true;
     else if (arg === "--all-series") args.allSeries = true;
     else if (arg === "--skip-location") args.skipLocation = true;
+    else if (arg === "--skip-name") args.skipName = true;
+    else if (arg === "--skip-ao") args.skipAo = true;
     else throw new Error(`Unknown argument: ${arg}\n${USAGE}`);
   }
   return args;
@@ -121,7 +135,9 @@ export function formatSummary(rows: DriftedDate[], verb: string): string {
 /**
  * The drifted dates, one row each, with the series' values and a flag per
  * field that differs: active, on or after the current UTC calendar date, in
- * an active recurring series in scope.
+ * an active recurring series in scope. A series is in scope when an approved
+ * update request names it or its AO: an AO-level request records only one
+ * event, so the AO's other series would otherwise be missed.
  */
 const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
   SELECT * FROM (
@@ -135,8 +151,11 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
              AND ei.series_exception IS NULL
              AND ei.location_id IS DISTINCT FROM s.location_id
            ) AS location_drift,
-           (ei.org_id IS DISTINCT FROM s.org_id) AS org_drift,
-           (ei.series_exception IS NULL
+           (NOT ${options.skipAo}::boolean
+             AND ei.org_id IS DISTINCT FROM s.org_id
+           ) AS org_drift,
+           (NOT ${options.skipName}::boolean
+             AND ei.series_exception IS NULL
              AND ei.name IS DISTINCT FROM s.name
            ) AS name_drift
     FROM event_instances ei
@@ -147,7 +166,8 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
         ${options.allSeries}::boolean
         OR EXISTS (
           SELECT 1 FROM update_requests ur
-          WHERE ur.event_id = s.id AND ur.status = 'approved'
+          WHERE ur.status = 'approved'
+            AND (ur.event_id = s.id OR ur.ao_id = s.org_id)
         )
       )
       AND ei.is_active
@@ -210,7 +230,7 @@ export async function repairDrift(
     SET start_time = CASE WHEN d.time_drift THEN d.start_time ELSE ei.start_time END,
         end_time = CASE WHEN d.time_drift THEN d.end_time ELSE ei.end_time END,
         location_id = CASE WHEN d.location_drift THEN d.location_id ELSE ei.location_id END,
-        org_id = d.org_id,
+        org_id = CASE WHEN d.org_drift THEN d.org_id ELSE ei.org_id END,
         name = CASE WHEN d.name_drift THEN d.name ELSE ei.name END,
         updated = timezone('utc'::text, now())
     FROM (${driftedDates(tx, options)}) d
@@ -256,6 +276,23 @@ export function connectionDeps(
   };
 }
 
+/** The part of a `node:readline/promises` interface the confirmation uses. */
+export interface Prompt {
+  question: (query: string) => Promise<string>;
+  once: (event: "close", listener: () => void) => unknown;
+}
+
+/**
+ * Asks once. End of input (Ctrl+D) closes the interface without ever settling
+ * `question()`, so a close answers with an empty string, which declines.
+ */
+export function askOrDecline(prompt: Prompt, question: string) {
+  const closed = new Promise<string>((resolve) =>
+    prompt.once("close", () => resolve("")),
+  );
+  return Promise.race([prompt.question(question), closed]);
+}
+
 export type RepairOutcome = "nothing" | "dry-run" | "declined" | "applied";
 
 export async function runRepair(
@@ -265,12 +302,20 @@ export async function runRepair(
   const options: DriftOptions = {
     allSeries: args.allSeries,
     skipLocation: args.skipLocation,
+    skipName: args.skipName,
+    skipAo: args.skipAo,
   };
   const scope = args.allSeries
     ? "every active series"
     : "active series with an approved update request";
-  const locations = args.skipLocation ? ", leaving locations alone" : "";
-  deps.print(`Database ${deps.database}, checking ${scope}${locations}.`);
+  const skipped = [
+    args.skipLocation && "locations",
+    args.skipName && "names",
+    args.skipAo && "AOs",
+  ].filter(Boolean);
+  const leaving =
+    skipped.length > 0 ? `, leaving ${skipped.join(" and ")} alone` : "";
+  deps.print(`Database ${deps.database}, checking ${scope}${leaving}.`);
 
   const planned = await deps.findDrift(options);
   if (planned.length === 0) {
