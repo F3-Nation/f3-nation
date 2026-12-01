@@ -89,9 +89,14 @@ set_responses() {
   done
 }
 
+# run [args]: the script's output without its as_of line (a live clock time,
+# checked on its own below), then its exit status.
 run() {
-  bash "$watch" --repo Org/repo --pr 7 "$@" 2>/dev/null
-  echo "exit=$?"
+  local out status
+  out="$(bash "$watch" --repo Org/repo --pr 7 "$@" 2>/dev/null)"
+  status=$?
+  [ -z "$out" ] || grep -v '^  as_of: ' <<<"$out"
+  echo "exit=${status}"
 }
 # once <response> [args]: the output of a single read, newlines shown as |.
 once() {
@@ -101,12 +106,14 @@ once() {
   run "$@" | tr '\n' '|' | sed 's/|$//'
 }
 
+quiet_for_as_of="$(response OPEN MERGEABLE "[$GREEN]")"
+
 # States, in priority order.
 assert_eq "a merged PR is merged" "merged|exit=0" "$(once "$(response MERGED UNKNOWN null)")"
 assert_eq "a closed PR is closed" "closed|exit=0" "$(once "$(response CLOSED UNKNOWN null)")"
 assert_eq "a conflict outranks a failed check, and both are listed" "conflict|  conflict: the base branch|  ci_failed: lint|exit=0" \
   "$(once "$(response OPEN CONFLICTING "[$(check lint COMPLETED FAILURE "$NEW")]")")"
-assert_eq "an unknown mergeable state is not a conflict" "quiet|exit=0" \
+assert_eq "an unknown mergeable state is pending, not a conflict" "ci_pending|exit=0" \
   "$(once "$(response OPEN UNKNOWN "[$GREEN]")")"
 
 # Checks.
@@ -130,7 +137,7 @@ assert_eq "a FAILURE status context is a failure" "ci_failed|  ci_failed: deploy
   "$(once "$(response OPEN MERGEABLE "[$(status deploy FAILURE "$NEW")]")")"
 assert_eq "a status failure from before --since no longer counts" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN, $(status deploy ERROR "$OLD")]")" --since "$SINCE")"
-assert_eq "a failure at exactly --since no longer counts" "quiet|exit=0" \
+assert_eq "a failure at exactly --since still counts" "ci_failed|  ci_failed: lint|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN, $(check lint COMPLETED FAILURE "$SINCE")]")" --since "$SINCE")"
 assert_eq "an expected status context is pending" "ci_pending|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN, $(status deploy EXPECTED "$NEW")]")")"
@@ -156,6 +163,11 @@ assert_eq "a review is feedback" "feedback|  feedback: review by human|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" "[$(item human "$NEW")]")" --since "$SINCE")"
 assert_eq "a reply in an open thread is feedback" "feedback|  feedback: thread reply by human|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[]' "[$(thread false "$(item human "$NEW")")]")" --since "$SINCE")"
+own_last="$(jq -n --argjson a "$(item human "$NEW")" --argjson b "$(item "$ME" "$NEW")" \
+  '{isResolved: false, comments: {totalCount: 2, nodes: [$a, $b]}}')"
+assert_eq "a reviewer's reply still counts when the signed-in account replied after it" \
+  "feedback|  feedback: thread reply by human|exit=0" \
+  "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[]' "[$own_last]")" --since "$SINCE")"
 assert_eq "a reply in a resolved thread is not feedback" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[]' "[$(thread true "$(item human "$NEW")")]")" --since "$SINCE")"
 assert_eq "without --since every comment counts" "feedback|  feedback: comment by bot|exit=0" \
@@ -174,6 +186,15 @@ long="$(response OPEN MERGEABLE "[$GREEN]" | jq '.data.repository.pullRequest
   | .comments.totalCount = 120' | jq '{data: {viewer: {login: "dev"}, repository: {pullRequest: .}}}')"
 assert_eq "a cut-short list adds a warning" \
   "quiet|  warning: only 1 of 150 checks were read|  warning: only 0 of 120 comments were read|exit=0" "$(once "$long")"
+
+long_thread="$(jq -n --argjson a "$(item human "$OLD")" '{isResolved: false, comments: {totalCount: 30, nodes: [$a]}}')"
+assert_eq "a thread with more comments than were read adds a warning" \
+  "quiet|  warning: only the newest comments of 1 review threads were read|exit=0" \
+  "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[]' "[$long_thread]")" --since "$SINCE")"
+
+set_responses "$quiet_for_as_of"
+as_of_lines="$(bash "$watch" --repo Org/repo --pr 7 | grep -cE '^  as_of: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')"
+assert_eq "every read ends with the UTC time it began" 1 "$as_of_lines"
 
 # Reads that fail.
 assert_eq "an unreadable PR fails" "exit=1" "$(once FAIL)"
@@ -194,6 +215,10 @@ assert_eq "--wait-ci stops once checks are green" "quiet|exit=0 polls=2" \
   "$(run --wait-ci | tr '\n' '|' | sed 's/|$//') polls=$(cat "$POLL_COUNT")"
 set_responses "$quiet"
 assert_eq "--wait gives up at --timeout" "timeout|exit=0" "$(run --wait --timeout 0 | tr '\n' '|' | sed 's/|$//')"
+set_responses "$long"
+assert_eq "--wait keeps the last read's warnings when it gives up" \
+  "timeout|  warning: only 1 of 150 checks were read|  warning: only 0 of 120 comments were read|exit=0" \
+  "$(run --wait --timeout 0 | tr '\n' '|' | sed 's/|$//')"
 set_responses FAIL FAIL "$failed"
 assert_eq "--wait retries a failed poll" "ci_failed|  ci_failed: test|exit=0" "$(run --wait | tr '\n' '|' | sed 's/|$//')"
 set_responses FAIL FAIL FAIL FAIL "$pending" FAIL FAIL FAIL FAIL "$quiet"

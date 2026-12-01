@@ -95,7 +95,9 @@ through `address-pr-comments` on its own. Set up a worktree for its branch as
 `address-pr-comments` does in
 [Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree), and
 make it runnable as its [Prepare the worktree](../address-pr-comments/SKILL.md#prepare-the-worktree)
-step does. That worktree is `WT` from here on.
+step does; unattended, that step first checks every commit on the PR, and stops if any is
+someone else's. That worktree is `WT` from here on. With `--local-test`, run
+[Phase 2](#phase-2-optional-local-test) now if the PR is still a draft.
 
 **Every run:** read the PR's repositories and branches, and note them:
 
@@ -117,20 +119,23 @@ bash <this skill's directory>/scripts/pr-watch.sh --repo <BASE_REPO> --pr <numbe
 ```
 
 This first wait passes no `--since`, so it sees everything already on the PR. Every later wait,
-here and in Phase 4, passes `--since <SINCE>`, which each [round](#a-round) sets. Then:
+here and in Phase 4, passes `--since <SINCE>`. `SINCE` is always the `as_of:` time from the
+last line of the wait that woke the run: the moment that wait's read began. Anything posted
+after the read then wakes a later wait, even if this wake didn't report it. Then:
 
 - `quiet`: checks are green, or every failure left is one a round already decided isn't the
-  PR's to fix (note those for the final report). Record `SINCE` and mark the PR ready:
+  PR's to fix, such as a run waiting for a maintainer to approve a first-time contributor's CI
+  (note those for the final report). Take `SINCE` from `as_of:` and mark the PR ready:
   `gh pr ready <number> --repo <BASE_REPO>`. Marking it ready is what starts the review bots.
 - `conflict`, `ci_failed` or `feedback`: run a [round](#a-round), then wait again.
-- `timeout`: nothing finished within the hour. A first-time contributor's CI waits for a
-  maintainer's approval before it starts; check for runs in that state:
+- `timeout`: nothing finished within the hour. A first-time contributor's CI can also wait
+  for a maintainer's approval without reporting any check; look for runs in that state:
 
   ```bash
   gh run list --repo <BASE_REPO> --commit <headRefOid> --json conclusion --jq '[.[] | select(.conclusion == "action_required")] | length'
   ```
 
-  If that prints more than `0`, record `SINCE`, mark the PR ready (CI starts once a maintainer
+  If that prints more than `0`, take `SINCE` from `as_of:`, mark the PR ready (CI starts once a maintainer
   approves it) and go on to Phase 4. Otherwise stop and hand off.
 
 ## Phase 4: Keep the PR moving
@@ -152,19 +157,15 @@ Repeat until the PR is merged or closed, or the run stops:
 | `timeout`                           | Nothing happened for `--idle-hours`. Go to [Finish](#finish) and keep `WT`.      |
 | exit 1                              | GitHub couldn't be read five polls running. Wait once more; if it fails, finish. |
 
-A line starting `warning:` means `pr-watch.sh` couldn't read a whole list; a round's own
-fetches read everything, so go on, and mention it in the final report.
+A line starting `warning:` means `pr-watch.sh` couldn't read a whole list, so it may have
+missed activity; `timeout` keeps the last read's warnings. A round's own fetches read
+everything, so go on, and mention it in the final report.
 
 ### A round
 
-1. **Record `SINCE`** before acting, as the current UTC time:
-
-   ```bash
-   date -u +%Y-%m-%dT%H:%M:%SZ
-   ```
-
-   Anything posted while the round works then wakes the next one, and everything the round
-   saw counts as handled, so it can't wake the run again. This run's own replies never wake it:
+1. **Set `SINCE`** to the `as_of:` time on the wake's last line. Anything posted after that
+   wait's read, including while the round works, wakes the next wait; everything before it
+   counts as handled, so it can't wake the run again. This run's own replies never wake it:
    `pr-watch.sh` ignores the signed-in account.
 
 2. **Handle every detail line**, not just the first line's state. `pr-watch.sh` lists each
@@ -283,7 +284,9 @@ git -C "<MAIN_ROOT>" worktree remove "<WT>"
 git -C "<MAIN_ROOT>" branch -D -- "<BRANCH>"
 ```
 
-A worktree given its own slot needs `docker compose down -v` from inside it first. If
+A worktree given its own slot needs its containers stopped first, with `pnpm docker:down` from
+inside it. That keeps the slot's database and uploads in their Docker volumes; tell the user
+`docker compose down -v` from inside the worktree deletes them, and leave that to them. If
 `worktree remove` refuses because of uncommitted files, show the user
 `git -C "<WT>" status --porcelain` instead of forcing it. Remove only a worktree this run or
 its Phase 1 created.

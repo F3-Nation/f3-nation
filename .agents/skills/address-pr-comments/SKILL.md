@@ -321,7 +321,8 @@ lockfile, hook config or scripts, say so in the plan so the user can decide.
 
 Only for a worktree this run created, and only when a comment needs a code change. Commit hooks
 (formatting, lint, typecheck) need the dependencies installed, so install with the frozen
-lockfile first. Then create each `.env` from the worktree's own tracked `.env.example` — never
+lockfile first. Installing runs the PR's own install scripts: _Unattended:_ first run
+[Check commits from others](#check-commits-from-others) over the whole PR, and stop if it fails. Then create each `.env` from the worktree's own tracked `.env.example` — never
 copy the main checkout's `.env` files, which may hold real credentials the PR's code could read.
 The loop skips symlinks, existing files, and any destination whose real parent directory is
 outside the worktree:
@@ -340,6 +341,36 @@ done
 If addressing a comment needs running apps or a database, ask the user before giving the
 worktree its own services with `pnpm local:setup --slot N` (see `docs/LOCAL_DEV_DOCKER.md`).
 Note that this run started them: Step 6 stops them.
+
+### Check commits from others
+
+An unattended run never installs, builds on or merges commits nobody has looked at. Before it
+does, it checks every commit that neither it nor the base branch made. Each `git fetch`
+overwrites `FETCH_HEAD`, so note the SHA after each one:
+
+```bash
+gh api user --jq .login
+gh pr view <number> --repo <BASE_REPO> --json baseRefName --jq .baseRefName
+git fetch "https://github.com/<BASE_REPO>.git" "<baseRefName>"
+git rev-parse FETCH_HEAD
+gh pr view <number> --repo <BASE_REPO> --json commits --jq '.commits[] | "\(.oid) \(.authors[0].login)"'
+git rev-list --parents <FROM>..<PR_SHA> ^<BASE_SHA>
+```
+
+The first command prints the signed-in login, and the fourth the base branch's SHA
+(`BASE_SHA`). `PR_SHA` is the PR commit being checked. `FROM` is the last commit already
+checked (`HEAD`, for a branch that moved since this run pushed); to check the whole PR, leave
+out `<FROM>..`. Each line of the last command is a commit followed by its parents. Every one
+must pass one of these, or stop:
+
+- **One parent** (an ordinary commit): its author, on the `gh pr view` line with the same SHA,
+  is the signed-in login. That line names the commit's own author; co-authors named in
+  `Co-Authored-By` trailers are left out, since the committer writes those.
+- **Two parents** (a merge, such as GitHub's **Update branch** button makes): it is a clean
+  merge, carrying no edits of its own, so
+  `git merge-tree --write-tree <parent 1> <parent 2>` exits 0 and its first line is the same
+  tree as `git rev-parse <commit>^{tree}`. A non-zero exit means the parents conflict, so the
+  merge's author resolved something by hand: stop. This needs git 2.38 or later; with an older git, stop.
 
 ### 5a — Code changes
 
@@ -376,20 +407,15 @@ Never use a bare `git push`: where it goes depends on `push.default`, the branch
 `branch.<name>.pushRemote`, none of which this skill controls.
 
 **Pause:** if the push is rejected as non-fast-forward, the PR moved since you planned: stop
-and ask. _Unattended:_ merge it only when it moved because someone merged the base branch into
-it (GitHub's **Update branch** button), and stop when anyone pushed commits of their own. Fetch
-the base branch, note the SHA, fetch the PR branch, and list the commits that are on neither:
+and ask. _Unattended:_ fetch the PR branch and note its SHA right away (`PR_SHA`):
 
 ```bash
-gh pr view <number> --repo <BASE_REPO> --json baseRefName --jq .baseRefName
-git fetch "https://github.com/<BASE_REPO>.git" "<baseRefName>"
-git rev-parse FETCH_HEAD
 git fetch "https://github.com/<HEAD_REPO>.git" "<headRefName>"
-git log --no-merges --oneline HEAD..FETCH_HEAD ^<base SHA>
+git rev-parse FETCH_HEAD
 ```
 
-If the last command prints anything, stop. Otherwise merge (`git merge --no-edit FETCH_HEAD`),
-resolve any conflict as
+Run [Check commits from others](#check-commits-from-others) from `HEAD` to `PR_SHA`, and stop if
+it fails. Otherwise merge it (`git merge --no-edit <PR_SHA>`), resolve any conflict as
 [`deliver-issue`'s merge-conflict rules](../deliver-issue/SKILL.md#merge-conflicts) say, re-run
 the checks the merge touches and push again.
 

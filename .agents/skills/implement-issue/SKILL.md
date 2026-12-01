@@ -193,7 +193,14 @@ the build. Or two people build the same thing at once. List every open PR with t
 changes:
 
 ```bash
-gh pr list --repo <ISSUE_REPO> --state open --limit 200 --json number,title,author,isDraft,files --jq '.[] | "\(.number)\t\(.author.login)\t\(.isDraft)\t\(.title)\t\([.files[].path] | join(" "))"'
+gh pr list --repo <ISSUE_REPO> --state open --limit 200 --json number,title,author,isDraft,files --jq '.[] | "\(.number)\t\(.author.login)\t\(.isDraft)\t\(.title)\t\([.files[] | "\(.path)\(if .changeType == "RENAMED" then "(renamed)" else "" end)"] | join(" "))"'
+```
+
+That listing shows a renamed file only under its new path, and a rename breaks whatever imports
+the old one. For each PR with a file marked `(renamed)`, list the old paths too:
+
+```bash
+gh api --paginate "repos/<ISSUE_REPO>/pulls/<n>/files" --jq '.[] | select(.status == "renamed") | "\(.previous_filename) -> \(.filename)"'
 ```
 
 If the command fails, say at the gate that the overlap check couldn't run; never report "None"
@@ -319,19 +326,21 @@ shared quota and nobody else sees it.
 
    ```bash
    git fetch "https://github.com/<owner>/<name>.git" <branch>
+   git rev-parse FETCH_HEAD
    git log --oneline HEAD..FETCH_HEAD
    ```
 
-   **Pause:** show the user that list and wait for their go-ahead. _Unattended:_ go on only
-   when the branch moved because someone merged the base branch into it (GitHub's **Update
-   branch** button): after `git fetch origin` (or the `issue-base` fetch from Step 1, from a
-   fork), `git log --no-merges --oneline HEAD..FETCH_HEAD ^origin/main` (or
-   `^issue-base/main`) prints nothing. Otherwise someone pushed commits of their own: stop.
+   The second command prints the branch's new tip; note it as `PR_SHA` and use it from here on,
+   since any later fetch overwrites `FETCH_HEAD`.
+
+   **Pause:** show the user that list and wait for their go-ahead. _Unattended:_ run
+   `address-pr-comments`' [Check commits from others](../address-pr-comments/SKILL.md#check-commits-from-others)
+   from `HEAD` to `PR_SHA`, and stop if it fails.
 
    Then merge it, re-run the checks the merge touches and push again:
 
    ```bash
-   git merge --no-edit FETCH_HEAD
+   git merge --no-edit <PR_SHA>
    ```
 
    **Pause:** if the merge conflicts, stop and ask the user how to resolve it. _Unattended:_
