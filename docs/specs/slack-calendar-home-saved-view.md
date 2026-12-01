@@ -43,7 +43,8 @@ again.
   options" selections are stored for this member in this workspace, replacing
   any earlier saved view; the start date is not stored. The calendar redraws
   with "Saved as your default view." and shows Reset to default instead of
-  Save view.
+  Save view. With none of those filters set, nothing is stored and the
+  calendar redraws with "Set a filter to save a view."
 - **AC-3** — GIVEN the member has a saved view WHEN Calendar Home is newly
   opened (slash command, shortcut, or an Open calendar button) THEN it starts
   with the saved filters applied and the filter inputs hidden, the summary and
@@ -59,12 +60,12 @@ again.
   stay as they are.
 - **AC-6** — GIVEN the member has a saved view WHEN they press Reset to
   default THEN the saved view is removed, the calendar redraws on its first
-  page with no filters and "Your default view is cleared.", and neither
-  button shows.
+  page with no filters, the filter inputs hidden and "Your default view is
+  cleared.", and neither button shows.
 - **AC-7** — GIVEN Save view or Reset to default is pressed WHEN the write
   fails THEN the calendar redraws with "Couldn't save your view. Try again." or
-  "Couldn't reset your view. Try again.", the filters on screen are unchanged,
-  and the button that failed is offered again.
+  "Couldn't reset your view. Try again.", the filters on screen and the page
+  are unchanged, and the button that failed is offered again.
 - **AC-8** — GIVEN the saved view can't be read WHEN Calendar Home opens THEN
   it opens with no filters.
 - **AC-9** — GIVEN a member saves or resets their view WHEN the write runs
@@ -98,8 +99,9 @@ see and do on each event follows
    unknown options and selections no longer in scope; a redraw does not
    re-apply it (AC-3/AC-4/AC-5).
 3. Save view stores the filters without the date and swaps to Reset to
-   default; Reset clears the view and the filters and returns to the first
-   page; a failed write says so and keeps the filters (AC-1/AC-2/AC-6/AC-7).
+   default; Reset clears the view and the filters, hides the inputs and
+   returns to the first page; a failed write says so and keeps the filters
+   and the page (AC-1/AC-2/AC-6/AC-7).
 
 ## 8. Observability
 

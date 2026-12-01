@@ -123,6 +123,7 @@ SAVED_VIEW_NOTES = {
     "reset": ":leftwards_arrow_with_hook: Your default view is cleared.",
     "save_failed": ":warning: Couldn't save your view. Try again.",
     "reset_failed": ":warning: Couldn't reset your view. Try again.",
+    "nothing_to_save": ":information_source: Set a filter to save a view.",
 }
 LEGEND = ":muscle: you're Q · :white_check_mark: you're going · :pencil: preblast · :star: special event"
 
@@ -481,7 +482,7 @@ def _page_offset(body: dict, action_id: str | None, view_id: str | None) -> int:
     modal stacked on top (Assign Q, Close Event) arrives from that modal's view, so it returns to the first page."""
     if action_id == actions.CALENDAR_HOME_SHOW_MORE:
         return max(safe_convert(safe_get(body, "actions", 0, "value"), int) or 0, 0)
-    if action_id in FILTER_ACTIONS or action_id in (actions.CALENDAR_HOME_SHOW_FIRST, actions.CALENDAR_HOME_RESET_VIEW):
+    if action_id in FILTER_ACTIONS or action_id == actions.CALENDAR_HOME_SHOW_FIRST:
         return 0
     if view_id and safe_get(body, "view", "id") == view_id:
         return max(safe_convert(safe_get(_parse_view_private_metadata(body), "offset"), int) or 0, 0)
@@ -638,6 +639,10 @@ def build_home_form(
     elif action_id == actions.CALENDAR_HOME_RESET_VIEW:
         if _write_saved_view(clear_calendar_home_view, slack_user.id, logger):
             existing_filter_data, saved_digest, note = {}, None, "reset"
+            # Back to the first page, and the inputs hidden: Slack keeps what was entered in an input redrawn under
+            # the same block id, so redrawn inputs would still show the cleared selections.
+            metadata["offset"] = offset = 0
+            filters_open = False
         else:
             note = "reset_failed"
 
@@ -675,8 +680,10 @@ def build_home_form(
     if newly_opened and saved_view is not None:
         # Fingerprint the view as it applies now, so ids dropped since it was saved don't offer Save view again.
         saved_digest = _view_digest(current_view)
-    elif action_id == actions.CALENDAR_HOME_SAVE_VIEW and current_view:
-        if _write_saved_view(save_calendar_home_view, slack_user.id, logger, current_view):
+    elif action_id == actions.CALENDAR_HOME_SAVE_VIEW:
+        if not current_view:
+            note = "nothing_to_save"
+        elif _write_saved_view(save_calendar_home_view, slack_user.id, logger, current_view):
             saved_digest, note = _view_digest(current_view), "saved"
         else:
             note = "save_failed"

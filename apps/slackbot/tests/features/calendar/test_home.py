@@ -1735,6 +1735,8 @@ def test_a_saved_view_drops_regions_and_selections_no_longer_in_scope(monkeypatc
         actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["3"],
     }
     schedule_query.save_view.assert_not_called()
+    # The view is fingerprinted as it applies now, so the dropped ids don't make it look changed.
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
 
 
 def test_a_redraw_inside_an_open_calendar_keeps_its_own_filters():
@@ -1869,10 +1871,12 @@ def test_reset_clears_the_saved_view_and_the_filters_and_returns_to_the_first_pa
     assert home.SAVED_VIEW_DIGEST_KEY not in metadata
 
 
-def test_a_failed_reset_keeps_the_saved_view_and_the_filters():
-    body = _calendar_body(actions.CALENDAR_HOME_RESET_VIEW, SAVED_VIEW, saved_view_digest="abc")
+def test_a_failed_reset_keeps_the_saved_view_the_filters_and_the_page():
+    body = _calendar_body(actions.CALENDAR_HOME_RESET_VIEW, SAVED_VIEW, saved_view_digest="abc", offset=37)
 
-    view, _ = _render([], body, write_ok=False)
+    view, schedule_query = _render([], body, write_ok=False)
+
+    assert schedule_query.call_args.kwargs["offset"] == 37
 
     assert _notes(view) == [":warning: Couldn't reset your view. Try again."]
     assert _summary(view) == "Showing: 1 AO · 1 event type · Open Q only"
@@ -1898,3 +1902,54 @@ def test_a_stacked_modal_hands_back_the_saved_view_fingerprint():
 
     schedule_query.saved_view_lookup.assert_not_called()
     assert actions.CALENDAR_HOME_RESET_VIEW in _top_row_actions(view)
+
+
+def test_reset_with_the_filter_inputs_open_hides_them():
+    """Slack keeps what was entered in an input block redrawn under the same block id, so the cleared filters are
+    hidden rather than redrawn with their old selections still showing."""
+    body = _filter_body(
+        {actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_OPEN_Q]},
+        action_id=actions.CALENDAR_HOME_RESET_VIEW,
+        private_metadata=json.dumps({"filters": SAVED_VIEW, "filters_open": True, "saved_view": "abc"}),
+    )
+
+    view, schedule_query = _render([], body)
+
+    assert _filter_inputs(view) == []
+    assert _filters_button(view)["text"]["text"] == ":gear: Filters"
+    assert schedule_query.call_args.kwargs["open_q_only"] is False
+    assert json.loads(view["private_metadata"])["filters_open"] is False
+
+
+def test_save_view_with_no_filters_says_so():
+    view, schedule_query = _render([], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, {}))
+
+    schedule_query.save_view.assert_not_called()
+    assert _notes(view) == [":information_source: Set a filter to save a view."]
+
+
+def test_an_unreadable_saved_view_opens_the_calendar_unfiltered():
+    with patch("features.calendar.home.get_calendar_home_view", side_effect=RuntimeError("db down")):
+        client = MagicMock()
+        client.views_update.return_value = {"ok": True}
+        with (
+            patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
+            patch("features.calendar.home.get_admin_users", return_value=[]),
+            patch("features.calendar.home.get_aoq_users", return_value=[]),
+            patch("features.calendar.home.DbManager.find_records", return_value=[]),
+            patch("features.calendar.home.DbManager.find_join_records2", return_value=[]),
+            patch("features.calendar.home.home_schedule_query", return_value=[]),
+        ):
+            build_home_form(
+                body={"user": {"id": "U_TEST"}, "trigger_id": "TRIGGER"},
+                client=client,
+                logger=MagicMock(),
+                context={},
+                region_record=SimpleNamespace(org_id=25273, team_id="T_TEST", calendar_group_by_option="ao"),
+                update_view_id="V_TEST",
+            )
+
+    view = client.views_update.call_args.kwargs["view"]
+    assert _summary(view) == "Showing: all upcoming events"
+    assert _top_row_actions(view) == [actions.OPEN_CALENDAR_IMAGE_BUTTON, actions.CALENDAR_HOME_FILTERS]
+    assert home.SAVED_VIEW_DIGEST_KEY not in json.loads(view["private_metadata"])

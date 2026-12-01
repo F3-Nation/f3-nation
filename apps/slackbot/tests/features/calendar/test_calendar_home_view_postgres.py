@@ -1,6 +1,6 @@
 import pytest
 from f3_data_models.models import Base, SlackUser
-from sqlalchemy import text
+from sqlalchemy import null, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests import postgres_fixture
@@ -26,7 +26,8 @@ def postgres_schema():
 
 @pytest.fixture
 def slack_users(monkeypatch, isolated_postgres):
-    """The same Slack member in two workspaces (rows 1 and 2), and a row whose meta is SQL NULL (row 3)."""
+    """The same Slack member in two workspaces (rows 1 and 2), a row whose meta is JSON null (row 3) and one whose
+    meta is SQL NULL (row 4)."""
     session_factory = sessionmaker(bind=isolated_postgres)
     monkeypatch.setattr(special_queries, "get_session", lambda backend=None: session_factory())
     with Session(isolated_postgres) as session:
@@ -34,6 +35,7 @@ def slack_users(monkeypatch, isolated_postgres):
             (1, "T_HOME", {"strava_oauth_state": {"hash": "h"}}),
             (2, "T_OTHER", {"calendar_home_view": {"calendar-home-q-filter": ["my_events"]}}),
             (3, "T_HOME", None),
+            (4, "T_HOME", null()),
         ]:
             session.add(
                 SlackUser(
@@ -70,6 +72,15 @@ def test_save_replaces_an_earlier_view_and_works_on_null_meta(slack_users):
     assert special_queries.save_calendar_home_view(3, VIEW) is True
 
     assert slack_users(3) == {"calendar_home_view": VIEW}
+
+
+def test_save_works_on_sql_null_meta(slack_users, isolated_postgres):
+    with Session(isolated_postgres) as session:
+        assert session.execute(text("SELECT meta IS NULL FROM slack_users WHERE id = 4")).scalar_one() is True
+
+    assert special_queries.save_calendar_home_view(4, VIEW) is True
+
+    assert slack_users(4) == {"calendar_home_view": VIEW}
 
 
 def test_save_reports_a_missing_row(slack_users):
