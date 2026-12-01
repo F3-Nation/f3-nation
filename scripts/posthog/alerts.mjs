@@ -27,7 +27,7 @@ const HISTORY_BUCKETS = 11;
 const MANAGED_MARKER = "Managed by scripts/posthog/alerts.mjs";
 const HOGQL_ROW_LIMIT = 50000;
 
-export const TRIGGERS = {
+const TRIGGERS = {
   spiking: { event: "$error_tracking_issue_spiking", label: "Issue spiking" },
   reopened: {
     event: "$error_tracking_issue_reopened",
@@ -94,7 +94,7 @@ export function validateConfig(config) {
   return errors;
 }
 
-export function loadConfig(path) {
+function loadConfig(path) {
   const config = JSON.parse(readFileSync(path, "utf8"));
   const errors = validateConfig(config);
   if (errors.length) {
@@ -278,7 +278,7 @@ function canonical(value) {
 
 // Only the fields this script owns are compared; PostHog adds bytecode and
 // other derived fields to `filters` and `inputs` that must not count as drift.
-export function comparableAlert(fn) {
+function comparableAlert(fn) {
   const inputs = fn.inputs ?? {};
   return JSON.stringify({
     name: fn.name,
@@ -301,7 +301,7 @@ export function comparableAlert(fn) {
 // Managed alerts are matched by the trigger tag in their description, not by
 // their event filter, so an alert whose filter was edited in PostHog is still
 // found and put back rather than left firing beside a new copy.
-export function managedTrigger(fn) {
+function managedTrigger(fn) {
   const match = (fn.description ?? "").match(
     /^Managed by scripts\/posthog\/alerts\.mjs \[(\w+)\]/,
   );
