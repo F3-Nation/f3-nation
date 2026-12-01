@@ -162,6 +162,21 @@ class PreblastViewsTest(unittest.TestCase):
         self.assertIsInstance(result, SdkBlockView)
         self.assertGreater(len(result.blocks), 0)
 
+    def test_build_preblast_form_orders_locations_and_preserves_initial_selection(self):
+        result = PreblastViews.build_preblast_form(
+            _event(location_id=1),
+            locations=iter([{"id": 1, "name": "zebra park"}, {"id": 2, "name": "Alpha Park"}]),
+            event_tags=[],
+            event_types=[],
+            preblast_service=self.service,
+        )
+        element = result.get_block(actions.EVENT_PREBLAST_LOCATION).element
+        self.assertEqual(
+            [(option.value, option.text) for option in element.options],
+            [("2", "Alpha Park"), ("1", "zebra park")],
+        )
+        self.assertEqual(element.initial_option.value, "1")
+
     def test_build_preblast_form_sets_initial_title_and_time(self):
         event = _event(name="Beatdown Blast", start_time="0530")
         result = self._build_form(event)
