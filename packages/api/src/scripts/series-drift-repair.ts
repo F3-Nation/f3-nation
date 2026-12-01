@@ -11,9 +11,10 @@
  *   stored, so every exception date keeps its own);
  * - on every date except a closed one, sets the event types to the series';
  * - on the schedule (`seriesScheduleDates`, the cascade's own recurrence
- *   walk): gives a series with no future dates four years of them, and moves
- *   a series whose schedule changed onto its new dates (see
- *   `scheduleChanges`); new dates get the series' event types and tags.
+ *   walk): gives a series with no future dates four years of them, adds the
+ *   dates a later end date calls for, and moves a series whose schedule
+ *   changed onto its new dates (see `scheduleChanges`); new dates get the
+ *   series' event types and tags.
  *
  * For an inactive series, it deactivates the future dates the deleted
  * workout left on the calendar.
@@ -351,53 +352,77 @@ async function scheduledSeries(
 }
 
 /**
- * The schedule changes for one series, for the two cases the cascade would
- * have handled:
+ * The schedule changes for one series, for the cases the cascade would have
+ * handled:
  *
  * - **No future dates** (a series created through a map request): every date
  *   the schedule falls on, for four years, as series creation generates for a
  *   series without an end date (a far-off end date would otherwise mean
  *   centuries of dates).
- * - **A schedule change** (weekday, recurrence or start date): more than half
- *   of its active future dates without an exception are off the schedule, as
- *   regenerating would have moved them all. Those are deactivated, and the
- *   schedule's dates with no row are created up to the series' latest date,
- *   or for four years from a start that comes after it.
+ * - **A later end date**: the schedule's dates after the series' latest date,
+ *   through its end date (at most four years ahead).
+ * - **A schedule change** (weekday, cadence or start date): half of its
+ *   active future dates without an exception, rounded down, are off the
+ *   schedule (and at least two; every other week leaves that many), or more
+ *   than half of the schedule's dates up to its latest
+ *   date have no row, as a change to a more frequent cadence leaves. The
+ *   off-schedule dates are deactivated and the schedule's dates with no row
+ *   are created, up to the series' latest date, or for four years from a
+ *   start that comes after it.
  *
- * Any other series is left alone: an admin can move one date to another day
- * without an exception, and a gap may be a date someone deleted.
+ * Otherwise the dates up to the latest one are left alone: an admin can move
+ * one date to another day without an exception, and a gap may be a date
+ * someone deleted.
  */
 export function scheduleChanges(
   series: ScheduledSeries,
   fromDate: string,
 ): Pick<RepairPlan, "missing" | "offSchedule"> {
   const start = series.startDate > fromDate ? series.startDate : fromDate;
+  const fourYears = `${Number(start.slice(0, 4)) + 4}${start.slice(4)}`;
   const latest = series.dates.at(-1)?.startDate;
-  const horizon =
-    latest && latest >= start
-      ? latest
-      : `${Number(start.slice(0, 4)) + 4}${start.slice(4)}`;
+  let horizon = fourYears;
+  if (latest && latest >= start) {
+    horizon =
+      series.endDate && series.endDate > latest && fourYears > latest
+        ? series.endDate < fourYears
+          ? series.endDate
+          : fourYears
+        : latest;
+  }
   const endDate =
     series.endDate && series.endDate < horizon ? series.endDate : horizon;
-  const expected = new Set(
-    seriesScheduleDates({ ...series, endDate }, 4, fromDate),
-  );
+  const expected = seriesScheduleDates({ ...series, endDate }, 4, fromDate);
+  const onSchedule = new Set(expected);
+  const existing = new Set(series.dates.map(({ startDate }) => startDate));
+  const toChange = (startDate: string) => ({
+    id: 0,
+    seriesId: series.id,
+    startDate,
+  });
+
   const open = series.dates.filter(
     ({ isActive, exception }) => isActive && exception === null,
   );
   const offSchedule = open
-    .filter(({ startDate }) => !expected.has(startDate))
+    .filter(({ startDate }) => !onSchedule.has(startDate))
     .map(({ id, startDate }) => ({ id, seriesId: series.id, startDate }));
-  const rescheduled = offSchedule.length * 2 > open.length;
-  if (series.dates.length > 0 && !rescheduled) {
-    return { missing: [], offSchedule: [] };
+  const missing = expected.filter((date) => !existing.has(date));
+  // Up to the latest date; with no dates, or a start after them, all of it.
+  const within = (date: string) => !latest || latest < start || date <= latest;
+  const expectedWithin = expected.filter(within);
+  const missingWithin = missing.filter(within);
+  const rescheduled =
+    (offSchedule.length >= 2 &&
+      offSchedule.length >= Math.floor(open.length / 2)) ||
+    missingWithin.length * 2 > expectedWithin.length;
+
+  if (rescheduled) {
+    return { missing: missing.map(toChange), offSchedule };
   }
-  const existing = new Set(series.dates.map(({ startDate }) => startDate));
   return {
-    missing: [...expected]
-      .filter((date) => !existing.has(date))
-      .map((startDate) => ({ id: 0, seriesId: series.id, startDate })),
-    offSchedule,
+    missing: missing.filter((date) => !within(date)).map(toChange),
+    offSchedule: [],
   };
 }
 

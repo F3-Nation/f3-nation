@@ -51,7 +51,7 @@ describe("series drift repair against Postgres", () => {
   let away: number;
   let eventType: number | undefined;
   const series = {} as Record<
-    "s" | "e" | "f" | "g" | "h" | "m" | "r" | "d" | "p",
+    "s" | "e" | "f" | "g" | "h" | "m" | "r" | "d" | "p" | "x",
     number
   >;
   const ids = {} as Record<
@@ -314,6 +314,12 @@ describe("series drift repair against Postgres", () => {
     await approve({ eventId: series.p });
     ids.p1 = await insertDate(series.p);
     ids.p2 = await insertDate(series.p, { startDate: day(7) });
+
+    // A series whose end date moved later than its dates.
+    series.x = await insertSeries(ao1, { endDate: day(21) });
+    await approve({ eventId: series.x });
+    await insertDate(series.x);
+    await insertDate(series.x, { startDate: day(7) });
   });
 
   afterAll(async () => {
@@ -398,6 +404,8 @@ describe("series drift repair against Postgres", () => {
       [series.p, day(35)],
       [series.p, day(42)],
       [series.p, day(49)],
+      [series.x, day(14)],
+      [series.x, day(21)],
     ]);
     // Series s's moved date is left alone: most of its dates are on schedule.
     expect(plan.offSchedule.map(({ id }) => id)).toEqual([
@@ -573,6 +581,9 @@ describe("series drift repair against Postgres", () => {
     expect(await read(ids.r1)).toMatchObject({ isActive: false });
     expect((await datesOf(series.p)).map(({ startDate }) => startDate)).toEqual(
       [day(35), day(42), day(49)],
+    );
+    expect((await datesOf(series.x)).map(({ startDate }) => startDate)).toEqual(
+      [day(0), day(7), day(14), day(21)],
     );
     expect(await read(ids.dd1)).toMatchObject({ isActive: false });
 

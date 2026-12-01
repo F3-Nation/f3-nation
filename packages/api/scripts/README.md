@@ -24,13 +24,17 @@ changes of each kind it would make. It only reads. For an active series:
 - **New dates:** a series with no future dates (one created through a map
   request) gets four years of them, as series creation does, with the
   series' values, event types and tags.
-- **Schedule changes:** when more than half of a series' active future dates
-  without an exception are off its schedule, as after a weekday, recurrence or
-  start-date change, those dates are deactivated and the schedule's dates are
-  created up to the series' latest date (or for four years from a start after
-  it). A series with only a few off-schedule dates is left alone: an admin can
-  move one date to another day without an exception, and a gap may be a date
-  someone deleted.
+- **A later end date:** the schedule's dates after the series' latest date
+  are created through its end date, at most four years ahead.
+- **Schedule changes:** a weekday, cadence or start-date change shows up as
+  many off-schedule dates or many missing ones. When half of a series' active
+  future dates without an exception (rounded down, and at least two) are off
+  its schedule, or more than half of the schedule's dates up to its latest
+  date have no row, the off-schedule dates are deactivated and the
+  schedule's dates are created up to the series' latest date (or for four
+  years from a start after it). Otherwise the dates up to the latest one are
+  left alone: an admin can move one date to another day without an
+  exception, and a gap may be a date someone deleted.
 
 For an inactive series, its active future dates are deactivated
 (deleted-workout dates). Past dates and inactive dates are never changed, and

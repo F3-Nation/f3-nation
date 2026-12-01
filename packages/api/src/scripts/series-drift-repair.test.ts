@@ -186,6 +186,64 @@ describe("scheduleChanges", () => {
     expect(offSchedule.map(({ id }) => id)).toEqual([1, 2]);
   });
 
+  it("adds the dates a later end date calls for", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        endDate: "2027-01-25",
+        dates: [row(1, "2027-01-04"), row(2, "2027-01-11")],
+      },
+      "2027-01-04",
+    );
+    expect(offSchedule).toEqual([]);
+    expect(missing.map(({ startDate }) => startDate)).toEqual([
+      "2027-01-18",
+      "2027-01-25",
+    ]);
+  });
+
+  it("fills in the weeks between dates after a monthly series turns weekly", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        dates: [
+          row(1, "2027-01-04"),
+          row(2, "2027-02-01"),
+          row(3, "2027-03-01"),
+        ],
+      },
+      "2027-01-04",
+    );
+    expect(offSchedule).toEqual([]);
+    expect(missing.map(({ startDate }) => startDate)).toEqual([
+      "2027-01-11",
+      "2027-01-18",
+      "2027-01-25",
+      "2027-02-08",
+      "2027-02-15",
+      "2027-02-22",
+    ]);
+  });
+
+  it("drops the off weeks after a weekly series turns every other week", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        recurrenceInterval: 2,
+        dates: [
+          row(1, "2027-01-04"),
+          row(2, "2027-01-11"),
+          row(3, "2027-01-18"),
+          row(4, "2027-01-25"),
+          row(5, "2027-02-01"),
+        ],
+      },
+      "2027-01-04",
+    );
+    expect(missing).toEqual([]);
+    expect(offSchedule.map(({ id }) => id)).toEqual([2, 4]);
+  });
+
   it("generates four years from a start after the latest date", () => {
     const { missing, offSchedule } = scheduleChanges(
       {
