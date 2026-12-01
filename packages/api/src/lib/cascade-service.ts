@@ -654,7 +654,9 @@ export type SeriesSnapshot = SeriesData & {
 
 /**
  * Read a series with its event type and tag ids. `lock` takes a row lock so a
- * concurrent edit can't slip between this read and the caller's write.
+ * concurrent edit can't slip between this read and the caller's write. It is
+ * NO KEY UPDATE, not UPDATE, so it doesn't block the foreign-key check of a
+ * date being moved onto this series, which could deadlock with the sync.
  */
 export async function loadSeriesSnapshot(
   db: AppDb,
@@ -665,7 +667,7 @@ export async function loadSeriesSnapshot(
     .select()
     .from(schema.events)
     .where(eq(schema.events.id, seriesId));
-  const [event] = await (options?.lock ? query.for("update") : query);
+  const [event] = await (options?.lock ? query.for("no key update") : query);
   if (!event) return undefined;
 
   const typeRows = await db

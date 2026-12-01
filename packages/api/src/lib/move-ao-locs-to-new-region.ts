@@ -46,7 +46,7 @@ export const moveAOLocsToNewRegion = async (
   // Snapshot each series before its location changes, so its current and
   // future dates can follow it to the copied location afterwards. Without
   // this the dates keep pointing at the old location, which is deactivated
-  // below once no series uses it.
+  // once no series uses it.
   const before: SeriesSnapshot[] = [];
   for (const event of aoEvents) {
     const snapshot = await loadSeriesSnapshot(ctx.db, event.id, {
