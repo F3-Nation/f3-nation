@@ -887,6 +887,45 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(screen.getByText("TUE / THU · 5:15–6:00 AM")).toBeTruthy();
   });
 
+  it("shows a schedule change on any day folded into the workout on view", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        {
+          id: 50,
+          seriesId: 2,
+          locationId: 10,
+          startDate: "2026-11-26",
+          startTime: "0515",
+          endTime: "0600",
+          seriesException: "closed",
+          highlight: false,
+          description: null,
+          name: "The Roost",
+          lat: 35.5,
+          lon: -80.5,
+          aoName: "The Roost",
+          aoLogo: null,
+          locationAddress: "123 Main St",
+          locationAddress2: null,
+          locationCity: "Charlotte",
+          locationState: "NC",
+          locationCountry: "US",
+          fullAddress: "123 Main St, Charlotte, NC",
+          eventTypes: [{ id: 1, name: "Bootcamp" }],
+        } satisfies UpcomingInstance,
+      ],
+    });
+
+    // Tuesday is selected; the closure is Thursday's.
+    renderPanel(1);
+
+    expect(screen.getByText("Closed Thu Nov 26")).toBeTruthy();
+    expect(screen.getByText("1 upcoming change")).toBeTruthy();
+  });
+
   it("switches the panel to another workout here when it is picked", () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([roost(1, "tuesday"), havoc]),

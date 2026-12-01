@@ -221,26 +221,6 @@ export const WorkoutDetailsContent = ({
     );
   }, [selectedEventId, locationInstances]);
 
-  const selectedEventUpdates = useMemo(() => {
-    if (selectedEventId == null || !upcomingInstancesData) return [];
-
-    const seriesId =
-      selectedEventId > 0
-        ? selectedEventId
-        : (selectedInstance?.seriesId ?? null);
-
-    const matches =
-      seriesId != null
-        ? upcomingInstancesData.filter((i) => i.seriesId === seriesId)
-        : selectedInstance
-          ? upcomingInstancesData.filter((i) => i.id === selectedInstance.id)
-          : [];
-
-    // The API returns these unordered, so sort for display — the list reads as
-    // a timeline, and the soonest change is the one that matters most.
-    return sortUpcomingInstancesByDate(matches);
-  }, [selectedEventId, upcomingInstancesData, selectedInstance]);
-
   // The parent-series lookup is a fallback, not a primary source: it only has
   // something to add when the selected id is absent from the location's own
   // event list (an instance whose series is already listed under its positive
@@ -401,11 +381,6 @@ export const WorkoutDetailsContent = ({
     [event?.endDate],
   );
 
-  const whenException = useMemo(
-    () => findNextExceptionNotice(event, upcomingInstancesData),
-    [event, upcomingInstancesData],
-  );
-
   const workoutGroups = useMemo(
     () => groupLocationWorkouts(displayedEvents),
     [displayedEvents],
@@ -428,6 +403,7 @@ export const WorkoutDetailsContent = ({
               days: event.dayOfWeek ? [event.dayOfWeek] : [],
               startTime: event.startTime,
               endTime: event.endTime,
+              events: [event],
             },
           ]
         : [];
@@ -441,6 +417,47 @@ export const WorkoutDetailsContent = ({
           group.aoName === selectedGroup.aoName),
     );
   }, [workoutGroups, selectedGroup, event]);
+
+  // The banner presents every series in `bannerGroups` as this one workout
+  // ("TUE / THU"), so a change to any of them is this workout's change. With
+  // only the selected series, a Thursday closure would hide behind Tuesday.
+  const bannerEvents = useMemo(
+    () => bannerGroups.flatMap((group) => group.events),
+    [bannerGroups],
+  );
+
+  const selectedEventUpdates = useMemo(() => {
+    if (selectedEventId == null || !upcomingInstancesData) return [];
+
+    const seriesIds = new Set(
+      bannerEvents.map((e) => e.id).filter((id) => id > 0),
+    );
+    if (selectedEventId > 0) seriesIds.add(selectedEventId);
+    if (selectedInstance?.seriesId != null) {
+      seriesIds.add(selectedInstance.seriesId);
+    }
+
+    const matches = upcomingInstancesData.filter((i) =>
+      i.seriesId != null
+        ? seriesIds.has(i.seriesId)
+        : i.id === selectedInstance?.id,
+    );
+
+    // The API returns these unordered, so sort for display — the list reads as
+    // a timeline, and the soonest change is the one that matters most.
+    return sortUpcomingInstancesByDate(matches);
+  }, [selectedEventId, upcomingInstancesData, selectedInstance, bannerEvents]);
+
+  // The soonest notice across the banner's series, each read against its own
+  // start time.
+  const whenException = useMemo(
+    () =>
+      bannerEvents
+        .map((e) => findNextExceptionNotice(e, upcomingInstancesData))
+        .filter((notice) => notice != null)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate))[0],
+    [bannerEvents, upcomingInstancesData],
+  );
 
   const onAddToCalendar = useCallback(() => {
     if (!event || !location || !event.startTime) return;
