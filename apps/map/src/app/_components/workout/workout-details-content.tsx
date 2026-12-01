@@ -683,7 +683,9 @@ export const WorkoutDetailsContent = ({
             <Navigation aria-hidden className="size-4 shrink-0" />
             Get directions
           </Link>
-          {event?.startTime ? (
+          {/* A closed date has nothing to put on a calendar. */}
+          {event?.startTime &&
+          selectedInstance?.seriesException !== "closed" ? (
             <IconButton label="Add to calendar" onClick={onAddToCalendar}>
               <CalendarPlus aria-hidden className="size-4" />
             </IconButton>
