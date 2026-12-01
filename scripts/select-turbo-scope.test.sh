@@ -223,9 +223,9 @@ if [[ -x "$real_turbo" ]]; then
   assert_eq "workflow-only changes invalidate the Slackbot test hash" "changed" \
     "$(if [[ -n "$baseline_test_hash" && -n "$workflow_test_hash" && "$baseline_test_hash" != "$workflow_test_hash" ]]; then echo changed; else echo unchanged; fi)"
 
-  # A deleted global Dockerfile changes the hash, but Turbo's package-level
+  # A deleted shared Dockerfile changes the hash, but Turbo's package-level
   # affected plan can still omit Slackbot. Exercise the actual selector too.
-  git -C "$integration_repo" rm --quiet apps/admin/Dockerfile || exit 1
+  git -C "$integration_repo" rm --quiet apps/Dockerfile.nextjs || exit 1
   git -C "$integration_repo" \
     -c user.email=test@example.com \
     -c user.name="Turbo scope test" \
@@ -247,7 +247,7 @@ if [[ -x "$real_turbo" ]]; then
         typeof task.command === "string" && task.command.trim().length > 0 &&
         task.command !== "<NONEXISTENT>")) process.exit(1);' \
     "${tmp_dir}/dockerfile-affected-plan.json"
-  assert_eq "Dockerfile deletion has a runnable Admin task rather than an empty plan" "0" "$?"
+  assert_eq "shared Dockerfile deletion has a runnable Admin task rather than an empty plan" "0" "$?"
 
   : >"${tmp_dir}/real-github-env"
   (
@@ -274,6 +274,125 @@ if [[ -x "$real_turbo" ]]; then
   assert_eq "Dockerfile-deletion plan contains a runnable Slackbot test and hash" "0" "$?"
   assert_eq "external Dockerfile deletion invalidates the Slackbot test hash" "changed" \
     "$(if [[ -n "$workflow_test_hash" && -n "$dockerfile_test_hash" && "$workflow_test_hash" != "$dockerfile_test_hash" ]]; then echo changed; else echo unchanged; fi)"
+
+  # An app's own Dockerfile is the other deleted-input pattern.
+  git -C "$integration_repo" rm --quiet apps/api/Dockerfile || exit 1
+  git -C "$integration_repo" \
+    -c user.email=test@example.com \
+    -c user.name="Turbo scope test" \
+    -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null \
+    commit --quiet -m "test: app Dockerfile deletion fixture" || exit 1
+  app_dockerfile_base="$(git -C "$integration_repo" rev-parse HEAD^)"
+  app_dockerfile_head="$(git -C "$integration_repo" rev-parse HEAD)"
+  (
+    cd "$integration_repo" || exit 1
+    TURBO_SCM_BASE="$app_dockerfile_base" \
+      TURBO_SCM_HEAD="$app_dockerfile_head" \
+      "$real_turbo" run test --affected --dry-run=json \
+      >"${tmp_dir}/app-dockerfile-affected-plan.json"
+  )
+  assert_eq "real Turbo calculates the app Dockerfile-deletion affected test plan" "0" "$?"
+  node -e 'const plan = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    if (!plan.tasks.some((task) => task.taskId === "f3-admin#test" &&
+        typeof task.command === "string" && task.command.trim().length > 0 &&
+        task.command !== "<NONEXISTENT>")) process.exit(1);' \
+    "${tmp_dir}/app-dockerfile-affected-plan.json"
+  assert_eq "app Dockerfile deletion has a runnable Admin task rather than an empty plan" "0" "$?"
+
+  : >"${tmp_dir}/real-github-env"
+  (
+    cd "$integration_repo" || exit 1
+    GITHUB_ENV="${tmp_dir}/real-github-env" \
+      TURBO_SCM_BASE="$app_dockerfile_base" \
+      TURBO_SCM_HEAD="$app_dockerfile_head" \
+      TURBO_SCOPE_TASK=test \
+      TURBO_SCOPE_TURBO_BIN="$real_turbo" \
+      bash "$scope_script" >"${tmp_dir}/real-app-dockerfile-output" 2>&1
+  )
+  assert_eq "selector handles app Dockerfile deletion successfully" "0" "$?"
+  assert_eq "app Dockerfile deletion selects the full test workspace" \
+    "TURBO_RUN_ARGS=" \
+    "$(grep '^TURBO_RUN_ARGS=' "${tmp_dir}/real-github-env")"
+
+  # Slackbot's contract tests also read the deploy workflows, which no
+  # workspace owns. Pair the edit with an Admin change so Turbo's affected
+  # plan is runnable and the full-workspace result comes from the selector.
+  printf '\n# deploy workflow fixture\n' \
+    >>"${integration_repo}/.github/workflows/deploy-admin.yml"
+  printf '\n<!-- deploy workflow fixture -->\n' \
+    >>"${integration_repo}/apps/admin/AGENTS.md"
+  git -C "$integration_repo" add .github/workflows/deploy-admin.yml apps/admin/AGENTS.md || exit 1
+  git -C "$integration_repo" \
+    -c user.email=test@example.com \
+    -c user.name="Turbo scope test" \
+    -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null \
+    commit --quiet -m "test: deploy workflow change fixture" || exit 1
+  deploy_base="$(git -C "$integration_repo" rev-parse HEAD^)"
+  deploy_head="$(git -C "$integration_repo" rev-parse HEAD)"
+  (
+    cd "$integration_repo" || exit 1
+    TURBO_SCM_BASE="$deploy_base" \
+      TURBO_SCM_HEAD="$deploy_head" \
+      "$real_turbo" run test --affected --dry-run=json \
+      >"${tmp_dir}/deploy-affected-plan.json"
+  )
+  assert_eq "real Turbo calculates the deploy workflow affected test plan" "0" "$?"
+  node -e 'const plan = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    if (!plan.tasks.some((task) => task.taskId === "f3-admin#test" &&
+        typeof task.command === "string" && task.command.trim().length > 0 &&
+        task.command !== "<NONEXISTENT>")) process.exit(1);
+    if (plan.tasks.some((task) => task.taskId === "f3-slackbot#test")) process.exit(2);' \
+    "${tmp_dir}/deploy-affected-plan.json"
+  assert_eq "deploy workflow change has a runnable Admin task and no Slackbot test" "0" "$?"
+
+  : >"${tmp_dir}/real-github-env"
+  (
+    cd "$integration_repo" || exit 1
+    GITHUB_ENV="${tmp_dir}/real-github-env" \
+      TURBO_SCM_BASE="$deploy_base" \
+      TURBO_SCM_HEAD="$deploy_head" \
+      TURBO_SCOPE_TASK=test \
+      TURBO_SCOPE_TURBO_BIN="$real_turbo" \
+      bash "$scope_script" >"${tmp_dir}/real-deploy-output" 2>&1
+  )
+  assert_eq "selector handles a deploy workflow change successfully" "0" "$?"
+  assert_eq "deploy workflow change selects the full test workspace" \
+    "TURBO_RUN_ARGS=" \
+    "$(grep '^TURBO_RUN_ARGS=' "${tmp_dir}/real-github-env")"
+
+  # The reusable deploy workflow sits outside the deploy-*.yml glob, so it
+  # gets its own commit: a deploy-*.yml edit in the same diff would trip the
+  # guard by itself and leave this path untested.
+  printf '\n# reusable deploy workflow fixture\n' \
+    >>"${integration_repo}/.github/workflows/_deploy-cloudrun.yml"
+  printf '\n<!-- reusable deploy workflow fixture -->\n' \
+    >>"${integration_repo}/apps/admin/AGENTS.md"
+  git -C "$integration_repo" add .github/workflows/_deploy-cloudrun.yml apps/admin/AGENTS.md || exit 1
+  git -C "$integration_repo" \
+    -c user.email=test@example.com \
+    -c user.name="Turbo scope test" \
+    -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null \
+    commit --quiet -m "test: reusable deploy workflow change fixture" || exit 1
+  reusable_deploy_base="$(git -C "$integration_repo" rev-parse HEAD^)"
+  reusable_deploy_head="$(git -C "$integration_repo" rev-parse HEAD)"
+
+  : >"${tmp_dir}/real-github-env"
+  (
+    cd "$integration_repo" || exit 1
+    GITHUB_ENV="${tmp_dir}/real-github-env" \
+      TURBO_SCM_BASE="$reusable_deploy_base" \
+      TURBO_SCM_HEAD="$reusable_deploy_head" \
+      TURBO_SCOPE_TASK=test \
+      TURBO_SCOPE_TURBO_BIN="$real_turbo" \
+      bash "$scope_script" >"${tmp_dir}/real-reusable-deploy-output" 2>&1
+  )
+  assert_eq "selector handles a reusable deploy workflow change successfully" "0" "$?"
+  assert_eq "reusable deploy workflow change selects the full test workspace" \
+    "TURBO_RUN_ARGS=" \
+    "$(grep '^TURBO_RUN_ARGS=' "${tmp_dir}/real-github-env")"
 elif [[ -n "${CI:-}" ]]; then
   echo "FAIL: real Turbo integration checks require installed dependencies in CI"
   failures=$((failures + 1))

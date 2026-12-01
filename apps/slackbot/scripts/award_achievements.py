@@ -514,8 +514,10 @@ def _build_dm_blocks(achievement: Achievement) -> List[Dict]:
 def post_achievements(session: Session, candidates: Sequence[CandidateAward], dry_run: bool) -> List[str]:
     """Post achievement notifications based on each region's settings.
 
-    Returns the team ids whose Slack client lookup failed; their posts were
-    skipped. A workspace with no installation is skipped without counting.
+    Returns the team ids whose Slack client lookup or any Slack post failed.
+    A workspace with no installation, or with no achievement channel when it
+    posts to a channel, is skipped without counting. A send_in_dms_only
+    workspace needs no channel.
 
     Groups candidates by their home region's Slack space and posts according
     to the region's achievement_send_option setting:
@@ -657,6 +659,8 @@ def post_achievements(session: Session, candidates: Sequence[CandidateAward], dr
             " ".join(["slack.achievements.region_complete", *(f"{key}={value}" for key, value in fields.items())]),
             extra={"json_fields": {"event": "slack.achievements.region_complete", **fields}},
         )
+        if failed:
+            failed_team_ids.append(team_id)
 
     return failed_team_ids
 
@@ -825,10 +829,10 @@ def run(achievement_id=None, dry_run=False, skip_post=False, today: date | None 
         print(f"Done. Candidates processed: {total_candidates}")
 
     # Awards are committed as each achievement is processed, so failing here reports the
-    # skipped notifications without undoing any award.
+    # failed notifications without undoing any award.
     if failed_team_ids:
-        print(f"Notifications skipped for {len(failed_team_ids)} workspace(s): {', '.join(failed_team_ids)}")
-        raise RuntimeError(f"Achievement notifications skipped for {len(failed_team_ids)} workspace(s)")
+        print(f"Notifications failed for {len(failed_team_ids)} workspace(s): {', '.join(failed_team_ids)}")
+        raise RuntimeError(f"Achievement notifications failed for {len(failed_team_ids)} workspace(s)")
 
 
 def main(argv=None):

@@ -33,7 +33,8 @@ jobs:
       staging_project: f3-me-app-staging
       prod_project: f3-me-app
       tag_prefix: me@
-      dockerfile: apps/me/Dockerfile
+      dockerfile: apps/Dockerfile.nextjs
+      app: me
       staging_environment: me-staging
       prod_environment: me-production
       staging_url: https://staging.me.f3nation.com

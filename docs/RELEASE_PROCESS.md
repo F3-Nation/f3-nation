@@ -48,6 +48,8 @@ Release Please attributes a commit to a component based on **which files were ch
 
 This matters for shared packages: a `fix(api): ...` commit that only touches `packages/api/` will not appear in `apps/me`'s changelog and will not bump its version. To get a shared package change to trigger an app release, you must also touch a file in the app's directory — typically bumping the workspace dependency version in `apps/me/package.json` — in the same commit or a follow-up commit.
 
+The shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../apps/Dockerfile.nextjs), sits outside every app's directory, so the same applies to it: a change to it releases only the apps whose directories that commit or a follow-up also touches.
+
 ### 2. Release Please opens a PR automatically
 
 After a push to `main`, the `release-please.yml` workflow runs. It:
@@ -98,6 +100,15 @@ Each deploy workflow:
 2. Builds the Docker image and pushes to GCP Artifact Registry
 3. Deploys to the staging Cloud Run service
 4. Promotes the image and deploys to production
+
+A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
+commit with the workflow file from the branch chosen under **Use workflow
+from**. The build fails when that workflow names a Dockerfile the tag's commit
+doesn't have, so choose the tag itself there; each `*-production` environment
+accepts its app's release tags. `deploy-auth3.yml` is the exception: its
+`auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
+from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
+Dockerfile the workflow on `main` names.
 
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The
