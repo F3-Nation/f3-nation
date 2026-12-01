@@ -74,7 +74,8 @@ waiting. Any other stop it makes after the publishing gate ends this run (see
 [CI failures](#ci-failures) says.
 
 Its last Pause leaves marking the PR ready to the user; unattended, that hands on to
-[Phase 2](#phase-2-optional-local-test). Keep `WT`, `ISSUE_REPO` and the PR number.
+[Phase 2](#phase-2-optional-local-test). Keep `WT`, `ISSUE_REPO` and the PR number, and note
+the branch it created as `LOCAL_BRANCH`.
 
 ## Phase 2: Optional local test
 
@@ -90,33 +91,38 @@ doesn't replace the local test a codeowner runs, so nothing about it is posted.
 
 ## Phase 3: Mark ready
 
-**Resuming with `--pr`:** run `bash scripts/gh-check.sh`, then stop unless the PR is open and
-its author is the signed-in `gh` account (`gh api user --jq .login`); someone else's PR goes
-through `address-pr-comments` on its own. Set up a worktree for its branch as
-`address-pr-comments` does in
+**Every run:** with `--pr`, first run `bash scripts/gh-check.sh`. Then read the PR and note
+what it says:
+
+```bash
+gh pr view <ref> --json number,url,author,state,isDraft,headRefName,baseRefName,headRefOid,headRepository,headRepositoryOwner
+```
+
+`BASE_REPO` comes from `url`, `HEAD_REPO` from `headRepositoryOwner` and `headRepository`,
+`BRANCH` is `headRefName` and `BASE_BRANCH` is `baseRefName`. Write them into later commands
+only after they pass the branch-name check in `address-pr-comments`'
+[pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks), which covers both
+branches.
+
+**Resuming with `--pr`:** stop unless the PR is open and its `author` is the signed-in `gh`
+account (`gh api user --jq .login`); someone else's PR goes through `address-pr-comments` on
+its own. Set up a worktree for its branch as `address-pr-comments` does in
 [Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree).
-That worktree is `WT` from here on, whether it is new or reused.
+That worktree is `WT` from here on, whether it is new or reused. Note the local branch it has
+checked out as `LOCAL_BRANCH`, and whether this run created it.
 
 A resumed run made none of the PR's commits, so before installing, testing or fixing anything,
 run [Check commits from others](../address-pr-comments/SKILL.md#check-commits-from-others)
-over the whole PR at its current head. If any commit fails it, show the user each one's SHA,
+over the whole PR at `headRefOid`. If any commit fails it, show the user each one's SHA,
 author and subject (`git log --format='%h %an %s' -1 <sha>`) and wait for their go-ahead: the
 one question this skill asks. Their go-ahead approves exactly those SHAs; without it, stop.
 Then make `WT` runnable as
 [Prepare the worktree](../address-pr-comments/SKILL.md#prepare-the-worktree) does, and with
 `--local-test`, run [Phase 2](#phase-2-optional-local-test) now if the PR is still a draft.
 
-**Every run:** read the PR's repositories and branches, and note them:
-
-```bash
-gh pr view <ref> --json url,state,isDraft,headRefName,baseRefName,headRefOid,headRepository,headRepositoryOwner
-```
-
-`BASE_REPO` comes from `url`, `HEAD_REPO` from `headRepositoryOwner` and `headRepository`,
-`BRANCH` is `headRefName` and `BASE_BRANCH` is `baseRefName`. Write them into later commands
-only after they pass the branch-name check in `address-pr-comments`' pre-flight. If the PR is
-already ready for review, go straight to [Phase 4](#phase-4-keep-the-pr-moving); its first wait
-passes no `--since`, so feedback from before this run is seen.
+**Every run, again:** if the PR is already ready for review, go straight to
+[Phase 4](#phase-4-keep-the-pr-moving); its first wait passes no `--since`, so feedback from
+before this run is seen.
 
 Run `pr-watch.sh` by its absolute path in the `scripts/` directory next to this file, not from
 `WT`: a PR branch cut before the script existed doesn't have it. Wait for the checks to settle:
@@ -136,10 +142,12 @@ after the read then wakes a later wait, even if this wake didn't report it. Then
   `gh pr ready <number> --repo <BASE_REPO>`. Marking it ready is what starts the review bots.
 - `conflict`, `ci_failed` or `feedback`: run a [round](#a-round), then wait again.
 - `timeout`: nothing finished within the hour. A first-time contributor's CI can also wait
-  for a maintainer's approval without reporting any check; look for runs in that state:
+  for a maintainer's approval without reporting any check; look for runs in that state on the
+  PR's current head, since a round may have pushed since the PR was first read:
 
   ```bash
-  gh run list --repo <BASE_REPO> --commit <headRefOid> --json conclusion --jq '[.[] | select(.conclusion == "action_required")] | length'
+  gh pr view <number> --repo <BASE_REPO> --json headRefOid --jq .headRefOid
+  gh run list --repo <BASE_REPO> --commit <that SHA> --json conclusion --jq '[.[] | select(.conclusion == "action_required")] | length'
   ```
 
   If that prints more than `0`, take `SINCE` from `as_of:`, mark the PR ready (CI starts once a maintainer
@@ -167,7 +175,7 @@ Repeat until the PR is merged or closed, or the run stops:
 A line starting `warning:` means `pr-watch.sh` couldn't read a whole list, so it may have
 missed activity. A round's own fetches read everything, so after any other state, go on, and
 mention it in the final report. `timeout` keeps the last read's warnings: with none, nothing
-happened for `--idle-hours`; with any, run one [Review feedback](#review-feedback) round
+happened for `--idle-hours`; with any, run one [round](#a-round), handling it as `feedback`,
 before Finish, since activity it couldn't see may be waiting.
 
 ### A round
@@ -217,7 +225,8 @@ open review feedback, the round is done.
      until the base branch is fixed.
    - **Needs a person.** The run is waiting for a maintainer's approval, needs a secret or
      setting the PR can't change, or fails in the merge queue (only a codeowner queues a PR).
-     Note it for the final report and keep watching.
+     Note it for the final report and keep watching: waiting costs nothing, reviews can still
+     arrive and be answered, and `--idle-hours` ends a run that goes quiet.
 3. When the same check fails after two fix attempts, stop and hand off rather than guessing
    again.
 
@@ -270,8 +279,6 @@ End the run, without pausing for an answer, when:
 
 - a check fails the same way after two fix attempts;
 - a merge conflict can't be resolved without choosing between two behaviors;
-- CI needs something only a person can give (a secret, a setting, a maintainer's approval) and
-  nothing else is left to act on;
 - `implement-issue` (after its publishing gate) or `address-pr-comments` reaches a stop that
   isn't a Pause;
 - the conversation has grown long enough that a fresh, resumed run would do better;
@@ -295,12 +302,22 @@ Tell the user, in plain language:
 - Unless the PR is merged or closed, how to resume: `deliver-issue --pr <url>`.
 
 **Merged or closed:** leave `WT` (in Claude Code, `ExitWorktree` with `action: "keep"`), then
-remove it and its local branch from the main checkout:
+remove it from the main checkout:
 
 ```bash
 git -C "<MAIN_ROOT>" worktree remove "<WT>"
-git -C "<MAIN_ROOT>" branch -D -- "<BRANCH>"
 ```
+
+If this run or its Phase 1 created `LOCAL_BRANCH`, delete it too, but only when its tip is on
+the remote branch, so no unpushed commit is lost:
+
+```bash
+git -C "<MAIN_ROOT>" fetch "https://github.com/<HEAD_REPO>.git" "<BRANCH>" &&
+test "$(git -C "<MAIN_ROOT>" rev-parse "<LOCAL_BRANCH>")" = "$(git -C "<MAIN_ROOT>" rev-parse FETCH_HEAD)" &&
+git -C "<MAIN_ROOT>" branch -D -- "<LOCAL_BRANCH>"
+```
+
+A branch it didn't create, or one whose tip doesn't match, stays; say so in the final report.
 
 A worktree given its own slot keeps its Docker volumes (the slot's database and uploads), and
 only `docker compose down -v` from inside the worktree deletes them. So stop its containers

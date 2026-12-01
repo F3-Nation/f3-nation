@@ -37,8 +37,9 @@
 # closed, conflict, ci_failed or feedback. --wait-ci also stops on quiet, for a
 # caller waiting for checks to go green. Both stop with `timeout` after --timeout
 # seconds (default 86400), keeping the last read's warning lines so a caller
-# still learns that it couldn't see everything. A gh call that fails five polls in a row ends the wait
-# with exit 1; a single failed poll is retried.
+# still learns that it couldn't see everything. A read that fails five polls in a
+# row ends the wait with exit 1, and so does reaching --timeout while the latest
+# poll failed; a single failed poll is otherwise retried.
 #
 # Exit status: 0 with a state on stdout, 1 when GitHub can't be read, 2 on a
 # usage error. Needs gh (signed in) and jq.
@@ -142,13 +143,15 @@ classify() {
         (($todo + $warn)[] | "  \(.)")'
 }
 
+# Callers run this inside `if` and `||`, where `set -e` is off, so every step
+# returns on its own failure.
 read_state() {
-  local response as_of
-  as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  local response as_of classified
+  as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   response="$(gh api graphql -f query="$QUERY" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
-  [ "$(jq -r '.data.repository.pullRequest != null' <<<"$response")" = true ] || return 1
-  classify <<<"$response"
-  echo "  as_of: ${as_of}"
+  [ "$(jq -r '((.errors // []) | length == 0) and .data.repository.pullRequest != null' <<<"$response")" = true ] || return 1
+  classified="$(classify <<<"$response")" || return 1
+  printf '%s\n  as_of: %s\n' "$classified" "$as_of"
 }
 
 if [ "$mode" = once ]; then
@@ -174,6 +177,10 @@ while :; do
     fi
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
+    if [ "$misses" -gt 0 ]; then
+      echo "pr-watch: can't read ${repo}#${pr} (${misses} poll(s) failed before timeout)" >&2
+      exit 1
+    fi
     echo timeout
     [ -z "$last_notes" ] || printf '%s\n' "$last_notes"
     exit 0

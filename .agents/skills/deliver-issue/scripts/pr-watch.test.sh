@@ -199,6 +199,10 @@ assert_eq "every read ends with the UTC time it began" 1 "$as_of_lines"
 # Reads that fail.
 assert_eq "an unreadable PR fails" "exit=1" "$(once FAIL)"
 assert_eq "a PR GitHub can't find fails" "exit=1" "$(once '{"data": {"viewer": {"login": "dev"}, "repository": {"pullRequest": null}}}')"
+with_errors="$(response OPEN MERGEABLE "[$GREEN]" | jq '.errors = [{message: "partial"}]')"
+assert_eq "a response carrying GraphQL errors fails" "exit=1" "$(once "$with_errors")"
+malformed='{"data": {"viewer": {"login": "dev"}, "repository": {"pullRequest": {"state": "OPEN", "mergeable": "MERGEABLE", "commits": "oops"}}}}'
+assert_eq "a response the classifier can't read fails" "exit=1" "$(once "$malformed")"
 
 # Waiting.
 pending="$(response OPEN MERGEABLE "[$(check test IN_PROGRESS "" "")]")"
@@ -213,8 +217,29 @@ assert_eq "--wait keeps waiting through quiet" "ci_failed|  ci_failed: test|exit
 set_responses "$pending" "$quiet"
 assert_eq "--wait-ci stops once checks are green" "quiet|exit=0 polls=2" \
   "$(run --wait-ci | tr '\n' '|' | sed 's/|$//') polls=$(cat "$POLL_COUNT")"
+wakes_on=(
+  "merged:$(response MERGED UNKNOWN null)"
+  "closed:$(response CLOSED UNKNOWN null)"
+  "conflict:$(response OPEN CONFLICTING "[$GREEN]")"
+  "feedback:$(response OPEN MERGEABLE "[$GREEN]" '[]' "[$(item bot "$NEW")]")"
+)
+for entry in "${wakes_on[@]}"; do
+  state="${entry%%:*}"
+  set_responses "$pending" "${entry#*:}"
+  # A short --timeout makes a state that no longer wakes the wait fail the test, not hang it.
+  wait_out="$(run --wait --timeout 5)"
+  assert_eq "--wait stops on ${state}" "${state} exit=0 polls=2" \
+    "$(head -1 <<<"$wait_out") $(tail -1 <<<"$wait_out") polls=$(cat "$POLL_COUNT")"
+done
 set_responses "$quiet"
 assert_eq "--wait gives up at --timeout" "timeout|exit=0" "$(run --wait --timeout 0 | tr '\n' '|' | sed 's/|$//')"
+set_responses "$quiet"
+timeout_as_of="$(bash "$watch" --repo Org/repo --pr 7 --wait --timeout 0 | grep -cE '^  as_of: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')"
+assert_eq "--wait keeps the last read's as_of when it gives up" 1 "$timeout_as_of"
+set_responses FAIL
+assert_eq "--wait fails at --timeout when the latest poll failed" "exit=1" "$(run --wait --timeout 0)"
+set_responses "$malformed"
+assert_eq "--wait counts a response the classifier can't read as a failed poll" "exit=1" "$(run --wait --timeout 0)"
 set_responses "$long"
 assert_eq "--wait keeps the last read's warnings when it gives up" \
   "timeout|  warning: only 1 of 150 checks were read|  warning: only 0 of 120 comments were read|exit=0" \
