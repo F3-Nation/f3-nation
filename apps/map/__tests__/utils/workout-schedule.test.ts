@@ -320,6 +320,48 @@ describe("buildWorkoutIcs", () => {
     expect(out.some((l) => l.startsWith("EXDATE"))).toBe(false);
   });
 
+  it("writes a one-off as its one event even with a change on its date", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          oneOff: true,
+          startDate: "2026-11-26",
+          exceptions: [
+            change("2026-11-26", { startTime: "0700", note: "Bring a ruck" }),
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(1);
+    expect(out).toContain("DTSTART:20261126T051500");
+    expect(out).toContain("DTEND:20261126T060000");
+  });
+
+  it("keeps an explicit end past midnight, on the next day", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          startTime: "2300",
+          endTime: "0030",
+          exceptions: [
+            change("2026-11-26", { startTime: "2200", endTime: "0100" }),
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    // The schedule: Thu Nov 19, 11:00 PM to 12:30 AM.
+    expect(out).toContain("DTSTART:20261119T230000");
+    expect(out).toContain("DTEND:20261120T003000");
+    // The change: Thu Nov 26, 10:00 PM to 1:00 AM.
+    const override = out.slice(out.lastIndexOf("BEGIN:VEVENT"));
+    expect(override).toContain("DTSTART:20261126T220000");
+    expect(override).toContain("DTEND:20261127T010000");
+  });
+
   it("ends a late workout on the next day instead of writing hour 24", () => {
     const out = lines(
       buildWorkoutIcs(

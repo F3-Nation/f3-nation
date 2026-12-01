@@ -225,14 +225,27 @@ export function buildWorkoutIcs(
   return `${lines.join("\r\n")}\r\n`;
 }
 
+/**
+ * Minutes from midnight of the start day to the end: an explicit end earlier
+ * than the start (11 PM to 1 AM) is on the next day. Without a usable end,
+ * `fallback` minutes after the start.
+ */
+const endMinutesOf = (
+  startMinutes: number,
+  endTime: string | null,
+  fallback: number,
+) => {
+  if (!validTime(endTime) || minutes(endTime) === startMinutes) {
+    return startMinutes + fallback;
+  }
+  const end = minutes(endTime);
+  return end < startMinutes ? end + 1440 : end;
+};
+
 /** A workout's VEVENT lines: its schedule, then one per changed date. */
 function workoutEvents(workout: IcsWorkout, today: string): string[] {
   const startMinutes = minutes(workout.startTime);
-  const endMinutes =
-    durationMinutes(workout.startTime, workout.endTime) != null &&
-    workout.endTime
-      ? minutes(workout.endTime)
-      : startMinutes + 60;
+  const endMinutes = endMinutesOf(startMinutes, workout.endTime, 60);
 
   // First date on or after the later of today and the series start that falls
   // on one of the workout's days.
@@ -248,8 +261,8 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     }
   }
 
-  // An end at or past midnight (a late start with the default hour) belongs
-  // to the next day; hour 24+ isn't a valid iCalendar time.
+  // An end at or past midnight belongs to the next day; hour 24+ isn't a
+  // valid iCalendar time.
   const stamp = (date: Date, mins: number) => {
     const day = new Date(date.getTime() + Math.floor(mins / 1440) * 86_400_000);
     const m = mins % 1440;
@@ -309,12 +322,9 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     const newStart = validTime(change.startTime)
       ? minutes(change.startTime)
       : startMinutes;
-    const newEnd =
-      validTime(change.startTime) &&
-      durationMinutes(change.startTime, change.endTime) != null &&
-      change.endTime
-        ? minutes(change.endTime)
-        : newStart + length;
+    const newEnd = validTime(change.startTime)
+      ? endMinutesOf(newStart, change.endTime, length)
+      : newStart + length;
     lines.push(
       "BEGIN:VEVENT",
       ...(onRule(change.date)
