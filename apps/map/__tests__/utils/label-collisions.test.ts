@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { labeledPinIds, pickLabeledPins } from "~/utils/label-collisions";
 
-// At zoom 12 near Charlotte one CSS pixel is about 0.0000839° of longitude.
+// Degrees of longitude per CSS pixel at zoom 12 (about 0.000343°, at any
+// latitude in Web Mercator).
 const PX = 360 / (256 * 2 ** 12);
 
 describe("pickLabeledPins", () => {

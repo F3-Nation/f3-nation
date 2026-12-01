@@ -22,8 +22,8 @@ import { FeaturesClusterMarker } from "./features-cluster-marker";
 const superclusterOptions: Options<MarkerProperties, F3ClusterProperties> = {
   extent: 256, // smaller means more in a cluster
   radius: 64, // Adjust this. smaller means more smaller clusters
-  // Stop clustering a zoom before day labels appear, so every location shows
-  // as its own plain pin first.
+  // Supercluster still clusters at maxZoom itself, so locations come apart at
+  // DAY_LABEL_ZOOM, the same zoom their day labels appear.
   maxZoom: DAY_LABEL_ZOOM - 1,
 };
 

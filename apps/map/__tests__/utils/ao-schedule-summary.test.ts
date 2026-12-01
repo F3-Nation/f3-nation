@@ -31,8 +31,10 @@ const strip = (events: ScheduleEvent[]) =>
     )
     .join("");
 
-// The nine rows from the redesign's row-format mockup.
-describe("summarizeAoSchedule (mockup rows)", () => {
+// One case per schedule shape a nearby-list row has to summarize: uniform,
+// one odd day, two on a day, all different, morning plus evening, closures,
+// one-week changes and one-offs.
+describe("summarizeAoSchedule (row schedules)", () => {
   it("1. same time every day: one headline time, no line", () => {
     const events = [ev("tuesday", "0515"), ev("thursday", "0515")];
     const summary = summarizeAoSchedule(events);
