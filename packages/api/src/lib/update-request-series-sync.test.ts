@@ -19,6 +19,8 @@ import {
   handleMoveAOToDifferentLocation,
   handleMoveAOToNewLocation,
   handleMoveEventToDifferentAO,
+  handleMoveEventToNewAO,
+  handleMoveEventToNewLocation,
 } from "./update-request-handlers";
 
 const ctx = { db, session: null } as Context;
@@ -281,6 +283,39 @@ describe("approved edit_event request", () => {
   });
 });
 
+describe("approved edit_event request on a one-off", () => {
+  it("gives a one-off that becomes a series dates from today, even when it started years ago", async () => {
+    const { region, ao, location: loc } = await createRegionAndAo();
+    const [oneOff] = await db
+      .insert(schema.events)
+      .values({
+        name: "Old One-Off",
+        orgId: ao.id,
+        locationId: loc.id,
+        startDate: "2020-01-01",
+        startTime: "0530",
+        endTime: "0615",
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      })
+      .returning();
+
+    await handleEditEvent(
+      ctx,
+      editRequest(oneOff!.id, region.id, {
+        eventName: "Old One-Off",
+        eventStartDate: "2020-01-01",
+      }),
+    );
+
+    const dates = await instancesOf(oneOff!.id);
+    expect(dates.length).toBeGreaterThan(150);
+    expect(dates.every((i) => i.startDate >= today())).toBe(true);
+    expect(dates.every((i) => isWednesday(i.startDate))).toBe(true);
+  });
+});
+
 describe("approved move_event_to_different_ao request", () => {
   it("moves future dates to the new AO and location", async () => {
     const { series, past, region, ao, location } = await createSeries();
@@ -454,6 +489,30 @@ describe("approved delete requests", () => {
     const otherFuture = await futureInstances(other.series.id);
     expect(otherFuture.every((i) => i.isActive)).toBe(true);
   });
+
+  it("delete_ao also deactivates a future date of its series that was moved to another AO", async () => {
+    const { series, region, ao } = await createSeries();
+    const other = await createRegionAndAo();
+    const [, movedDate] = await futureInstances(series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({ orgId: other.ao.id })
+      .where(eq(schema.eventInstances.id, movedDate!.id));
+
+    await handleDeleteAO(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "delete_ao",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+    });
+
+    const [movedAfter] = await db
+      .select({ isActive: schema.eventInstances.isActive })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, movedDate!.id));
+    expect(movedAfter?.isActive).toBe(false);
+  });
 });
 
 describe("approved AO location moves", () => {
@@ -511,5 +570,87 @@ describe("approved AO location moves", () => {
         .filter((i) => i.id !== exceptionDate!.id)
         .every((i) => i.locationId === destination.location.id),
     ).toBe(true);
+  });
+});
+
+describe("approved move_event_to_new_* requests", () => {
+  it("move_event_to_new_ao moves future dates to the new AO and location and leaves past dates alone", async () => {
+    const { series, past, region, ao, location: oldLoc } = await createSeries();
+
+    const { aoId, locationId } = await handleMoveEventToNewAO(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_event_to_new_ao",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalEventId: series.id,
+      originalAoId: ao.id,
+      originalLocationId: oldLoc.id,
+      newLocationId: null,
+      aoName: `Moved AO ${uniqueId()}`,
+      ...location,
+    });
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    expect(
+      future.every((i) => i.orgId === aoId && i.locationId === locationId),
+    ).toBe(true);
+    const [pastAfter] = await db
+      .select()
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter).toMatchObject({ orgId: ao.id, locationId: oldLoc.id });
+  });
+
+  it("move_event_to_new_location moves future dates to the new location and leaves past dates alone", async () => {
+    const { series, past, region, location: oldLoc } = await createSeries();
+
+    const { locationId } = await handleMoveEventToNewLocation(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_event_to_new_location",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalEventId: series.id,
+      originalLocationId: oldLoc.id,
+      ...location,
+    });
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    expect(future.every((i) => i.locationId === locationId)).toBe(true);
+    const [pastAfter] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter?.locationId).toBe(oldLoc.id);
+  });
+});
+
+describe("series that start in the future", () => {
+  it("create_event with a later start date schedules four years from that start", async () => {
+    const { region, ao, location: loc, eventType } = await createSeries();
+    const start = new Date();
+    start.setUTCFullYear(start.getUTCFullYear() + 2);
+    const startDate = start.toISOString().split("T")[0]!;
+
+    const { eventId } = await handleCreateEvent(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "create_event",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      originalLocationId: loc.id,
+      eventName: "Future Beatdown",
+      eventDayOfWeek: "wednesday",
+      eventStartTime: "0600",
+      eventEndTime: "0645",
+      eventStartDate: startDate,
+      eventTypeIds: [eventType.id],
+    });
+
+    const dates = await instancesOf(eventId!);
+    expect(dates[0]!.startDate >= startDate).toBe(true);
+    const lastYear = Number(dates.at(-1)!.startDate.slice(0, 4));
+    expect(lastYear).toBeGreaterThanOrEqual(start.getUTCFullYear() + 3);
   });
 });

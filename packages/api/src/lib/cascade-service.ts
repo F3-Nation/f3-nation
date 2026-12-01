@@ -278,7 +278,7 @@ async function createEventInstancesForSeriesInTransaction(
   }
 
   const seriesStartDate = parseDate(series.startDate);
-  const today = fromDate ? parseDate(fromDate) : getCurrentDate();
+  const today = parseDate(fromDate ?? getCurrentDate());
 
   // Start from the later of series start date or today
   const startDate = seriesStartDate > today ? seriesStartDate : new Date(today);
@@ -704,7 +704,8 @@ export async function syncFutureInstancesAfterSeriesEdit(
   if (!after?.isActive || !after.dayOfWeek) return;
 
   if (!before.dayOfWeek) {
-    await createEventInstancesForSeries(db, after, 4, after.startDate);
+    // No cutoff: dates start at today or the series' start, whichever is later.
+    await createEventInstancesForSeries(db, after);
     return;
   }
   if (isStructuralChange(before, after)) {

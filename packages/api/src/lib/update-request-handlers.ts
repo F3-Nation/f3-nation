@@ -760,6 +760,10 @@ export const handleDeleteAO = async (ctx: Context, request: DeleteAOType) => {
       .update(schema.events)
       .set({ isActive: false })
       .where(eq(schema.events.orgId, request.originalAoId));
+    // A date can be moved to another AO, so also go through the AO's series.
+    for (const eventId of await eventIdsOfAo(txCtx, request.originalAoId)) {
+      await softDeleteFutureInstancesForSeries(txCtx.db, eventId);
+    }
     await softDeleteFutureInstancesForOrg(txCtx.db, request.originalAoId);
   });
 };
