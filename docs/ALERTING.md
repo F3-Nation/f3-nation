@@ -2,8 +2,9 @@
 
 Production errors post to the **`#prod-alerts`** Slack channel when they need
 someone to look. The channel is not a log of every error: each alert should be
-worth stopping for. Every error is still in PostHog error tracking and Cloud
-Logging.
+worth stopping for. Captured errors stay in PostHog error tracking, up to the
+per-issue ingestion limit below. Server errors are also in Cloud Logging;
+browser errors are not.
 
 ## When an alert fires
 
@@ -42,25 +43,27 @@ issue. An issue spikes when its count is at least the **threshold** and more
 than **multiplier** times that baseline. After a spike, that issue stays
 quiet for the **snooze** period.
 
-These settings apply to the whole project, not per alert. The committed
-values are threshold 20, multiplier 5×, snooze 60 minutes. Why:
+These settings apply to the whole project, not per alert; their values are in
+the config file. How to choose them:
 
-- Map's browser errors arrive in small bursts all the time. At a threshold of
-  10, the spiking alert would have fired on about half of all days. At 20 it
-  fires on a few days a month, which still catches real incidents such as a
-  burst of failing database queries.
-- The multiplier rarely decides the outcome: most issues have a baseline near
-  zero, so the threshold does the filtering.
-- One hour of snooze keeps a long incident to one alert per issue per hour.
+- **Threshold:** map's browser errors arrive in small bursts all the time, so
+  a low threshold fires most days. Set it high enough to skip those routine
+  bursts while still catching incidents, such as a run of failing database
+  queries.
+- **Multiplier:** it rarely decides the outcome. Most issues have a baseline
+  near zero, so the threshold does the filtering.
+- **Snooze:** keeps a long incident to one alert per issue per snooze period.
 
-Run the backtest (below) before changing them.
+Run the backtest (below) before changing any of them, and put its output in
+the PR.
 
 ### Environments
 
 Staging and preview (`branch`) environments report to the same PostHog
 project. Reopened and new-issue alerts filter on `environment = prod`.
-**Spiking alerts can't**: PostHog's spike event carries no exception
-properties. In practice non-production environments almost never cross the
+**Spiking alerts aren't filtered**: PostHog documents its spike event as not
+filterable on exception properties such as `environment` (at most it carries
+one sample exception's), and a filter there could drop real spikes. In practice non-production environments almost never cross the
 threshold, because previews and staging see little traffic. If that changes,
 add a PostHog suppression rule that drops `environment = branch` exceptions.
 
@@ -68,14 +71,14 @@ add a PostHog suppression rule that drops `environment = branch` exceptions.
 
 The new-issue alert is off: map's browser errors create new issues often
 enough to drown the channel. Server errors are less frequent, so it's
-configured for server libraries in production only, but even that is about
-one a day. Turn it on if the team wants that level of detail; the backtest
+configured for server libraries in production only, but even that can be
+about one a day. Turn it on if the team wants that level of detail; the backtest
 prints how many it would have sent.
 
 ### Per-issue ingestion limit
 
-PostHog keeps at most **1,000 exceptions per issue per hour**; it drops the
-rest. This stops one runaway loop from using up the free-tier exception quota
+PostHog keeps at most the configured number of exceptions per issue in each
+window and drops the rest. This stops one runaway loop from using up the free-tier exception quota
 and hiding every other error for the rest of the month. A large incident still
 alerts (the spike fires well below the limit), and the issue still shows that
 it hit the limit.

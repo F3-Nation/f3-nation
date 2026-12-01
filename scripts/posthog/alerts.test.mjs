@@ -1,11 +1,13 @@
 // Tests for scripts/posthog/alerts.mjs: config validation, the spike
 // simulation that backtests thresholds, and the plan that decides what
-// `apply` writes to PostHog. Run: node --test scripts/posthog/
+// `apply` writes to PostHog. Run: node --test scripts/posthog/alerts.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { test } from "node:test";
 
 import {
+  createApi,
   desiredAlerts,
   desiredSettings,
   diffObject,
@@ -271,4 +273,74 @@ test("flags are checked against the command", () => {
   );
   assert.throws(() => parseFlags("backtest", ["--days", "0"]), /at least 1/);
   assert.throws(() => parseFlags("backtest", ["--days"]), /at least 1/);
+});
+
+test("rows before countFrom warm up baselines but report no spikes", () => {
+  // A steady 20 per bucket: the first bucket spikes against an empty history,
+  // but with warm-up rows the counted window sees a baseline of 20 and no spike.
+  const rows = Array.from({ length: 24 }, (_, i) => row("a", i, 20));
+  assert.equal(simulateSpikes(rows, spike).length, 1);
+  assert.deepEqual(simulateSpikes(rows, { ...spike, countFrom: 12 * B }), []);
+});
+
+test("a snooze that starts in the warm-up carries into the counted window", () => {
+  // Spike at bucket 10 (warm-up) snoozes until bucket 22; bucket 14 is quiet.
+  const rows = [row("a", 10, 50), row("a", 14, 5000), row("a", 22, 50000)];
+  assert.deepEqual(
+    simulateSpikes(rows, { ...spike, countFrom: 12 * B }).map(
+      (f) => f.bucket / B,
+    ),
+    [22],
+  );
+});
+
+test("a changed property type counts as drift", () => {
+  const desired = desiredAlerts(committed, 42);
+  const live = desired.map((d, i) => ({
+    id: `id${i}`,
+    ...structuredClone(d.body),
+  }));
+  live[1].filters.properties[0].type = "person";
+  assert.equal(planAlerts(desired, live)[1].action, "update");
+});
+
+test("managed alerts are matched by their tag, not their event filter", () => {
+  const desired = desiredAlerts(committed, 42);
+  const live = desired.map((d, i) => ({
+    id: `id${i}`,
+    ...structuredClone(d.body),
+  }));
+  live[0].filters.events = [{ id: "$pageview", type: "events" }];
+  const plan = planAlerts(desired, live);
+  assert.equal(plan[0].action, "update");
+  assert.equal(plan[0].id, "id0");
+});
+
+test("a managed alert without a known tag stops the plan", () => {
+  const desired = desiredAlerts(committed, 42);
+  const orphan = {
+    id: "old",
+    ...structuredClone(desired[0].body),
+    description: "Managed by scripts/posthog/alerts.mjs: old format",
+  };
+  assert.throws(() => planAlerts(desired, [orphan]), /can't place \(ids old\)/);
+});
+
+test("a PostHog response that stalls mid-body times out", async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.write("{");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const api = createApi({
+      base: `http://127.0.0.1:${server.address().port}`,
+      key: "test",
+      timeoutMs: 200,
+    });
+    await assert.rejects(api("GET", "/x/"), /timed out after 0\.2s/);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

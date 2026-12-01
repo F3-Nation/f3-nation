@@ -86,8 +86,9 @@ export function validateConfig(config) {
         errors.push(`alerts.${key}.where.${prop} must be a non-empty list`);
     }
   }
-  // Spiking events carry no exception properties, so PostHog can't filter
-  // them by environment or library: a `where` would silently match nothing.
+  // PostHog documents spike events as not filterable on exception properties
+  // (at most they carry one sample exception's), so a `where` on them could
+  // silently drop real spikes.
   if (config.alerts?.spiking?.where)
     errors.push("alerts.spiking can't have a where filter");
   return errors;
@@ -230,7 +231,7 @@ export function desiredAlerts(config, slackIntegrationId) {
         type: "internal_destination",
         template_id: "template-slack",
         name: `${TRIGGERS[trigger].label} · ${config.slackChannel.name}`,
-        description: `${MANAGED_MARKER}: change scripts/posthog/alerts.config.json and run apply. Edits made here are overwritten.`,
+        description: `${MANAGED_MARKER} [${trigger}]: change scripts/posthog/alerts.config.json and run apply. Edits made here are overwritten.`,
         enabled: alert.enabled,
         filters: {
           events: [{ id: TRIGGERS[trigger].event, type: "events" }],
@@ -273,6 +274,7 @@ export function comparableAlert(fn) {
       p.key,
       p.value,
       p.operator,
+      p.type,
     ]),
     slack: inputs.slack_workspace?.value ?? null,
     channel: inputs.channel?.value ?? null,
@@ -281,11 +283,25 @@ export function comparableAlert(fn) {
   });
 }
 
+// Managed alerts are matched by the trigger tag in their description, not by
+// their event filter, so an alert whose filter was edited in PostHog is still
+// found and put back rather than left firing beside a new copy.
+export function managedTrigger(fn) {
+  const match = (fn.description ?? "").match(
+    /^Managed by scripts\/posthog\/alerts\.mjs \[(\w+)\]/,
+  );
+  return match ? match[1] : null;
+}
+
 export function planAlerts(desired, liveManaged) {
-  return desired.map(({ trigger, body }) => {
-    const matches = liveManaged.filter((fn) =>
-      (fn.filters?.events ?? []).some((e) => e.id === TRIGGERS[trigger].event),
+  const unknown = liveManaged.filter((fn) => !TRIGGERS[managedTrigger(fn)]);
+  if (unknown.length) {
+    throw new Error(
+      `PostHog has managed alerts this script can't place (ids ${unknown.map((fn) => fn.id).join(", ")}). Delete them in PostHog, then run this again.`,
     );
+  }
+  return desired.map(({ trigger, body }) => {
+    const matches = liveManaged.filter((fn) => managedTrigger(fn) === trigger);
     // Updating one copy would leave the other posting with old settings, so
     // stop and let a person delete the extra one.
     if (matches.length > 1) {
@@ -315,8 +331,13 @@ export function planAlerts(desired, liveManaged) {
 // existed and the project logged some exception in it; an issue with no
 // history uses the project's mean exceptions per issue per bucket. After a
 // spike the issue is snoozed. PostHog buckets by arrival time rather than
-// event time, so results are close, not exact.
-export function simulateSpikes(rows, { threshold, multiplier, snoozeMinutes }) {
+// event time, so results are close, not exact. Rows before `countFrom` (unix
+// seconds) only warm up baselines and snoozes: their spikes aren't returned,
+// so the first buckets of a backtest aren't compared with an empty history.
+export function simulateSpikes(
+  rows,
+  { threshold, multiplier, snoozeMinutes, countFrom = -Infinity },
+) {
   const issues = new Map();
   const team = new Map(); // bucket -> { exceptions, issues: Set }
   for (const [issue, env, , bucket, count] of rows) {
@@ -369,7 +390,8 @@ export function simulateSpikes(rows, { threshold, multiplier, snoozeMinutes }) {
       if (count > baseline * multiplier) {
         const envCounts = envs.get(`${bucket}`);
         const env = [...envCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
-        fired.push({ issue, bucket, count, baseline, env });
+        if (bucket >= countFrom)
+          fired.push({ issue, bucket, count, baseline, env });
         snoozedUntil = bucket + snoozeMinutes * 60;
       }
     }
@@ -377,8 +399,10 @@ export function simulateSpikes(rows, { threshold, multiplier, snoozeMinutes }) {
   return fired.sort((a, b) => a.bucket - b.bucket);
 }
 
-// Events PostHog would have dropped under a per-issue limit of `events` per
-// `windowMinutes` window.
+// Roughly how many events a per-issue limit of `events` per `windowMinutes`
+// would have dropped, using fixed clock-aligned windows. It can only count
+// stored events: anything PostHog already dropped under an earlier limit is
+// missing from the data, so the estimate can only be too low.
 export function ingestionOverflow(rows, limit) {
   if (!limit) return { dropped: 0, issues: 0 };
   const windows = new Map();
@@ -408,17 +432,38 @@ function client(config) {
     );
   }
   const host = (process.env.POSTHOG_CLI_HOST || config.host).replace(/\/$/, "");
-  const base = `${host}/api/projects/${config.projectId}`;
+  return createApi({ base: `${host}/api/projects/${config.projectId}`, key });
+}
+
+// Backtest queries scan a month of events, so the deadline is generous; it
+// exists so a stalled connection fails instead of hanging an operator.
+const REQUEST_TIMEOUT_MS = 120_000;
+
+export function createApi({ base, key, timeoutMs = REQUEST_TIMEOUT_MS }) {
   return async (method, path, body) => {
-    const res = await fetch(`${base}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await res.text();
+    // One signal covers the request and reading the body, which can stall too.
+    const signal = AbortSignal.timeout(timeoutMs);
+    let res;
+    let text;
+    try {
+      res = await fetch(`${base}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+      text = await res.text();
+    } catch (err) {
+      if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+        throw new Error(
+          `PostHog ${method} ${path} timed out after ${timeoutMs / 1000}s. If this was apply, run plan to see what was written.`,
+        );
+      }
+      throw err;
+    }
     if (!res.ok) {
       let detail = text.slice(0, 300);
       try {
@@ -529,26 +574,34 @@ async function backtest(config, flags) {
     multiplier: flags.multiplier ?? config.spikeDetection.multiplier,
     snoozeMinutes: flags.snooze ?? config.spikeDetection.snoozeMinutes,
   };
-  const rows = await hogql(
+  // Fetch enough history before the window to fill the first buckets'
+  // baselines and any snooze that carries into it.
+  const warmupMinutes = Math.max(
+    (HISTORY_BUCKETS + 1) * (BUCKET_SECONDS / 60),
+    spike.snoozeMinutes,
+  );
+  const countFrom = Math.floor(Date.now() / 1000) - days * 86400;
+  const allRows = await hogql(
     api,
     `SELECT toString(properties.$exception_issue_id), coalesce(toString(properties.environment), '(none)'),
             coalesce(toString(properties.$lib), '(none)'),
             toUnixTimestamp(toStartOfFiveMinutes(timestamp)), count()
      FROM events
-     WHERE event = '$exception' AND timestamp > now() - INTERVAL ${days} DAY
+     WHERE event = '$exception' AND timestamp > now() - INTERVAL ${days * 1440 + warmupMinutes} MINUTE
        AND properties.$exception_issue_id IS NOT NULL
      GROUP BY 1, 2, 3, 4
      LIMIT ${HOGQL_ROW_LIMIT}`,
   );
   // A truncated result drops arbitrary buckets, which skews every baseline,
   // so refuse to report rather than print numbers that look complete.
-  if (rows.length >= HOGQL_ROW_LIMIT) {
+  if (allRows.length >= HOGQL_ROW_LIMIT) {
     throw new Error(
       `The query hit its ${HOGQL_ROW_LIMIT}-row limit, so the result would be incomplete. Use fewer --days.`,
     );
   }
+  const rows = allRows.filter((r) => r[3] >= countFrom);
   const total = rows.reduce((n, r) => n + r[4], 0);
-  const fired = simulateSpikes(rows, spike);
+  const fired = simulateSpikes(allRows, { ...spike, countFrom });
   const byEnv = {};
   for (const f of fired) byEnv[f.env] = (byEnv[f.env] ?? 0) + 1;
   const daysWithAlerts = new Set(
@@ -602,7 +655,8 @@ async function backtest(config, flags) {
   const limit = config.perIssueIngestionLimit;
   console.log(
     limit
-      ? `\nIngestion limit (${limit.events} per issue per ${limit.windowMinutes} min): would have dropped ${overflow.dropped} events from ${overflow.issues} issues.`
+      ? `\nIngestion limit (${limit.events} per issue per ${limit.windowMinutes} min): would have dropped about ${overflow.dropped} events from ${overflow.issues} issues. ` +
+          "This is an estimate from stored events; anything PostHog already dropped under the limit isn't counted."
       : "\nIngestion limit: off.",
   );
 }
@@ -680,11 +734,23 @@ async function plan(config, { write, settingsOnly }) {
 
 async function sendTest(config) {
   const api = client(config);
-  const spiking = (await listManagedAlerts(api)).find((fn) =>
-    (fn.filters?.events ?? []).some((e) => e.id === TRIGGERS.spiking.event),
-  );
-  if (!spiking)
-    throw new Error("No spiking alert in PostHog yet; run apply first.");
+  // Only test an alert that matches the config, so a pass means the
+  // configured channel works, not some older copy of the alert.
+  const integrationId = await slackIntegration(api, config);
+  if (integrationId === null)
+    throw new Error("PostHog isn't connected to Slack yet.");
+  const spiking = planAlerts(
+    desiredAlerts(config, integrationId),
+    await listManagedAlerts(api),
+  ).find((a) => a.trigger === "spiking");
+  if (
+    spiking.action !== "none" ||
+    !spiking.id ||
+    !config.alerts.spiking.enabled
+  )
+    throw new Error(
+      "The spiking alert in PostHog doesn't match the config; run apply first.",
+    );
   const res = await api("POST", `/hog_functions/${spiking.id}/invocations/`, {
     mock_async_functions: false,
     globals: {
