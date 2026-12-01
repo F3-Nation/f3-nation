@@ -270,7 +270,7 @@ def save_bot_locked(
     """Write the bot's token fields under the workspace lock, creating the row if needed.
 
     Returns False without writing when the save guard rejects the token.
-    With `expected_token` (a token string, or None for "no row or no token"),
+    With `expected_token` (a token string),
     raises `TokenChanged` without writing if the row no longer holds it.
     Raises `TokenSaveError` if the database rejects the write or its commit.
     `workspace_name` is written only when the row is created.

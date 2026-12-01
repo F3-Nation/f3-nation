@@ -23,7 +23,7 @@ only reads. The architecture and its tradeoffs are in
   and never writes a token.
 - Token readers: Slackbot code outside `apps/slackbot/utilities/slack_tokens/`
   gets a client from `slack_client_for_team` and never reads `bot_token`,
-  apart from the release-owner CLIs that import, convert or re-key tokens;
+  apart from the release-owner CLIs that convert or re-key tokens;
   `apps/slackbot/tests/test_token_access_boundary.py` enforces this. DB Admin
   has no action that writes a token: Bolt's request token is read from the
   same row, so copying it back would change nothing.
@@ -205,7 +205,7 @@ refreshes earlier than its window.
   from the token module, and the calling code never holds the token string. No token is read from the settings JSON, stored in a
   module-level cache, written to Slack metadata or logged. A test fails if any
   Slackbot source file outside the token module reads a `bot_token` attribute
-  or key, or calls the getter directly. The release-owner CLIs that import,
+  or key, or calls the getter directly. The release-owner CLIs that
   convert or re-key the stored tokens are the only files exempt, because
   moving or re-encrypting those tokens is their job.
 - **AC-15** — GIVEN local development (`LOCAL_DEVELOPMENT`) WHEN the Slackbot
@@ -235,15 +235,14 @@ refreshes earlier than its window.
 This feature adds no user-facing procedures. Its authorization boundary is
 which runtimes hold which secrets.
 
-| Action                                             | Allowed                                                                                 | Explicitly denied                                         |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Decrypt a refresh token                            | Slackbot service and Slackbot job (hold `SLACK_TOKEN_ENCRYPTION_KEY`)                   | API, Next.js apps, local dev against shared DBs           |
-| Refresh a token                                    | Slackbot service (Bolt authorization, getter) and Slackbot job (getter, sweep)          | API                                                       |
-| Read the current access token                      | Slackbot service, Slackbot job, API (existing `slack_spaces` read)                      | Browser clients, Slack metadata, logs                     |
-| Overwrite a workspace's token by hand              | Nobody; a workspace admin reinstalls the app, which saves a new token through the store | Everyone, including DB Admin                              |
-| Import Bolt installation files into `slack_spaces` | Release owner, with the import CLI; it never replaces a rotating row                    | Everyone else; the Slackbot service and job never import  |
-| Convert a workspace to rotation                    | Release owner, with the conversion CLI                                                  | Everyone else; the Slackbot service and job never convert |
-| Re-encrypt refresh tokens with a new key           | Release owner, with the re-key CLI                                                      | Everyone else                                             |
+| Action                                   | Allowed                                                                                 | Explicitly denied                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Decrypt a refresh token                  | Slackbot service and Slackbot job (hold `SLACK_TOKEN_ENCRYPTION_KEY`)                   | API, Next.js apps, local dev against shared DBs           |
+| Refresh a token                          | Slackbot service (Bolt authorization, getter) and Slackbot job (getter, sweep)          | API                                                       |
+| Read the current access token            | Slackbot service, Slackbot job, API (existing `slack_spaces` read)                      | Browser clients, Slack metadata, logs                     |
+| Overwrite a workspace's token by hand    | Nobody; a workspace admin reinstalls the app, which saves a new token through the store | Everyone, including DB Admin                              |
+| Convert a workspace to rotation          | Release owner, with the conversion CLI                                                  | Everyone else; the Slackbot service and job never convert |
+| Re-encrypt refresh tokens with a new key | Release owner, with the re-key CLI                                                      | Everyone else                                             |
 
 ## 6. Out of scope / non-goals
 
@@ -264,10 +263,8 @@ Rotation can't be disabled on a Slack app, so the order is binding:
 
 1. Every reader goes through the getter or the API's table read, and the
    custom store is live in production, while tokens are still long-lived
-   (null expiry). The settings-JSON copy is gone and the GCS installation
-   files have been imported into `slack_spaces`. The import skips rotating rows
-   but replaces a non-rotating row's token with its file's, so it runs only
-   while the files are at least as new as the rows.
+   (null expiry). The settings-JSON copy is gone, and `slack_spaces` is the
+   only store of workspace installations.
    `ADMIN_TEAM_ID` has replaced `ADMIN_BOT_TOKEN` in every environment, and
    `ADMIN_BOT_TOKEN` is removed from the Slackbot service and job once an
    image that reads `ADMIN_TEAM_ID` runs there, because that token is a copy
@@ -306,7 +303,8 @@ values, refresh tokens or key material, only the team ID.
 
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
 - `slack.token.refresh_failed`: team ID, path, Slack error code. `path` is
-  `save_bot_locked` when an install, import or conversion-retry save fails,
+  `save_bot_locked` when the database rejects the write or commit of an
+  install, a Bolt `save_bot`, or a rotation or conversion save retry,
   `install` when an OAuth install hits a lock timeout or an encryption-key
   error, `convert_slack_tokens` when the conversion CLI's first save after
   an exchange fails, and `convert_slack_tokens.save_retry` when a conversion
@@ -327,7 +325,9 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.exchange_uncertain`: team ID, path, reason. Logged at WARNING by
   the conversion CLI when the exchange call failed and Slack may have exchanged
   the token; re-run the team to find out.
-- `slack.token.lock_timeout`: team ID, path.
+- `slack.token.lock_timeout`: team ID, path. Logged at WARNING when a
+  refresh, or a retry saving rotated tokens, times out waiting for the
+  workspace's lock.
 - `slack.token.sweep_complete`: counts of workspaces refreshed, skipped and
   failed by the hourly sweep; WARNING when any failed, INFO otherwise.
 - `slack.token.revoked_retry`: team ID, whether the retry succeeded.
