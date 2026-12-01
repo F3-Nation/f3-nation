@@ -91,6 +91,13 @@ vi.mock("../lib/event-handlers", () => ({
   updateEventTypes: mockUpdateEventTypes,
 }));
 
+// Syncing a series' dates is covered against a real database in
+// src/lib/update-request-series-sync.test.ts.
+vi.mock("../lib/cascade-service", () => ({
+  loadSeriesSnapshot: vi.fn().mockResolvedValue(undefined),
+  syncFutureInstancesAfterSeriesEdit: vi.fn(),
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockInsertLocation.mockResolvedValue({ id: 100 } as InsertLocationResult);

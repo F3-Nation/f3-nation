@@ -22,6 +22,7 @@ accurate while regions retain control over their own data.
 - Key code: `packages/api/src/router/request.ts`,
   `packages/api/src/lib/check-update-permissions.ts`,
   `packages/api/src/lib/update-request-handlers.ts`,
+  `packages/api/src/lib/cascade-service.ts`,
   `packages/validators/src/request-schemas.ts`,
   `apps/map/src/utils/open-request-modal.ts`,
   `apps/map/src/app/_components/modal/update/`,
@@ -132,6 +133,13 @@ accurate while regions retain control over their own data.
   changed: every request and review names a person, and a key carries no
   email. A key with neither role counts as no credential and gets the
   anonymous UNAUTHORIZED.
+- **AC-19** — GIVEN an applied `edit_event`, `move_event_to_different_ao`,
+  `move_event_to_new_ao` or `move_event_to_new_location` request on an active
+  series THEN its dates from today on follow the change, by the same rules as
+  a series edit in `event.crupdate`: a changed day of week, recurrence or
+  start/end date regenerates those dates; any other change rewrites only the
+  changed fields, and a date marked with a series exception keeps its own
+  value for them. Past dates are unchanged.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -187,6 +195,9 @@ Tiers from `packages/api/src/shared.ts`; per-org scoping via
    root of the hierarchy with nobody eligible sends no email (AC-10).
 9. An API key cannot submit or reject a request, even with an editor role
    (AC-18).
+10. An applied event edit or move updates the series' future dates, keeps a
+    date marked different-time on its own time, and leaves past dates alone
+    (AC-19).
 
 ## 9. Observability
 

@@ -23,6 +23,10 @@ import type { Context } from "../shared";
 import type { UpdateRequestData } from "./types";
 import { logError, logInfo } from "../logger";
 import { createAO, updateAO } from "./ao-handlers";
+import {
+  loadSeriesSnapshot,
+  syncFutureInstancesAfterSeriesEdit,
+} from "./cascade-service";
 import { insertEvent, updateEvent, updateEventTypes } from "./event-handlers";
 import { insertLocation, updateLocation } from "./location-handlers";
 
@@ -333,6 +337,23 @@ const withTxCtx = <T>(
     fn({ ...ctx, db: tx as unknown as Context["db"] }),
   );
 
+/**
+ * Runs `fn`, which rewrites the event row, and then brings the event's current
+ * and future dates in line with it, all in one transaction. Without this an
+ * approved request changes the series but leaves its dates on the old values.
+ */
+const withSeriesSync = <T>(
+  ctx: Context,
+  eventId: number,
+  fn: (txCtx: Context) => Promise<T>,
+): Promise<T> =>
+  withTxCtx(ctx, async (txCtx) => {
+    const before = await loadSeriesSnapshot(txCtx.db, eventId, { lock: true });
+    const result = await fn(txCtx);
+    if (before) await syncFutureInstancesAfterSeriesEdit(txCtx.db, before);
+    return result;
+  });
+
 const lockAOForUpdate = async (ctx: Context, aoId: number) => {
   const [ao] = await ctx.db
     .select({ id: schema.orgs.id })
@@ -443,7 +464,7 @@ export const handleEditEvent = async (ctx: Context, request: EditEventType) => {
     eventStartDate: request.eventStartDate,
   };
 
-  await withTxCtx(ctx, async (txCtx) => {
+  await withSeriesSync(ctx, request.originalEventId, async (txCtx) => {
     await updateEvent(txCtx, updateData);
 
     if (request.eventTypeIds) {
@@ -579,18 +600,20 @@ export const handleMoveEventToDifferentAO = async (
   ctx: Context,
   request: MoveEventToDifferentAOType,
 ) => {
-  await updateEvent(ctx, {
-    eventId: request.originalEventId,
-    aoId: request.newAoId,
-    locationId: request.newLocationId,
-  });
+  await withSeriesSync(ctx, request.originalEventId, (txCtx) =>
+    updateEvent(txCtx, {
+      eventId: request.originalEventId,
+      aoId: request.newAoId,
+      locationId: request.newLocationId,
+    }),
+  );
 };
 
 export const handleMoveEventToNewAO = async (
   ctx: Context,
   request: MoveEventToNewAOType,
 ): Promise<CreatedEntityIds> => {
-  return await withTxCtx(ctx, async (txCtx) => {
+  return await withSeriesSync(ctx, request.originalEventId, async (txCtx) => {
     let locationId = request.newLocationId;
     let createdLocationId: number | undefined;
     // 1. Create location
@@ -635,7 +658,7 @@ export const handleMoveEventToNewLocation = async (
   ctx: Context,
   request: MoveEventToNewLocationType,
 ): Promise<CreatedEntityIds> => {
-  return await withTxCtx(ctx, async (txCtx) => {
+  return await withSeriesSync(ctx, request.originalEventId, async (txCtx) => {
     const location = await insertLocation(txCtx, {
       locationLat: request.locationLat,
       locationLng: request.locationLng,

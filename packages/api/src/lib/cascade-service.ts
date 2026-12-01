@@ -6,6 +6,8 @@
  * and soft-deleting them when series or orgs are deleted.
  */
 
+import { isDeepStrictEqual } from "node:util";
+
 import type { AnyColumn, SQL } from "@acme/db";
 import { and, eq, gte, inArray, isNotNull, or, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
@@ -642,4 +644,100 @@ async function recreateFutureInstancesInTransaction(
   );
 
   return { deleted, created };
+}
+
+/** A series row with its event type and tag ids, as it stood at one moment. */
+export type SeriesSnapshot = SeriesData & {
+  eventTypeIds: number[];
+  eventTagIds: number[];
+};
+
+/**
+ * Read a series with its event type and tag ids. `lock` takes a row lock so a
+ * concurrent edit can't slip between this read and the caller's write.
+ */
+export async function loadSeriesSnapshot(
+  db: AppDb,
+  seriesId: number,
+  options?: { lock?: boolean },
+): Promise<SeriesSnapshot | undefined> {
+  const query = db
+    .select()
+    .from(schema.events)
+    .where(eq(schema.events.id, seriesId));
+  const [event] = await (options?.lock ? query.for("update") : query);
+  if (!event) return undefined;
+
+  const typeRows = await db
+    .select({ id: schema.eventsXEventTypes.eventTypeId })
+    .from(schema.eventsXEventTypes)
+    .where(eq(schema.eventsXEventTypes.eventId, seriesId));
+  const tagRows = await db
+    .select({ id: schema.eventTagsXEvents.eventTagId })
+    .from(schema.eventTagsXEvents)
+    .where(eq(schema.eventTagsXEvents.eventId, seriesId));
+
+  return {
+    ...event,
+    meta: event.meta,
+    eventTypeIds: typeRows.map(({ id }) => id).sort((a, b) => a - b),
+    eventTagIds: tagRows.map(({ id }) => id).sort((a, b) => a - b),
+  };
+}
+
+const sameIds = (a: number[], b: number[]) =>
+  a.length === b.length && a.every((id, i) => id === b[i]);
+
+/**
+ * Bring a series' current and future instances in line with an edit written
+ * outside event.crupdate, given the series as it was before the edit. Follows
+ * crupdate's rules: a schedule change regenerates the dates, and any other
+ * change writes only the fields that changed, so a date with a series
+ * exception keeps its own value for them. An inactive series or a one-off
+ * event has no schedule to follow and is left alone.
+ */
+export async function syncFutureInstancesAfterSeriesEdit(
+  db: AppDb,
+  before: SeriesSnapshot,
+): Promise<void> {
+  const after = await loadSeriesSnapshot(db, before.id);
+  if (!after?.isActive || !after.dayOfWeek) return;
+
+  if (!before.dayOfWeek) {
+    await createEventInstancesForSeries(db, after, 4, after.startDate);
+    return;
+  }
+  if (isStructuralChange(before, after)) {
+    await recreateFutureInstances(db, after);
+    return;
+  }
+
+  type Field = NonNullable<
+    NonNullable<Parameters<typeof updateFutureInstances>[3]>["fields"]
+  >[number];
+  const fields: Field[] = (
+    [
+      "locationId",
+      "startTime",
+      "endTime",
+      "description",
+      "name",
+      "orgId",
+      "isPrivate",
+      "highlight",
+    ] as const
+  ).filter((field) => before[field] !== after[field]);
+  if (!isDeepStrictEqual(before.meta, after.meta)) fields.push("meta");
+  if (!sameIds(before.eventTypeIds, after.eventTypeIds)) {
+    fields.push("eventTypeIds");
+  }
+  if (!sameIds(before.eventTagIds, after.eventTagIds)) {
+    fields.push("eventTagIds");
+  }
+  if (fields.length === 0) return;
+
+  await updateFutureInstances(db, after, undefined, {
+    fields,
+    previous: before,
+  });
 }
