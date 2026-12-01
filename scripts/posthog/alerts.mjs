@@ -181,7 +181,12 @@ function messageFor(trigger) {
     blocks: [
       {
         type: "header",
-        text: { type: "plain_text", text: `${icon} {event.properties.name}` },
+        // Slack rejects a header over 150 characters, which would drop the
+        // whole alert.
+        text: {
+          type: "plain_text",
+          text: `${icon} {substring(event.properties.name, 1, 140)}`,
+        },
       },
       { type: "section", text: { type: "plain_text", text: verb } },
       {
@@ -244,9 +249,11 @@ export function desiredAlerts(config, slackIntegrationId) {
 
 // ---------------------------------------------------------------- diffing
 
+// A field PostHog leaves out counts as null, so an unset limit matches a
+// config value of null instead of showing as drift on every run.
 export function diffObject(live, desired, prefix = "") {
   return Object.entries(desired)
-    .filter(([key, value]) => (live ?? {})[key] !== value)
+    .filter(([key, value]) => ((live ?? {})[key] ?? null) !== value)
     .map(
       ([key, value]) =>
         `${prefix}${key}: ${JSON.stringify((live ?? {})[key] ?? null)} -> ${JSON.stringify(value)}`,
@@ -276,9 +283,17 @@ export function comparableAlert(fn) {
 
 export function planAlerts(desired, liveManaged) {
   return desired.map(({ trigger, body }) => {
-    const live = liveManaged.find((fn) =>
+    const matches = liveManaged.filter((fn) =>
       (fn.filters?.events ?? []).some((e) => e.id === TRIGGERS[trigger].event),
     );
+    // Updating one copy would leave the other posting with old settings, so
+    // stop and let a person delete the extra one.
+    if (matches.length > 1) {
+      throw new Error(
+        `PostHog has ${matches.length} managed "${TRIGGERS[trigger].label}" alerts (ids ${matches.map((m) => m.id).join(", ")}). Delete all but one in PostHog, then run this again.`,
+      );
+    }
+    const live = matches[0];
     if (!live) {
       return body.enabled
         ? { trigger, action: "create", body }
@@ -457,11 +472,13 @@ async function slackIntegration(api, config) {
       `PostHog has ${slack.length} Slack connections; remove the extra ones so it's clear which workspace alerts use.`,
     );
   }
+  // The channel list can be partial in a large workspace, so a missing
+  // channel is a warning; `test` proves delivery.
   const channels = await api("GET", `/integrations/${slack[0].id}/channels/`);
   const list = channels.channels ?? channels.results ?? [];
-  if (list.length && !list.some((c) => c.id === config.slackChannel.id)) {
-    throw new Error(
-      `The PostHog Slack app can't see channel ${config.slackChannel.name} (${config.slackChannel.id}). Check the id, or invite the app if the channel is private.`,
+  if (!list.some((c) => c.id === config.slackChannel.id)) {
+    console.warn(
+      `warning: ${config.slackChannel.name} (${config.slackChannel.id}) isn't in the channel list PostHog returned. Check the id, invite the app if the channel is private, and run \`test\` after applying.`,
     );
   }
   return slack[0].id;
@@ -469,21 +486,35 @@ async function slackIntegration(api, config) {
 
 // ---------------------------------------------------------------- commands
 
-function parseFlags(argv) {
+// Flags each command accepts. Anything else is an error, so a typo or an
+// override passed to `apply` can't be silently ignored.
+const COMMAND_FLAGS = {
+  backtest: ["days", "threshold", "multiplier", "snooze"],
+  plan: ["settings-only"],
+  apply: ["settings-only"],
+  test: [],
+};
+const BOOLEAN_FLAGS = new Set(["settings-only"]);
+
+export function parseFlags(command, argv) {
+  const allowed = COMMAND_FLAGS[command] ?? [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg.startsWith("--")) throw new Error(`Unexpected argument: ${arg}`);
     const name = arg.slice(2);
-    if (name === "settings-only") {
+    if (!allowed.includes(name)) {
+      throw new Error(
+        `${command} doesn't take --${name}${allowed.length ? ` (it takes ${allowed.map((f) => `--${f}`).join(", ")})` : ""}`,
+      );
+    }
+    if (BOOLEAN_FLAGS.has(name)) {
       flags[name] = true;
       continue;
     }
     const value = argv[i + 1];
-    if (value === undefined || value.startsWith("--"))
-      throw new Error(`--${name} needs a value`);
-    if (!/^\d+$/.test(value))
-      throw new Error(`--${name} must be a whole number`);
+    if (!/^[1-9]\d*$/.test(value ?? ""))
+      throw new Error(`--${name} needs a whole number of at least 1`);
     flags[name] = Number(value);
     i += 1;
   }
@@ -509,9 +540,11 @@ async function backtest(config, flags) {
      GROUP BY 1, 2, 3, 4
      LIMIT ${HOGQL_ROW_LIMIT}`,
   );
+  // A truncated result drops arbitrary buckets, which skews every baseline,
+  // so refuse to report rather than print numbers that look complete.
   if (rows.length >= HOGQL_ROW_LIMIT) {
-    console.warn(
-      `warning: hit the ${HOGQL_ROW_LIMIT}-row query limit; use fewer --days for a complete result`,
+    throw new Error(
+      `The query hit its ${HOGQL_ROW_LIMIT}-row limit, so the result would be incomplete. Use fewer --days.`,
     );
   }
   const total = rows.reduce((n, r) => n + r[4], 0);
@@ -541,8 +574,7 @@ async function backtest(config, flags) {
     `SELECT count() FROM (
        SELECT properties.$exception_issue_id AS issue, min(timestamp) AS first_seen${firstProps}
        FROM events
-       WHERE event = '$exception' AND timestamp > now() - INTERVAL ${days + 90} DAY
-         AND properties.$exception_issue_id IS NOT NULL
+       WHERE event = '$exception' AND properties.$exception_issue_id IS NOT NULL
        GROUP BY issue)
      WHERE first_seen > now() - INTERVAL ${days} DAY${conditions}`,
   );
@@ -687,7 +719,7 @@ async function main() {
     "alerts.config.json",
   );
   const config = loadConfig(configPath);
-  const flags = parseFlags(rest);
+  const flags = parseFlags(command, rest);
   switch (command) {
     case "backtest":
       return backtest(config, flags);

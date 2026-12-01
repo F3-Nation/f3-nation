@@ -10,6 +10,7 @@ import {
   desiredSettings,
   diffObject,
   ingestionOverflow,
+  parseFlags,
   planAlerts,
   simulateSpikes,
   validateConfig,
@@ -219,4 +220,55 @@ test("settings diff lists only fields that differ", () => {
     ["multiplier: 10 -> 5"],
   );
   assert.deepEqual(diffObject(null, { a: 1 }), ["a: null -> 1"]);
+});
+
+test("a field PostHog leaves out matches a config value of null", () => {
+  assert.deepEqual(diffObject({}, { per_issue_rate_limit_value: null }), []);
+});
+
+test("two managed alerts for one trigger stop the plan", () => {
+  const desired = desiredAlerts(committed, 42);
+  const spiking = desired[0].body;
+  assert.throws(
+    () =>
+      planAlerts(desired, [
+        { id: "x", ...structuredClone(spiking) },
+        { id: "y", ...structuredClone(spiking) },
+      ]),
+    /2 managed "Issue spiking" alerts \(ids x, y\)/,
+  );
+});
+
+test("headers built from issue names stay under Slack's 150-character limit", () => {
+  for (const { trigger, body } of desiredAlerts(committed, 42)) {
+    const header = body.inputs.blocks.value.find((b) => b.type === "header");
+    if (trigger === "spiking") continue; // a fixed header, no issue name
+    assert.match(
+      header.text.text,
+      /substring\(event\.properties\.name, 1, 140\)/,
+    );
+  }
+});
+
+test("flags are checked against the command", () => {
+  assert.deepEqual(
+    parseFlags("backtest", ["--days", "7", "--threshold", "15"]),
+    {
+      days: 7,
+      threshold: 15,
+    },
+  );
+  assert.deepEqual(parseFlags("apply", ["--settings-only"]), {
+    "settings-only": true,
+  });
+  assert.throws(
+    () => parseFlags("backtest", ["--day", "7"]),
+    /doesn't take --day/,
+  );
+  assert.throws(
+    () => parseFlags("apply", ["--threshold", "15"]),
+    /doesn't take --threshold/,
+  );
+  assert.throws(() => parseFlags("backtest", ["--days", "0"]), /at least 1/);
+  assert.throws(() => parseFlags("backtest", ["--days"]), /at least 1/);
 });

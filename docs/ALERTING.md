@@ -34,7 +34,9 @@ overwritten the next time the config is applied.
 ### Spike detection
 
 PostHog compares each issue's exceptions in the current 5-minute window with
-its average over the previous 55 minutes (counting quiet windows as zero). An
+its average over the previous 55 minutes. A window with none of that issue's
+exceptions counts as zero if the issue already existed and the project logged
+other exceptions then. An
 issue with no recent history is compared with the project's average per
 issue. An issue spikes when its count is at least the **threshold** and more
 than **multiplier** times that baseline. After a spike, that issue stays
