@@ -248,7 +248,7 @@ products in sequence, each with its own release ID and CAS. Add
 only with explicit approval from
 the responsible security/platform and analytics operators. It requires real
 read-only PostgreSQL credentials, approved database connectivity, a real signed
-DuckDB 2.0.0 `postgres_scanner` extension at the configured version/platform
+DuckDB 2.0.1 `postgres_scanner` extension at the configured version/platform
 path, and Google Application Default Credentials (ADC) with the narrowly
 scoped nonprod permissions. An empty extension placeholder is not valid. Never
 use production targets or put credentials in logs or source control.
@@ -266,7 +266,7 @@ gcloud auth application-default login
 
 ### Obtain and verify the local DuckDB extension
 
-Use DuckDB **2.0.0** and the architecture of the runtime that will execute the
+Use DuckDB **2.0.1** and the architecture of the runtime that will execute the
 local CLI. Use an isolated extension directory; never copy an extension across
 operating systems or architectures. The Docker image's extension artifact is
 Linux amd64 only and is not suitable for a Mac/ARM local runtime.
@@ -278,15 +278,15 @@ on `duckdb_extensions()` path metadata.
 The following is a one-time preparation step, not an ETL runtime operation:
 
 ```bash
-EXT_DIR="$(cd "$HOME" && pwd)/.cache/f3-analytics/duckdb-2.0.0-$(uname -s)-$(uname -m)"
+EXT_DIR="$(cd "$HOME" && pwd)/.cache/f3-analytics/duckdb-2.0.1-$(uname -s)-$(uname -m)"
 mkdir -p "$EXT_DIR"
 export EXT_DIR
 uv --directory apps/analytics run python -c '
 import os
 import duckdb
 
-if duckdb.__version__ != "2.0.0":
-    raise SystemExit(f"expected DuckDB 2.0.0, got {duckdb.__version__}")
+if duckdb.__version__ != "2.0.1":
+    raise SystemExit(f"expected DuckDB 2.0.1, got {duckdb.__version__}")
 connection = duckdb.connect()
 extension_dir = os.environ["EXT_DIR"].replace(chr(39), chr(39) * 2)
 connection.execute(f"SET extension_directory = {chr(39)}{extension_dir}{chr(39)}")
@@ -306,8 +306,8 @@ import os
 from pathlib import Path
 import duckdb
 
-if duckdb.__version__ != "2.0.0":
-    raise SystemExit(f"expected DuckDB 2.0.0, got {duckdb.__version__}")
+if duckdb.__version__ != "2.0.1":
+    raise SystemExit(f"expected DuckDB 2.0.1, got {duckdb.__version__}")
 extension_dir = Path(os.environ["EXT_DIR"]).resolve()
 candidates = sorted(extension_dir.rglob("postgres*.duckdb_extension"))
 if len(candidates) != 1:
@@ -320,8 +320,8 @@ uv --directory apps/analytics run python -c '
 import os
 import duckdb
 
-if duckdb.__version__ != "2.0.0":
-    raise SystemExit(f"expected DuckDB 2.0.0, got {duckdb.__version__}")
+if duckdb.__version__ != "2.0.1":
+    raise SystemExit(f"expected DuckDB 2.0.1, got {duckdb.__version__}")
 connection = duckdb.connect()
 extension_path = os.environ["DUCKDB_POSTGRES_EXTENSION_PATH"]
 connection.load_extension(extension_path)
@@ -449,8 +449,8 @@ docker run --rm f3-analytics
 
 The image resolves the exact DuckDB version from `uv.lock` and uses DuckDB's
 signed extension repository to download/install the matching platform-specific
-`postgres_scanner` extension only during the image build. That DuckDB 2.0.0 /
+`postgres_scanner` extension only during the image build. That DuckDB 2.0.1 /
 Linux x86_64 pairing is the image-build-tested target. The prebundled
 `linux_amd64` extension SHA-256 is
-`39e661c5cfb678c9472f5acd88235f84f3ef4126e7444c7c8a01214d9b291601`;
+`fc02378900c0a1bafcc6c4d4cf4ab59f0b7dcbe4c87022792dc8cde97a5256bf`;
 cross-platform deploy builds must select the corresponding build platform.
