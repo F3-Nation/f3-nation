@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   groupMarkerClick: vi.fn(() => Promise.resolve()),
   panelLocationId: { current: null as number | null },
+  selectedEventId: { current: null as number | null },
 }));
 
 vi.mock("@vis.gl/react-google-maps", () => ({
@@ -35,7 +36,7 @@ vi.mock("~/utils/store/selected-item", () => ({
   selectedItemStore: {
     use: {
       locationId: () => null,
-      eventId: () => null,
+      eventId: () => h.selectedEventId.current,
       panelLocationId: () => h.panelLocationId.current,
       panelEventId: () => null,
     },
@@ -49,8 +50,8 @@ vi.mock("~/app/_components/map/filtered-map-results-provider", () => ({
       {
         id: 5,
         aoName: "The Roost",
+        // Days arrive out of week order, so the label must sort them.
         events: [
-          { id: 1, dayOfWeek: "tuesday", mapStatus: null, aoName: "The Roost" },
           {
             id: 2,
             dayOfWeek: "thursday",
@@ -58,6 +59,7 @@ vi.mock("~/app/_components/map/filtered-map-results-provider", () => ({
             aoName: "The Roost",
           },
           { id: 3, dayOfWeek: "saturday", mapStatus: null, aoName: "Havoc" },
+          { id: 1, dayOfWeek: "tuesday", mapStatus: null, aoName: "The Roost" },
           {
             id: 4,
             dayOfWeek: "thursday",
@@ -85,6 +87,7 @@ describe("FeatureMarker", () => {
   beforeEach(() => {
     h.groupMarkerClick.mockClear();
     h.panelLocationId.current = null;
+    h.selectedEventId.current = null;
   });
 
   it("is a plain pin below the day-label zoom", () => {
@@ -95,7 +98,7 @@ describe("FeatureMarker", () => {
     fireEvent.click(screen.getByTestId("marker"));
     expect(h.groupMarkerClick).toHaveBeenCalledWith({
       locationId: 5,
-      eventId: 1,
+      eventId: 2,
     });
   });
 
@@ -114,6 +117,35 @@ describe("FeatureMarker", () => {
     expect(h.groupMarkerClick).toHaveBeenCalledWith({
       locationId: 5,
       eventId: 3,
+    });
+  });
+
+  it("keeps the selected workout when its pin or day is clicked", () => {
+    // Thursday's second workout is selected (hovered in the list).
+    h.selectedEventId.current = 4;
+    const { unmount } = renderMarker(false);
+    fireEvent.click(screen.getByTestId("marker"));
+    expect(h.groupMarkerClick).toHaveBeenLastCalledWith({
+      locationId: 5,
+      eventId: 4,
+    });
+    unmount();
+
+    renderMarker(true);
+    fireEvent.click(screen.getByRole("button", { name: "Th" }));
+    expect(h.groupMarkerClick).toHaveBeenLastCalledWith({
+      locationId: 5,
+      eventId: 4,
+    });
+  });
+
+  it("opens Thursday's first workout when another day's is selected", () => {
+    h.selectedEventId.current = 3;
+    renderMarker(true);
+    fireEvent.click(screen.getByRole("button", { name: "Th" }));
+    expect(h.groupMarkerClick).toHaveBeenLastCalledWith({
+      locationId: 5,
+      eventId: 2,
     });
   });
 });
