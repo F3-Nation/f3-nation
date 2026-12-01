@@ -61,49 +61,70 @@ with the fix or guard line deleted, it isn't doing its job.
   and leave wall-clock budgets room for a loaded CI runner.
 - Env-schema tests run in the `node` environment (`// @vitest-environment node`
   in jsdom apps); under jsdom they pass vacuously.
-- Use the shared `coverageInclude` / `coverageExclude` from
-  `@acme/vitest-config`, not per-file allowlists.
+- Keep the shared whole-`src` coverage include; never narrow `coverage.include`
+  to a per-file allowlist.
 
-## Coverage measurement (Vitest 4)
+## Shared Vitest config
 
-Vitest 4's v8 coverage provider removed the `coverage.all` option and, by
-default, only measures files that a test actually imported. Left unset, an
-untested file disappears from the denominator entirely, so coverage silently
-answers "how much of what we imported is tested" instead of "how much of the app
-is tested."
-
-To preserve the v3 behaviour — untested files stay in the denominator — every
-config sets `coverage.include` explicitly to the whole `src` tree
-(`src/**/*.{ts,tsx}`). Apps that use the shared tooling import this rather than
-hardcoding the glob:
+Every workspace's `vitest.config.*` extends `vitestBaseConfig` from
+[`tooling/vitest/config.ts`](../tooling/vitest/config.ts) (the
+`@acme/vitest-config` package) and states only what differs: environment,
+plugins, setup files, test globs, coverage excludes and its thresholds.
 
 ```ts
-import { coverageExclude, coverageInclude } from "@acme/vitest-config";
+import { vitestBaseConfig } from "@acme/vitest-config";
+import { defineConfig, mergeConfig } from "vitest/config";
+
+export default mergeConfig(
+  vitestBaseConfig,
+  defineConfig({
+    test: {
+      include: ["src/**/*.test.ts"],
+      coverage: {
+        thresholds: {
+          autoUpdate: true,
+          statements: 0,
+          branches: 0,
+          functions: 0,
+          lines: 0,
+        },
+      },
+    },
+  }),
+);
 ```
 
-- **`coverageInclude`** — the whole-`src` glob (keeps untested files counted).
-- **`coverageExclude`** — Vitest's built-in excludes plus non-testable
-  bootstrap/config files (PostHog init, `next.config.*`, `instrumentation*`,
-  Tailwind/PostCSS config, `middleware.*`). Those files would otherwise sit in
-  the denominator at 0% and break thresholds on every edit.
+- Keep this shape. `autoUpdate` rewrites the config file, and Vitest finds the
+  thresholds only when they are written literally inside `defineConfig` (bare,
+  or as an argument of `mergeConfig`). A helper function that builds the config
+  makes every full-suite coverage run fail with "Configuration file is too
+  complex".
+- `mergeConfig` concatenates arrays, so a workspace's `coverage.include` adds to
+  the shared glob. Setting `test.exclude` replaces Vitest's defaults, so spread
+  `configDefaults.exclude` into it.
+- Change a setting every workspace shares in `config.ts`, not in each config.
 
-Both constants, and the exact glob lists, are defined and documented in
-[`tooling/vitest/coverage.ts`](../tooling/vitest/coverage.ts) (the
-`@acme/vitest-config` package). That file is the single source of truth — update
-the globs there, not in individual app configs.
+## Coverage measurement
+
+The base config sets `coverage.include` to the whole `src` tree. Without it,
+the v8 provider measures only the files a test imports, so an untested file
+drops out of the denominator and coverage answers "how much of what we imported
+is tested" instead of "how much of the workspace is tested".
 
 ## Thresholds
 
-Coverage thresholds live in each app's `vitest.config.ts` under
-`test.coverage.thresholds`. Every app that declares thresholds sets
-**`autoUpdate: true`**, so Vitest ratchets the numbers up automatically as
-coverage improves — guarding against regressions without manual bookkeeping.
+Coverage thresholds live in each workspace's `vitest.config.*` under
+`test.coverage.thresholds`, with **`autoUpdate: true`**, so Vitest ratchets the
+numbers up automatically as coverage improves — guarding against regressions
+without manual bookkeeping. The numbers in each config are the source of truth —
+this doc deliberately doesn't repeat them.
 
-Note that Vitest 4's AST-aware v8 remapping counts branches and functions more
-granularly than v3, so whole-`src` branch/function coverage measures lower than
-it did before the upgrade. The floors were lowered accordingly to sit just under
-the v4 baseline while still catching regressions. The numbers in each config are
-the source of truth — this doc deliberately doesn't repeat them.
+Write all four numbers. Vitest raises only the ones a config states, so a
+`thresholds` block holding only `autoUpdate: true` never sets a floor.
+Thresholds are checked and raised only when coverage runs, so the workspace's
+`test` script passes `--coverage` (`"test": "vitest --run --coverage"`). A new
+workspace starts each threshold at `0`; its first `pnpm test` raises them to the
+measured coverage, which you commit.
 
 ### `autoUpdate` is not optional
 
@@ -115,10 +136,13 @@ converts the ratchet into a fixed floor that never rises, which is the exact
 regression guard it exists to provide.
 
 [`scripts/check-vitest-thresholds.mjs`](../scripts/check-vitest-thresholds.mjs)
-enforces this. It fails any config with a `thresholds` block that lacks
-`autoUpdate: true`, and runs both as a `pre-commit` job (scoped to staged
-`vitest.config.*` files) and inside `pnpm lint`, which is what the `lint` CI
-check executes. The pre-commit job is fast local feedback; the `lint` job is the
+enforces these rules. It fails a workspace's `vitest.config.*` when the config
+has no `thresholds` block, when the block lacks a number for any of
+`statements`, `branches`, `functions` or `lines`, when it lacks
+`autoUpdate: true`, or when the workspace's `test` script doesn't pass
+`--coverage`. It runs both as a `pre-commit` job (scoped to staged
+`vitest.config.*` and `package.json` files) and inside `pnpm lint`, which is
+what the `lint` CI check executes. The pre-commit job is fast local feedback; the `lint` job is the
 backstop that `--no-verify` cannot skip.
 
 ## Characterization suite (apps/api)

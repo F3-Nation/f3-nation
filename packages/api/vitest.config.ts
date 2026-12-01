@@ -1,19 +1,24 @@
-import { defineConfig } from "vitest/config";
+import { vitestBaseConfig } from "@acme/vitest-config";
+import { defineConfig, mergeConfig } from "vitest/config";
 
-export default defineConfig({
-  resolve: { tsconfigPaths: true },
-  test: {
-    globals: true,
-    include: ["src/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**"],
-    environment: "node",
-    setupFiles: ["./src/__tests__/setup.ts"],
-    globalSetup: ["./vitest.global-setup.ts"],
-    fileParallelism: false,
-    env: { NODE_ENV: "test" },
-    coverage: {
-      provider: "v8",
-      include: ["src/**/*.{ts,tsx}"],
+export default mergeConfig(
+  vitestBaseConfig,
+  defineConfig({
+    resolve: { tsconfigPaths: true },
+    test: {
+      include: ["src/**/*.test.ts"],
+      setupFiles: ["./src/__tests__/setup.ts"],
+      globalSetup: ["./vitest.global-setup.ts"],
+      fileParallelism: false,
+      coverage: {
+        thresholds: {
+          autoUpdate: true,
+          statements: 90.43,
+          branches: 82.79,
+          functions: 93.24,
+          lines: 90.66,
+        },
+      },
     },
-  },
-});
+  }),
+);
