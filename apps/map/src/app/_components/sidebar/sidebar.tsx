@@ -13,8 +13,8 @@ import { MapSearchBox } from "../map/map-searchbox-desktop";
 /**
  * The left panel: search and the Filters button on top, then the nearby list
  * or a workout's details. Filters open inline above the list. The list stays
- * mounted under the details so the back link returns to the same scroll
- * position.
+ * mounted, hidden, while the details show, so going back doesn't refetch or
+ * flash its skeleton.
  */
 export const Sidebar = () => {
   const allFilters = filterStore.use.allFilters();

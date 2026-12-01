@@ -105,9 +105,9 @@ export function createWorkoutEventFromInstance(
   };
 }
 
-/** Linked from the "First time?" card; f3nation.com's own page for new men. */
 /** How long the calendar file's blob URL lives after the download starts. */
 const ICS_REVOKE_DELAY_MS = 40_000;
+/** Linked from the "First time?" card; f3nation.com's own page for new men. */
 const WHAT_TO_EXPECT_URL = "https://f3nation.com/what-to-expect";
 const FIRST_TIME_COPY =
   "Free and open to all men. No sign-up, no gear, no experience. Get there a few minutes early and introduce yourself.";
