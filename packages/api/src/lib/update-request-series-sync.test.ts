@@ -22,6 +22,7 @@ import {
   handleDeleteEvent,
   handleEditEvent,
   handleMoveAOToDifferentLocation,
+  handleMoveAOToDifferentRegion,
   handleMoveAOToNewLocation,
   handleMoveEventToDifferentAO,
   handleMoveEventToNewAO,
@@ -784,6 +785,52 @@ describe("approved AO location moves", () => {
         .filter((i) => i.id !== exceptionDate!.id)
         .every((i) => i.locationId === destination.location.id),
     ).toBe(true);
+  });
+});
+
+describe("approved move_ao_to_different_region request", () => {
+  it("moves future dates to the AO's copied location and leaves past dates alone", async () => {
+    const { series, past, region, ao, location: oldLoc } = await createSeries();
+    const destination = await createRegionAndAo();
+    const elsewhere = await createRegionAndAo();
+    const [, exceptionDate] = await futureInstances(series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({
+        locationId: elsewhere.location.id,
+        seriesException: "miscellaneous",
+      })
+      .where(eq(schema.eventInstances.id, exceptionDate!.id));
+
+    await handleMoveAOToDifferentRegion(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_ao_to_different_region",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      newRegionId: destination.region.id,
+    });
+
+    const [moved] = await db
+      .select({ locationId: schema.events.locationId })
+      .from(schema.events)
+      .where(eq(schema.events.id, series.id));
+    expect(moved?.locationId).not.toBe(oldLoc.id);
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    const byId = new Map(future.map((i) => [i.id, i]));
+    expect(byId.get(exceptionDate!.id)?.locationId).toBe(elsewhere.location.id);
+    expect(
+      future
+        .filter((i) => i.id !== exceptionDate!.id)
+        .every((i) => i.locationId === moved?.locationId),
+    ).toBe(true);
+    const [pastAfter] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter?.locationId).toBe(oldLoc.id);
   });
 });
 
