@@ -172,13 +172,18 @@ function locationOptions(locations: readonly LocationOptionSource[]) {
     return name ? `${name} · ${details}` : `Location · ${details}`;
   });
   const duplicates = repeatedLabels(labels.map((label) => label.toLowerCase()));
+  const reserved = new Set(labels.map((label) => label.toLowerCase()));
   return locations.map((location, index) => {
-    const label = labels[index]!;
+    let label = labels[index]!;
+    if (duplicates.has(label.toLowerCase())) {
+      do {
+        label = `${label} · ID ${location.id}`;
+      } while (reserved.has(label.toLowerCase()));
+      reserved.add(label.toLowerCase());
+    }
     return {
       value: location.id.toString(),
-      label: duplicates.has(label.toLowerCase())
-        ? `${label} · ID ${location.id}`
-        : label,
+      label,
     };
   });
 }

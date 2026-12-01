@@ -755,6 +755,31 @@ describe("AdminEventInstancesModal", () => {
       expect(offeredOptions("Select a location")).toHaveLength(4);
     });
 
+    it("keeps generated ID labels distinct from literal address text", async () => {
+      refDataState.locations = [
+        { id: 11, regionId: 3, locationName: "Hornet", addressCity: "Wichita" },
+        { id: 12, regionId: 3, locationName: "Hornet", addressCity: "Wichita" },
+        {
+          id: 13,
+          regionId: 3,
+          locationName: "Hornet",
+          addressCity: "Wichita · ID 11",
+        },
+      ];
+      renderEditing();
+      await loaded();
+
+      expect(
+        screen.getByTestId("option-Select a location-11").textContent,
+      ).toBe("Hornet · Wichita · ID 11 · ID 11");
+      expect(
+        screen.getByTestId("option-Select a location-12").textContent,
+      ).toBe("Hornet · Wichita · ID 12");
+      expect(
+        screen.getByTestId("option-Select a location-13").textContent,
+      ).toBe("Hornet · Wichita · ID 11");
+    });
+
     it("labels unnamed locations by their address or ID", async () => {
       refDataState.locations = [
         { id: 11, regionId: 3, locationName: "", addressCity: "Wichita" },
