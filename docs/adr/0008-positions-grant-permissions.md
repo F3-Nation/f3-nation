@@ -42,7 +42,8 @@ name.
   delegated call, gets permissions from their roles and their positions. An
   API key acting as itself holds no positions.
 - A permission from a position covers the org the position is held on and
-  everything beneath it, as a role grant does.
+  everything beneath it, as a role grant does. A position with an org type
+  grants nothing when it is held on an org of another type.
 - Position assignments are read on each request, not carried in the session
   token, so assigning or removing a position takes effect on the caller's next
   request.

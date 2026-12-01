@@ -7,9 +7,11 @@ export async function seedPositions(db: AppDb): Promise<void> {
   // 11. Positions — global standard F3 positions (orgId null = applies to all orgs)
   //
   // Each position keeps a global row. Rows with an org id under the same name
-  // are folded into it. When the name has exactly one global row, that row's
-  // org type is kept equal to POSITIONS. A name with several global rows is
-  // one the nation defines once per org type, and those rows are left alone.
+  // are treated as old per-org copies: the first becomes the global row when
+  // none exists, and the rest are deleted (their assignments are not moved).
+  // When the name has exactly one global row, that row's org type is kept
+  // equal to POSITIONS. A name with several global rows is one the nation
+  // defines once per org type, and those rows are left alone.
   for (const position of POSITIONS) {
     const existing = await db
       .select()
@@ -17,11 +19,18 @@ export async function seedPositions(db: AppDb): Promise<void> {
       .where(eq(schema.positions.name, position.name));
 
     const globalRows = existing.filter((p) => p.orgId === null);
-    const globalRow =
-      globalRows.find((p) => p.orgType === position.orgType) ?? globalRows[0];
+    const globalRow = globalRows[0];
     const legacyRows = existing.filter((p) => p.orgId !== null);
 
     if (globalRow) {
+      if (
+        globalRows.length > 1 &&
+        !globalRows.some((p) => p.orgType === position.orgType)
+      ) {
+        console.log(
+          `  ! Position "${position.name}" has ${globalRows.length} global rows, none with org type ${position.orgType}; left unchanged`,
+        );
+      }
       if (globalRows.length === 1 && globalRow.orgType !== position.orgType) {
         await db
           .update(schema.positions)
@@ -31,7 +40,7 @@ export async function seedPositions(db: AppDb): Promise<void> {
           `  ~ Set position "${position.name}" org type to ${position.orgType}`,
         );
       }
-      // Delete any leftover per-region duplicates
+      // Delete any org-defined rows with this name
       for (const legacy of legacyRows) {
         await db
           .delete(schema.positions)

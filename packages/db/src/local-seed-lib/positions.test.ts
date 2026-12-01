@@ -12,7 +12,10 @@ interface PositionRow {
   orgType: string | null;
 }
 
-/** The id a `where(eq(positions.id, …))` condition targets. */
+/**
+ * The value a `where(eq(column, value))` condition compares against: the id
+ * for `positions.id`, the name for `positions.name`.
+ */
 const targetId = (cond: unknown) =>
   new PgDialect().sqlToQuery(cond as SQL).params[0];
 
@@ -21,8 +24,6 @@ const targetId = (cond: unknown) =>
  * writes are recorded.
  */
 const fakeDb = (rowsByName: Record<string, PositionRow[]>) => {
-  const names = POSITIONS.map((p) => p.name);
-  let selectCall = 0;
   const updates: { set: Record<string, unknown>; id: unknown }[] = [];
   const deletes: unknown[] = [];
   const inserts: Record<string, unknown>[] = [];
@@ -30,10 +31,8 @@ const fakeDb = (rowsByName: Record<string, PositionRow[]>) => {
   const db = {
     select: () => ({
       from: () => ({
-        where: () => {
-          const name = names[selectCall++];
-          return Promise.resolve(name ? (rowsByName[name] ?? []) : []);
-        },
+        where: (cond: unknown) =>
+          Promise.resolve(rowsByName[targetId(cond) as string] ?? []),
       }),
     }),
     update: () => ({
@@ -118,6 +117,9 @@ describe("seedPositions", () => {
     await seedPositions(db);
     expect(updates).toEqual([]);
     expect(inserts.map((v) => v.name)).not.toContain(siteQ.name);
+    expect(console.log).toHaveBeenCalledWith(
+      `  ! Position "Site Q" has 2 global rows, none with org type ao; left unchanged`,
+    );
   });
 
   it("deletes org-defined duplicates of a position that has a global row", async () => {
