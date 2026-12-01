@@ -255,6 +255,11 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-calendar-home-saved-view.md",
+      "description": "Feature spec: Slack Calendar Home saved view (a member's default filters). Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]

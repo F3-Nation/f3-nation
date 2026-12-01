@@ -148,6 +148,8 @@ ACTION_MAPPER = {
     actions.CALENDAR_HOME_FILTERS: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_NEARBY_REGIONS: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_REGION_SEARCH: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_SAVE_VIEW: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_RESET_VIEW: (home.build_home_form, False, False),
     actions.EVENT_PREBLAST_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_UN_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_TAKE_Q: (event_preblast.handle_event_preblast_action, False, False),
