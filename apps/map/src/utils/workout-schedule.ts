@@ -39,7 +39,7 @@ export interface GroupableEvent {
   endTime: string | null;
   eventTypes: { id: number; name: string }[];
   aoName: string | null;
-  /** The series' first and last dates, when bounded. */
+  /** The series' first date (every series has one) and last, if any. */
   startDate?: string | null;
   endDate?: string | null;
 }
@@ -53,6 +53,7 @@ export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
   startTime: string | null;
   endTime: string | null;
   eventTypes: { id: number; name: string }[];
+  /** A start date still to come, else null. */
   startDate: string | null;
   endDate: string | null;
   events: E[];
@@ -61,15 +62,23 @@ export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
 /**
  * Folds a location's workouts into what a visitor thinks of as one workout:
  * the same name, AO, time and types on several days ("Tuesday / Thursday ·
- * 5:15–6:00 AM"). Series that start or end on different dates stay apart, so
- * one calendar rule never carries another day's end date. One-off instances
- * (negative ids) always stand alone.
+ * 5:15–6:00 AM"). Series that end on different dates, or start on different
+ * dates after `today`, stay apart, so one calendar rule never carries another
+ * day's bounds. A start on or before `today` is ignored: every series has
+ * one (its creation date), and past ones don't change what happens next.
+ * Without `today` start dates are ignored. One-off instances (negative ids)
+ * always stand alone.
  */
 export function groupLocationWorkouts<E extends GroupableEvent>(
   events: readonly E[],
+  today?: string,
 ): WorkoutGroup<E>[] {
   const groups = new Map<string, WorkoutGroup<E>>();
   for (const event of events) {
+    const startDate =
+      today && event.startDate && event.startDate > today
+        ? event.startDate
+        : null;
     const key =
       event.id < 0
         ? `instance:${event.id}`
@@ -79,7 +88,7 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
             event.startTime,
             event.endTime,
             event.eventTypes.map((t) => t.id).sort((a, b) => a - b),
-            event.startDate ?? null,
+            startDate,
             event.endDate ?? null,
           ]);
     const existing = groups.get(key);
@@ -98,7 +107,7 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
       startTime: event.startTime,
       endTime: event.endTime,
       eventTypes: event.eventTypes,
-      startDate: event.startDate ?? null,
+      startDate,
       endDate: event.endDate ?? null,
       events: [event],
     });

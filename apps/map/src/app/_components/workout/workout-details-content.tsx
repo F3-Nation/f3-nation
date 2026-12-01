@@ -383,7 +383,7 @@ export const WorkoutDetailsContent = ({
   );
 
   const workoutGroups = useMemo(
-    () => groupLocationWorkouts(displayedEvents),
+    () => groupLocationWorkouts(displayedEvents, dayjs().format("YYYY-MM-DD")),
     [displayedEvents],
   );
 
