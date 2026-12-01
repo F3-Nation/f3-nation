@@ -151,12 +151,23 @@ describe("scheduleChanges", () => {
     expect(missing.at(-1)?.startDate).toBe("2030-12-30");
   });
 
-  it("fills gaps only up to the latest existing date", () => {
-    const { missing } = scheduleChanges(
-      { ...monday, dates: [row(1, "2027-01-04"), row(2, "2027-01-18")] },
-      "2027-01-04",
-    );
-    expect(missing.map(({ startDate }) => startDate)).toEqual(["2027-01-11"]);
+  it("leaves a moved date and a gap alone when most dates are on schedule", () => {
+    expect(
+      scheduleChanges(
+        {
+          ...monday,
+          dates: [
+            row(1, "2027-01-04"),
+            // An admin moved this week's date to Tuesday.
+            row(2, "2027-01-12"),
+            row(3, "2027-01-18"),
+            // 2027-01-25 was deleted.
+            row(4, "2027-02-01"),
+          ],
+        },
+        "2027-01-04",
+      ),
+    ).toEqual({ missing: [], offSchedule: [] });
   });
 
   it("stops at the series' end date", () => {
@@ -164,12 +175,29 @@ describe("scheduleChanges", () => {
       {
         ...monday,
         endDate: "2027-01-11",
-        dates: [row(1, "2027-01-04"), row(2, "2027-01-18")],
+        dates: [row(1, "2027-01-18"), row(2, "2027-01-25")],
       },
       "2027-01-04",
     );
-    expect(missing.map(({ startDate }) => startDate)).toEqual(["2027-01-11"]);
-    expect(offSchedule.map(({ id }) => id)).toEqual([2]);
+    expect(missing.map(({ startDate }) => startDate)).toEqual([
+      "2027-01-04",
+      "2027-01-11",
+    ]);
+    expect(offSchedule.map(({ id }) => id)).toEqual([1, 2]);
+  });
+
+  it("generates four years from a start after the latest date", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        startDate: "2027-03-01",
+        dates: [row(1, "2027-01-04"), row(2, "2027-01-11")],
+      },
+      "2027-01-04",
+    );
+    expect(offSchedule.map(({ id }) => id)).toEqual([1, 2]);
+    expect(missing[0]?.startDate).toBe("2027-03-01");
+    expect(missing.at(-1)?.startDate).toBe("2031-02-24");
   });
 
   it("moves a series to its new weekday, keeping exception and inactive dates", () => {

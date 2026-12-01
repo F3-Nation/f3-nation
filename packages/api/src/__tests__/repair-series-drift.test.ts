@@ -51,7 +51,7 @@ describe("series drift repair against Postgres", () => {
   let away: number;
   let eventType: number | undefined;
   const series = {} as Record<
-    "s" | "e" | "f" | "g" | "h" | "m" | "r" | "d",
+    "s" | "e" | "f" | "g" | "h" | "m" | "r" | "d" | "p",
     number
   >;
   const ids = {} as Record<
@@ -69,7 +69,10 @@ describe("series drift repair against Postgres", () => {
     | "r2"
     | "r3"
     | "dd0"
-    | "dd1",
+    | "dd1"
+    | "mv"
+    | "p1"
+    | "p2",
     number
   >;
 
@@ -256,6 +259,9 @@ describe("series drift repair against Postgres", () => {
     });
     ids.clean = await insertDate(series.s, { startDate: day(28) }, [eventType]);
 
+    // A date an admin moved to another day without an exception.
+    ids.mv = await insertDate(series.s, { startDate: day(9) }, [eventType]);
+
     // An inactive series whose request didn't delete it.
     series.e = await insertSeries(ao1, { isActive: false });
     await approve({ eventId: series.e });
@@ -299,6 +305,15 @@ describe("series drift repair against Postgres", () => {
     await approve({ eventId: series.d }, "delete_event");
     ids.dd0 = await insertDate(series.d, { startDate: day(-7) });
     ids.dd1 = await insertDate(series.d, { startDate: day(7) });
+
+    // A series postponed to start after its latest date.
+    series.p = await insertSeries(ao1, {
+      startDate: day(35),
+      endDate: day(49),
+    });
+    await approve({ eventId: series.p });
+    ids.p1 = await insertDate(series.p);
+    ids.p2 = await insertDate(series.p, { startDate: day(7) });
   });
 
   afterAll(async () => {
@@ -380,8 +395,17 @@ describe("series drift repair against Postgres", () => {
       [series.m, day(21)],
       [series.r, day(1)],
       [series.r, day(8)],
+      [series.p, day(35)],
+      [series.p, day(42)],
+      [series.p, day(49)],
     ]);
-    expect(plan.offSchedule.map(({ id }) => id)).toEqual([ids.r1, ids.r2]);
+    // Series s's moved date is left alone: most of its dates are on schedule.
+    expect(plan.offSchedule.map(({ id }) => id)).toEqual([
+      ids.r1,
+      ids.r2,
+      ids.p1,
+      ids.p2,
+    ]);
     expect(plan.deleted.map(({ id }) => id)).toEqual([ids.dd1]);
   });
 
@@ -491,7 +515,7 @@ describe("series drift repair against Postgres", () => {
   });
 
   it("writes the planned changes and records the audit source", async () => {
-    const untouched = ["c", "d", "e", "f", "h", "dd0", "r3"] as const;
+    const untouched = ["c", "d", "e", "f", "h", "dd0", "r3", "mv"] as const;
     const before = await Promise.all(untouched.map((key) => read(ids[key])));
 
     const outcome = await runRepair(
@@ -547,6 +571,9 @@ describe("series drift repair against Postgres", () => {
       [day(1), day(8), day(14)],
     );
     expect(await read(ids.r1)).toMatchObject({ isActive: false });
+    expect((await datesOf(series.p)).map(({ startDate }) => startDate)).toEqual(
+      [day(35), day(42), day(49)],
+    );
     expect(await read(ids.dd1)).toMatchObject({ isActive: false });
 
     expect(await Promise.all(untouched.map((key) => read(ids[key])))).toEqual(

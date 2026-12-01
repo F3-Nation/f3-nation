@@ -21,13 +21,16 @@ changes of each kind it would make. It only reads. For an active series:
   own (the series' earlier values aren't stored, so there's no telling which
   exception values were deliberate).
 - **Event types:** every date except a closed one gets the series' set.
-- **New dates:** a date the schedule falls on with no row is created with the
-  series' values, event types and tags. A series with future dates is filled
-  in only up to its latest one; a series with none (one created through a map
-  request) gets four years of dates, as series creation does.
-- **Off-schedule dates:** an active date without an exception that the
-  schedule doesn't fall on (after a weekday or recurrence change) is
-  deactivated.
+- **New dates:** a series with no future dates (one created through a map
+  request) gets four years of them, as series creation does, with the
+  series' values, event types and tags.
+- **Schedule changes:** when more than half of a series' active future dates
+  without an exception are off its schedule, as after a weekday, recurrence or
+  start-date change, those dates are deactivated and the schedule's dates are
+  created up to the series' latest date (or for four years from a start after
+  it). A series with only a few off-schedule dates is left alone: an admin can
+  move one date to another day without an exception, and a gap may be a date
+  someone deleted.
 
 For an inactive series, its active future dates are deactivated
 (deleted-workout dates). Past dates and inactive dates are never changed, and
