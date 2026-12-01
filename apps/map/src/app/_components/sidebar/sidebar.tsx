@@ -1,7 +1,5 @@
 "use client";
 
-import { cn } from "@acme/ui";
-
 import { filterStore } from "~/utils/store/filter";
 import { selectedItemStore } from "~/utils/store/selected-item";
 import { DesktopLocationPanelContent } from "../map/desktop-location-panel-content";
@@ -32,9 +30,7 @@ export const Sidebar = () => {
         </div>
       ) : null}
       {showDetails ? <DesktopLocationPanelContent /> : null}
-      <DesktopNearbyLocations
-        className={cn("min-h-[160px]", { hidden: showDetails })}
-      />
+      <DesktopNearbyLocations className="min-h-[160px]" hidden={showDetails} />
     </>
   );
 };
