@@ -64,12 +64,52 @@ describe("pickLabeledPins", () => {
     const labeled = pickLabeledPins(
       [
         { id: 1, lat: 35.2, lng: -80.8, segments: 5 },
-        { id: 2, lat: 35.2, lng: -80.8 + 10 * PX, segments: 1, pinned: true },
+        { id: 2, lat: 35.2, lng: -80.8 + 10 * PX, segments: 1, pinRank: 0 },
       ],
       12,
     );
     expect(labeled.has(2)).toBe(true);
     expect(labeled.has(1)).toBe(false);
+  });
+
+  it("keeps only the higher-ranked of two overlapping pinned labels", () => {
+    const pins = (openRank: number, hoveredRank: number) => [
+      // The hovered pin has more days and the lower id, so only its rank
+      // can put the open pin first.
+      {
+        id: 1,
+        lat: 35.2,
+        lng: -80.8 + 30 * PX,
+        segments: 4,
+        pinRank: hoveredRank,
+      },
+      { id: 2, lat: 35.2, lng: -80.8, segments: 1, pinRank: openRank },
+    ];
+    expect([...pickLabeledPins(pins(0, 1), 12)]).toEqual([2]);
+    expect([...pickLabeledPins(pins(1, 0), 12)]).toEqual([1]);
+  });
+
+  it("reserves the raised size of a pinned label", () => {
+    // A 7-day label is 189px wide; raised it is 10% larger plus its outline,
+    // so a 1-day label 115px away still touches it.
+    const labeled = pickLabeledPins(
+      [
+        { id: 1, lat: 35.2, lng: -80.8, segments: 7, pinRank: 0 },
+        { id: 2, lat: 35.2, lng: -80.8 + 115 * PX, segments: 1 },
+      ],
+      12,
+    );
+    expect([...labeled]).toEqual([1]);
+    // Unpinned, the same two labels fit side by side.
+    expect(
+      pickLabeledPins(
+        [
+          { id: 1, lat: 35.2, lng: -80.8, segments: 7 },
+          { id: 2, lat: 35.2, lng: -80.8 + 115 * PX, segments: 1 },
+        ],
+        12,
+      ).size,
+    ).toBe(2);
   });
 
   it("ignores labels stacked vertically far enough apart", () => {
@@ -110,9 +150,10 @@ describe("labeledPinIds", () => {
       clusters: [
         point(1, -80.8),
         point(2, -80.8 + 30 * PX),
+        // Far from the pins, so only the cluster check can leave it out.
         {
           id: 99,
-          geometry: { coordinates: [-80.8, 35.2] },
+          geometry: { coordinates: [-80.0, 35.2] },
           properties: { cluster: true },
         },
       ],
@@ -134,6 +175,20 @@ describe("labeledPinIds", () => {
       modifiedLocationMarkers: { "2": { lat: 35.2, lng: -80.8 + 10 * PX } },
       locationMarkers: [events(1, ["monday", "friday"]), events(2, ["monday"])],
       pinnedIds: [2, null],
+      zoom: 12,
+    });
+    expect([...labeled]).toEqual([2]);
+  });
+
+  it("ranks the open pin over the hovered one, in pinnedIds order", () => {
+    const labeled = labeledPinIds({
+      clusters: [point(1, -80.8), point(2, -80.8 + 30 * PX)],
+      modifiedLocationMarkers: {},
+      locationMarkers: [
+        events(1, ["monday", "tuesday", "friday"]),
+        events(2, ["monday"]),
+      ],
+      pinnedIds: [2, 1],
       zoom: 12,
     });
     expect([...labeled]).toEqual([2]);

@@ -59,7 +59,8 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
       clusters,
       modifiedLocationMarkers,
       locationMarkers: filteredLocationMarkers ?? [],
-      pinnedIds: [selectedLocationId, panelLocationId],
+      // The open location's label outranks a hovered one that would cover it.
+      pinnedIds: [panelLocationId, selectedLocationId],
       zoom,
     });
   }, [

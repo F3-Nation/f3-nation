@@ -10,8 +10,12 @@ export interface LabelCandidate {
   lng: number;
   /** Day segments the label would show ("Tu Th Sa" is 3). */
   segments: number;
-  /** Always labeled, and placed first (the open or selected location). */
-  pinned?: boolean;
+  /**
+   * Set for the open or hovered location: placed before every other pin, the
+   * lowest rank first. The first one is always labeled; a later one that would
+   * cover it stays a plain pin.
+   */
+  pinRank?: number;
 }
 
 /** Day label size in CSS pixels: 26px per segment, 24px pill + 8px tail. */
@@ -19,6 +23,13 @@ const LABEL_SEGMENT_WIDTH = 27;
 const LABEL_HEIGHT = 32;
 /** Space kept between two labels so their edges don't touch. */
 const GAP = 2;
+/**
+ * The open location's label is drawn raised: `scale-110`, lifted 4px and
+ * outlined with a 2px ring (`FeatureMarker`). Pinned labels reserve that size.
+ */
+const RAISED_SCALE = 1.1;
+const RAISED_LIFT = 4;
+const RAISED_RING = 2;
 
 /** Web Mercator world pixel at `zoom` (256px tiles), as Google Maps uses. */
 function toPixel(lat: number, lng: number, zoom: number) {
@@ -45,7 +56,7 @@ export function pickLabeledPins(
 ): Set<number> {
   const order = [...candidates].sort(
     (a, b) =>
-      Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
+      (a.pinRank ?? Infinity) - (b.pinRank ?? Infinity) ||
       b.segments - a.segments ||
       a.id - b.id,
   );
@@ -54,13 +65,20 @@ export function pickLabeledPins(
   const labeled = new Set<number>();
   for (const pin of order) {
     const { x, y } = toPixel(pin.lat, pin.lng, zoom);
-    const half = (Math.max(pin.segments, 1) * LABEL_SEGMENT_WIDTH) / 2;
-    // The label sits above its point, centered on it.
+    const pinned = pin.pinRank != null;
+    const scale = pinned ? RAISED_SCALE : 1;
+    const pad = pinned ? RAISED_RING : 0;
+    const halfWidth =
+      (Math.max(pin.segments, 1) * LABEL_SEGMENT_WIDTH * scale) / 2 + pad;
+    const halfHeight = (LABEL_HEIGHT * scale) / 2 + pad;
+    // The label sits above its point, centered on it, and scales about its
+    // own center.
+    const centerY = y - LABEL_HEIGHT / 2 - (pinned ? RAISED_LIFT : 0);
     const box = {
-      left: x - half,
-      right: x + half,
-      top: y - LABEL_HEIGHT,
-      bottom: y,
+      left: x - halfWidth,
+      right: x + halfWidth,
+      top: centerY - halfHeight,
+      bottom: centerY + halfHeight,
     };
     const hits = placed.some(
       (p) =>
@@ -69,7 +87,8 @@ export function pickLabeledPins(
         box.top < p.bottom + GAP &&
         box.bottom > p.top - GAP,
     );
-    if (hits && !pin.pinned) continue;
+    // Pinned pins are placed first, so the top-ranked one never hits.
+    if (hits) continue;
     placed.push(box);
     labeled.add(pin.id);
   }
@@ -102,6 +121,7 @@ export function labeledPinIds({
       mapStatus: MapStatus;
     }[];
   }[];
+  /** The open, then the hovered location; see `LabelCandidate.pinRank`. */
   pinnedIds: readonly (number | null | undefined)[];
   zoom: number;
 }): Set<number> {
@@ -122,7 +142,7 @@ export function labeledPinIds({
       lat,
       lng,
       segments: dayLabelSegments(eventsById.get(id) ?? []).length,
-      pinned: pinnedIds.includes(id),
+      pinRank: pinnedIds.includes(id) ? pinnedIds.indexOf(id) : undefined,
     })),
     zoom,
   );
