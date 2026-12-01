@@ -1226,6 +1226,10 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(ics).toContain("DTSTART:20261126T060000");
     expect(ics).toContain("DTEND:20261126T064500");
     expect(ics.some((l) => l.startsWith("RRULE"))).toBe(false);
+    // The link opens that date, not its series.
+    expect(ics.find((l) => l.startsWith("URL:"))).toMatch(
+      /\?locationId=10&eventId=-50$/,
+    );
   });
 
   it("offers no calendar file for a selected date that is closed", () => {

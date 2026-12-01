@@ -465,7 +465,9 @@ export const WorkoutDetailsContent = ({
     const shared = {
       location: location.fullAddress,
       description: FIRST_TIME_COPY,
-      url: `${window.location.origin}/?locationId=${location.id}&eventId=${event.id}`,
+      // A selected date of a series here resolves `event` to the series, so
+      // link the date itself or the file would open the series.
+      url: `${window.location.origin}/?locationId=${location.id}&eventId=${selectedInstance ? -selectedInstance.id : event.id}`,
     };
     const startTime = selectedInstance?.startTime ?? event.startTime;
     // A selected date is that one date at its own time and place. Otherwise
