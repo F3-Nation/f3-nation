@@ -3,8 +3,13 @@ import { ORPCError } from "@orpc/server";
 import { eq, inArray, schema } from "@acme/db";
 import { isTruthy } from "@acme/shared/common/functions";
 
-import { logDebug } from "../logger";
 import type { Context } from "../shared";
+import type { SeriesSnapshot } from "./cascade-service";
+import { logDebug } from "../logger";
+import {
+  loadSeriesSnapshot,
+  syncFutureInstancesAfterSeriesEdit,
+} from "./cascade-service";
 
 /**
  * Moves the locations for an org to a new parent org
@@ -37,6 +42,18 @@ export const moveAOLocsToNewRegion = async (
     .where(eq(schema.events.orgId, aoId));
 
   logDebug("api.move_ao_locs.ao_events", { aoEventsCount: aoEvents.length });
+
+  // Snapshot each series before its location changes, so its current and
+  // future dates can follow it to the copied location afterwards. Without
+  // this the dates keep pointing at the old location, which is deactivated
+  // below once no series uses it.
+  const before: SeriesSnapshot[] = [];
+  for (const event of aoEvents) {
+    const snapshot = await loadSeriesSnapshot(ctx.db, event.id, {
+      lock: true,
+    });
+    if (snapshot) before.push(snapshot);
+  }
 
   const aoEventsLocationIds = aoEvents
     .map((e) => e.locationId)
@@ -116,6 +133,10 @@ export const moveAOLocsToNewRegion = async (
         oldLocationId: aoEventLocation.id,
       });
     }
+  }
+
+  for (const snapshot of before) {
+    await syncFutureInstancesAfterSeriesEdit(ctx.db, snapshot);
   }
 
   return { newLocationIds };
