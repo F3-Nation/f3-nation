@@ -193,7 +193,7 @@ the build. Or two people build the same thing at once. List every open PR with t
 changes:
 
 ```bash
-gh pr list --repo <ISSUE_REPO> --state open --limit 200 --json number,title,author,isDraft,files --jq '.[] | "\(.number)\t\(.author.login)\t\(.isDraft)\t\(.title)\t\([.files[] | "\(.path)\(if .changeType == "RENAMED" then "(renamed)" else "" end)"] | join(" "))"'
+gh pr list --repo <ISSUE_REPO> --state open --limit 200 --json number,title,author,isDraft,files --jq '.[] | "\(.number)\t\(.author.login)\t\(.isDraft)\t\(.title)\t\([.files[] | "\(.path)\(if (.changeType // error("gh did not report changeType; upgrade gh")) == "RENAMED" then "(renamed)" else "" end)"] | join(" "))"'
 ```
 
 That listing shows a renamed file only under its new path, and a rename breaks whatever imports

@@ -345,32 +345,35 @@ Note that this run started them: Step 6 stops them.
 ### Check commits from others
 
 An unattended run never installs, builds on or merges commits nobody has looked at. Before it
-does, it checks every commit that neither it nor the base branch made. Each `git fetch`
-overwrites `FETCH_HEAD`, so note the SHA after each one:
+does, it checks every commit that neither it nor the base branch made. Who made a commit can't
+be read from GitHub: the author login it shows comes from the commit's author email, which
+whoever creates the commit sets. So the run keeps its own list: right after each commit or
+merge it makes, it notes `git rev-parse HEAD`. Under `deliver-issue`, that list covers the
+whole delivery run, Phase 1 included.
+
+Each `git fetch` overwrites `FETCH_HEAD`, so note the SHA after each one:
 
 ```bash
-gh api user --jq .login
 gh pr view <number> --repo <BASE_REPO> --json baseRefName --jq .baseRefName
 git fetch "https://github.com/<BASE_REPO>.git" "<baseRefName>"
 git rev-parse FETCH_HEAD
-gh pr view <number> --repo <BASE_REPO> --json commits --jq '.commits[] | "\(.oid) \(.authors[0].login)"'
 git rev-list --parents <FROM>..<PR_SHA> ^<BASE_SHA>
 ```
 
-The first command prints the signed-in login, and the fourth the base branch's SHA
-(`BASE_SHA`). `PR_SHA` is the PR commit being checked. `FROM` is the last commit already
-checked (`HEAD`, for a branch that moved since this run pushed); to check the whole PR, leave
-out `<FROM>..`. Each line of the last command is a commit followed by its parents. Every one
-must pass one of these, or stop:
+The third command prints the base branch's SHA (`BASE_SHA`). `PR_SHA` is the PR commit being
+checked. `FROM` is the last commit already checked (`HEAD`, for a branch that moved since this
+run pushed); to check the whole PR, leave out `<FROM>..`. Each line of the last command is a
+commit followed by its parents. Every one must pass one of these, or stop:
 
-- **One parent** (an ordinary commit): its author, on the `gh pr view` line with the same SHA,
-  is the signed-in login. That line names the commit's own author; co-authors named in
-  `Co-Authored-By` trailers are left out, since the committer writes those.
-- **Two parents** (a merge, such as GitHub's **Update branch** button makes): it is a clean
-  merge, carrying no edits of its own, so
-  `git merge-tree --write-tree <parent 1> <parent 2>` exits 0 and its first line is the same
-  tree as `git rev-parse <commit>^{tree}`. A non-zero exit means the parents conflict, so the
-  merge's author resolved something by hand: stop. This needs git 2.38 or later; with an older git, stop.
+- **This run made it:** its SHA is on the run's list.
+- **A clean merge** (two parents, such as GitHub's **Update branch** button makes), carrying no
+  edits of its own: `git merge-tree --write-tree <parent 1> <parent 2>` exits 0 and its first
+  line is the same tree as `git rev-parse <commit>^{tree}`. A non-zero exit means the parents
+  conflict, so the merge's author resolved something by hand: stop. This needs git 2.38 or
+  later; with an older git, stop. Its parents that aren't on the base branch are on the
+  `rev-list` output too, and are checked on their own lines.
+- **The user approved it:** its SHA is one the user approved when this run resumed, as
+  [`deliver-issue`'s resume](../deliver-issue/SKILL.md#phase-3-mark-ready) describes.
 
 ### 5a — Code changes
 
