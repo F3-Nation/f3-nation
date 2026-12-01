@@ -33,7 +33,8 @@ jobs:
       staging_project: f3-region-pages-app-staging
       prod_project: f3-region-pages-app
       tag_prefix: region-pages@
-      dockerfile: apps/region-pages/Dockerfile
+      dockerfile: apps/Dockerfile.nextjs
+      app: region-pages
       staging_environment: region-pages-staging
       prod_environment: region-pages-production
       staging_url: https://staging.regions.f3nation.com
