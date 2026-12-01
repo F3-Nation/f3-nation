@@ -361,6 +361,38 @@ if [[ -x "$real_turbo" ]]; then
   assert_eq "deploy workflow change selects the full test workspace" \
     "TURBO_RUN_ARGS=" \
     "$(grep '^TURBO_RUN_ARGS=' "${tmp_dir}/real-github-env")"
+
+  # The reusable deploy workflow sits outside the deploy-*.yml glob, so it
+  # gets its own commit: a deploy-*.yml edit in the same diff would trip the
+  # guard by itself and leave this path untested.
+  printf '\n# reusable deploy workflow fixture\n' \
+    >>"${integration_repo}/.github/workflows/_deploy-cloudrun.yml"
+  printf '\n<!-- reusable deploy workflow fixture -->\n' \
+    >>"${integration_repo}/apps/admin/AGENTS.md"
+  git -C "$integration_repo" add .github/workflows/_deploy-cloudrun.yml apps/admin/AGENTS.md || exit 1
+  git -C "$integration_repo" \
+    -c user.email=test@example.com \
+    -c user.name="Turbo scope test" \
+    -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null \
+    commit --quiet -m "test: reusable deploy workflow change fixture" || exit 1
+  reusable_deploy_base="$(git -C "$integration_repo" rev-parse HEAD^)"
+  reusable_deploy_head="$(git -C "$integration_repo" rev-parse HEAD)"
+
+  : >"${tmp_dir}/real-github-env"
+  (
+    cd "$integration_repo" || exit 1
+    GITHUB_ENV="${tmp_dir}/real-github-env" \
+      TURBO_SCM_BASE="$reusable_deploy_base" \
+      TURBO_SCM_HEAD="$reusable_deploy_head" \
+      TURBO_SCOPE_TASK=test \
+      TURBO_SCOPE_TURBO_BIN="$real_turbo" \
+      bash "$scope_script" >"${tmp_dir}/real-reusable-deploy-output" 2>&1
+  )
+  assert_eq "selector handles a reusable deploy workflow change successfully" "0" "$?"
+  assert_eq "reusable deploy workflow change selects the full test workspace" \
+    "TURBO_RUN_ARGS=" \
+    "$(grep '^TURBO_RUN_ARGS=' "${tmp_dir}/real-github-env")"
 elif [[ -n "${CI:-}" ]]; then
   echo "FAIL: real Turbo integration checks require installed dependencies in CI"
   failures=$((failures + 1))
