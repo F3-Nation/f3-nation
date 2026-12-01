@@ -113,7 +113,8 @@ checked out as `LOCAL_BRANCH`, and whether this run created it.
 
 A resumed run made none of the PR's commits, so before installing, testing or fixing anything,
 run [Check commits from others](../address-pr-comments/SKILL.md#check-commits-from-others)
-over the whole PR at `headRefOid`. If any commit fails it, show the user each one's SHA,
+over the whole PR at `WT`'s own `HEAD` (`git -C <WT> rev-parse HEAD`), not `headRefOid`: a push
+that landed during setup is then checked too. If any commit fails it, show the user each one's SHA,
 author and subject (`git log --format='%h %an %s' -1 <sha>`) and wait for their go-ahead: the
 one question this skill asks. Their go-ahead approves exactly those SHAs; without it, stop.
 Then make `WT` runnable as
@@ -176,7 +177,9 @@ A line starting `warning:` means `pr-watch.sh` couldn't read a whole list, so it
 missed activity. A round's own fetches read everything, so after any other state, go on, and
 mention it in the final report. `timeout` keeps the last read's warnings: with none, nothing
 happened for `--idle-hours`; with any, run one [round](#a-round), handling it as `feedback`,
-before Finish, since activity it couldn't see may be waiting.
+before Finish, since activity it couldn't see may be waiting. When a warning is about checks,
+that round also lists every check with `gh pr checks <number> --repo <BASE_REPO>` and handles
+each failing one as `ci_failed`.
 
 ### A round
 
