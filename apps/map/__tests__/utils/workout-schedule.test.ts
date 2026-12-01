@@ -69,6 +69,24 @@ describe("groupLocationWorkouts", () => {
     expect(groups).toHaveLength(2);
   });
 
+  it("keeps series with different start or end dates apart", () => {
+    const groups = groupLocationWorkouts([
+      event({ id: 1, endDate: "2026-12-15" }),
+      event({ id: 2, dayOfWeek: "thursday" }),
+      event({ id: 3, dayOfWeek: "saturday", startDate: "2027-01-02" }),
+      event({ id: 4, dayOfWeek: "friday", endDate: "2026-12-15" }),
+    ]);
+    expect(groups.map((g) => g.events.map((e) => e.id))).toEqual([
+      [1, 4],
+      [2],
+      [3],
+    ]);
+    expect(groups[0]).toMatchObject({
+      startDate: null,
+      endDate: "2026-12-15",
+    });
+  });
+
   it("never folds one-off instances", () => {
     const groups = groupLocationWorkouts([
       event({ id: -5, dayOfWeek: "friday" }),
@@ -136,6 +154,85 @@ describe("buildWorkoutIcs", () => {
     expect(out).toContain("DTSTART:20261127T070000");
     expect(out).toContain("DTEND:20261127T080000");
     expect(out.some((l) => l.startsWith("RRULE"))).toBe(false);
+  });
+
+  it("writes one weekly event per schedule in a single file", () => {
+    const ics = buildWorkoutIcs(
+      [
+        workout,
+        {
+          ...workout,
+          id: 13,
+          days: ["saturday"],
+          startTime: "0630",
+          endTime: "0730",
+        },
+      ],
+      "2026-11-18",
+    );
+    const out = lines(ics);
+    expect(out.filter((l) => l === "BEGIN:VCALENDAR")).toHaveLength(1);
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(2);
+    expect(out).toContain("UID:f3-workout-12@map.f3nation.com");
+    expect(out).toContain("UID:f3-workout-13@map.f3nation.com");
+    expect(out).toContain("RRULE:FREQ=WEEKLY;BYDAY=SA");
+    expect(out).toContain("DTSTART:20261121T063000");
+  });
+
+  it("leaves out known closures at the schedule's start time", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          // Thu Nov 26 and Tue Dec 1 meet on the rule; Wed Nov 25 doesn't.
+          closedDates: ["2026-11-26", "2026-12-01", "2026-11-25"],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.filter((l) => l.startsWith("EXDATE"))).toEqual([
+      "EXDATE:20261126T051500",
+      "EXDATE:20261201T051500",
+    ]);
+  });
+
+  it("moves a known time change to its new time", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          timeChanges: [
+            { date: "2026-11-26", startTime: "0600", endTime: null },
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(2);
+    expect(
+      out.filter((l) => l === "UID:f3-workout-12@map.f3nation.com"),
+    ).toHaveLength(2);
+    const override = out.slice(out.lastIndexOf("BEGIN:VEVENT"));
+    expect(override).toContain("RECURRENCE-ID:20261126T051500");
+    expect(override).toContain("DTSTART:20261126T060000");
+    // No end given: keeps the schedule's 45 minutes.
+    expect(override).toContain("DTEND:20261126T064500");
+    expect(override.some((l) => l.startsWith("RRULE"))).toBe(false);
+  });
+
+  it("ignores changes for a one-off", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          oneOff: true,
+          startDate: "2026-11-26",
+          closedDates: ["2026-11-26"],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.some((l) => l.startsWith("EXDATE"))).toBe(false);
   });
 
   it("ends a late workout on the next day instead of writing hour 24", () => {

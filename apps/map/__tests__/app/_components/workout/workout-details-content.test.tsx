@@ -850,7 +850,7 @@ describe("WorkoutDetailsContent panel content", () => {
     queryStates.set("upcomingInstances", { data: [] });
   });
 
-  const roost = (id: number, dayOfWeek: "tuesday" | "thursday") =>
+  const roost = (id: number, dayOfWeek: "tuesday" | "thursday" | "saturday") =>
     locationEvent({
       id,
       name: "The Roost",
@@ -887,37 +887,38 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(screen.getByText("TUE / THU · 5:15–6:00 AM")).toBeTruthy();
   });
 
+  const roostDate = (
+    overrides: Partial<UpcomingInstance>,
+  ): UpcomingInstance => ({
+    id: 50,
+    seriesId: 2,
+    locationId: 10,
+    startDate: "2026-11-26",
+    startTime: "0515",
+    endTime: "0600",
+    seriesException: "closed",
+    highlight: false,
+    description: null,
+    name: "The Roost",
+    lat: 35.5,
+    lon: -80.5,
+    aoName: "The Roost",
+    aoLogo: null,
+    locationAddress: "123 Main St",
+    locationAddress2: null,
+    locationCity: "Charlotte",
+    locationState: "NC",
+    locationCountry: "US",
+    fullAddress: "123 Main St, Charlotte, NC",
+    eventTypes: [{ id: 1, name: "Bootcamp" }],
+    ...overrides,
+  });
+
   it("shows a schedule change on any day folded into the workout on view", () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
     });
-    queryStates.set("upcomingInstances", {
-      data: [
-        {
-          id: 50,
-          seriesId: 2,
-          locationId: 10,
-          startDate: "2026-11-26",
-          startTime: "0515",
-          endTime: "0600",
-          seriesException: "closed",
-          highlight: false,
-          description: null,
-          name: "The Roost",
-          lat: 35.5,
-          lon: -80.5,
-          aoName: "The Roost",
-          aoLogo: null,
-          locationAddress: "123 Main St",
-          locationAddress2: null,
-          locationCity: "Charlotte",
-          locationState: "NC",
-          locationCountry: "US",
-          fullAddress: "123 Main St, Charlotte, NC",
-          eventTypes: [{ id: 1, name: "Bootcamp" }],
-        } satisfies UpcomingInstance,
-      ],
-    });
+    queryStates.set("upcomingInstances", { data: [roostDate({})] });
 
     // Tuesday is selected; the closure is Thursday's.
     renderPanel(1);
@@ -1082,6 +1083,115 @@ describe("WorkoutDetailsContent panel content", () => {
       click.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  /** Clicks Add to calendar on 2026-11-18 and returns the file's lines. */
+  const downloadedIcs = async () => {
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (blob: Blob) => {
+          blobs.push(blob);
+          return "blob:ics";
+        },
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-11-18T12:00:00"));
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+      return ((await blobs[0]?.text()) ?? "").trimEnd().split("\r\n");
+    } finally {
+      vi.useRealTimers();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it("puts every schedule of the workout and its known changes in the file", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        roost(1, "tuesday"),
+        roost(2, "thursday"),
+        { ...roost(3, "saturday"), startTime: "0630", endTime: "0730" },
+      ]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({}),
+        roostDate({
+          id: 51,
+          seriesId: 3,
+          startDate: "2026-11-28",
+          startTime: "0700",
+          endTime: "0800",
+          seriesException: "different-time",
+        }),
+      ],
+    });
+    renderPanel(1);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU,TH");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=SA");
+    // Thursday Nov 26 is closed; Saturday Nov 28 moves to 7:00.
+    expect(ics).toContain("EXDATE:20261126T051500");
+    expect(ics).toContain("RECURRENCE-ID:20261128T063000");
+    expect(ics).toContain("DTSTART:20261128T070000");
+  });
+
+  it("downloads a selected date as that one date at its own time", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          startTime: "0600",
+          endTime: "0645",
+          seriesException: "different-time",
+        }),
+      ],
+    });
+    queryStates.set("eventById", {
+      data: {
+        event: {
+          id: 2,
+          name: "The Roost",
+          description: null,
+          isActive: true,
+          isPrivate: false,
+          location: "The Roost",
+          locationId: 10,
+          startDate: null,
+          endDate: null,
+          dayOfWeek: "thursday",
+          startTime: "0515",
+          endTime: "0600",
+          email: null,
+          highlight: false,
+          created: "2026-01-01",
+          meta: null,
+          aos: [{ aoId: 5, aoName: "The Roost" }],
+          regions: [{ regionId: 2, regionName: "Metro" }],
+          eventTypes: [{ eventTypeId: 1, eventTypeName: "Bootcamp" }],
+          eventTagIds: [],
+        },
+      } satisfies EventById,
+    });
+    renderPanel(-50);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("DTSTART:20261126T060000");
+    expect(ics).toContain("DTEND:20261126T064500");
+    expect(ics.some((l) => l.startsWith("RRULE"))).toBe(false);
   });
 });
 
