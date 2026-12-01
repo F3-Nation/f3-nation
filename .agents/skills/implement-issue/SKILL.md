@@ -196,7 +196,9 @@ changes:
 gh pr list --repo <ISSUE_REPO> --state open --limit 200 --json number,title,author,isDraft,files --jq '.[] | "\(.number)\t\(.author.login)\t\(.isDraft)\t\(.title)\t\([.files[].path] | join(" "))"'
 ```
 
-If it returns 200 rows, the list is incomplete: say so at the gate. Flag a PR that changes,
+If the command fails, say at the gate that the overlap check couldn't run; never report "None"
+from a check that didn't run. If it returns 200 rows, the list of PRs is incomplete, and a PR
+listing exactly 100 files may have more: say so at the gate. Flag a PR that changes,
 deletes or renames a file this change will edit or import from, or whose title describes the
 same feature. Open the diff of each flagged PR (`gh pr diff <n> --repo <ISSUE_REPO>`) and say
 what actually overlaps.
@@ -320,8 +322,11 @@ shared quota and nobody else sees it.
    git log --oneline HEAD..FETCH_HEAD
    ```
 
-   **Pause:** show the user that list and wait for their go-ahead. _Unattended:_ show the
-   list in the transcript and go on.
+   **Pause:** show the user that list and wait for their go-ahead. _Unattended:_ go on only
+   when the branch moved because someone merged the base branch into it (GitHub's **Update
+   branch** button): after `git fetch origin` (or the `issue-base` fetch from Step 1, from a
+   fork), `git log --no-merges --oneline HEAD..FETCH_HEAD ^origin/main` (or
+   `^issue-base/main`) prints nothing. Otherwise someone pushed commits of their own: stop.
 
    Then merge it, re-run the checks the merge touches and push again:
 

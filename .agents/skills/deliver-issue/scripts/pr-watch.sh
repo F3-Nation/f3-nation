@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Reports what an open pull request needs next, as one word on the first line of
-# stdout, with detail lines after it indented by two spaces. It only reads from
-# GitHub.
+# Reports what an open pull request needs next. It only reads from GitHub.
+#
+# The first line of stdout is the most urgent state. Each line after it, indented
+# by two spaces, is `<state>: <what>` for every conflict, failed check and piece of
+# feedback found, the first line's included, so a caller that acts on one wake
+# sees everything that wake should handle. A `warning:` line means a list was
+# too long to read in full.
 #
 #   pr-watch.sh --repo <owner/name> --pr <number> [--since <UTC time>]
 #               [--wait | --wait-ci] [--interval <seconds>] [--timeout <seconds>]
@@ -68,8 +72,9 @@ done
 
 owner="${repo%%/*}" name="${repo#*/}"
 
-# The newest 100 of each kind of activity is plenty: only activity after --since
-# matters, and a PR never gains 100 comments between two polls.
+# Each activity list holds the 100 most recently created items. An edit to an
+# older comment, or a reply in an older thread, is missed, so a longer list adds a
+# warning line rather than passing silently.
 # shellcheck disable=SC2016 # $owner, $name and $pr are GraphQL variables.
 QUERY='query($owner: String!, $name: String!, $pr: Int!) {
   viewer { login }
@@ -84,9 +89,9 @@ QUERY='query($owner: String!, $name: String!, $pr: Int!) {
           ... on StatusContext { context state createdAt }
         }
       } } } } }
-      reviews(last: 100) { nodes { author { login } updatedAt } }
-      comments(last: 100) { nodes { author { login } updatedAt } }
-      reviewThreads(last: 100) { nodes { isResolved comments(last: 1) { nodes { author { login } updatedAt } } } }
+      reviews(last: 100) { totalCount nodes { author { login } updatedAt } }
+      comments(last: 100) { totalCount nodes { author { login } updatedAt } }
+      reviewThreads(last: 100) { totalCount nodes { isResolved comments(last: 1) { nodes { author { login } updatedAt } } } }
     }
   }
 }'
@@ -111,16 +116,21 @@ classify() {
           ($p.comments.nodes[] | select(counts) | "comment by \(.author.login)"),
           ($p.reviewThreads.nodes[] | select(.isResolved | not) | .comments.nodes[] | select(counts)
             | "thread reply by \(.author.login)")] | unique) as $said
-      | (if $ctx.totalCount > ($ctx.nodes | length) then ["warning: only the first \($ctx.nodes | length) of \($ctx.totalCount) checks were read"] else [] end) as $warn
+      | def cut($what; $list): if ($list.totalCount // 0) > ($list.nodes | length)
+          then "warning: only \($list.nodes | length) of \($list.totalCount) \($what) were read" else empty end;
+      ([cut("checks"; $ctx), cut("reviews"; $p.reviews), cut("comments"; $p.comments),
+        cut("review threads"; $p.reviewThreads)]) as $warn
+      | ($p.state | IN("MERGED", "CLOSED") | not) as $open
+      | ([if $open and $p.mergeable == "CONFLICTING" then "conflict: the base branch" else empty end]
+         + [if $open then ($failed[] | "ci_failed: \(.)") else empty end]
+         + [if $open then ($said[] | "feedback: \(.)") else empty end]) as $todo
       | if $p.state == "MERGED" then "merged"
         elif $p.state == "CLOSED" then "closed"
-        elif $p.mergeable == "CONFLICTING" then "conflict"
-        elif ($failed | length) > 0 then "ci_failed", ($failed[] | "  \(.)")
-        elif ($said | length) > 0 then "feedback", ($said[] | "  \(.)")
+        elif ($todo | length) > 0 then ($todo[0] | split(":")[0])
         elif ($ctx.nodes | length) == 0 or any($ctx.nodes[]; running) then "ci_pending"
         else "quiet"
         end,
-        ($warn[] | "  \(.)")'
+        (($todo + $warn)[] | "  \(.)")'
 }
 
 read_state() {

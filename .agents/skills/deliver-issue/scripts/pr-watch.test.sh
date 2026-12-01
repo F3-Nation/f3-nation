@@ -104,24 +104,36 @@ once() {
 # States, in priority order.
 assert_eq "a merged PR is merged" "merged|exit=0" "$(once "$(response MERGED UNKNOWN null)")"
 assert_eq "a closed PR is closed" "closed|exit=0" "$(once "$(response CLOSED UNKNOWN null)")"
-assert_eq "a conflict outranks a failed check" "conflict|exit=0" \
+assert_eq "a conflict outranks a failed check, and both are listed" "conflict|  conflict: the base branch|  ci_failed: lint|exit=0" \
   "$(once "$(response OPEN CONFLICTING "[$(check lint COMPLETED FAILURE "$NEW")]")")"
 assert_eq "an unknown mergeable state is not a conflict" "quiet|exit=0" \
   "$(once "$(response OPEN UNKNOWN "[$GREEN]")")"
 
 # Checks.
-assert_eq "a failed check names the check" "ci_failed|  lint|exit=0" \
+assert_eq "a failed check names the check" "ci_failed|  ci_failed: lint|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN, $(check lint COMPLETED FAILURE "$NEW")]")")"
-assert_eq "a timed-out check is a failure" "ci_failed|  test|exit=0" \
+assert_eq "a timed-out check is a failure" "ci_failed|  ci_failed: test|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$(check test COMPLETED TIMED_OUT "$NEW")]")")"
-assert_eq "a failed status context is a failure" "ci_failed|  deploy|exit=0" \
+assert_eq "a failed status context is a failure" "ci_failed|  ci_failed: deploy|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$(status deploy ERROR "$NEW")]")")"
 assert_eq "a failure from before --since no longer counts" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN, $(check lint COMPLETED FAILURE "$OLD")]")" --since "$SINCE")"
-assert_eq "a failure after --since counts" "ci_failed|  lint|exit=0" \
+assert_eq "a failure after --since counts" "ci_failed|  ci_failed: lint|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$(check lint COMPLETED FAILURE "$NEW")]")" --since "$SINCE")"
 assert_eq "skipped and neutral checks are green" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$(check a COMPLETED SKIPPED "$OLD"), $(check b COMPLETED NEUTRAL "$OLD")]")")"
+for conclusion in CANCELLED STARTUP_FAILURE ACTION_REQUIRED; do
+  assert_eq "a ${conclusion} check is a failure" "ci_failed|  ci_failed: test|exit=0" \
+    "$(once "$(response OPEN MERGEABLE "[$(check test COMPLETED "$conclusion" "$NEW")]")")"
+done
+assert_eq "a FAILURE status context is a failure" "ci_failed|  ci_failed: deploy|exit=0" \
+  "$(once "$(response OPEN MERGEABLE "[$(status deploy FAILURE "$NEW")]")")"
+assert_eq "a status failure from before --since no longer counts" "quiet|exit=0" \
+  "$(once "$(response OPEN MERGEABLE "[$GREEN, $(status deploy ERROR "$OLD")]")" --since "$SINCE")"
+assert_eq "a failure at exactly --since no longer counts" "quiet|exit=0" \
+  "$(once "$(response OPEN MERGEABLE "[$GREEN, $(check lint COMPLETED FAILURE "$SINCE")]")" --since "$SINCE")"
+assert_eq "an expected status context is pending" "ci_pending|exit=0" \
+  "$(once "$(response OPEN MERGEABLE "[$GREEN, $(status deploy EXPECTED "$NEW")]")")"
 assert_eq "a running check is pending" "ci_pending|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN, $(check test IN_PROGRESS "" "")]")")"
 assert_eq "a pending status context is pending" "ci_pending|exit=0" \
@@ -130,7 +142,7 @@ assert_eq "no checks yet is pending" "ci_pending|exit=0" "$(once "$(response OPE
 assert_eq "an empty check list is pending" "ci_pending|exit=0" "$(once "$(response OPEN MERGEABLE '[]')")"
 
 # Feedback.
-assert_eq "a reviewer's comment after --since is feedback" "feedback|  comment by bot|exit=0" \
+assert_eq "a reviewer's comment after --since is feedback" "feedback|  feedback: comment by bot|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' "[$(item bot "$NEW")]")" --since "$SINCE")"
 assert_eq "a comment from before --since is not feedback" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' "[$(item bot "$OLD")]")" --since "$SINCE")"
@@ -140,18 +152,28 @@ assert_eq "a github-actions notice is not feedback" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' "[$(item github-actions "$NEW")]")" --since "$SINCE")"
 assert_eq "a comment from a deleted account is not feedback" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[{"author": null, "updatedAt": "2026-11-30T13:00:00Z"}]')" --since "$SINCE")"
-assert_eq "a review is feedback" "feedback|  review by human|exit=0" \
+assert_eq "a review is feedback" "feedback|  feedback: review by human|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" "[$(item human "$NEW")]")" --since "$SINCE")"
-assert_eq "a reply in an open thread is feedback" "feedback|  thread reply by human|exit=0" \
+assert_eq "a reply in an open thread is feedback" "feedback|  feedback: thread reply by human|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[]' "[$(thread false "$(item human "$NEW")")]")" --since "$SINCE")"
 assert_eq "a reply in a resolved thread is not feedback" "quiet|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' '[]' "[$(thread true "$(item human "$NEW")")]")" --since "$SINCE")"
-assert_eq "without --since every comment counts" "feedback|  comment by bot|exit=0" \
+assert_eq "without --since every comment counts" "feedback|  feedback: comment by bot|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$GREEN]" '[]' "[$(item bot "$OLD")]")")"
-assert_eq "a failed check outranks feedback" "ci_failed|  lint|exit=0" \
+assert_eq "a failed check outranks feedback, and both are listed" "ci_failed|  ci_failed: lint|  feedback: comment by bot|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$(check lint COMPLETED FAILURE "$NEW")]" '[]' "[$(item bot "$NEW")]")")"
-assert_eq "feedback outranks a running check" "feedback|  comment by bot|exit=0" \
+assert_eq "feedback outranks a running check" "feedback|  feedback: comment by bot|exit=0" \
   "$(once "$(response OPEN MERGEABLE "[$(check test QUEUED "" "")]" '[]' "[$(item bot "$NEW")]")")"
+
+assert_eq "a merged PR lists nothing to do" "merged|exit=0" \
+  "$(once "$(response MERGED CONFLICTING "[$(check lint COMPLETED FAILURE "$NEW")]" '[]' "[$(item bot "$NEW")]")")"
+
+# Lists too long to read in full.
+long="$(response OPEN MERGEABLE "[$GREEN]" | jq '.data.repository.pullRequest
+  | .commits.nodes[0].commit.statusCheckRollup.contexts.totalCount = 150
+  | .comments.totalCount = 120' | jq '{data: {viewer: {login: "dev"}, repository: {pullRequest: .}}}')"
+assert_eq "a cut-short list adds a warning" \
+  "quiet|  warning: only 1 of 150 checks were read|  warning: only 0 of 120 comments were read|exit=0" "$(once "$long")"
 
 # Reads that fail.
 assert_eq "an unreadable PR fails" "exit=1" "$(once FAIL)"
@@ -162,10 +184,10 @@ pending="$(response OPEN MERGEABLE "[$(check test IN_PROGRESS "" "")]")"
 quiet="$(response OPEN MERGEABLE "[$GREEN]")"
 failed="$(response OPEN MERGEABLE "[$(check test COMPLETED FAILURE "$NEW")]")"
 set_responses "$pending" "$pending" "$failed"
-assert_eq "--wait polls until there is something to do" "ci_failed|  test|exit=0 polls=3" \
+assert_eq "--wait polls until there is something to do" "ci_failed|  ci_failed: test|exit=0 polls=3" \
   "$(run --wait | tr '\n' '|' | sed 's/|$//') polls=$(cat "$POLL_COUNT")"
 set_responses "$pending" "$quiet" "$failed"
-assert_eq "--wait keeps waiting through quiet" "ci_failed|  test|exit=0 polls=3" \
+assert_eq "--wait keeps waiting through quiet" "ci_failed|  ci_failed: test|exit=0 polls=3" \
   "$(run --wait | tr '\n' '|' | sed 's/|$//') polls=$(cat "$POLL_COUNT")"
 set_responses "$pending" "$quiet"
 assert_eq "--wait-ci stops once checks are green" "quiet|exit=0 polls=2" \
@@ -173,7 +195,9 @@ assert_eq "--wait-ci stops once checks are green" "quiet|exit=0 polls=2" \
 set_responses "$quiet"
 assert_eq "--wait gives up at --timeout" "timeout|exit=0" "$(run --wait --timeout 0 | tr '\n' '|' | sed 's/|$//')"
 set_responses FAIL FAIL "$failed"
-assert_eq "--wait retries a failed poll" "ci_failed|  test|exit=0" "$(run --wait | tr '\n' '|' | sed 's/|$//')"
+assert_eq "--wait retries a failed poll" "ci_failed|  ci_failed: test|exit=0" "$(run --wait | tr '\n' '|' | sed 's/|$//')"
+set_responses FAIL FAIL FAIL FAIL "$pending" FAIL FAIL FAIL FAIL "$quiet"
+assert_eq "a good poll resets the failed-poll count" "quiet|exit=0" "$(run --wait-ci | tr '\n' '|' | sed 's/|$//')"
 set_responses FAIL
 assert_eq "--wait fails after five failed polls in a row" "exit=1 polls=5" "$(run --wait) polls=$(cat "$POLL_COUNT")"
 
