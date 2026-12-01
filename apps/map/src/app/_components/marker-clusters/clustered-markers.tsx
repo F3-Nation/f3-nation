@@ -43,9 +43,6 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
 
   const map = useMap();
   const zoom = mapStore.use.zoom();
-  const showDayLabels = useMemo(() => {
-    return zoom >= DAY_LABEL_ZOOM;
-  }, [zoom]);
   const { clusters, getLeaves } = useSupercluster(geojson, superclusterOptions);
   const { filteredLocationMarkers } = useFilteredMapResults();
   const selectedLocationId = selectedItemStore.use.locationId();
@@ -54,7 +51,6 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
   // Pins whose day label fits without covering another label. The rest stay
   // plain pins until the map is zoomed in far enough.
   const labeledPins = useMemo(() => {
-    if (!showDayLabels) return new Set<number>();
     return labeledPinIds({
       clusters,
       modifiedLocationMarkers,
@@ -64,7 +60,6 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
       zoom,
     });
   }, [
-    showDayLabels,
     clusters,
     modifiedLocationMarkers,
     filteredLocationMarkers,

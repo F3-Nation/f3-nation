@@ -180,6 +180,19 @@ describe("labeledPinIds", () => {
     expect([...labeled]).toEqual([2]);
   });
 
+  it("labels pins from zoom 12 (DAY_LABEL_ZOOM) up, none below", () => {
+    const at = (zoom: number) =>
+      labeledPinIds({
+        clusters: [point(1, -80.8)],
+        modifiedLocationMarkers: {},
+        locationMarkers: [events(1, ["monday"])],
+        pinnedIds: [1],
+        zoom,
+      });
+    expect([...at(12)]).toEqual([1]);
+    expect([...at(11.9)]).toEqual([]);
+  });
+
   it("ranks the open pin over the hovered one, in pinnedIds order", () => {
     const labeled = labeledPinIds({
       clusters: [point(1, -80.8), point(2, -80.8 + 30 * PX)],
