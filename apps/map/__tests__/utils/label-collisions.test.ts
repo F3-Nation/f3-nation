@@ -130,6 +130,18 @@ describe("pickLabeledPins", () => {
     ).toBe(2);
   });
 
+  it("sees labels touching across the ±180° seam", () => {
+    // 20px apart on the wrapped map, a whole world apart in raw longitude.
+    const labeled = pickLabeledPins(
+      [
+        { id: 1, lat: -16.8, lng: 180 - 10 * PX, segments: 3 },
+        { id: 2, lat: -16.8, lng: -180 + 10 * PX, segments: 3 },
+      ],
+      12,
+    );
+    expect([...labeled]).toEqual([1]);
+  });
+
   it("ignores labels stacked vertically far enough apart", () => {
     const labeled = pickLabeledPins(
       [
