@@ -19,7 +19,11 @@ vi.mock("~/app/_components/map/filtered-map-results-provider", () => ({
 
 import { FiltersAll } from "~/app/_components/map/filters-all";
 import { FiltersButton } from "~/app/_components/map/filters-button";
-import { filterStore, initialFilterState } from "~/utils/store/filter";
+import {
+  filterStore,
+  initialFilterState,
+  TimeSelection,
+} from "~/utils/store/filter";
 
 const pressed = (name: string) =>
   screen.getByRole("button", { name }).getAttribute("aria-pressed");
@@ -40,6 +44,9 @@ describe("FiltersAll", () => {
     expect(filterStore.getState()).toMatchObject({ am: false, pm: true });
     expect(pressed("Morning")).toBe("false");
     expect(pressed("Evening")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Morning" }));
+    expect(filterStore.getState()).toMatchObject({ am: true, pm: false });
 
     fireEvent.click(screen.getByRole("button", { name: "Any time" }));
     expect(filterStore.getState()).toMatchObject({ am: false, pm: false });
@@ -67,10 +74,25 @@ describe("FiltersAll", () => {
   });
 
   it("resets every filter", () => {
-    filterStore.setState({ weekend: true, am: true, dayM: true });
+    filterStore.setState({
+      weekend: true,
+      am: true,
+      dayM: true,
+      nationalEventTypeIds: [2],
+      beforeAfterDirection: "after",
+      beforeAfterTime: TimeSelection["6am"],
+    });
     render(<FiltersAll />);
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(filterStore.getState()).toMatchObject(initialFilterState);
+    expect(filterStore.getState()).toMatchObject({
+      weekend: false,
+      am: false,
+      pm: false,
+      dayM: false,
+      nationalEventTypeIds: [],
+      beforeAfterDirection: "before",
+      beforeAfterTime: "none",
+    });
   });
 });
 

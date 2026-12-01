@@ -15,6 +15,7 @@ vi.mock("~/utils/store/selected-item", () => ({
 vi.mock("~/utils/set-view", () => ({ setView: h.setView }));
 
 import { NearbyLocationItem } from "~/app/_components/map/nearby-location-item";
+import { appStore } from "~/utils/store/app";
 
 type MarkerEvent = LocationMarkerWithDistance["events"][number];
 
@@ -171,5 +172,22 @@ describe("NearbyLocationItem", () => {
       showPanel: true,
     });
     expect(h.setView).toHaveBeenCalledWith({ lat: 34.1, lng: -81.3 });
+  });
+
+  it("skips the hover right after a click, then previews the next one", () => {
+    appStore.setState({ ignoreNextNearbyItemMouseEnter: true });
+    render(<NearbyLocationItem item={item([event({ id: 11 })])} />);
+    const row = screen.getByRole("button");
+
+    fireEvent.mouseEnter(row);
+    expect(h.setSelectedItem).not.toHaveBeenCalled();
+    expect(appStore.get("ignoreNextNearbyItemMouseEnter")).toBe(false);
+
+    fireEvent.mouseEnter(row);
+    expect(h.setSelectedItem).toHaveBeenCalledExactlyOnceWith({
+      locationId: 7,
+      eventId: 11,
+      showPanel: false,
+    });
   });
 });
