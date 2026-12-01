@@ -4,8 +4,8 @@
  * follow each request the same way they follow a crupdate.
  */
 
-import { and, asc, eq, gte, inArray, lt, schema } from "@acme/db";
-import { describe, expect, it } from "vitest";
+import { and, asc, eq, gte, inArray, lt, or, schema } from "@acme/db";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { Context } from "../shared";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
@@ -31,6 +31,102 @@ const ctx = { db, session: null } as Context;
 
 const today = () => new Date().toISOString().split("T")[0]!;
 
+// Every fixture hangs off a region created here, or is an event type or tag
+// created here. Each is recorded as soon as it is inserted; afterEach removes
+// it with everything beneath it, including the AOs, locations, events and
+// dates the request handlers create inside those regions.
+const created = {
+  regionIds: [] as number[],
+  eventTypeIds: [] as number[],
+  eventTagIds: [] as number[],
+};
+
+afterEach(async () => {
+  const regionIds = created.regionIds.splice(0);
+  const eventTypeIds = created.eventTypeIds.splice(0);
+  const eventTagIds = created.eventTagIds.splice(0);
+
+  if (regionIds.length > 0) {
+    const orgIds = [
+      ...regionIds,
+      ...(
+        await db
+          .select({ id: schema.orgs.id })
+          .from(schema.orgs)
+          .where(inArray(schema.orgs.parentId, regionIds))
+      ).map(({ id }) => id),
+    ];
+    const eventIds = (
+      await db
+        .select({ id: schema.events.id })
+        .from(schema.events)
+        .where(inArray(schema.events.orgId, orgIds))
+    ).map(({ id }) => id);
+    const instanceIds = (
+      await db
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(
+          eventIds.length > 0
+            ? or(
+                inArray(schema.eventInstances.orgId, orgIds),
+                inArray(schema.eventInstances.seriesId, eventIds),
+              )
+            : inArray(schema.eventInstances.orgId, orgIds),
+        )
+    ).map(({ id }) => id);
+
+    if (instanceIds.length > 0) {
+      await db
+        .delete(schema.eventInstancesXEventTypes)
+        .where(
+          inArray(
+            schema.eventInstancesXEventTypes.eventInstanceId,
+            instanceIds,
+          ),
+        );
+      await db
+        .delete(schema.eventTagsXEventInstances)
+        .where(
+          inArray(schema.eventTagsXEventInstances.eventInstanceId, instanceIds),
+        );
+      await db
+        .delete(schema.eventInstances)
+        .where(inArray(schema.eventInstances.id, instanceIds));
+    }
+    if (eventIds.length > 0) {
+      await db
+        .delete(schema.eventsXEventTypes)
+        .where(inArray(schema.eventsXEventTypes.eventId, eventIds));
+      await db
+        .delete(schema.eventTagsXEvents)
+        .where(inArray(schema.eventTagsXEvents.eventId, eventIds));
+      await db.delete(schema.events).where(inArray(schema.events.id, eventIds));
+    }
+    await db
+      .update(schema.orgs)
+      .set({ defaultLocationId: null })
+      .where(inArray(schema.orgs.id, orgIds));
+    await db
+      .delete(schema.locations)
+      .where(inArray(schema.locations.orgId, orgIds));
+    await db
+      .delete(schema.orgs)
+      .where(inArray(schema.orgs.id, orgIds.slice(regionIds.length)));
+    await db.delete(schema.orgs).where(inArray(schema.orgs.id, regionIds));
+  }
+  if (eventTypeIds.length > 0) {
+    await db
+      .delete(schema.eventTypes)
+      .where(inArray(schema.eventTypes.id, eventTypeIds));
+  }
+  if (eventTagIds.length > 0) {
+    await db
+      .delete(schema.eventTags)
+      .where(inArray(schema.eventTags.id, eventTagIds));
+  }
+});
+
 const createRegionAndAo = async () => {
   const nation = await getOrCreateF3NationOrg();
   const [region] = await db
@@ -42,6 +138,7 @@ const createRegionAndAo = async () => {
       isActive: true,
     })
     .returning();
+  created.regionIds.push(region!.id);
   const [ao] = await db
     .insert(schema.orgs)
     .values({
@@ -73,6 +170,7 @@ const createEventType = async () => {
       isActive: true,
     })
     .returning();
+  created.eventTypeIds.push(eventType!.id);
   return eventType!;
 };
 
@@ -666,6 +764,7 @@ describe("syncFutureInstancesAfterSeriesEdit", () => {
       .insert(schema.eventTags)
       .values({ name: `Sync Tag ${uniqueId()}`, isActive: true })
       .returning();
+    created.eventTagIds.push(tag!.id);
     const before = await loadSeriesSnapshot(db, series.id);
 
     await db
