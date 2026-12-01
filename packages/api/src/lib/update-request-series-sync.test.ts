@@ -832,6 +832,77 @@ describe("approved move_ao_to_different_region request", () => {
       .where(eq(schema.eventInstances.id, past.id));
     expect(pastAfter?.locationId).toBe(oldLoc.id);
   });
+
+  it("moves each series' future dates to its own copied location when the AO has two", async () => {
+    const {
+      series,
+      region,
+      ao,
+      location: oldLoc,
+      eventType,
+    } = await createSeries();
+    const [oldLoc2] = await db
+      .insert(schema.locations)
+      .values({
+        name: `Sync Location ${uniqueId()}`,
+        orgId: region.id,
+        isActive: true,
+        latitude: 35.6,
+        longitude: -80.6,
+      })
+      .returning();
+    const [series2] = await db
+      .insert(schema.events)
+      .values({
+        name: "The Other Show",
+        orgId: ao.id,
+        locationId: oldLoc2!.id,
+        dayOfWeek: "friday",
+        startDate: "2024-04-05",
+        startTime: "0530",
+        endTime: "0615",
+        recurrencePattern: "weekly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 1,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      })
+      .returning();
+    await createEventInstancesForSeries(
+      db,
+      { ...series2!, meta: null, eventTypeIds: [eventType.id] },
+      1,
+    );
+    const destination = await createRegionAndAo();
+
+    await handleMoveAOToDifferentRegion(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_ao_to_different_region",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      newRegionId: destination.region.id,
+    });
+
+    const moved = await db
+      .select({ id: schema.events.id, locationId: schema.events.locationId })
+      .from(schema.events)
+      .where(inArray(schema.events.id, [series.id, series2!.id]));
+    const newLoc = new Map(moved.map((e) => [e.id, e.locationId]));
+    const newLoc1 = newLoc.get(series.id);
+    const newLoc2 = newLoc.get(series2!.id);
+    expect(newLoc1).not.toBe(newLoc2);
+    expect([oldLoc.id, oldLoc2!.id]).not.toContain(newLoc1);
+    expect([oldLoc.id, oldLoc2!.id]).not.toContain(newLoc2);
+
+    const future1 = await futureInstances(series.id);
+    const future2 = await futureInstances(series2!.id);
+    expect(future1.length).toBeGreaterThan(0);
+    expect(future2.length).toBeGreaterThan(0);
+    expect(future1.every((i) => i.locationId === newLoc1)).toBe(true);
+    expect(future2.every((i) => i.locationId === newLoc2)).toBe(true);
+  });
 });
 
 describe("approved move_event_to_new_* requests", () => {

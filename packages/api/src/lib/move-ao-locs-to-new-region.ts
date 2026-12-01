@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 
-import { eq, inArray, schema } from "@acme/db";
+import { asc, eq, inArray, schema } from "@acme/db";
 import { isTruthy } from "@acme/shared/common/functions";
 
 import type { Context } from "../shared";
@@ -18,6 +18,7 @@ import {
  * AO 1 moves from region 1 to region 2,
  * We need to make a copy of the locations for AO 1's Event 1 and Event 2 to the new region
  * We need to move the Events to the new location
+ * We need to move each series' current and future dates to its copied location (past dates, and dates with their own location as a series exception, keep theirs)
  * We need to delete the old locations if no events exist on it
  *
  * Example 2
@@ -36,24 +37,26 @@ export const moveAOLocsToNewRegion = async (
   logDebug("api.move_ao_locs.start", { input });
   const { aoId, oldRegionId, newRegionId } = input;
 
-  const aoEvents = await ctx.db
-    .select()
-    .from(schema.events)
-    .where(eq(schema.events.orgId, aoId));
+  const aoEventIds = (
+    await ctx.db
+      .select({ id: schema.events.id })
+      .from(schema.events)
+      .where(eq(schema.events.orgId, aoId))
+      .orderBy(asc(schema.events.id))
+  ).map(({ id }) => id);
 
-  logDebug("api.move_ao_locs.ao_events", { aoEventsCount: aoEvents.length });
+  logDebug("api.move_ao_locs.ao_events", { aoEventsCount: aoEventIds.length });
 
-  // Snapshot each series before its location changes, so its current and
-  // future dates can follow it to the copied location afterwards. Without
-  // this the dates keep pointing at the old location, which is deactivated
-  // once no series uses it.
-  const before: SeriesSnapshot[] = [];
-  for (const event of aoEvents) {
-    const snapshot = await loadSeriesSnapshot(ctx.db, event.id, {
-      lock: true,
-    });
-    if (snapshot) before.push(snapshot);
-  }
+  // Read each series under a row lock and work from these rows, so a
+  // concurrent location edit can't land between the read and the move. The
+  // snapshots also let each series' current and future dates follow it to
+  // its copied location afterwards. Without that the dates keep pointing at
+  // the old location, which is deactivated once no series uses it.
+  const aoEvents: SeriesSnapshot[] = (
+    await Promise.all(
+      aoEventIds.map((id) => loadSeriesSnapshot(ctx.db, id, { lock: true })),
+    )
+  ).filter(isTruthy);
 
   const aoEventsLocationIds = aoEvents
     .map((e) => e.locationId)
@@ -135,7 +138,7 @@ export const moveAOLocsToNewRegion = async (
     }
   }
 
-  for (const snapshot of before) {
+  for (const snapshot of aoEvents) {
     await syncFutureInstancesAfterSeriesEdit(ctx.db, snapshot);
   }
 
