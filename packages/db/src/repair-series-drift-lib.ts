@@ -136,9 +136,18 @@ export function formatSummary(rows: DriftedDate[], verb: string): string {
  * The drifted dates, one row each, with the series' values and a flag per
  * field that differs: active, on or after the current UTC calendar date, in
  * an active recurring series in scope. A series is in scope when an approved
- * update request names it or its AO: an AO-level request records only one
- * event, so the AO's other series would otherwise be missed.
+ * update request names it, or an approved AO-level request names its AO: such
+ * a request records only one event, so the AO's other series would otherwise
+ * be missed. Event-level requests also fill `ao_id` (with an event move's
+ * destination AO, for one), so their AO never brings in other series.
  */
+const AO_REQUEST_TYPES = [
+  "edit_ao_and_location",
+  "move_ao_to_different_region",
+  "move_ao_to_new_location",
+  "move_ao_to_different_location",
+];
+
 const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
   SELECT * FROM (
     SELECT ei.id, ei.series_id,
@@ -167,7 +176,13 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
         OR EXISTS (
           SELECT 1 FROM update_requests ur
           WHERE ur.status = 'approved'
-            AND (ur.event_id = s.id OR ur.ao_id = s.org_id)
+            AND (
+              ur.event_id = s.id
+              OR (
+                ur.ao_id = s.org_id
+                AND ur.request_type::text = ANY(${AO_REQUEST_TYPES}::text[])
+              )
+            )
         )
       )
       AND ei.is_active

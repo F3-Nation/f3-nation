@@ -43,7 +43,7 @@ describe("series drift repair against Postgres", () => {
   let home: number;
   let away: number;
   const ids = {} as Record<
-    "a" | "b" | "c" | "d" | "e" | "f" | "g" | "clean",
+    "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "clean",
     number
   >;
 
@@ -92,7 +92,8 @@ describe("series drift repair against Postgres", () => {
 
   async function approve(
     regionId: number,
-    target: { eventId: number } | { aoId: number },
+    target: { eventId?: number; aoId?: number },
+    requestType: "edit_event" | "move_ao_to_new_location" = "edit_event",
   ) {
     const [row] = await db
       .insert(schema.updateRequests)
@@ -100,7 +101,7 @@ describe("series drift repair against Postgres", () => {
         regionId,
         ...target,
         submittedBy: "repair-test",
-        requestType: "edit_event",
+        requestType,
         status: "approved",
       })
       .returning({ id: schema.updateRequests.id });
@@ -137,9 +138,9 @@ describe("series drift repair against Postgres", () => {
     [home, away] = locations.map(({ id }) => id) as [number, number];
     locationIds.push(home, away);
 
-    // A series named by an approved request.
+    // A series named by an approved event request, which also records its AO.
     const series = await insertSeries(ao1);
-    await approve(region, { eventId: series });
+    await approve(region, { eventId: series, aoId: ao1 });
     ids.a = await insertDate(series, {
       startTime: "0530",
       endTime: "0615",
@@ -171,9 +172,13 @@ describe("series drift repair against Postgres", () => {
       startTime: "0530",
     });
 
+    // Another series at that AO: the event request doesn't bring it in.
+    const sibling = await insertSeries(ao1);
+    ids.h = await insertDate(sibling, { startTime: "0530" });
+
     // A series in scope only through an AO-level request.
     const aoLevel = await insertSeries(ao2);
-    await approve(region, { aoId: ao2 });
+    await approve(region, { aoId: ao2 }, "move_ao_to_new_location");
     ids.g = await insertDate(aoLevel, { orgId: ao2, startTime: "0530" });
   });
 
@@ -237,7 +242,7 @@ describe("series drift repair against Postgres", () => {
 
   it("widens to unrequested series with allSeries", async () => {
     const found = (await mine({ allSeries: true })).map(({ id }) => id);
-    expect(found.sort()).toEqual([ids.a, ids.b, ids.f, ids.g].sort());
+    expect(found.sort()).toEqual([ids.a, ids.b, ids.f, ids.g, ids.h].sort());
   });
 
   it("leaves each skipped field out of the drift", async () => {
@@ -260,6 +265,7 @@ describe("series drift repair against Postgres", () => {
       d: await read(ids.d),
       e: await read(ids.e),
       f: await read(ids.f),
+      h: await read(ids.h),
     };
 
     const outcome = await runRepair(
@@ -292,6 +298,7 @@ describe("series drift repair against Postgres", () => {
     expect(await read(ids.d)).toEqual(before.d);
     expect(await read(ids.e)).toEqual(before.e);
     expect(await read(ids.f)).toEqual(before.f);
+    expect(await read(ids.h)).toEqual(before.h);
 
     const history = await db.execute<{ changed_via: string | null }>(sql`
       SELECT changed_via FROM public_history.event_instances

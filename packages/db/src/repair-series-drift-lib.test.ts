@@ -142,8 +142,9 @@ describe("findDrift", () => {
       }),
     ).resolves.toEqual(rows);
     expect(run).toHaveLength(1);
-    // In query order: --skip-location, --skip-ao, --skip-name, --all-series.
-    expect(run[0]!.values).toEqual([false, false, true, true]);
+    // In query order: --skip-location, --skip-ao, --skip-name, --all-series,
+    // then the AO-level request types.
+    expect(run[0]!.values.slice(0, 4)).toEqual([false, false, true, true]);
   });
 });
 

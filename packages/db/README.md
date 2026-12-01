@@ -18,9 +18,9 @@ pnpm db:repair:series-drift
 finds active dates on or after the current UTC calendar date that differ from
 their active series by those rules, and prints how many dates each series has,
 with a count per field. It only reads. By default it checks series that an
-approved map update request names, or whose AO one names (an AO-level request
-records only one of the AO's series); `--all-series` checks every active
-series.
+approved map update request names, or whose AO an approved AO-level request
+(an AO edit or move) names, since such a request records only one of the AO's
+series; `--all-series` checks every active series.
 
 It checks time, location, AO and name only: description, privacy, highlight,
 meta and event types are left alone, and so is every exception date's time,
