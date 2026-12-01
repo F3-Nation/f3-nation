@@ -13,10 +13,10 @@ export default mergeConfig(
       coverage: {
         thresholds: {
           autoUpdate: true,
-          statements: 57.84,
-          branches: 53.45,
-          functions: 53.66,
-          lines: 57.42,
+          statements: 59.73,
+          branches: 55.49,
+          functions: 55.17,
+          lines: 59.36,
         },
       },
       // Playwright end-to-end specs; Vitest can't run them.
