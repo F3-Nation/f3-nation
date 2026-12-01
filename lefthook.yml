@@ -18,7 +18,9 @@ pre-commit:
       stage_fixed: true
 
     - name: vitest-thresholds
-      glob: "**/vitest.config.{ts,mts}"
+      glob:
+        - "**/vitest.config.{ts,mts}"
+        - "**/package.json"
       run: node scripts/check-vitest-thresholds.mjs {staged_files}
 
     - name: typecheck

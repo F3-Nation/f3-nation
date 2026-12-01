@@ -12,6 +12,9 @@ IMAGE_LIST = REPO_ROOT / ".github/docker-images.json"
 SELECTED_MATRIX = "${{ fromJson(needs.docker-select.outputs.matrix) }}"
 SCRIPTS_IMAGE = {"app": "slackbot-scripts", "dockerfile": "apps/slackbot/scripts/Dockerfile"}
 STAGING_REFRESH_IMAGE = {"app": "staging-refresh", "dockerfile": "tooling/scripts/Dockerfile.staging-refresh"}
+# The Next.js apps share one Dockerfile; the APP build arg picks the app.
+NEXTJS_DOCKERFILE = "apps/Dockerfile.nextjs"
+NEXTJS_APPS = {"admin", "auth", "map", "me", "region-pages"}
 ALL_IMAGES = {
     "admin",
     "analytics",
@@ -73,7 +76,9 @@ def test_scripts_image_has_its_own_matrix_entry_and_cache_identity(workflow: dic
     assert set(apps) == ALL_IMAGES
     for image in images:
         assert (REPO_ROOT / image["dockerfile"]).is_file()
-        if image not in (SCRIPTS_IMAGE, STAGING_REFRESH_IMAGE):
+        if image["app"] in NEXTJS_APPS:
+            assert image["dockerfile"] == NEXTJS_DOCKERFILE
+        elif image not in (SCRIPTS_IMAGE, STAGING_REFRESH_IMAGE):
             assert image["dockerfile"] == f"apps/{image['app']}/Dockerfile"
 
 
@@ -86,6 +91,7 @@ def test_every_build_path_uses_selected_dockerfile_and_root_context(workflow: di
         arguments = step["with"]
         assert arguments["context"] == "."
         assert arguments["file"] == "${{ matrix.dockerfile }}"
+        assert arguments["build-args"] == "APP=${{ matrix.app }}"
         assert arguments["platforms"] == "linux/amd64"
         assert arguments["push"] is False
 
@@ -170,3 +176,32 @@ def test_cache_writer_remains_main_only_with_uncached_validation_fallback(workfl
     assert not final.get("continue-on-error", False)
     assert "cache-from" not in final["with"]
     assert "cache-to" not in final["with"]
+
+
+def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
+    # A deploy that builds the shared Dockerfile without `app` fails at its
+    # build step; one with the wrong `app` ships another app's image.
+    deploy = yaml.safe_load((REPO_ROOT / ".github/workflows/_deploy-cloudrun.yml").read_text())
+    assert deploy[True]["workflow_call"]["inputs"]["app"]["default"] == ""
+    build = next(step for step in deploy["jobs"]["build"]["steps"] if step.get("name") == "Build and push Docker image")
+    assert build["env"]["APP"] == "${{ inputs.app }}"
+    assert '--build-arg APP="${APP}"' in build["run"]
+
+    shared = {}
+    for path in sorted((REPO_ROOT / ".github/workflows").glob("deploy-*.yml")):
+        for job in yaml.safe_load(path.read_text())["jobs"].values():
+            if job.get("uses") != "./.github/workflows/_deploy-cloudrun.yml":
+                continue
+            arguments = job["with"]
+            if arguments["dockerfile"] == NEXTJS_DOCKERFILE:
+                shared[path.name] = arguments.get("app")
+            else:
+                assert "app" not in arguments, path.name
+    assert shared == {
+        "deploy-admin.yml": "admin",
+        "deploy-auth.yml": "auth",
+        "deploy-auth3.yml": "auth",
+        "deploy-map.yml": "map",
+        "deploy-me.yml": "me",
+        "deploy-region-pages.yml": "region-pages",
+    }

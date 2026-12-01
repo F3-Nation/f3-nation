@@ -2,6 +2,13 @@ import { z } from "zod";
 
 export const F3_NATION_ORG_ID = 1;
 
+/**
+ * Fixed ids of the PAX, Q and Co-Q `attendance_types` rows. Code uses them
+ * without looking them up, so every environment's table must use these ids;
+ * the local seed builds its rows from this constant.
+ */
+export const ATTENDANCE_TYPE_IDS = { PAX: 1, Q: 2, COQ: 3 } as const;
+
 export const SHORT_DAY_ORDER = ["Su", "M", "Tu", "W", "Th", "F", "Sa"] as const;
 
 export const DEFAULT_ZOOM = 2.9;
