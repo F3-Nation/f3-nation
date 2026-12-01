@@ -1996,9 +1996,7 @@ def test_a_saved_nearby_region_no_longer_nearby_shows_under_other_regions():
     search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
     assert [o["value"] for o in search["element"]["initial_options"]] == ["300"]
     assert json.loads(view["private_metadata"])["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["300"]
-    assert "event_instances.org_id IN (25273, 300) OR orgs.parent_id IN (25273, 300)" in _compiled_filters(
-        schedule_query
-    )
+    assert _events_at_or_under("25273, 300") in _compiled_filters(schedule_query)
     # Moving the region doesn't make the view look changed.
     assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
 
