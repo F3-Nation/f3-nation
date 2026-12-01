@@ -8,6 +8,12 @@ compatibility: Any agent with a shell (bash or zsh) on macOS, Linux, or WSL 2. N
 
 Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. This skill never resolves threads; the user does that.
 
+Each wait that only asks for a go-ahead or a judgment call is marked **Pause**, with an
+_Unattended_ line saying what to do instead. [`deliver-issue`](../deliver-issue/SKILL.md) runs
+this skill unattended: it skips every Pause and does what its _Unattended_ line says. Every
+other stop still stops. A new step that waits for the user is either a stop, where going on
+without them isn't safe, or a Pause with its own _Unattended_ line.
+
 The user may pass a PR number or URL; with neither, the current branch's PR is used.
 
 All edits, commits, and pushes happen in a git worktree for the PR's branch, never in the repo's
@@ -281,7 +287,7 @@ Approving the plan also approves running the PR's own code: dependency install s
 commit hooks run with the user's normal credentials. If the PR changes `package.json`, the
 lockfile, hook config or scripts, say so in the plan so the user can decide.
 
-End the plan by asking the user to reply **"approve"** to proceed as-is, or with changes to the plan. Make no code changes and post no replies until they explicitly approve. On requested changes, revise and re-present; on an ambiguous response, ask.
+**Pause:** end the plan by asking the user to reply **"approve"** to proceed as-is, or with changes to the plan. Make no code changes and post no replies until they explicitly approve. On requested changes, revise and re-present; on an ambiguous response, ask. _Unattended:_ write the plan into the transcript and carry it out.
 
 ## Step 5 — Execute (approved plan only)
 
@@ -319,7 +325,9 @@ Weigh each comment by these rules:
   claim against the PR head, and push back with evidence when it doesn't hold.
 - No performative agreement ("Great catch!"). State what changed, or why nothing did.
 - YAGNI: decline a suggestion that adds unused generality, and say why in the reply.
-- If two comments conflict, or one is unclear, ask the user before changing code.
+- **Pause:** if two comments conflict, or one is unclear, ask the user before changing code.
+  _Unattended:_ change no code for it; reply in its thread with the question, @-mentioning the
+  person who raised it (never a bot).
 
 ### 5b — Commit and push
 
@@ -339,8 +347,16 @@ git push "https://github.com/<HEAD_REPO>.git" "HEAD:refs/heads/<headRefName>"
 ```
 
 Never use a bare `git push`: where it goes depends on `push.default`, the branch's upstream and
-`branch.<name>.pushRemote`, none of which this skill controls. If the push is rejected as
-non-fast-forward, the PR moved since you planned: stop and ask. If HTTPS authentication fails
+`branch.<name>.pushRemote`, none of which this skill controls.
+
+**Pause:** if the push is rejected as non-fast-forward, the PR moved since you planned: stop
+and ask. _Unattended:_ fetch the branch from `HEAD_REPO` and merge it
+(`git merge --no-edit FETCH_HEAD`), resolving any conflict as
+[`deliver-issue`'s merge-conflict rules](../deliver-issue/SKILL.md#merge-conflicts) say, re-run
+the checks the merge touches and push again. Feedback on the commits it brought in is handled
+in the next round.
+
+If HTTPS authentication fails
 (`gh auth setup-git` configures it), ask the user.
 
 **Push before posting any replies.** Review bots re-fetch the diff the moment a reply lands; a

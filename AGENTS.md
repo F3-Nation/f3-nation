@@ -61,6 +61,9 @@ unquoted `: ` makes YAML reject the whole frontmatter. `pnpm lint` runs
 To implement a GitHub issue — from the issue number through to a draft pull
 request — follow
 [`.agents/skills/implement-issue/SKILL.md`](.agents/skills/implement-issue/SKILL.md).
+To go on from there without further approvals — mark the PR ready, fix CI failures
+and merge conflicts, and answer review comments until the PR is merged or closed —
+follow [`.agents/skills/deliver-issue/SKILL.md`](.agents/skills/deliver-issue/SKILL.md).
 
 A skill listed in [`skills-lock.json`](skills-lock.json) is vendored from an
 upstream repository with the [`skills`](https://github.com/vercel-labs/skills)

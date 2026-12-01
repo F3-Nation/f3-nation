@@ -29,6 +29,7 @@ dockerfile_installs_status=0
 wait_check_runs_status=0
 release_gc_deploy_status=0
 release_steps_section_status=0
+pr_watch_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
@@ -49,6 +50,7 @@ bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_st
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
 bash .agents/skills/release/scripts/check-filed-plans.test.sh || filed_plans_status=$?
 bash .agents/skills/release/scripts/find-release-pr.test.sh || find_release_pr_status=$?
+bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
 bash scripts/lint-fix.test.sh || lint_fix_status=$?
 bash scripts/local-ports.test.sh || local_ports_status=$?
 node scripts/check-review-links.mjs || review_links_status=$?
@@ -121,6 +123,10 @@ fi
 
 if [ "$find_release_pr_status" -ne 0 ]; then
   exit "$find_release_pr_status"
+fi
+
+if [ "$pr_watch_status" -ne 0 ]; then
+  exit "$pr_watch_status"
 fi
 
 if [ "$lint_fix_status" -ne 0 ]; then

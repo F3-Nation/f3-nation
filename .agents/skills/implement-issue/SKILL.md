@@ -14,6 +14,13 @@ the reading for them and stops for their decision at three gates:
 2. **Approach** (Step 4): what will change, and where the tests go.
 3. **Publishing** (Step 7): before anything is pushed or posted to GitHub.
 
+Every other wait that only asks for a go-ahead on work the user has already approved is marked
+**Pause**, with an _Unattended_ line saying what to do instead.
+[`deliver-issue`](../deliver-issue/SKILL.md) runs this skill unattended after Gate 3: it skips
+every Pause and does what its _Unattended_ line says. Every gate, and every other stop, still
+stops. A new step that waits for the user is either a stop, where going on without them isn't
+safe, or a Pause with its own _Unattended_ line.
+
 Ground rules:
 
 - **One issue, one branch, one PR.** A second problem found along the way becomes its own
@@ -180,6 +187,20 @@ change that fully does what the issue asks. When there is a real choice (where t
 lives, new module or existing one), show two options with the trade-off and say which you
 recommend. Don't invent a second option for a change that has one sensible shape.
 
+Then check the design against the other open PRs. Two PRs can break each other without a git
+conflict: one deletes or renames a file the other imports, and whichever merges second breaks
+the build. Or two people build the same thing at once. List every open PR with the files it
+changes:
+
+```bash
+gh pr list --repo <ISSUE_REPO> --state open --limit 200 --json number,title,author,isDraft,files --jq '.[] | "\(.number)\t\(.author.login)\t\(.isDraft)\t\(.title)\t\([.files[].path] | join(" "))"'
+```
+
+If it returns 200 rows, the list is incomplete: say so at the gate. Flag a PR that changes,
+deletes or renames a file this change will edit or import from, or whose title describes the
+same feature. Open the diff of each flagged PR (`gh pr diff <n> --repo <ISSUE_REPO>`) and say
+what actually overlaps.
+
 **Gate 2.** Send the user one message:
 
 - **What will change**, as a short list of files or modules with a line each.
@@ -191,6 +212,9 @@ recommend. Don't invent a second option for a change that has one sensible shape
   styling.
 - **Impact outside the code:** database schema or migration, environment variables, deploy
   order, a spec that needs creating or updating.
+- **Overlapping PRs:** each open PR flagged above, what it shares with this change, and a
+  recommendation: build on top of it after it merges, coordinate with its author, or go ahead
+  because the overlap is harmless. Write "None" when nothing overlaps.
 - **Out of scope:** what the PR will deliberately not do.
 
 A schema change follows [`db-migration`](../db-migration/SKILL.md) from here on. A new or
@@ -282,9 +306,10 @@ shared quota and nobody else sees it.
    Code, `ExitWorktree` with `action: "keep"`), then return to it for the fixes.
 2. Fix what it found, in a new commit, and re-run the checks the fix touches. Tell the user
    about any finding you chose not to fix, and why.
-3. Show the user the fix diff, and the new PR body if the fixes changed what it says, and wait
-   for a go-ahead before pushing or editing the PR: the Gate 3 approval covered only what they
-   saw then.
+3. **Pause:** show the user the fix diff, and the new PR body if the fixes changed what it
+   says, and wait for a go-ahead before pushing or editing the PR: the Gate 3 approval covered
+   only what they saw then. _Unattended:_ say in the transcript what was fixed and why, then
+   push and edit the PR.
 
    If the push is rejected as not a fast-forward, someone updated the branch on GitHub (often
    with its **Update branch** button). Never force-push: it would drop their commits. Fetch
@@ -295,12 +320,18 @@ shared quota and nobody else sees it.
    git log --oneline HEAD..FETCH_HEAD
    ```
 
-   Show the user that list and wait for their go-ahead. Then merge it, stopping to ask if it
-   conflicts, re-run the checks the merge touches and push again:
+   **Pause:** show the user that list and wait for their go-ahead. _Unattended:_ show the
+   list in the transcript and go on.
+
+   Then merge it, re-run the checks the merge touches and push again:
 
    ```bash
    git merge --no-edit FETCH_HEAD
    ```
+
+   **Pause:** if the merge conflicts, stop and ask the user how to resolve it. _Unattended:_
+   resolve it as [`deliver-issue`'s merge-conflict rules](../deliver-issue/SKILL.md#merge-conflicts)
+   say.
 
    If the list holds commits that aren't on the base branch, someone pushed new work to the
    PR branch. Item 1's review reads the PR's head on GitHub, so it can only see the merge
@@ -311,7 +342,9 @@ shared quota and nobody else sees it.
 4. After the last push, wait for the hosted checks (`gh pr checks <pr-number> --repo <ISSUE_REPO> --watch`) and
    handle a failure the same way. `pnpm ci:local` does not run every hosted job.
 
-The user marks the PR ready for review once those checks pass; never do that for them.
+**Pause:** the user marks the PR ready for review once those checks pass; never do that for
+them. _Unattended:_ go on to `deliver-issue`'s next phase, which marks it ready and carries it
+through review.
 
 Then tell the user:
 
