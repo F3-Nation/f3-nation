@@ -315,4 +315,17 @@ describe("runRepair", () => {
     );
     expect(output.at(-1)).toContain("3 dates in 2 series updated");
   });
+
+  it("prints no success count when the commit fails", async () => {
+    const { deps, output } = makeDeps({
+      inTransaction: async (fn) => {
+        await fn(() => Promise.resolve(planned));
+        throw new Error("connection lost during COMMIT");
+      },
+    });
+    await expect(runRepair({ ...defaults, apply: true }, deps)).rejects.toThrow(
+      /connection lost during COMMIT/,
+    );
+    expect(output.join("\n")).not.toContain("updated");
+  });
 });

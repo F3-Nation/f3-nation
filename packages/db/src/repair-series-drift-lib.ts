@@ -296,12 +296,15 @@ export async function runRepair(
     return "declined";
   }
 
+  let applied: DriftedDate[] = [];
   await deps.inTransaction(async (repair) => {
-    const applied = await repair(
+    applied = await repair(
       options,
       planned.map(({ id }) => id),
     );
-    deps.print(formatSummary(applied, "updated"));
   });
+  // Only after inTransaction resolves has the transaction committed, so a
+  // failed commit never shows a success count.
+  deps.print(formatSummary(applied, "updated"));
   return "applied";
 }
