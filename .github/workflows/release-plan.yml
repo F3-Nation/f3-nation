@@ -114,7 +114,7 @@ jobs:
       # - the job token can write only issues.
       # The check-plans job decides the run's result, so an agent that files
       # both plans and then exits non-zero doesn't fail it.
-      - uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+      - uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289
         id: claude
         continue-on-error: true
         env:

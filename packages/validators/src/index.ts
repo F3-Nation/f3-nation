@@ -63,7 +63,7 @@ export const EventTypeInsertSchema = createInsertSchema(eventTypes, {
   id: z.coerce.number().optional(),
   specificOrgId: z.coerce.number().nullish(),
   isActive: z.coerce.boolean().optional(),
-  name: (s: z.ZodString) => s.min(1, { message: "Required" }),
+  name: (s: z.ZodString) => s.min(1, { error: "Required" }),
 });
 export const EventTypeSelectSchema = createSelectSchema(eventTypes);
 
@@ -384,10 +384,10 @@ export const RequestInsertSchema = createInsertSchema(updateRequests, {
   // eventDescription: (s) => s.min(1, { message: "Description is required" }),
   eventDayOfWeek: z
     .enum(DayOfWeek, {
-      message: "Day of the week is required",
+      error: "Day of the week is required",
     })
     .nullish(),
-  aoName: (s: z.ZodString) => s.min(1, { message: "AO name is required" }),
+  aoName: (s: z.ZodString) => s.min(1, { error: "AO name is required" }),
   // Location fields are optional
   // locationAddress: (s) => s.min(1, { error: "Location address is required" }),
   // locationCity: (s) => s.min(1, { error: "Location city is required" }),

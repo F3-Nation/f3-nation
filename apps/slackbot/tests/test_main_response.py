@@ -100,7 +100,13 @@ def test_restored_confirmation_actions_preserve_dispatch_contract(action_prefix,
 
 @pytest.mark.parametrize(
     "action_id",
-    [actions.CALENDAR_HOME_SHOW_MORE, actions.CALENDAR_HOME_SHOW_FIRST, actions.CALENDAR_HOME_FILTERS],
+    [
+        actions.CALENDAR_HOME_SHOW_MORE,
+        actions.CALENDAR_HOME_SHOW_FIRST,
+        actions.CALENDAR_HOME_FILTERS,
+        actions.CALENDAR_HOME_SAVE_VIEW,
+        actions.CALENDAR_HOME_RESET_VIEW,
+    ],
 )
 def test_calendar_home_paging_and_filter_actions_redraw_in_place(action_id):
     assert MAIN_MAPPER["block_actions"][action_id] == (home.build_home_form, False, False)

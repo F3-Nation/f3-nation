@@ -6,7 +6,7 @@ import { RequestInsertSchema } from "@acme/validators";
 const timeFormat = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, {
-    message: "Time must be in 24hr format (HH:mm)",
+    error: "Time must be in 24hr format (HH:mm)",
   })
   .or(z.literal(""));
 
