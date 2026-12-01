@@ -1,5 +1,5 @@
 /**
- * `pnpm db:repair:series-drift [--apply] [--all-series]`: set the future dates
+ * `pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location]`: set the future dates
  * of a recurring series back to the series' time, location, AO and name. See
  * repair-series-drift-lib.ts for which dates it changes.
  *
@@ -53,14 +53,12 @@ async function main() {
   }
 }
 
-void main()
-  .catch((err: unknown) => {
-    logError("db.series_drift_repair.failed", {}, err);
-    process.stderr.write(
-      `\n${err instanceof Error ? err.message : String(err)}\n`,
-    );
-    process.exitCode = 1;
-  })
-  .finally(() => {
-    process.exit();
-  });
+// No process.exit(): main() closes the connection, so Node exits on its own
+// once stdout and stderr have flushed, and a piped report isn't cut short.
+void main().catch((err: unknown) => {
+  logError("db.series_drift_repair.failed", {}, err);
+  process.stderr.write(
+    `\n${err instanceof Error ? err.message : String(err)}\n`,
+  );
+  process.exitCode = 1;
+});

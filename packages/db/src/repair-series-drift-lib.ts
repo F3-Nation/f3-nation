@@ -3,23 +3,29 @@
  * future dates of a recurring series whose time, location, AO or name no
  * longer match the series, and set them back to the series' values.
  *
- * A date follows its series unless it carries a `series_exception`, so a
- * drifted date without one shows the wrong time or place on the Slack calendar
- * and in Q sign-ups. Dates with an exception are left alone, as are past dates,
- * inactive dates and inactive series.
+ * Which values a date must share with its series follows the API's series
+ * cascade (`updateFutureInstances` in packages/api/src/lib/cascade-service.ts):
+ * the AO always follows the series; time, location and name follow it unless
+ * the date carries a `series_exception`, which keeps the date's own values.
+ * Past dates, inactive dates and inactive series are left alone.
  *
- * By default only series with an approved map update request are checked:
- * those requests are the known source of drift. `--all-series` checks every
- * active series, where some drift may be a deliberate per-date edit made
- * without an exception.
+ * A date at another location without an exception is also how the map shows
+ * a one-off away workout, so the dry run counts location differences per
+ * series for review, and `--skip-location` leaves locations untouched.
+ *
+ * By default only series with an approved map update request are checked,
+ * which keeps the write away from per-date edits on unrelated series.
+ * `--all-series` checks every active series; review its list for deliberate
+ * per-date edits made without an exception before applying it.
  */
 import type postgres from "postgres";
 
 export const USAGE =
-  "Usage: pnpm db:repair:series-drift [--apply] [--all-series]\n" +
-  "  (default)     dry run: print how many dates each series would change\n" +
-  "  --apply       write the changes in one transaction, after you type the database name\n" +
-  "  --all-series  check every active series, not only those with an approved update request";
+  "Usage: pnpm db:repair:series-drift [--apply] [--all-series] [--skip-location]\n" +
+  "  (default)        dry run: print how many dates each series would change, by field\n" +
+  "  --apply          write the changes in one transaction, after you type the database name\n" +
+  "  --all-series     check every active series, not only those with an approved update request\n" +
+  "  --skip-location  leave every date's location as it is";
 
 /** Recorded as `app.source` so audit history shows these writes came from here. */
 export const AUDIT_SOURCE = "series-drift-repair";
@@ -27,122 +33,209 @@ export const AUDIT_SOURCE = "series-drift-repair";
 /** A connection or an open transaction: both run tagged-template queries. */
 type Queryable = postgres.Sql | postgres.TransactionSql;
 
-export interface RepairArgs {
-  apply: boolean;
+export interface DriftOptions {
   allSeries: boolean;
+  skipLocation: boolean;
+}
+
+export interface RepairArgs extends DriftOptions {
+  apply: boolean;
 }
 
 export function parseArgs(argv: string[]): RepairArgs {
-  const args: RepairArgs = { apply: false, allSeries: false };
+  const args: RepairArgs = {
+    apply: false,
+    allSeries: false,
+    skipLocation: false,
+  };
   for (const arg of argv) {
     if (arg === "--apply") args.apply = true;
     else if (arg === "--all-series") args.allSeries = true;
+    else if (arg === "--skip-location") args.skipLocation = true;
     else throw new Error(`Unknown argument: ${arg}\n${USAGE}`);
   }
   return args;
 }
 
-export interface SeriesCount {
-  seriesId: number;
-  dates: number;
-}
+const FIELDS = ["time", "location", "org", "name"] as const;
+type Field = (typeof FIELDS)[number];
+const FIELD_LABELS: Record<Field, string> = {
+  time: "time",
+  location: "location",
+  org: "AO",
+  name: "name",
+};
 
-/** Turns one row per date into a per-series count, ordered by series id. */
-export function countBySeries(rows: { seriesId: number }[]): SeriesCount[] {
-  const counts = new Map<number, number>();
-  for (const { seriesId } of rows) {
-    counts.set(seriesId, (counts.get(seriesId) ?? 0) + 1);
+/** One drifted date and which of its values differ from the series. */
+export type DriftedDate = { id: number; seriesId: number } & Record<
+  Field,
+  boolean
+>;
+
+export type SeriesSummary = { seriesId: number; dates: number } & Record<
+  Field,
+  number
+>;
+
+/** Per-series counts of dates and of each drifted field, by series id. */
+export function summarize(rows: DriftedDate[]): SeriesSummary[] {
+  const bySeries = new Map<number, SeriesSummary>();
+  for (const row of rows) {
+    const summary = bySeries.get(row.seriesId) ?? {
+      seriesId: row.seriesId,
+      dates: 0,
+      time: 0,
+      location: 0,
+      org: 0,
+      name: 0,
+    };
+    summary.dates += 1;
+    for (const field of FIELDS) if (row[field]) summary[field] += 1;
+    bySeries.set(row.seriesId, summary);
   }
-  return [...counts]
-    .map(([seriesId, dates]) => ({ seriesId, dates }))
-    .sort((a, b) => a.seriesId - b.seriesId);
+  return [...bySeries.values()].sort((a, b) => a.seriesId - b.seriesId);
 }
 
-const totalDates = (counts: SeriesCount[]) =>
-  counts.reduce((sum, { dates }) => sum + dates, 0);
+const plural = (n: number) => `${n} date${n === 1 ? "" : "s"}`;
+
+const fieldCounts = (counts: Record<Field, number>) =>
+  FIELDS.filter((field) => counts[field] > 0)
+    .map((field) => `${FIELD_LABELS[field]} ${counts[field]}`)
+    .join(", ");
 
 /** Series ids and counts only: never names, times or other row values. */
-export function formatCounts(counts: SeriesCount[], verb: string): string {
-  const lines = counts.map(
-    ({ seriesId, dates }) =>
-      `  series ${seriesId}: ${dates} date${dates === 1 ? "" : "s"}`,
+export function formatSummary(rows: DriftedDate[], verb: string): string {
+  const summaries = summarize(rows);
+  const lines = summaries.map(
+    (s) => `  series ${s.seriesId}: ${plural(s.dates)} (${fieldCounts(s)})`,
   );
-  lines.push(`${totalDates(counts)} dates in ${counts.length} series ${verb}.`);
+  const totals = Object.fromEntries(
+    FIELDS.map((field) => [field, rows.filter((row) => row[field]).length]),
+  ) as Record<Field, number>;
+  lines.push(
+    `${plural(rows.length)} in ${summaries.length} series ${verb} (${fieldCounts(totals)}).`,
+  );
   return lines.join("\n");
 }
 
 /**
- * The drifted dates, one row each: active, today (UTC, as the API's cascade
- * counts it) or later, no series exception, and at least one of start time,
- * end time, location, AO or name different from an active recurring series.
+ * The drifted dates, one row each, with the series' values and a flag per
+ * field that differs: active, on or after the current UTC calendar date, in
+ * an active recurring series in scope.
  */
-const driftedDates = (sql: Queryable, allSeries: boolean) => sql`
-  SELECT ei.id, ei.series_id,
-         s.start_time, s.end_time, s.location_id, s.org_id, s.name
-  FROM event_instances ei
-  JOIN events s ON s.id = ei.series_id
-  WHERE s.is_active
-    AND s.day_of_week IS NOT NULL
-    AND (
-      ${allSeries}::boolean
-      OR EXISTS (
-        SELECT 1 FROM update_requests ur
-        WHERE ur.event_id = s.id AND ur.status = 'approved'
+const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
+  SELECT * FROM (
+    SELECT ei.id, ei.series_id,
+           s.start_time, s.end_time, s.location_id, s.org_id, s.name,
+           (ei.series_exception IS NULL AND (
+             ei.start_time IS DISTINCT FROM s.start_time
+             OR ei.end_time IS DISTINCT FROM s.end_time
+           )) AS time_drift,
+           (NOT ${options.skipLocation}::boolean
+             AND ei.series_exception IS NULL
+             AND ei.location_id IS DISTINCT FROM s.location_id
+           ) AS location_drift,
+           (ei.org_id IS DISTINCT FROM s.org_id) AS org_drift,
+           (ei.series_exception IS NULL
+             AND ei.name IS DISTINCT FROM s.name
+           ) AS name_drift
+    FROM event_instances ei
+    JOIN events s ON s.id = ei.series_id
+    WHERE s.is_active
+      AND s.day_of_week IS NOT NULL
+      AND (
+        ${options.allSeries}::boolean
+        OR EXISTS (
+          SELECT 1 FROM update_requests ur
+          WHERE ur.event_id = s.id AND ur.status = 'approved'
+        )
       )
-    )
-    AND ei.is_active
-    AND ei.series_exception IS NULL
-    AND ei.start_date >= (now() AT TIME ZONE 'UTC')::date
-    AND (
-      ei.start_time IS DISTINCT FROM s.start_time
-      OR ei.end_time IS DISTINCT FROM s.end_time
-      OR ei.location_id IS DISTINCT FROM s.location_id
-      OR ei.org_id IS DISTINCT FROM s.org_id
-      OR ei.name IS DISTINCT FROM s.name
-    )
+      AND ei.is_active
+      AND ei.start_date >= (now() AT TIME ZONE 'UTC')::date
+  ) candidates
+  WHERE time_drift OR location_drift OR org_drift OR name_drift
+`;
+
+const driftedColumns = (sql: Queryable) => sql`
+  d.id, d.series_id AS "seriesId", d.time_drift AS "time",
+  d.location_drift AS "location", d.org_drift AS "org", d.name_drift AS "name"
 `;
 
 export async function findDrift(
   sql: Queryable,
-  allSeries: boolean,
-): Promise<SeriesCount[]> {
-  const rows = await sql<{ seriesId: number }[]>`
-    SELECT d.series_id AS "seriesId" FROM (${driftedDates(sql, allSeries)}) d
+  options: DriftOptions,
+): Promise<DriftedDate[]> {
+  return sql<DriftedDate[]>`
+    SELECT ${driftedColumns(sql)}
+    FROM (${driftedDates(sql, options)}) d
   `;
-  return countBySeries(rows);
 }
 
-/** Rewrites the drifted dates inside the caller's transaction. */
+const sameIds = (a: number[], b: number[]) => {
+  const set = new Set(a);
+  return a.length === b.length && b.every((id) => set.has(id));
+};
+
+/**
+ * Rewrites exactly the dates the dry run showed, inside the caller's
+ * transaction. The drifted dates are re-read under a row lock first; if they
+ * aren't the same set of dates, it throws so the caller's transaction rolls
+ * back rather than write a date nobody reviewed.
+ */
 export async function repairDrift(
   tx: postgres.TransactionSql,
-  allSeries: boolean,
-): Promise<SeriesCount[]> {
+  options: DriftOptions,
+  plannedIds: number[],
+): Promise<DriftedDate[]> {
   // Fail fast rather than queue behind a long write on event_instances.
   await tx`SELECT set_config('lock_timeout', '5s', true)`;
   await tx`SELECT set_config('app.source', ${AUDIT_SOURCE}, true)`;
-  const rows = await tx<{ seriesId: number }[]>`
-    UPDATE event_instances ei
-    SET start_time = d.start_time,
-        end_time = d.end_time,
-        location_id = d.location_id,
-        org_id = d.org_id,
-        name = d.name,
-        updated = timezone('utc'::text, now())
-    FROM (${driftedDates(tx, allSeries)}) d
-    WHERE ei.id = d.id
-    RETURNING ei.series_id AS "seriesId"
+  const current = await tx<DriftedDate[]>`
+    SELECT ${driftedColumns(tx)}
+    FROM (${driftedDates(tx, options)}) d
+    FOR UPDATE
   `;
-  return countBySeries(rows);
+  if (
+    !sameIds(
+      current.map(({ id }) => id),
+      plannedIds,
+    )
+  ) {
+    throw new Error(
+      "The drifted dates changed since the check. Rolled back; run it again.",
+    );
+  }
+  const updated = await tx<{ id: number }[]>`
+    UPDATE event_instances ei
+    SET start_time = CASE WHEN d.time_drift THEN d.start_time ELSE ei.start_time END,
+        end_time = CASE WHEN d.time_drift THEN d.end_time ELSE ei.end_time END,
+        location_id = CASE WHEN d.location_drift THEN d.location_id ELSE ei.location_id END,
+        org_id = d.org_id,
+        name = CASE WHEN d.name_drift THEN d.name ELSE ei.name END,
+        updated = timezone('utc'::text, now())
+    FROM (${driftedDates(tx, options)}) d
+    WHERE ei.id = d.id AND ei.id = ANY(${plannedIds}::int[])
+    RETURNING ei.id
+  `;
+  if (updated.length !== plannedIds.length) {
+    throw new Error(
+      `Expected to update ${plural(plannedIds.length)} but updated ${updated.length}. Rolled back.`,
+    );
+  }
+  return current;
 }
 
 export interface RepairDeps {
   database: string;
   isTTY: boolean;
-  findDrift: (allSeries: boolean) => Promise<SeriesCount[]>;
+  findDrift: (options: DriftOptions) => Promise<DriftedDate[]>;
   /** Runs `repairDrift` in one transaction; throwing rolls it back. */
   inTransaction: (
     fn: (
-      repair: (allSeries: boolean) => Promise<SeriesCount[]>,
+      repair: (
+        options: DriftOptions,
+        plannedIds: number[],
+      ) => Promise<DriftedDate[]>,
     ) => Promise<void>,
   ) => Promise<void>;
   confirm: (question: string) => Promise<string>;
@@ -154,9 +247,11 @@ export function connectionDeps(
   sql: postgres.Sql,
 ): Pick<RepairDeps, "findDrift" | "inTransaction"> {
   return {
-    findDrift: (allSeries) => findDrift(sql, allSeries),
+    findDrift: (options) => findDrift(sql, options),
     inTransaction: async (fn) => {
-      await sql.begin((tx) => fn((allSeries) => repairDrift(tx, allSeries)));
+      await sql.begin((tx) =>
+        fn((options, plannedIds) => repairDrift(tx, options, plannedIds)),
+      );
     },
   };
 }
@@ -167,17 +262,22 @@ export async function runRepair(
   args: RepairArgs,
   deps: RepairDeps,
 ): Promise<RepairOutcome> {
+  const options: DriftOptions = {
+    allSeries: args.allSeries,
+    skipLocation: args.skipLocation,
+  };
   const scope = args.allSeries
     ? "every active series"
     : "active series with an approved update request";
-  deps.print(`Database ${deps.database}, checking ${scope}.`);
+  const locations = args.skipLocation ? ", leaving locations alone" : "";
+  deps.print(`Database ${deps.database}, checking ${scope}${locations}.`);
 
-  const planned = await deps.findDrift(args.allSeries);
+  const planned = await deps.findDrift(options);
   if (planned.length === 0) {
     deps.print("No drifted future dates.");
     return "nothing";
   }
-  deps.print(formatCounts(planned, "would change"));
+  deps.print(formatSummary(planned, "would change"));
   if (!args.apply) {
     deps.print("Dry run: nothing written. Re-run with --apply to write.");
     return "dry-run";
@@ -189,7 +289,7 @@ export async function runRepair(
     );
   }
   const typed = await deps.confirm(
-    `Type ${deps.database} to update these ${totalDates(planned)} dates (anything else stops): `,
+    `Type ${deps.database} to update these ${plural(planned.length)} (anything else stops): `,
   );
   if (typed.trim() !== deps.database) {
     deps.print("Stopped: nothing written.");
@@ -197,14 +297,11 @@ export async function runRepair(
   }
 
   await deps.inTransaction(async (repair) => {
-    const applied = await repair(args.allSeries);
-    if (totalDates(applied) !== totalDates(planned)) {
-      throw new Error(
-        `Expected to update ${totalDates(planned)} dates but matched ${totalDates(applied)}; ` +
-          "the data changed since the check. Rolled back; run it again.",
-      );
-    }
-    deps.print(formatCounts(applied, "updated"));
+    const applied = await repair(
+      options,
+      planned.map(({ id }) => id),
+    );
+    deps.print(formatSummary(applied, "updated"));
   });
   return "applied";
 }
