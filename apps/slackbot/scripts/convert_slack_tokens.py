@@ -8,7 +8,7 @@ the app. Run it only once all of these hold:
 - no row's `settings` JSON holds a `bot_token` key, so no long-lived copy of
   the token is left readable in the database (rows that still do are reported
   as `blocked:settings_token`);
-- the GCS installation files have been imported and deleted;
+- `slack_spaces` is the only store of workspace installations;
 - on production, staging has run on rotating tokens for its soak period.
 
     python scripts/convert_slack_tokens.py (--team-id T... [--team-id T...] | --all --limit N [--after T...])
