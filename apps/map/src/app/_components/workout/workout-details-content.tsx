@@ -26,6 +26,7 @@ import {
   getStatusSolidBg,
 } from "~/utils/map-status-colors";
 import { formatTagDate, statusTagText } from "~/utils/status-tag";
+import type { IcsWorkout } from "~/utils/workout-schedule";
 import {
   buildWorkoutIcs,
   durationMinutes,
@@ -460,25 +461,69 @@ export const WorkoutDetailsContent = ({
   );
 
   const onAddToCalendar = useCallback(() => {
-    if (!event || !location || !event.startTime) return;
-    const days =
-      selectedGroup?.days ?? (event.dayOfWeek ? [event.dayOfWeek] : []);
-    const ics = buildWorkoutIcs(
-      {
-        id: event.id,
-        name: event.name,
-        days,
-        startTime: event.startTime,
-        endTime: event.endTime,
-        startDate: selectedInstance?.startDate ?? event.startDate,
-        endDate: event.endDate,
-        oneOff: event.id < 0,
-        location: location.fullAddress,
-        description: FIRST_TIME_COPY,
-        url: `${window.location.origin}/?locationId=${location.id}&eventId=${event.id}`,
-      },
-      dayjs().format("YYYY-MM-DD"),
-    );
+    if (!event || !location) return;
+    const shared = {
+      location: location.fullAddress,
+      description: FIRST_TIME_COPY,
+      url: `${window.location.origin}/?locationId=${location.id}&eventId=${event.id}`,
+    };
+    const startTime = selectedInstance?.startTime ?? event.startTime;
+    // A selected date is that one date at its own time. Otherwise every
+    // schedule the banner shows repeats weekly, minus the known closures and
+    // with the known time changes.
+    const workouts: IcsWorkout[] = selectedInstance
+      ? startTime
+        ? [
+            {
+              id: -selectedInstance.id,
+              name: selectedInstance.name,
+              days: [],
+              startTime,
+              endTime: selectedInstance.endTime,
+              startDate: selectedInstance.startDate,
+              endDate: null,
+              oneOff: true,
+              ...shared,
+            },
+          ]
+        : []
+      : bannerGroups.flatMap((group) => {
+          const first = group.events[0];
+          if (!first || !group.startTime) return [];
+          const ids = new Set(group.events.map((e) => e.id));
+          const changes = (upcomingInstancesData ?? []).filter(
+            (i) => i.seriesId != null && ids.has(i.seriesId),
+          );
+          return [
+            {
+              id: first.id,
+              name: first.name,
+              days: group.days,
+              startTime: group.startTime,
+              endTime: group.endTime,
+              startDate: first.startDate,
+              endDate: first.endDate,
+              oneOff: first.id < 0,
+              closedDates: changes
+                .filter((i) => i.seriesException === "closed")
+                .map((i) => i.startDate),
+              timeChanges: changes.flatMap((i) =>
+                i.seriesException === "different-time" && i.startTime
+                  ? [
+                      {
+                        date: i.startDate,
+                        startTime: i.startTime,
+                        endTime: i.endTime,
+                      },
+                    ]
+                  : [],
+              ),
+              ...shared,
+            },
+          ];
+        });
+    if (!workouts.length) return;
+    const ics = buildWorkoutIcs(workouts, dayjs().format("YYYY-MM-DD"));
     const href = URL.createObjectURL(
       new Blob([ics], { type: "text/calendar;charset=utf-8" }),
     );
@@ -491,7 +536,7 @@ export const WorkoutDetailsContent = ({
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(href), ICS_REVOKE_DELAY_MS);
-  }, [event, location, selectedGroup, selectedInstance]);
+  }, [event, location, bannerGroups, selectedInstance, upcomingInstancesData]);
 
   if (isLoading) {
     return <WorkoutDetailsSkeleton />;

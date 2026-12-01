@@ -39,6 +39,9 @@ export interface GroupableEvent {
   endTime: string | null;
   eventTypes: { id: number; name: string }[];
   aoName: string | null;
+  /** The series' first and last dates, when bounded. */
+  startDate?: string | null;
+  endDate?: string | null;
 }
 
 export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
@@ -50,13 +53,17 @@ export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
   startTime: string | null;
   endTime: string | null;
   eventTypes: { id: number; name: string }[];
+  startDate: string | null;
+  endDate: string | null;
   events: E[];
 }
 
 /**
  * Folds a location's workouts into what a visitor thinks of as one workout:
  * the same name, AO, time and types on several days ("Tuesday / Thursday ·
- * 5:15–6:00 AM"). One-off instances (negative ids) always stand alone.
+ * 5:15–6:00 AM"). Series that start or end on different dates stay apart, so
+ * one calendar rule never carries another day's end date. One-off instances
+ * (negative ids) always stand alone.
  */
 export function groupLocationWorkouts<E extends GroupableEvent>(
   events: readonly E[],
@@ -72,6 +79,8 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
             event.startTime,
             event.endTime,
             event.eventTypes.map((t) => t.id).sort((a, b) => a - b),
+            event.startDate ?? null,
+            event.endDate ?? null,
           ]);
     const existing = groups.get(key);
     if (existing) {
@@ -89,6 +98,8 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
       startTime: event.startTime,
       endTime: event.endTime,
       eventTypes: event.eventTypes,
+      startDate: event.startDate ?? null,
+      endDate: event.endDate ?? null,
       events: [event],
     });
   }
@@ -161,15 +172,42 @@ export interface IcsWorkout {
   location: string | null;
   description: string;
   url: string;
+  /** Known dates (`YYYY-MM-DD`) the weekly workout doesn't meet. */
+  closedDates?: readonly string[];
+  /** Known dates the weekly workout meets at another time. */
+  timeChanges?: readonly {
+    date: string;
+    startTime: string;
+    endTime: string | null;
+  }[];
 }
 
 /**
- * A calendar file for a workout: a weekly RRULE on its days, or a single event
- * for a one-off. Times are "floating" (no time zone), so calendars show the
+ * A calendar file for one or more workouts: each a weekly RRULE on its days,
+ * or a single event for a one-off. Known closures are left out of the rule
+ * (EXDATE) and known time changes replace their date's occurrence
+ * (RECURRENCE-ID), so the file doesn't remind anyone to attend a cancelled
+ * workout. Times are "floating" (no time zone), so calendars show the
  * workout's local start time wherever the visitor opens it — the map has no
  * time zone for a location.
  */
-export function buildWorkoutIcs(workout: IcsWorkout, today: string): string {
+export function buildWorkoutIcs(
+  workouts: IcsWorkout | readonly IcsWorkout[],
+  today: string,
+): string {
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//F3 Nation//F3 Map//EN",
+    "CALSCALE:GREGORIAN",
+    ...[workouts].flat().flatMap((workout) => workoutEvents(workout, today)),
+    "END:VCALENDAR",
+  ];
+  return `${lines.join("\r\n")}\r\n`;
+}
+
+/** A workout's VEVENT lines: its schedule, then one per time change. */
+function workoutEvents(workout: IcsWorkout, today: string): string[] {
   const startMinutes = minutes(workout.startTime);
   const endMinutes =
     durationMinutes(workout.startTime, workout.endTime) != null &&
@@ -199,34 +237,68 @@ export function buildWorkoutIcs(workout: IcsWorkout, today: string): string {
     return `${isoDate(day).replace(/-/g, "")}T${pad(Math.floor(m / 60))}${pad(m % 60)}00`;
   };
 
+  const uid = `UID:f3-workout-${workout.id}@map.f3nation.com`;
+  const dtstamp = `DTSTAMP:${stamp(parseDate(today), 0)}Z`;
+  const summary = [`SUMMARY:${icsText(workout.name)}`];
+  if (workout.location) summary.push(`LOCATION:${icsText(workout.location)}`);
+  summary.push(
+    `DESCRIPTION:${icsText(workout.description)}`,
+    `URL:${workout.url}`,
+  );
+
   const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//F3 Nation//F3 Map//EN",
-    "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
-    `UID:f3-workout-${workout.id}@map.f3nation.com`,
-    `DTSTAMP:${stamp(parseDate(today), 0)}Z`,
+    uid,
+    dtstamp,
     `DTSTART:${stamp(first, startMinutes)}`,
     `DTEND:${stamp(first, endMinutes)}`,
   ];
-  if (!workout.oneOff && workout.days.length) {
+  const repeats = !workout.oneOff && workout.days.length > 0;
+  // Only dates the rule produces can be excluded or moved; anything else
+  // would add a stray date or be ignored.
+  const onRule = (date: string) =>
+    repeats &&
+    date >= isoDate(first) &&
+    (!workout.endDate || date <= workout.endDate) &&
+    workout.days.some((d) => dayIndex(d) === parseDate(date).getUTCDay());
+  if (repeats) {
     const until = workout.endDate
       ? `;UNTIL=${workout.endDate.replace(/-/g, "")}T235959`
       : "";
     lines.push(
       `RRULE:FREQ=WEEKLY;BYDAY=${workout.days.map((d) => ICS_DAY[d]).join(",")}${until}`,
     );
+    for (const date of [...(workout.closedDates ?? [])].sort()) {
+      // A floating EXDATE must match the occurrence's start time exactly.
+      if (onRule(date)) {
+        lines.push(`EXDATE:${stamp(parseDate(date), startMinutes)}`);
+      }
+    }
   }
-  lines.push(`SUMMARY:${icsText(workout.name)}`);
-  if (workout.location) lines.push(`LOCATION:${icsText(workout.location)}`);
-  lines.push(
-    `DESCRIPTION:${icsText(workout.description)}`,
-    `URL:${workout.url}`,
-    "END:VEVENT",
-    "END:VCALENDAR",
-  );
-  return `${lines.join("\r\n")}\r\n`;
+  lines.push(...summary, "END:VEVENT");
+
+  const length = endMinutes - startMinutes;
+  for (const change of workout.timeChanges ?? []) {
+    if (!onRule(change.date) || !validTime(change.startTime)) continue;
+    const day = parseDate(change.date);
+    const newStart = minutes(change.startTime);
+    const newEnd =
+      durationMinutes(change.startTime, change.endTime) != null &&
+      change.endTime
+        ? minutes(change.endTime)
+        : newStart + length;
+    lines.push(
+      "BEGIN:VEVENT",
+      uid,
+      dtstamp,
+      `RECURRENCE-ID:${stamp(day, startMinutes)}`,
+      `DTSTART:${stamp(day, newStart)}`,
+      `DTEND:${stamp(day, newEnd)}`,
+      ...summary,
+      "END:VEVENT",
+    );
+  }
+  return lines;
 }
 
 /**
