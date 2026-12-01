@@ -90,6 +90,14 @@ def _public_event():
     )
 
 
+def _orgs_at_or_under(org_ids: list[int]):
+    """Ids of the given orgs and their direct children. Matching events with `EventInstance.org_id.in_(...)` lets
+    Postgres find them through the org_id index; an OR across `event_instances` and `orgs` can't use an index and reads
+    every future event in the nation."""
+    org = aliased(Org)
+    return select(org.id).where(or_(org.id.in_(org_ids), org.parent_id.in_(org_ids)))
+
+
 def calendar_scope_filter(
     region_ids: list[int] | None,
     ao_ids: list[int] | None = None,
@@ -102,12 +110,12 @@ def calendar_scope_filter(
     `home_region_id`, other regions' private events are left out."""
     filters = []
     if region_ids is not None:
-        filters.append(or_(EventInstance.org_id.in_(region_ids), Org.parent_id.in_(region_ids)))
+        filters.append(EventInstance.org_id.in_(_orgs_at_or_under(region_ids)))
     if home_region_id is not None:
         filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, _public_event()))
     selections = []
     if ao_ids:
-        selections.append(or_(EventInstance.org_id.in_(ao_ids), Org.parent_id.in_(ao_ids)))
+        selections.append(EventInstance.org_id.in_(_orgs_at_or_under(ao_ids)))
     if location_ids:
         selections.append(EventInstance.location_id.in_(location_ids))
     if selections:
