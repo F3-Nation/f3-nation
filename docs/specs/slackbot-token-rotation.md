@@ -303,8 +303,8 @@ values, refresh tokens or key material, only the team ID.
 
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
 - `slack.token.refresh_failed`: team ID, path, Slack error code. `path` is
-  `save_bot_locked` when an install, a Bolt `save_bot`, or a rotation or
-  conversion save retry fails,
+  `save_bot_locked` when the database rejects the write or commit of an
+  install, a Bolt `save_bot`, or a rotation or conversion save retry,
   `install` when an OAuth install hits a lock timeout or an encryption-key
   error, `convert_slack_tokens` when the conversion CLI's first save after
   an exchange fails, and `convert_slack_tokens.save_retry` when a conversion
@@ -325,7 +325,9 @@ values, refresh tokens or key material, only the team ID.
 - `slack.token.exchange_uncertain`: team ID, path, reason. Logged at WARNING by
   the conversion CLI when the exchange call failed and Slack may have exchanged
   the token; re-run the team to find out.
-- `slack.token.lock_timeout`: team ID, path.
+- `slack.token.lock_timeout`: team ID, path. Logged at WARNING when a
+  refresh, or a retry saving rotated tokens, times out waiting for the
+  workspace's lock.
 - `slack.token.sweep_complete`: counts of workspaces refreshed, skipped and
   failed by the hourly sweep; WARNING when any failed, INFO otherwise.
 - `slack.token.revoked_retry`: team ID, whether the retry succeeded.
