@@ -1,7 +1,8 @@
 /**
  * An approved map update request writes event rows directly, outside
  * event.crupdate. These tests check that a series' current and future dates
- * follow each request the same way they follow a crupdate.
+ * follow each request: regenerated on a schedule change, otherwise only the
+ * changed fields are rewritten.
  */
 
 import { and, asc, eq, gte, inArray, lt, or, schema } from "@acme/db";
@@ -371,6 +372,93 @@ describe("approved edit_event request", () => {
     expect(eventType.id).not.toBe(newType.id);
   });
 
+  it("rewrites a changed name, description and end time on every future date", async () => {
+    const { series, past, region } = await createSeries();
+
+    await handleEditEvent(
+      ctx,
+      editRequest(series.id, region.id, {
+        eventName: "Renamed",
+        eventDescription: "New description",
+        eventStartTime: "0530",
+        eventEndTime: "0645",
+      }),
+    );
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    expect(
+      future.every(
+        (i) =>
+          i.name === "Renamed" &&
+          i.description === "New description" &&
+          i.endTime === "0645",
+      ),
+    ).toBe(true);
+    const [pastAfter] = await db
+      .select()
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter).toMatchObject({
+      name: "The Pony Show",
+      description: null,
+      endTime: "0615",
+    });
+  });
+
+  it("keeps a hand-edited name on a date without an exception when only the time changes", async () => {
+    const { series, region } = await createSeries();
+    const [, drifted] = await futureInstances(series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({ name: "Hand Edited" })
+      .where(eq(schema.eventInstances.id, drifted!.id));
+
+    await handleEditEvent(ctx, editRequest(series.id, region.id));
+
+    const [after] = await db
+      .select()
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, drifted!.id));
+    expect(after).toMatchObject({
+      name: "Hand Edited",
+      startTime: "0515",
+      seriesException: null,
+    });
+  });
+
+  it("keeps the event types on a closed date when the series' types change", async () => {
+    const { series, region, eventType } = await createSeries();
+    const newType = await createEventType();
+    const [open, closed] = await futureInstances(series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({ seriesException: "closed" })
+      .where(eq(schema.eventInstances.id, closed!.id));
+
+    await handleEditEvent(
+      ctx,
+      editRequest(series.id, region.id, {
+        eventStartTime: "0530",
+        eventTypeIds: [newType.id],
+      }),
+    );
+
+    const typesOf = async (instanceId: number) =>
+      (
+        await db
+          .select({
+            eventTypeId: schema.eventInstancesXEventTypes.eventTypeId,
+          })
+          .from(schema.eventInstancesXEventTypes)
+          .where(
+            eq(schema.eventInstancesXEventTypes.eventInstanceId, instanceId),
+          )
+      ).map(({ eventTypeId }) => eventTypeId);
+    expect(await typesOf(closed!.id)).toEqual([eventType.id]);
+    expect(await typesOf(open!.id)).toEqual([newType.id]);
+  });
+
   it("leaves future dates alone when an inactive series is edited", async () => {
     const { series, region } = await createSeries();
     await db
@@ -614,6 +702,30 @@ describe("approved delete requests", () => {
       .from(schema.eventInstances)
       .where(eq(schema.eventInstances.id, movedDate!.id));
     expect(movedAfter?.isActive).toBe(false);
+  });
+
+  it("delete_ao deactivates a future date of another AO's series that was moved to it", async () => {
+    const { region, ao } = await createSeries();
+    const other = await createSeries();
+    const [, movedIn] = await futureInstances(other.series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({ orgId: ao.id })
+      .where(eq(schema.eventInstances.id, movedIn!.id));
+
+    await handleDeleteAO(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "delete_ao",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+    });
+
+    const otherFuture = await futureInstances(other.series.id);
+    expect(otherFuture.find((i) => i.id === movedIn!.id)?.isActive).toBe(false);
+    expect(
+      otherFuture.filter((i) => i.id !== movedIn!.id).every((i) => i.isActive),
+    ).toBe(true);
   });
 });
 

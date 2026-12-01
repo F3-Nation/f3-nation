@@ -120,7 +120,9 @@ accurate while regions retain control over their own data.
 - **AC-16** — GIVEN an approved `delete_ao` or `delete_event` request THEN the
   AO/event (and, for `delete_ao`, its events) are deactivated
   (`is_active = false`), never hard-deleted, and no longer render on the map.
-  Their dates from today on are deactivated too; past dates are unchanged.
+  Their dates from today on are deactivated too, and for `delete_ao` so is
+  every date at the AO from today on, including one of another AO's series
+  that was moved there. Past dates are unchanged.
 - **AC-17** — GIVEN an editor clicks Approve on a request that touches an org
   they cannot edit WHEN the approval is processed THEN nothing is applied and
   the approve fails with UNAUTHORIZED — the UI surfaces the error, telling the
@@ -142,8 +144,12 @@ accurate while regions retain control over their own data.
   `event.crupdate`. Any other change rewrites only the fields the request
   changed, so a date that drifted in another field keeps that value (unlike an
   in-place `event.crupdate` edit, which rewrites every detail field). A date
-  marked with a series exception keeps its own value for a changed field, by
-  the same rule as `event.crupdate`. Past dates are unchanged.
+  marked with a series exception keeps its own location, time, name or
+  description where it differs from the series' previous value, and always
+  follows a changed AO, privacy, highlight or meta, by the same rule as
+  `event.crupdate`. A closed date keeps its event types and tags. An
+  `edit_event` that gives a one-off a day of week gives it dates from today or
+  its start date, whichever is later. Past dates are unchanged.
 - **AC-20** — GIVEN an applied `create_event` or
   `create_ao_and_location_and_event` request THEN the new series gets its
   dates, with its event types, from today or its start date, whichever is

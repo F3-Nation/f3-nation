@@ -690,11 +690,13 @@ const sameIds = (a: number[], b: number[]) =>
 
 /**
  * Bring a series' current and future instances in line with an edit written
- * outside event.crupdate, given the series as it was before the edit. Follows
- * crupdate's rules: a schedule change regenerates the dates, and any other
- * change writes only the fields that changed, so a date with a series
- * exception keeps its own value for them. An inactive series or a one-off
- * event has no schedule to follow and is left alone.
+ * outside event.crupdate, given the series as it was before the edit. A
+ * schedule change regenerates the dates, as crupdate does. Any other change
+ * writes only the fields that changed (unlike crupdate, which rewrites every
+ * detail field), so a date with a series exception keeps its own value for
+ * the overridable ones. A one-off that becomes a series gets dates from today
+ * or its start, whichever is later. An inactive series or a one-off event has
+ * no schedule to follow and is left alone.
  */
 export async function syncFutureInstancesAfterSeriesEdit(
   db: AppDb,
