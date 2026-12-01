@@ -9,7 +9,11 @@ import { describe, expect, it } from "vitest";
 
 import type { Context } from "../shared";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
-import { createEventInstancesForSeries } from "./cascade-service";
+import {
+  createEventInstancesForSeries,
+  loadSeriesSnapshot,
+  syncFutureInstancesAfterSeriesEdit,
+} from "./cascade-service";
 import {
   handleCreateEvent,
   handleCreateLocationAndEvent,
@@ -654,3 +658,49 @@ describe("series that start in the future", () => {
     expect(lastYear).toBeGreaterThanOrEqual(start.getUTCFullYear() + 3);
   });
 });
+
+describe("syncFutureInstancesAfterSeriesEdit", () => {
+  it("gives future dates a changed tag set and meta, and leaves past dates alone", async () => {
+    const { series, past } = await createSeries();
+    const [tag] = await db
+      .insert(schema.eventTags)
+      .values({ name: `Sync Tag ${uniqueId()}`, isActive: true })
+      .returning();
+    const before = await loadSeriesSnapshot(db, series.id);
+
+    await db
+      .update(schema.events)
+      .set({ meta: { note: "bring a ruck" } })
+      .where(eq(schema.events.id, series.id));
+    await db
+      .insert(schema.eventTagsXEvents)
+      .values({ eventId: series.id, eventTagId: tag!.id });
+    await syncFutureInstancesAfterSeriesEdit(db, before!);
+
+    const future = await futureInstances(series.id);
+    expect(future.every((i) => isDeepEqualNote(i.meta))).toBe(true);
+    const tagLinks = await db
+      .select()
+      .from(schema.eventTagsXEventInstances)
+      .where(
+        inArray(schema.eventTagsXEventInstances.eventInstanceId, [
+          ...future.map((i) => i.id),
+          past.id,
+        ]),
+      );
+    expect(tagLinks).toHaveLength(future.length);
+    expect(tagLinks.every((l) => l.eventTagId === tag!.id)).toBe(true);
+  });
+
+  it("finds no snapshot for a missing series, and an edit request for it changes nothing", async () => {
+    expect(await loadSeriesSnapshot(db, 999999999)).toBeUndefined();
+    const { region } = await createRegionAndAo();
+
+    await expect(
+      handleEditEvent(ctx, editRequest(999999999, region.id)),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+const isDeepEqualNote = (meta: unknown) =>
+  (meta as { note?: string } | null)?.note === "bring a ruck";
