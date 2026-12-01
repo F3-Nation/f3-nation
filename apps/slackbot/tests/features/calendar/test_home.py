@@ -1053,6 +1053,14 @@ def _compiled_filters(schedule_query) -> list[str]:
     return [str(f.compile(compile_kwargs={"literal_binds": True})) for f in schedule_query.call_args.args[1]]
 
 
+def _events_at_or_under(ids: str) -> str:
+    """The compiled scope condition for events of the orgs `ids` (as listed in SQL) and their child orgs."""
+    return (
+        f"event_instances.org_id IN (SELECT orgs_1.id \nFROM orgs AS orgs_1 \n"
+        f"WHERE orgs_1.id IN ({ids}) OR orgs_1.parent_id IN ({ids}))"
+    )
+
+
 def _region_body(state: dict, *, action_id: str) -> dict:
     """A filter change with the region pickers in `state`; the search picker is an external select."""
     body = _filter_body(
@@ -1097,7 +1105,7 @@ def test_selecting_the_home_region_in_the_search_adds_nothing():
 
     view, schedule_query = _render([], body)
 
-    assert "event_instances.org_id IN (25273) OR orgs.parent_id IN (25273)" in _compiled_filters(schedule_query)
+    assert _events_at_or_under("25273") in _compiled_filters(schedule_query)
     assert "more region" not in _summary(view)
 
 
@@ -1149,7 +1157,7 @@ def test_home_region_only_by_default_and_region_pickers_lead_the_shown_filters()
     assert "initial_options" not in nearby_input["element"]
     search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
     assert search["element"]["type"] == "multi_external_select"
-    assert "event_instances.org_id IN (25273) OR orgs.parent_id IN (25273)" in _compiled_filters(schedule_query)
+    assert _events_at_or_under("25273") in _compiled_filters(schedule_query)
 
 
 def test_hidden_filters_skip_the_nearby_region_lookup():
@@ -1174,9 +1182,7 @@ def test_selected_regions_join_the_schedule_and_survive_hidden_filters():
     view, schedule_query = _render([], body, nearby=nearby, regions=[BROOK, CEDAR])
 
     # 999 is not an active region, so it is dropped.
-    assert "event_instances.org_id IN (25273, 200, 300) OR orgs.parent_id IN (25273, 200, 300)" in _compiled_filters(
-        schedule_query
-    )
+    assert _events_at_or_under("25273, 200, 300") in _compiled_filters(schedule_query)
     assert _summary(view) == "Showing: 2 more regions"
     search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
     assert search["element"]["initial_options"] == [
@@ -1192,9 +1198,7 @@ def test_selected_regions_join_the_schedule_and_survive_hidden_filters():
         private_metadata=json.dumps({**metadata, "filters_open": False}),
     )
     _, schedule_query = _render([], hidden, nearby=nearby, regions=[BROOK, CEDAR])
-    assert "event_instances.org_id IN (25273, 200, 300) OR orgs.parent_id IN (25273, 200, 300)" in _compiled_filters(
-        schedule_query
-    )
+    assert _events_at_or_under("25273, 200, 300") in _compiled_filters(schedule_query)
 
 
 def test_my_events_cover_every_region():
@@ -1242,7 +1246,7 @@ def test_selections_from_a_region_that_left_the_scope_stop_filtering(monkeypatch
     view, schedule_query = _render([], body, regions=[BROOK])
 
     filters = _compiled_filters(schedule_query)
-    assert "event_instances.org_id IN (10) OR orgs.parent_id IN (10)" in filters
+    assert _events_at_or_under("10") in filters
     assert _summary(view) == "Showing: 1 AO · 1 event type"
     saved = json.loads(view["private_metadata"])["filters"]
     assert saved[actions.CALENDAR_HOME_AO_FILTER] == ["ao:10"]
@@ -1283,10 +1287,7 @@ def test_selected_aos_and_locations_narrow_the_schedule_and_are_counted():
 
     view, schedule_query = _render([], body, regions=[BROOK])
 
-    assert (
-        "event_instances.org_id IN (10) OR orgs.parent_id IN (10) OR event_instances.location_id IN (50)"
-        in _compiled_filters(schedule_query)
-    )
+    assert _events_at_or_under("10") + " OR event_instances.location_id IN (50)" in _compiled_filters(schedule_query)
     assert _summary(view) == "Showing: 1 more region · 1 AO · 1 location"
 
 
@@ -1296,7 +1297,7 @@ def test_a_bare_ao_id_saved_before_grouping_tags_reads_as_the_home_regions_group
 
     _, schedule_query = _render([], body)
 
-    assert "event_instances.org_id IN (11) OR orgs.parent_id IN (11)" in _compiled_filters(schedule_query)
+    assert _events_at_or_under("11") in _compiled_filters(schedule_query)
 
 
 def test_ao_options_stop_at_slacks_limit_home_region_first():
