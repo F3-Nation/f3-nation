@@ -143,6 +143,46 @@ export function seriesOptions(
   });
 }
 
+interface LocationOptionSource {
+  id: number;
+  locationName: string;
+  addressStreet?: string | null;
+  addressStreet2?: string | null;
+  addressCity?: string | null;
+  addressState?: string | null;
+  addressZip?: string | null;
+  addressCountry?: string | null;
+}
+
+function locationOptions(locations: readonly LocationOptionSource[]) {
+  const labels = locations.map((location) => {
+    const address = [
+      location.addressStreet,
+      location.addressStreet2,
+      location.addressCity,
+      location.addressState,
+      location.addressZip,
+      location.addressCountry,
+    ]
+      .map((part) => part?.trim())
+      .filter(isTruthy)
+      .join(", ");
+    const name = location.locationName.trim();
+    const details = address.length > 0 ? address : `ID ${location.id}`;
+    return name ? `${name} · ${details}` : `Location · ${details}`;
+  });
+  const duplicates = repeatedLabels(labels.map((label) => label.toLowerCase()));
+  return locations.map((location, index) => {
+    const label = labels[index]!;
+    return {
+      value: location.id.toString(),
+      label: duplicates.has(label.toLowerCase())
+        ? `${label} · ID ${location.id}`
+        : label,
+    };
+  });
+}
+
 function seriesExceptionLabel(value: string): string {
   switch (value) {
     case "closed":
@@ -621,22 +661,8 @@ export default function AdminEventInstancesModal({
                               ? field.value.toString()
                               : undefined
                           }
-                          options={
-                            filteredLocations?.map((location) => ({
-                              value: location.id.toString(),
-                              label:
-                                location.locationName ||
-                                [
-                                  location.addressStreet,
-                                  location.addressCity,
-                                  location.addressState,
-                                  location.addressCountry,
-                                ]
-                                  .filter(Boolean)
-                                  .join(", ") ||
-                                `Location #${location.id}`,
-                            })) ?? []
-                          }
+                          options={locationOptions(filteredLocations ?? [])}
+                          className="h-auto min-h-9 whitespace-normal [&>div]:min-w-0 [&>div]:leading-5 [&>div]:break-words"
                           searchPlaceholder="Select a location"
                           onSelect={(value) => {
                             if (
