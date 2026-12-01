@@ -83,12 +83,17 @@ export function pickLabeledPins(
       top: centerY - halfHeight,
       bottom: centerY + halfHeight,
     };
-    const hits = placed.some(
-      (p) =>
-        box.left < p.right + GAP &&
-        box.right > p.left - GAP &&
-        box.top < p.bottom + GAP &&
-        box.bottom > p.top - GAP,
+    // The map repeats every world width, so a label just east of ±180° sits
+    // beside one just west of it: check each placed label one world over too.
+    const world = 256 * 2 ** zoom;
+    const hits = placed.some((p) =>
+      [-world, 0, world].some(
+        (shift) =>
+          box.left < p.right + shift + GAP &&
+          box.right > p.left + shift - GAP &&
+          box.top < p.bottom + GAP &&
+          box.bottom > p.top - GAP,
+      ),
     );
     // Pinned pins are placed first, so the top-ranked one never hits.
     if (hits) continue;
