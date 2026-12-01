@@ -450,7 +450,55 @@ describe("series drift repair against Postgres", () => {
   });
 
   it("turns off only the field each skip flag names", async () => {
-    const full = await mine();
+    // The default plan's drifted dates, written out from the fixtures.
+    const fields = {
+      time: false,
+      location: false,
+      org: false,
+      name: false,
+      description: false,
+      eventTypes: false,
+    };
+    const drifted = () => [
+      {
+        ...fields,
+        id: ids.a,
+        seriesId: series.s,
+        time: true,
+        location: true,
+        name: true,
+        description: true,
+        eventTypes: true,
+      },
+      { ...fields, id: ids.b, seriesId: series.s, org: true, eventTypes: true },
+      { ...fields, id: ids.g, seriesId: series.g, time: true },
+    ];
+    const schedule = {
+      missing: [
+        [series.m, day(0)],
+        [series.m, day(7)],
+        [series.m, day(14)],
+        [series.m, day(21)],
+        [series.r, day(1)],
+        [series.r, day(8)],
+        [series.p, day(35)],
+        [series.p, day(42)],
+        [series.p, day(49)],
+        [series.x, day(14)],
+        [series.x, day(21)],
+      ],
+      offSchedule: [ids.r1, ids.r2, ids.p1, ids.p2],
+      deleted: [ids.dd1],
+    };
+    const shape = (plan: RepairPlan) => ({
+      drifted: [...plan.drifted].sort((x, y) => x.id - y.id),
+      missing: plan.missing.map(({ seriesId, startDate }) => [
+        seriesId,
+        startDate,
+      ]),
+      offSchedule: plan.offSchedule.map(({ id }) => id),
+      deleted: plan.deleted.map(({ id }) => id),
+    });
     const cases = [
       ["skipLocation", "location"],
       ["skipName", "name"],
@@ -458,34 +506,25 @@ describe("series drift repair against Postgres", () => {
       ["skipEventTypes", "eventTypes"],
       ["skipAo", "org"],
     ] as const;
-    const fields = [
-      "time",
-      "location",
-      "org",
-      "name",
-      "description",
-      "eventTypes",
-    ] as const;
     for (const [option, field] of cases) {
-      // Each flag clears its own field on every date and nothing else; a
-      // date left with no drifted field drops out.
-      const drifted = full.drifted
+      // The flag clears its own field on every date and nothing else; a date
+      // left with no drifted field drops out.
+      const expected = drifted()
         .map((row) => ({ ...row, [field]: false }))
-        .filter((row) => fields.some((f) => row[f]));
-      expect({ option, plan: await mine({ [option]: true }) }).toEqual({
+        .filter((row) =>
+          Object.keys(fields).some((f) => row[f as keyof typeof fields]),
+        );
+      expect({ option, plan: shape(await mine({ [option]: true })) }).toEqual({
         option,
-        plan: { ...full, drifted },
+        plan: { ...schedule, drifted: expected },
       });
     }
-    expect(
-      full.drifted.some((row) => row.location) &&
-        full.drifted.some((row) => row.org),
-    ).toBe(true);
 
-    expect(await mine({ skipSchedule: true })).toEqual({
-      ...full,
+    expect(shape(await mine({ skipSchedule: true }))).toEqual({
+      drifted: drifted(),
       missing: [],
       offSchedule: [],
+      deleted: [ids.dd1],
     });
   });
 

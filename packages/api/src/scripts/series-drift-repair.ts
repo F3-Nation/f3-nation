@@ -477,12 +477,15 @@ export async function findDrift(
 /** A stable description of a plan, to tell whether two plans match. */
 const planKeys = (plan: RepairPlan) =>
   [
+    // The series id is part of each key: a date moved to another series
+    // would copy that series' values, which nobody reviewed.
     ...plan.drifted.map(
-      (d) => `drift:${d.id}:${FIELDS.map((f) => Number(d[f])).join("")}`,
+      (d) =>
+        `drift:${d.id}:${d.seriesId}:${FIELDS.map((f) => Number(d[f])).join("")}`,
     ),
     ...plan.missing.map((m) => `missing:${m.seriesId}:${m.startDate}`),
-    ...plan.offSchedule.map((m) => `off:${m.id}`),
-    ...plan.deleted.map((m) => `deleted:${m.id}`),
+    ...plan.offSchedule.map((m) => `off:${m.id}:${m.seriesId}`),
+    ...plan.deleted.map((m) => `deleted:${m.id}:${m.seriesId}`),
   ].sort();
 
 export const samePlan = (a: RepairPlan, b: RepairPlan) => {

@@ -329,6 +329,23 @@ describe("samePlan", () => {
     ).toBe(false);
   });
 
+  it("differs when a date moved to another series", () => {
+    expect(
+      samePlan(base, plan({ ...base, drifted: [date(1, 2, { time: true })] })),
+    ).toBe(false);
+    const off = plan({
+      offSchedule: [{ id: 3, seriesId: 1, startDate: "2027-01-04" }],
+    });
+    expect(
+      samePlan(
+        off,
+        plan({
+          offSchedule: [{ id: 3, seriesId: 2, startDate: "2027-01-04" }],
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("differs when a change is added", () => {
     expect(
       samePlan(

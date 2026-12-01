@@ -55,9 +55,15 @@ async function main() {
 // No process.exit(): main() closes the connection, so Node exits on its own
 // once stdout and stderr have flushed, and a piped report isn't cut short.
 void main().catch((err: unknown) => {
-  logError("db.series_drift_repair.failed", {}, err);
-  process.stderr.write(
-    `\n${err instanceof Error ? err.message : String(err)}\n`,
-  );
+  // Log a fresh error with only the name, message and stack: the logger
+  // copies an error's other fields, and a bad DATABASE_URL's TypeError keeps
+  // the whole URL, password included, in `input`.
+  const safe = new Error(err instanceof Error ? err.message : String(err));
+  if (err instanceof Error) {
+    safe.name = err.name;
+    safe.stack = err.stack;
+  }
+  logError("db.series_drift_repair.failed", {}, safe);
+  process.stderr.write(`\n${safe.message}\n`);
   process.exitCode = 1;
 });
