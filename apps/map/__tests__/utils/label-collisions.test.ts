@@ -89,6 +89,24 @@ describe("pickLabeledPins", () => {
     expect([...pickLabeledPins(pins(1, 0), 12)]).toEqual([1]);
   });
 
+  it("keeps a label beside the open one when it is hovered", () => {
+    // Hovering pins a label (rank 1). If that changed its box, a label that
+    // fits beside the open one could drop on hover, ending the hover, which
+    // brings it back: a flicker.
+    const pins = (hoveredRank?: number) => [
+      { id: 1, lat: 35.2, lng: -80.8, segments: 7, pinRank: 0 },
+      {
+        id: 2,
+        lat: 35.2,
+        lng: -80.8 + 123 * PX,
+        segments: 1,
+        pinRank: hoveredRank,
+      },
+    ];
+    expect([...pickLabeledPins(pins(), 12)].sort()).toEqual([1, 2]);
+    expect([...pickLabeledPins(pins(1), 12)].sort()).toEqual([1, 2]);
+  });
+
   it("reserves the raised size of a pinned label", () => {
     // A 7-day label is 189px wide; raised it is 10% larger plus its outline,
     // so a 1-day label 115px away still touches it.
