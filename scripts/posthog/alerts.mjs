@@ -1,0 +1,718 @@
+#!/usr/bin/env node
+// Keeps PostHog's error-tracking alert settings in step with
+// scripts/posthog/alerts.config.json, and backtests a threshold against real
+// exception history before anyone changes it. docs/ALERTING.md explains every
+// setting and what to do when an alert fires.
+//
+// Usage: node scripts/posthog/alerts.mjs <command> [flags]
+//   backtest [--days N] [--threshold N] [--multiplier N] [--snooze MINUTES]
+//            How often the config (or the overrides) would have alerted.
+//   plan     What `apply` would change in PostHog. Read-only.
+//   apply    Write the config to PostHog. [--settings-only] skips the Slack
+//            alerts, for use before the Slack app is connected.
+//   test     Post a sample "issue spiking" message to the alert channel.
+//
+// Needs POSTHOG_CLI_API_KEY: a PostHog personal API key with error_tracking,
+// hog_function, integration, project and query access to the project. The
+// same variable configures posthog-cli. POSTHOG_CLI_HOST overrides the host.
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const BUCKET_SECONDS = 5 * 60;
+// PostHog's detector compares the current 5-minute bucket with the 11 before
+// it (it keeps 12 buckets in Redis, the current one included).
+const HISTORY_BUCKETS = 11;
+const MANAGED_MARKER = "Managed by scripts/posthog/alerts.mjs";
+const HOGQL_ROW_LIMIT = 50000;
+
+export const TRIGGERS = {
+  spiking: { event: "$error_tracking_issue_spiking", label: "Issue spiking" },
+  reopened: {
+    event: "$error_tracking_issue_reopened",
+    label: "Issue reopened",
+  },
+  created: { event: "$error_tracking_issue_created", label: "New issue" },
+};
+
+// ---------------------------------------------------------------- config
+
+export function validateConfig(config) {
+  const errors = [];
+  const posInt = (value, path) => {
+    if (!Number.isInteger(value) || value < 1)
+      errors.push(`${path} must be a whole number of at least 1`);
+  };
+  if (typeof config.host !== "string" || !config.host.startsWith("https://"))
+    errors.push("host must be an https:// URL");
+  posInt(config.projectId, "projectId");
+  if (!/^[CG][A-Z0-9]+$/.test(config.slackChannel?.id ?? ""))
+    errors.push("slackChannel.id must be a Slack channel id such as C0123ABC");
+  if (!String(config.slackChannel?.name ?? "").startsWith("#"))
+    errors.push("slackChannel.name must start with #");
+  posInt(config.spikeDetection?.threshold, "spikeDetection.threshold");
+  posInt(config.spikeDetection?.multiplier, "spikeDetection.multiplier");
+  posInt(config.spikeDetection?.snoozeMinutes, "spikeDetection.snoozeMinutes");
+  if (config.perIssueIngestionLimit !== null) {
+    posInt(
+      config.perIssueIngestionLimit?.events,
+      "perIssueIngestionLimit.events",
+    );
+    posInt(
+      config.perIssueIngestionLimit?.windowMinutes,
+      "perIssueIngestionLimit.windowMinutes",
+    );
+  }
+  for (const key of Object.keys(config.alerts ?? {})) {
+    if (!TRIGGERS[key]) errors.push(`alerts.${key} is not a known trigger`);
+  }
+  for (const key of Object.keys(TRIGGERS)) {
+    const alert = config.alerts?.[key];
+    if (!alert) {
+      errors.push(`alerts.${key} is missing`);
+      continue;
+    }
+    if (typeof alert.enabled !== "boolean")
+      errors.push(`alerts.${key}.enabled must be true or false`);
+    for (const [prop, values] of Object.entries(alert.where ?? {})) {
+      // Property names are spliced into the backtest query, so keep them to
+      // plain identifiers.
+      if (!/^\$?[A-Za-z_][A-Za-z0-9_]*$/.test(prop))
+        errors.push(
+          `alerts.${key}.where has an invalid property name: ${prop}`,
+        );
+      if (!Array.isArray(values) || values.length === 0)
+        errors.push(`alerts.${key}.where.${prop} must be a non-empty list`);
+    }
+  }
+  // Spiking events carry no exception properties, so PostHog can't filter
+  // them by environment or library: a `where` would silently match nothing.
+  if (config.alerts?.spiking?.where)
+    errors.push("alerts.spiking can't have a where filter");
+  return errors;
+}
+
+export function loadConfig(path) {
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  const errors = validateConfig(config);
+  if (errors.length) {
+    throw new Error(`Invalid ${path}:\n  ${errors.join("\n  ")}`);
+  }
+  return config;
+}
+
+// ---------------------------------------------------------------- desired state
+
+export function desiredSettings(config) {
+  const limit = config.perIssueIngestionLimit;
+  return {
+    spike: {
+      threshold: config.spikeDetection.threshold,
+      multiplier: config.spikeDetection.multiplier,
+      snooze_duration_minutes: config.spikeDetection.snoozeMinutes,
+    },
+    ingestion: {
+      per_issue_rate_limit_value: limit ? limit.events : null,
+      per_issue_rate_limit_bucket_size_minutes: limit
+        ? limit.windowMinutes
+        : null,
+    },
+  };
+}
+
+const ISSUE_LINK =
+  "{project.url}/error-tracking/fingerprint/{encodeURLComponent(event.properties.fingerprint)}?timestamp={event.properties.exception_timestamp}&utm_source=alert&utm_campaign=error_tracking_alert&utm_medium=slack";
+
+const footer = [
+  { type: "mrkdwn", text: "Project: <{project.url}|{project.name}>" },
+  { type: "mrkdwn", text: "Alert: <{source.url}|{source.name}>" },
+];
+const viewButton = {
+  type: "actions",
+  elements: [
+    {
+      type: "button",
+      text: { type: "plain_text", text: "View Issue" },
+      url: ISSUE_LINK,
+    },
+  ],
+};
+
+// Message bodies follow PostHog's own alert wizard so these alerts look the
+// same as ones made in the UI. Spiking events have no `status` property.
+function messageFor(trigger) {
+  if (trigger === "spiking") {
+    return {
+      text: "Issue spiking: {event.properties.name}",
+      blocks: [
+        {
+          type: "header",
+          text: { type: "plain_text", text: "📈 Issue spiking" },
+        },
+        {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            text: "```{event.properties.name}: {substring(event.properties.description, 1, 1000)}```",
+          },
+        },
+        {
+          type: "context",
+          elements: [
+            {
+              type: "plain_text",
+              text: "Exceptions in last 5 minutes: {event.properties.current_bucket_value} ({event.properties.computed_baseline > 0 ? concat(round(event.properties.current_bucket_value / event.properties.computed_baseline), 'x over baseline') : 'no baseline yet'})",
+            },
+            ...footer,
+          ],
+        },
+        { type: "divider" },
+        viewButton,
+      ],
+    };
+  }
+  const [icon, verb] =
+    trigger === "reopened"
+      ? ["🔄", "Issue reopened"]
+      : ["🔴", "New issue created"];
+  return {
+    text: `${verb}: {event.properties.name}`,
+    blocks: [
+      {
+        type: "header",
+        text: { type: "plain_text", text: `${icon} {event.properties.name}` },
+      },
+      { type: "section", text: { type: "plain_text", text: verb } },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: "```{substring(event.properties.description, 1, 150)}```",
+        },
+      },
+      {
+        type: "context",
+        elements: [
+          {
+            type: "plain_text",
+            text: "Environment: {event.properties.environment}",
+          },
+          ...footer,
+        ],
+      },
+      { type: "divider" },
+      viewButton,
+    ],
+  };
+}
+
+export function desiredAlerts(config, slackIntegrationId) {
+  return Object.keys(TRIGGERS).map((trigger) => {
+    const alert = config.alerts[trigger];
+    const message = messageFor(trigger);
+    const properties = Object.entries(alert.where ?? {}).map(
+      ([key, value]) => ({
+        key,
+        value,
+        operator: "exact",
+        type: "event",
+      }),
+    );
+    return {
+      trigger,
+      body: {
+        type: "internal_destination",
+        template_id: "template-slack",
+        name: `${TRIGGERS[trigger].label} · ${config.slackChannel.name}`,
+        description: `${MANAGED_MARKER}: change scripts/posthog/alerts.config.json and run apply. Edits made here are overwritten.`,
+        enabled: alert.enabled,
+        filters: {
+          events: [{ id: TRIGGERS[trigger].event, type: "events" }],
+          ...(properties.length ? { properties } : {}),
+        },
+        inputs: {
+          slack_workspace: { value: slackIntegrationId },
+          channel: { value: config.slackChannel.id },
+          text: { value: message.text },
+          blocks: { value: message.blocks },
+        },
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------- diffing
+
+export function diffObject(live, desired, prefix = "") {
+  return Object.entries(desired)
+    .filter(([key, value]) => (live ?? {})[key] !== value)
+    .map(
+      ([key, value]) =>
+        `${prefix}${key}: ${JSON.stringify((live ?? {})[key] ?? null)} -> ${JSON.stringify(value)}`,
+    );
+}
+
+// Only the fields this script owns are compared; PostHog adds bytecode and
+// other derived fields to `filters` and `inputs` that must not count as drift.
+export function comparableAlert(fn) {
+  const inputs = fn.inputs ?? {};
+  return JSON.stringify({
+    name: fn.name,
+    description: fn.description,
+    enabled: fn.enabled,
+    events: (fn.filters?.events ?? []).map((e) => e.id),
+    properties: (fn.filters?.properties ?? []).map((p) => [
+      p.key,
+      p.value,
+      p.operator,
+    ]),
+    slack: inputs.slack_workspace?.value ?? null,
+    channel: inputs.channel?.value ?? null,
+    text: inputs.text?.value ?? null,
+    blocks: inputs.blocks?.value ?? null,
+  });
+}
+
+export function planAlerts(desired, liveManaged) {
+  return desired.map(({ trigger, body }) => {
+    const live = liveManaged.find((fn) =>
+      (fn.filters?.events ?? []).some((e) => e.id === TRIGGERS[trigger].event),
+    );
+    if (!live) {
+      return body.enabled
+        ? { trigger, action: "create", body }
+        : { trigger, action: "none", reason: "disabled and not created" };
+    }
+    return comparableAlert(live) === comparableAlert(body)
+      ? { trigger, action: "none", id: live.id, reason: "up to date" }
+      : { trigger, action: "update", id: live.id, body };
+  });
+}
+
+// ---------------------------------------------------------------- backtest
+
+// Rows are [issueId, environment, lib, bucketStartSeconds, count]. Mirrors
+// PostHog's detector (rust/cymbal spike_detection.rs): an issue spikes when
+// its count in a 5-minute bucket reaches `threshold` AND is more than
+// `multiplier` times its baseline. The baseline is the issue's mean over the
+// previous 11 buckets, counting a bucket as zero only when the issue already
+// existed and the project logged some exception in it; an issue with no
+// history uses the project's mean exceptions per issue per bucket. After a
+// spike the issue is snoozed. PostHog buckets by arrival time rather than
+// event time, so results are close, not exact.
+export function simulateSpikes(rows, { threshold, multiplier, snoozeMinutes }) {
+  const issues = new Map();
+  const team = new Map(); // bucket -> { exceptions, issues: Set }
+  for (const [issue, env, , bucket, count] of rows) {
+    if (!issues.has(issue))
+      issues.set(issue, { buckets: new Map(), envs: new Map() });
+    const entry = issues.get(issue);
+    entry.buckets.set(bucket, (entry.buckets.get(bucket) ?? 0) + count);
+    const envKey = `${bucket}`;
+    const envCounts = entry.envs.get(envKey) ?? new Map();
+    envCounts.set(env, (envCounts.get(env) ?? 0) + count);
+    entry.envs.set(envKey, envCounts);
+    const t = team.get(bucket) ?? { exceptions: 0, issues: new Set() };
+    t.exceptions += count;
+    t.issues.add(issue);
+    team.set(bucket, t);
+  }
+
+  const teamBaseline = (bucket) => {
+    const rates = [];
+    for (let i = 1; i <= HISTORY_BUCKETS; i++) {
+      const t = team.get(bucket - i * BUCKET_SECONDS);
+      if (t) rates.push(t.exceptions / t.issues.size);
+    }
+    return rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : 0;
+  };
+
+  const fired = [];
+  for (const [issue, { buckets, envs }] of issues) {
+    const sorted = [...buckets.keys()].sort((a, b) => a - b);
+    const firstBucket = sorted[0];
+    let snoozedUntil = -Infinity;
+    for (const bucket of sorted) {
+      const count = buckets.get(bucket);
+      if (count < threshold || bucket < snoozedUntil) continue;
+      let sum = 0;
+      let nonEmpty = 0;
+      let quiet = 0;
+      for (let i = 1; i <= HISTORY_BUCKETS; i++) {
+        const past = bucket - i * BUCKET_SECONDS;
+        const value = buckets.get(past);
+        if (value !== undefined) {
+          sum += value;
+          nonEmpty += 1;
+        } else if (past >= firstBucket && team.has(past)) {
+          quiet += 1;
+        }
+      }
+      const baseline =
+        nonEmpty > 0 ? sum / (nonEmpty + quiet) : teamBaseline(bucket);
+      if (count > baseline * multiplier) {
+        const envCounts = envs.get(`${bucket}`);
+        const env = [...envCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        fired.push({ issue, bucket, count, baseline, env });
+        snoozedUntil = bucket + snoozeMinutes * 60;
+      }
+    }
+  }
+  return fired.sort((a, b) => a.bucket - b.bucket);
+}
+
+// Events PostHog would have dropped under a per-issue limit of `events` per
+// `windowMinutes` window.
+export function ingestionOverflow(rows, limit) {
+  if (!limit) return { dropped: 0, issues: 0 };
+  const windows = new Map();
+  for (const [issue, , , bucket, count] of rows) {
+    const window = Math.floor(bucket / (limit.windowMinutes * 60));
+    const key = `${issue}|${window}`;
+    windows.set(key, (windows.get(key) ?? 0) + count);
+  }
+  let dropped = 0;
+  const issues = new Set();
+  for (const [key, total] of windows) {
+    if (total > limit.events) {
+      dropped += total - limit.events;
+      issues.add(key.split("|")[0]);
+    }
+  }
+  return { dropped, issues: issues.size };
+}
+
+// ---------------------------------------------------------------- PostHog API
+
+function client(config) {
+  const key = process.env.POSTHOG_CLI_API_KEY;
+  if (!key) {
+    throw new Error(
+      "POSTHOG_CLI_API_KEY is not set. Create a personal API key in PostHog (Settings -> Personal API keys) and export it.",
+    );
+  }
+  const host = (process.env.POSTHOG_CLI_HOST || config.host).replace(/\/$/, "");
+  const base = `${host}/api/projects/${config.projectId}`;
+  return async (method, path, body) => {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let detail = text.slice(0, 300);
+      try {
+        detail = JSON.parse(text).detail ?? detail;
+      } catch {
+        // Non-JSON error body: keep the raw prefix.
+      }
+      throw new Error(
+        `PostHog ${method} ${path} failed (${res.status}): ${detail}`,
+      );
+    }
+    return text ? JSON.parse(text) : null;
+  };
+}
+
+function hogqlString(value) {
+  return `'${String(value).replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+async function hogql(api, query) {
+  const res = await api("POST", "/query/", {
+    query: { kind: "HogQLQuery", query },
+  });
+  return res.results;
+}
+
+async function listManagedAlerts(api) {
+  const out = [];
+  let path = "/hog_functions/?type=internal_destination&limit=200";
+  while (path) {
+    const page = await api("GET", path);
+    out.push(
+      ...page.results.filter((fn) =>
+        (fn.description ?? "").startsWith(MANAGED_MARKER),
+      ),
+    );
+    path = page.next
+      ? page.next.slice(page.next.indexOf("/hog_functions/"))
+      : null;
+  }
+  // The list leaves out `inputs`, which the diff needs.
+  return Promise.all(out.map((fn) => api("GET", `/hog_functions/${fn.id}/`)));
+}
+
+async function slackIntegration(api, config) {
+  const { results } = await api("GET", "/integrations/");
+  const slack = results.filter((i) => i.kind === "slack");
+  if (slack.length === 0) return null;
+  if (slack.length > 1) {
+    throw new Error(
+      `PostHog has ${slack.length} Slack connections; remove the extra ones so it's clear which workspace alerts use.`,
+    );
+  }
+  const channels = await api("GET", `/integrations/${slack[0].id}/channels/`);
+  const list = channels.channels ?? channels.results ?? [];
+  if (list.length && !list.some((c) => c.id === config.slackChannel.id)) {
+    throw new Error(
+      `The PostHog Slack app can't see channel ${config.slackChannel.name} (${config.slackChannel.id}). Check the id, or invite the app if the channel is private.`,
+    );
+  }
+  return slack[0].id;
+}
+
+// ---------------------------------------------------------------- commands
+
+function parseFlags(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) throw new Error(`Unexpected argument: ${arg}`);
+    const name = arg.slice(2);
+    if (name === "settings-only") {
+      flags[name] = true;
+      continue;
+    }
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith("--"))
+      throw new Error(`--${name} needs a value`);
+    if (!/^\d+$/.test(value))
+      throw new Error(`--${name} must be a whole number`);
+    flags[name] = Number(value);
+    i += 1;
+  }
+  return flags;
+}
+
+async function backtest(config, flags) {
+  const api = client(config);
+  const days = flags.days ?? 30;
+  const spike = {
+    threshold: flags.threshold ?? config.spikeDetection.threshold,
+    multiplier: flags.multiplier ?? config.spikeDetection.multiplier,
+    snoozeMinutes: flags.snooze ?? config.spikeDetection.snoozeMinutes,
+  };
+  const rows = await hogql(
+    api,
+    `SELECT toString(properties.$exception_issue_id), coalesce(toString(properties.environment), '(none)'),
+            coalesce(toString(properties.$lib), '(none)'),
+            toUnixTimestamp(toStartOfFiveMinutes(timestamp)), count()
+     FROM events
+     WHERE event = '$exception' AND timestamp > now() - INTERVAL ${days} DAY
+       AND properties.$exception_issue_id IS NOT NULL
+     GROUP BY 1, 2, 3, 4
+     LIMIT ${HOGQL_ROW_LIMIT}`,
+  );
+  if (rows.length >= HOGQL_ROW_LIMIT) {
+    console.warn(
+      `warning: hit the ${HOGQL_ROW_LIMIT}-row query limit; use fewer --days for a complete result`,
+    );
+  }
+  const total = rows.reduce((n, r) => n + r[4], 0);
+  const fired = simulateSpikes(rows, spike);
+  const byEnv = {};
+  for (const f of fired) byEnv[f.env] = (byEnv[f.env] ?? 0) + 1;
+  const daysWithAlerts = new Set(
+    fired.map((f) => new Date(f.bucket * 1000).toISOString().slice(0, 10)),
+  );
+
+  // PostHog filters a new-issue alert on the properties of the issue's first
+  // exception, so match them the same way.
+  const where = Object.entries(config.alerts.created.where ?? {});
+  const firstProps = where
+    .map(
+      ([key], i) => `, argMin(toString(properties.${key}), timestamp) AS p${i}`,
+    )
+    .join("");
+  const conditions = where
+    .map(
+      ([, values], i) =>
+        ` AND p${i} IN (${values.map(hogqlString).join(", ")})`,
+    )
+    .join("");
+  const created = await hogql(
+    api,
+    `SELECT count() FROM (
+       SELECT properties.$exception_issue_id AS issue, min(timestamp) AS first_seen${firstProps}
+       FROM events
+       WHERE event = '$exception' AND timestamp > now() - INTERVAL ${days + 90} DAY
+         AND properties.$exception_issue_id IS NOT NULL
+       GROUP BY issue)
+     WHERE first_seen > now() - INTERVAL ${days} DAY${conditions}`,
+  );
+  const overflow = ingestionOverflow(rows, config.perIssueIngestionLimit);
+
+  console.log(
+    `Last ${days} days: ${total} exceptions in ${new Set(rows.map((r) => r[0])).size} issues.`,
+  );
+  console.log(
+    `\nSpiking (threshold ${spike.threshold}, ${spike.multiplier}x baseline, snooze ${spike.snoozeMinutes} min): ` +
+      `${fired.length} alerts on ${daysWithAlerts.size} days. By environment: ${JSON.stringify(byEnv)}`,
+  );
+  for (const f of fired) {
+    console.log(
+      `  ${new Date(f.bucket * 1000).toISOString().slice(0, 16)}Z  ${f.env.padEnd(8)} ${String(f.count).padStart(5)} in 5 min (baseline ${f.baseline.toFixed(1)})  issue ${f.issue}`,
+    );
+  }
+  console.log(
+    `\nNew-issue alert (${config.alerts.created.enabled ? "on" : "off"}, where ${JSON.stringify(where)}): ` +
+      `${created[0][0]} alerts.`,
+  );
+  console.log(
+    "Reopened alert: depends on which issues people mark resolved, so it can't be backtested.",
+  );
+  const limit = config.perIssueIngestionLimit;
+  console.log(
+    limit
+      ? `\nIngestion limit (${limit.events} per issue per ${limit.windowMinutes} min): would have dropped ${overflow.dropped} events from ${overflow.issues} issues.`
+      : "\nIngestion limit: off.",
+  );
+}
+
+async function plan(config, { write, settingsOnly }) {
+  const api = client(config);
+  const desired = desiredSettings(config);
+  const [liveSpike, liveSettings] = await Promise.all([
+    api("GET", "/error_tracking/spike_detection_config/"),
+    api("GET", "/error_tracking/settings/retrieve_settings/"),
+  ]);
+  const spikeChanges = diffObject(liveSpike, desired.spike, "spike detection ");
+  const ingestionChanges = diffObject(
+    liveSettings,
+    desired.ingestion,
+    "ingestion ",
+  );
+
+  let alertPlan = [];
+  if (!settingsOnly) {
+    const integrationId = await slackIntegration(api, config);
+    if (integrationId === null) {
+      throw new Error(
+        "PostHog isn't connected to Slack yet (docs/ALERTING.md says how). Use --settings-only to apply the spike and ingestion settings without the alerts.",
+      );
+    }
+    alertPlan = planAlerts(
+      desiredAlerts(config, integrationId),
+      await listManagedAlerts(api),
+    );
+  }
+
+  const changes = [
+    ...spikeChanges,
+    ...ingestionChanges,
+    ...alertPlan
+      .filter((a) => a.action !== "none")
+      .map(
+        (a) =>
+          `${a.action} alert "${a.body.name}" (${a.body.enabled ? "enabled" : "disabled"})`,
+      ),
+  ];
+  for (const a of alertPlan.filter((a) => a.action === "none")) {
+    console.log(`alert ${a.trigger}: ${a.reason}`);
+  }
+  if (changes.length === 0) {
+    console.log("PostHog already matches the config.");
+    return;
+  }
+  console.log(
+    `${write ? "Applying" : "Would apply"}:\n  ${changes.join("\n  ")}`,
+  );
+  if (!write) return;
+
+  // PATCH only the fields this config owns, so other settings stay as they are.
+  if (spikeChanges.length)
+    await api(
+      "PATCH",
+      "/error_tracking/spike_detection_config/update_config/",
+      desired.spike,
+    );
+  if (ingestionChanges.length)
+    await api(
+      "PATCH",
+      "/error_tracking/settings/update_settings/",
+      desired.ingestion,
+    );
+  for (const a of alertPlan) {
+    if (a.action === "create") await api("POST", "/hog_functions/", a.body);
+    if (a.action === "update")
+      await api("PATCH", `/hog_functions/${a.id}/`, a.body);
+  }
+  console.log("Done.");
+}
+
+async function sendTest(config) {
+  const api = client(config);
+  const spiking = (await listManagedAlerts(api)).find((fn) =>
+    (fn.filters?.events ?? []).some((e) => e.id === TRIGGERS.spiking.event),
+  );
+  if (!spiking)
+    throw new Error("No spiking alert in PostHog yet; run apply first.");
+  const res = await api("POST", `/hog_functions/${spiking.id}/invocations/`, {
+    mock_async_functions: false,
+    globals: {
+      event: {
+        uuid: "00000000-0000-0000-0000-000000000000",
+        event: TRIGGERS.spiking.event,
+        distinct_id: "alerts-test",
+        timestamp: new Date().toISOString(),
+        properties: {
+          name: "Test alert",
+          description:
+            "Sent by scripts/posthog/alerts.mjs test. No action needed.",
+          fingerprint: "alerts-test",
+          exception_timestamp: new Date().toISOString(),
+          current_bucket_value: 42,
+          computed_baseline: 2,
+        },
+      },
+    },
+  });
+  const failed = res.status !== "success";
+  for (const log of res.logs ?? [])
+    console.log(`  ${log.level}: ${log.message}`);
+  if (failed) throw new Error(`Test message failed (status ${res.status}).`);
+  console.log(`Test message sent to ${config.slackChannel.name}.`);
+}
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  const configPath = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "alerts.config.json",
+  );
+  const config = loadConfig(configPath);
+  const flags = parseFlags(rest);
+  switch (command) {
+    case "backtest":
+      return backtest(config, flags);
+    case "plan":
+      return plan(config, {
+        write: false,
+        settingsOnly: flags["settings-only"],
+      });
+    case "apply":
+      return plan(config, {
+        write: true,
+        settingsOnly: flags["settings-only"],
+      });
+    case "test":
+      return sendTest(config);
+    default:
+      throw new Error(
+        "Usage: node scripts/posthog/alerts.mjs <backtest|plan|apply|test> [flags]",
+      );
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });
+}
