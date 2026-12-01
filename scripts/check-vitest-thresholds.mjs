@@ -15,6 +15,17 @@ const CONFIG_NAMES = ["vitest.config.ts", "vitest.config.mts"];
 const METRICS = ["statements", "branches", "functions", "lines"];
 const THRESHOLDS_OPEN = /thresholds\s*:\s*\{/;
 const HAS_AUTO_UPDATE = /autoUpdate\s*:\s*true/;
+// `--coverage` as its own flag; rejects `--coverage=false` and
+// `--coverage.enabled=false`.
+const COVERAGE_FLAG = /(^|\s)--coverage(?=\s|$)/;
+// String literals are matched first and kept, so `//` inside a URL survives.
+const STRINGS_OR_COMMENTS =
+  /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
+// Drops comments so settings that are only commented out don't count.
+function stripComments(source) {
+  return source.replace(STRINGS_OR_COMMENTS, (_, string) => string ?? "");
+}
 
 function discoverConfigs() {
   return WORKSPACE_ROOTS.flatMap((root) => {
@@ -60,7 +71,7 @@ function testScript(configPath) {
 
 function problems(path) {
   const found = [];
-  const block = thresholdsBlock(readFileSync(path, "utf8"));
+  const block = thresholdsBlock(stripComments(readFileSync(path, "utf8")));
   if (block === null) {
     found.push("has no `test.coverage.thresholds` block");
   } else {
@@ -75,7 +86,7 @@ function problems(path) {
     }
   }
   const test = testScript(path);
-  if (!test?.includes("--coverage")) {
+  if (!test || !COVERAGE_FLAG.test(test)) {
     found.push("sibling package.json `test` script doesn't pass `--coverage`");
   }
   return found;
