@@ -21,6 +21,7 @@
     "db:migrate:prod": "pnpm -F db migrate:prod",
     "db:pull": "pnpm -F db pull",
     "db:push": "pnpm -F db push",
+    "db:repair:series-drift": "pnpm -F db repair:series-drift",
     "db:reset": "pnpm -F db reset",
     "db:load:snapshot": "pnpm -F db load:snapshot",
     "db:seed:local": "pnpm -F db seed:local",
