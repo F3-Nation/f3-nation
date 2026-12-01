@@ -262,16 +262,17 @@ export function getMapEventStatusDetail(
   }
 
   // A run of weekly closures reads as one range ("Closed Nov 22 – Nov 29"):
-  // follow the closed dates no more than a week apart.
-  const closedDates = instances
-    .filter((i) => instanceMapStatus(i.seriesException) === "closed")
-    .map((i) => i.startDate)
-    .filter((d) => d >= nearest.date)
-    .sort();
+  // follow the closed dates no more than a week apart. Any occurrence that
+  // still meets in between (a time change, a moved date) ends the range, or
+  // the tag would call it closed too.
+  const later = instances
+    .filter((i) => i.startDate > nearest.date)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
   let through = nearest.date;
-  for (const date of closedDates) {
-    if (dayjs(date).diff(dayjs(through), "day") <= 7) through = date;
-    else break;
+  for (const instance of later) {
+    if (instanceMapStatus(instance.seriesException) !== "closed") break;
+    if (dayjs(instance.startDate).diff(dayjs(through), "day") > 7) break;
+    through = instance.startDate;
   }
   return {
     ...nearest,
