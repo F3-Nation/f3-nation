@@ -361,6 +361,8 @@ async function scheduledSeries(
  *   centuries of dates).
  * - **A later end date**: the schedule's dates after the series' latest date,
  *   through its end date (at most four years ahead).
+ * - **An earlier end date**: active dates without an exception after the
+ *   series' end date are deactivated.
  * - **A schedule change** (weekday, cadence or start date): half of its
  *   active future dates without an exception, rounded down, are off the
  *   schedule (and at least two; every other week leaves that many), or more
@@ -420,9 +422,12 @@ export function scheduleChanges(
   if (rescheduled) {
     return { missing: missing.map(toChange), offSchedule };
   }
+  const { endDate: seriesEnd } = series;
   return {
     missing: missing.filter((date) => !within(date)).map(toChange),
-    offSchedule: [],
+    offSchedule: seriesEnd
+      ? offSchedule.filter(({ startDate }) => startDate > seriesEnd)
+      : [],
   };
 }
 

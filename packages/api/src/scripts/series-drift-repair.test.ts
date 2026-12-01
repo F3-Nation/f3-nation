@@ -202,6 +202,25 @@ describe("scheduleChanges", () => {
     ]);
   });
 
+  it("deactivates the dates after an earlier end date", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        endDate: "2027-01-18",
+        dates: [
+          row(1, "2027-01-04"),
+          row(2, "2027-01-11"),
+          row(3, "2027-01-18"),
+          row(4, "2027-01-25"),
+          row(5, "2027-02-01", { exception: "closed" }),
+        ],
+      },
+      "2027-01-04",
+    );
+    expect(missing).toEqual([]);
+    expect(offSchedule.map(({ id }) => id)).toEqual([4]);
+  });
+
   it("fills in the weeks between dates after a monthly series turns weekly", () => {
     const { missing, offSchedule } = scheduleChanges(
       {

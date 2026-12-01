@@ -26,6 +26,8 @@ changes of each kind it would make. It only reads. For an active series:
   series' values, event types and tags.
 - **A later end date:** the schedule's dates after the series' latest date
   are created through its end date, at most four years ahead.
+- **An earlier end date:** active dates without an exception after the
+  series' end date are deactivated.
 - **Schedule changes:** a weekday, cadence or start-date change shows up as
   many off-schedule dates or many missing ones. When half of a series' active
   future dates without an exception (rounded down, and at least two) are off
