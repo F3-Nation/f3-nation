@@ -795,7 +795,7 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         location = next(
             b["element"] for b in view["blocks"] if b.get("block_id") == CALENDAR_ADD_EVENT_INSTANCE_LOCATION
         )
-        self.assertEqual(location["options"][-1]["value"], CLEAR_LOCATION_OPTION_VALUE)
+        self.assertEqual(location["options"][0]["value"], CLEAR_LOCATION_OPTION_VALUE)
         self.assertEqual(location["initial_option"]["value"], "20")
 
     @patch("features.calendar.event_instance.post_bot_log")
@@ -936,7 +936,7 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         location = next(
             b["element"] for b in view["blocks"] if b.get("block_id") == CALENDAR_ADD_EVENT_INSTANCE_LOCATION
         )
-        self.assertEqual(location["options"][-1]["value"], CLEAR_LOCATION_OPTION_VALUE)
+        self.assertEqual(location["options"][0]["value"], CLEAR_LOCATION_OPTION_VALUE)
         self.assertEqual(location["initial_option"]["value"], "20")
 
     @patch("features.calendar.event_instance._build_event_tag_service")
@@ -981,7 +981,7 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         self.assertLessEqual(len(groups), 100)
         self.assertTrue(all(0 < len(group["options"]) <= 100 for group in groups))
         values = [option["value"] for group in groups for option in group["options"]]
-        self.assertEqual(values, [str(i) for i in range(1, 101)] + [CLEAR_LOCATION_OPTION_VALUE])
+        self.assertEqual(values, [CLEAR_LOCATION_OPTION_VALUE] + [str(i) for i in range(1, 101)])
         self.assertEqual(location["initial_option"]["value"], "100")
 
     @patch("features.calendar.event_instance.event_preblast.send_preblast")
