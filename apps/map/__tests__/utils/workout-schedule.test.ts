@@ -195,13 +195,37 @@ describe("buildWorkoutIcs", () => {
     expect(out).toContain("DTSTART:20261121T063000");
   });
 
+  const change = (
+    date: string,
+    overrides: Partial<NonNullable<IcsWorkout["exceptions"]>[number]> = {},
+  ) => ({
+    date,
+    closed: false,
+    startTime: null,
+    endTime: null,
+    location: null,
+    note: null,
+    ...overrides,
+  });
+  /** Each VEVENT block, as its lines. */
+  const events = (out: string[]) =>
+    out
+      .join("\n")
+      .split("BEGIN:VEVENT\n")
+      .slice(1)
+      .map((block) => block.split("\n"));
+
   it("leaves out known closures at the schedule's start time", () => {
     const out = lines(
       buildWorkoutIcs(
         {
           ...workout,
           // Thu Nov 26 and Tue Dec 1 meet on the rule; Wed Nov 25 doesn't.
-          closedDates: ["2026-11-26", "2026-12-01", "2026-11-25"],
+          exceptions: [
+            change("2026-11-26", { closed: true }),
+            change("2026-12-01", { closed: true }),
+            change("2026-11-25", { closed: true }),
+          ],
         },
         "2026-11-18",
       ),
@@ -210,6 +234,8 @@ describe("buildWorkoutIcs", () => {
       "EXDATE:20261126T051500",
       "EXDATE:20261201T051500",
     ]);
+    // A closure off the rule has nothing to remove, so adds nothing either.
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(1);
   });
 
   it("moves a known time change to its new time", () => {
@@ -217,9 +243,7 @@ describe("buildWorkoutIcs", () => {
       buildWorkoutIcs(
         {
           ...workout,
-          timeChanges: [
-            { date: "2026-11-26", startTime: "0600", endTime: null },
-          ],
+          exceptions: [change("2026-11-26", { startTime: "0600" })],
         },
         "2026-11-18",
       ),
@@ -236,6 +260,51 @@ describe("buildWorkoutIcs", () => {
     expect(override.some((l) => l.startsWith("RRULE"))).toBe(false);
   });
 
+  it("writes a date held elsewhere, or with a note, as that date's own event", () => {
+    const [, away, noted] = events(
+      lines(
+        buildWorkoutIcs(
+          {
+            ...workout,
+            exceptions: [
+              change("2026-11-26", { location: "9 Elm St, Chapin, SC" }),
+              change("2026-12-01", { note: "Bring a ruck" }),
+            ],
+          },
+          "2026-11-18",
+        ),
+      ),
+    );
+    expect(away).toContain("RECURRENCE-ID:20261126T051500");
+    expect(away).toContain("DTSTART:20261126T051500");
+    expect(away).toContain("LOCATION:9 Elm St\\, Chapin\\, SC");
+    expect(noted).toContain("RECURRENCE-ID:20261201T051500");
+    expect(noted).toContain("LOCATION:300 Columbia Ave\\; Chapin\\, SC");
+    expect(noted).toContain(
+      "DESCRIPTION:Bring a ruck\\n\\nFree and open to all men.",
+    );
+  });
+
+  it("adds a moved date off the weekly days as an extra event", () => {
+    const blocks = events(
+      lines(
+        buildWorkoutIcs(
+          {
+            ...workout,
+            // Wednesday: not one of the rule's days.
+            exceptions: [change("2026-11-25", { startTime: "0600" })],
+          },
+          "2026-11-18",
+        ),
+      ),
+    );
+    expect(blocks).toHaveLength(2);
+    const extra = blocks[1]!;
+    expect(extra).toContain("UID:f3-workout-12-20261125@map.f3nation.com");
+    expect(extra).toContain("DTSTART:20261125T060000");
+    expect(extra.some((l) => l.startsWith("RECURRENCE-ID"))).toBe(false);
+  });
+
   it("ignores changes for a one-off", () => {
     const out = lines(
       buildWorkoutIcs(
@@ -243,7 +312,7 @@ describe("buildWorkoutIcs", () => {
           ...workout,
           oneOff: true,
           startDate: "2026-11-26",
-          closedDates: ["2026-11-26"],
+          exceptions: [change("2026-11-26", { closed: true })],
         },
         "2026-11-18",
       ),

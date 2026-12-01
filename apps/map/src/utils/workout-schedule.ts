@@ -167,6 +167,21 @@ const icsText = (value: string) =>
     .replace(/,/g, "\\,")
     .replace(/;/g, "\\;");
 
+/** One date of a weekly workout that doesn't run as scheduled. */
+export interface IcsException {
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** The workout doesn't meet that day. */
+  closed: boolean;
+  /** That day's own times; null keeps the schedule's. */
+  startTime: string | null;
+  endTime: string | null;
+  /** Where it meets that day when not at the usual place, else null. */
+  location: string | null;
+  /** That day's own note. */
+  note: string | null;
+}
+
 export interface IcsWorkout {
   id: number;
   name: string;
@@ -181,22 +196,17 @@ export interface IcsWorkout {
   location: string | null;
   description: string;
   url: string;
-  /** Known dates (`YYYY-MM-DD`) the weekly workout doesn't meet. */
-  closedDates?: readonly string[];
-  /** Known dates the weekly workout meets at another time. */
-  timeChanges?: readonly {
-    date: string;
-    startTime: string;
-    endTime: string | null;
-  }[];
+  /** Every known change to a date of the weekly workout. */
+  exceptions?: readonly IcsException[];
 }
 
 /**
  * A calendar file for one or more workouts: each a weekly RRULE on its days,
  * or a single event for a one-off. Known closures are left out of the rule
- * (EXDATE) and known time changes replace their date's occurrence
- * (RECURRENCE-ID), so the file doesn't remind anyone to attend a cancelled
- * workout. Times are "floating" (no time zone), so calendars show the
+ * (EXDATE), and any other change (time, place, note) replaces its date's
+ * occurrence (RECURRENCE-ID), so the file doesn't remind anyone to attend a
+ * cancelled or moved workout. A change on a date the rule doesn't produce (a
+ * moved day) is added as its own event. Times are "floating" (no time zone), so calendars show the
  * workout's local start time wherever the visitor opens it — the map has no
  * time zone for a location.
  */
@@ -215,7 +225,7 @@ export function buildWorkoutIcs(
   return `${lines.join("\r\n")}\r\n`;
 }
 
-/** A workout's VEVENT lines: its schedule, then one per time change. */
+/** A workout's VEVENT lines: its schedule, then one per changed date. */
 function workoutEvents(workout: IcsWorkout, today: string): string[] {
   const startMinutes = minutes(workout.startTime);
   const endMinutes =
@@ -248,12 +258,12 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
 
   const uid = `UID:f3-workout-${workout.id}@map.f3nation.com`;
   const dtstamp = `DTSTAMP:${stamp(parseDate(today), 0)}Z`;
-  const summary = [`SUMMARY:${icsText(workout.name)}`];
-  if (workout.location) summary.push(`LOCATION:${icsText(workout.location)}`);
-  summary.push(
-    `DESCRIPTION:${icsText(workout.description)}`,
+  const details = (location: string | null, note: string | null) => [
+    `SUMMARY:${icsText(workout.name)}`,
+    ...(location ? [`LOCATION:${icsText(location)}`] : []),
+    `DESCRIPTION:${icsText(note ? `${note}\n\n${workout.description}` : workout.description)}`,
     `URL:${workout.url}`,
-  );
+  ];
 
   const lines = [
     "BEGIN:VEVENT",
@@ -277,33 +287,45 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     lines.push(
       `RRULE:FREQ=WEEKLY;BYDAY=${workout.days.map((d) => ICS_DAY[d]).join(",")}${until}`,
     );
-    for (const date of [...(workout.closedDates ?? [])].sort()) {
-      // A floating EXDATE must match the occurrence's start time exactly.
-      if (onRule(date)) {
-        lines.push(`EXDATE:${stamp(parseDate(date), startMinutes)}`);
-      }
+  }
+  const exceptions = repeats
+    ? [...(workout.exceptions ?? [])].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      )
+    : [];
+  for (const change of exceptions) {
+    // A floating EXDATE must match the occurrence's start time exactly.
+    if (change.closed && onRule(change.date)) {
+      lines.push(`EXDATE:${stamp(parseDate(change.date), startMinutes)}`);
     }
   }
-  lines.push(...summary, "END:VEVENT");
+  lines.push(...details(workout.location, null), "END:VEVENT");
 
   const length = endMinutes - startMinutes;
-  for (const change of workout.timeChanges ?? []) {
-    if (!onRule(change.date) || !validTime(change.startTime)) continue;
+  for (const change of exceptions) {
+    // A closure off the rule has no occurrence to remove.
+    if (change.closed) continue;
     const day = parseDate(change.date);
-    const newStart = minutes(change.startTime);
+    const newStart = validTime(change.startTime)
+      ? minutes(change.startTime)
+      : startMinutes;
     const newEnd =
+      validTime(change.startTime) &&
       durationMinutes(change.startTime, change.endTime) != null &&
       change.endTime
         ? minutes(change.endTime)
         : newStart + length;
     lines.push(
       "BEGIN:VEVENT",
-      uid,
-      dtstamp,
-      `RECURRENCE-ID:${stamp(day, startMinutes)}`,
+      ...(onRule(change.date)
+        ? [uid, dtstamp, `RECURRENCE-ID:${stamp(day, startMinutes)}`]
+        : [
+            `UID:f3-workout-${workout.id}-${change.date.replace(/-/g, "")}@map.f3nation.com`,
+            dtstamp,
+          ]),
       `DTSTART:${stamp(day, newStart)}`,
       `DTEND:${stamp(day, newEnd)}`,
-      ...summary,
+      ...details(change.location ?? workout.location, change.note),
       "END:VEVENT",
     );
   }
