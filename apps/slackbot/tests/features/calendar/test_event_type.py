@@ -425,6 +425,20 @@ class EventTypeOptionalFieldsTest(unittest.TestCase):
         mock_build_service.return_value.update_org_specific_type.assert_not_called()
         mock_bot_log.assert_not_called()
         mock_send_error.assert_called_once()
+        self.assertEqual(mock_send_error.call_args.kwargs["error"], "The event type wasn't saved: a name is required.")
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_missing_both_names_both_fields(self, mock_build_service, mock_bot_log, mock_send_error):
+        handle_event_type_add(_submission_body(), MagicMock(), MagicMock(), {}, MagicMock())
+
+        mock_build_service.return_value.create_org_specific_type.assert_not_called()
+        mock_bot_log.assert_not_called()
+        self.assertEqual(
+            mock_send_error.call_args.kwargs["error"],
+            "The event type wasn't saved: a name and a category are required.",
+        )
 
     @patch("features.calendar.event_type.post_bot_log")
     @patch("features.calendar.event_type._build_event_type_service")
