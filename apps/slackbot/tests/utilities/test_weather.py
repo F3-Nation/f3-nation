@@ -2,7 +2,10 @@ import datetime
 import gzip
 import json
 import os
+import socket
 import sys
+import threading
+import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
@@ -589,6 +592,56 @@ def test_a_trickling_compressed_reply_is_cut_off_at_the_deadline(http, monkeypat
     assert _capture()["source"] == "open-meteo"
     assert fake.urls() == [POINTS_URL, OPEN_METEO_URL]
     assert clock["now"] <= weather.NWS_BUDGET_SECONDS + 1
+
+
+@pytest.fixture
+def trickling_server():
+    """A local HTTP server that sends headers one byte at a time and never finishes them."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def trickle(connection):
+        with connection:
+            connection.recv(65536)
+            headers = b"HTTP/1.1 200 OK\r\n" + b"X-Slow: 1\r\n" * 1000
+            for byte in headers:
+                if stop.is_set():
+                    return
+                try:
+                    connection.sendall(bytes([byte]))
+                except OSError:
+                    return
+                time.sleep(0.05)
+
+    def serve():
+        while not stop.is_set():
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=trickle, args=(connection,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+    stop.set()
+    listener.close()
+    # Let the abandoned lookup see its connection close and finish before the test ends.
+    for thread in threading.enumerate():
+        if thread.name == "backblast-weather":
+            thread.join(timeout=5)
+
+
+def test_a_service_trickling_its_headers_cannot_hold_the_backblast(trickling_server, monkeypatch):
+    monkeypatch.setattr(weather, "NWS_BASE_URL", trickling_server)
+    monkeypatch.setattr(weather, "OPEN_METEO_URL", trickling_server)
+    monkeypatch.setattr(weather, "TOTAL_BUDGET_SECONDS", 1.0)
+    monkeypatch.setattr(weather, "NWS_BUDGET_SECONDS", 0.5)
+
+    started = time.monotonic()
+    record = _capture()
+
+    assert record is None
+    assert time.monotonic() - started < 1.5
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():

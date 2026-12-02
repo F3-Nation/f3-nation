@@ -11,6 +11,7 @@ import datetime
 import json
 import logging
 import math
+import threading
 import time
 import zlib
 from typing import Any, Optional
@@ -28,12 +29,12 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 # NWS asks every client to identify itself in the User-Agent.
 USER_AGENT = "F3NationSlackbot/1.0 (https://github.com/F3-Nation/f3-nation)"
 REQUEST_TIMEOUT_SECONDS = 3.0
-# No request starts, and no response is read further, after this many seconds of
-# lookup (NWS plus the Open-Meteo fallback), so a slow or trickling weather service
-# delays a backblast post by seconds at most. A connection that stalls mid-read can
-# still hold one read for up to a request timeout past the budget.
-# NWS stops one request timeout early, so the fallback gets its turn unless a stalled
-# NWS read uses up that time.
+# The longest a backblast waits for weather. The lookup (NWS plus the Open-Meteo
+# fallback) runs in a worker thread, so this holds however a weather service
+# misbehaves, including headers or framing sent a byte at a time. Inside the lookup,
+# no request starts and no response is read further after this budget, so a worker
+# left behind ends soon after. NWS stops one request timeout early, so the fallback
+# gets its turn unless a stalled NWS read uses up that time.
 TOTAL_BUDGET_SECONDS = 8.0
 NWS_BUDGET_SECONDS = TOTAL_BUDGET_SECONDS - REQUEST_TIMEOUT_SECONDS
 # The furthest ahead of UTC any time zone runs, so a local start more than this far
@@ -427,6 +428,28 @@ def capture_weather(
     if local_start - _MAX_UTC_OFFSET > now.replace(tzinfo=None):
         return None
 
+    result: list[Optional[dict]] = []
+    worker = threading.Thread(
+        target=lambda: result.append(_look_up(latitude, longitude, local_start, now)),
+        name="backblast-weather",
+        # A worker still stuck on a weather service must not hold up shutdown.
+        daemon=True,
+    )
+    worker.start()
+    worker.join(TOTAL_BUDGET_SECONDS)
+    if not result:
+        _logger.info(
+            "slack.backblast.weather_source_failed",
+            extra={"json_fields": {"source": "all", "error_type": "DeadlinePassed"}},
+        )
+        return None
+    return result[0]
+
+
+def _look_up(
+    latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime
+) -> Optional[dict]:
+    """Try each source in turn; the record `capture_weather` returns. Never raises."""
     total_budget = _Budget(TOTAL_BUDGET_SECONDS)
     sources = (
         ("nws", _from_nws, _Budget(NWS_BUDGET_SECONDS)),
