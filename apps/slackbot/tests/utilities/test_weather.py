@@ -1,8 +1,10 @@
 import datetime
 import gzip
+import ipaddress
 import json
 import os
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -12,6 +14,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 import pytest
 import requests
 import urllib3
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from utilities import weather
 
@@ -603,48 +609,112 @@ def test_a_trickling_compressed_reply_is_cut_off_at_the_deadline(http, monkeypat
     assert clock["now"] <= weather.NWS_BUDGET_SECONDS + 1
 
 
-@pytest.fixture
-def trickling_server():
-    """A local HTTP server that sends headers one byte at a time and never finishes them."""
-    listener = socket.create_server(("127.0.0.1", 0))
-    stop = threading.Event()
+class TricklingServer:
+    """A local server that sends HTTP headers one byte at a time and never finishes them.
 
-    def trickle(connection):
-        with connection:
-            connection.recv(65536)
-            headers = b"HTTP/1.1 200 OK\r\n" + b"X-Slow: 1\r\n" * 1000
-            for byte in headers:
-                if stop.is_set():
-                    return
-                try:
-                    connection.sendall(bytes([byte]))
-                except OSError:
-                    return
-                time.sleep(0.05)
+    With a TLS context it completes the handshake first, so the headers trickle over HTTPS.
+    """
 
-    def serve():
-        while not stop.is_set():
+    def __init__(self, tls_context=None):
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self._tls_context = tls_context
+        self._stop = threading.Event()
+        self.requests_received = 0
+        threading.Thread(target=self._serve, daemon=True).start()
+        scheme = "https" if tls_context else "http"
+        self.url = f"{scheme}://127.0.0.1:{self._listener.getsockname()[1]}"
+
+    def _serve(self):
+        while not self._stop.is_set():
             try:
-                connection, _ = listener.accept()
+                connection, _ = self._listener.accept()
             except OSError:
                 return
-            threading.Thread(target=trickle, args=(connection,), daemon=True).start()
+            threading.Thread(target=self._trickle, args=(connection,), daemon=True).start()
 
-    threading.Thread(target=serve, daemon=True).start()
-    yield f"http://127.0.0.1:{listener.getsockname()[1]}"
-    stop.set()
-    listener.close()
-    # Let the abandoned lookup see its connection close and finish before the test ends.
-    for thread in threading.enumerate():
-        if thread.name == "backblast-weather":
-            thread.join(timeout=5)
+    def _trickle(self, connection):
+        try:
+            if self._tls_context:
+                connection = self._tls_context.wrap_socket(connection, server_side=True)
+            with connection:
+                connection.recv(65536)
+                self.requests_received += 1
+                for byte in b"HTTP/1.1 200 OK\r\n" + b"X-Slow: 1\r\n" * 1000:
+                    if self._stop.is_set():
+                        return
+                    connection.sendall(bytes([byte]))
+                    time.sleep(0.05)
+        except OSError:
+            return
+
+    def stop(self):
+        self._stop.set()
+        self._listener.close()
+        # Let any abandoned lookup see its connection close and finish before the test ends.
+        for thread in threading.enumerate():
+            if thread.name == "backblast-weather":
+                thread.join(timeout=5)
+
+
+@pytest.fixture
+def trickling_server():
+    server = TricklingServer()
+    yield server
+    server.stop()
+
+
+@pytest.fixture
+def trickling_tls_server(tmp_path, monkeypatch):
+    """A trickling HTTPS server whose self-signed certificate requests is told to trust."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "cert.pem"
+    key_path = tmp_path / "key.pem"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_path, key_path)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(cert_path))
+    server = TricklingServer(context)
+    yield server
+    server.stop()
+
+
+def _point_lookups_at(monkeypatch, url):
+    monkeypatch.setattr(weather, "NWS_BASE_URL", url)
+    monkeypatch.setattr(weather, "OPEN_METEO_URL", url)
+    monkeypatch.setattr(weather, "TOTAL_BUDGET_SECONDS", 1.0)
+    monkeypatch.setattr(weather, "NWS_BUDGET_SECONDS", 0.5)
+
+
+def _lookups_running():
+    return any(thread.name == "backblast-weather" for thread in threading.enumerate())
+
+
+def _assert_the_lookup_stops():
+    gives_up_at = time.monotonic() + 1
+    while _lookups_running() and time.monotonic() < gives_up_at:
+        time.sleep(0.05)
+    assert not _lookups_running()
 
 
 def test_a_service_trickling_its_headers_cannot_hold_the_backblast(trickling_server, monkeypatch):
-    monkeypatch.setattr(weather, "NWS_BASE_URL", trickling_server)
-    monkeypatch.setattr(weather, "OPEN_METEO_URL", trickling_server)
-    monkeypatch.setattr(weather, "TOTAL_BUDGET_SECONDS", 1.0)
-    monkeypatch.setattr(weather, "NWS_BUDGET_SECONDS", 0.5)
+    _point_lookups_at(monkeypatch, trickling_server.url)
 
     started = time.monotonic()
     record = _capture()
@@ -654,20 +724,35 @@ def test_a_service_trickling_its_headers_cannot_hold_the_backblast(trickling_ser
 
 
 def test_the_abandoned_lookup_stops_while_the_service_keeps_trickling(trickling_server, monkeypatch):
-    monkeypatch.setattr(weather, "NWS_BASE_URL", trickling_server)
-    monkeypatch.setattr(weather, "OPEN_METEO_URL", trickling_server)
-    monkeypatch.setattr(weather, "TOTAL_BUDGET_SECONDS", 1.0)
-    monkeypatch.setattr(weather, "NWS_BUDGET_SECONDS", 0.5)
+    _point_lookups_at(monkeypatch, trickling_server.url)
 
     assert _capture() is None
 
-    def lookups_running():
-        return any(thread.name == "backblast-weather" for thread in threading.enumerate())
+    assert trickling_server.requests_received >= 1
+    _assert_the_lookup_stops()
 
-    gives_up_at = time.monotonic() + 1
-    while lookups_running() and time.monotonic() < gives_up_at:
-        time.sleep(0.05)
-    assert not lookups_running()
+
+def test_an_abandoned_https_lookup_stops_too(trickling_tls_server, monkeypatch):
+    _point_lookups_at(monkeypatch, trickling_tls_server.url)
+
+    assert _capture() is None
+
+    # The handshake succeeded, so the lookup was cut off mid-read over TLS.
+    assert trickling_tls_server.requests_received >= 1
+    _assert_the_lookup_stops()
+
+
+def test_an_abandoned_lookup_through_a_proxy_stops_too(trickling_server, monkeypatch):
+    for variable in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("HTTP_PROXY", trickling_server.url)
+    _point_lookups_at(monkeypatch, "http://weather.invalid")
+
+    assert _capture() is None
+
+    # The request reached the proxy rather than failing to resolve the made-up host.
+    assert trickling_server.requests_received >= 1
+    _assert_the_lookup_stops()
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():

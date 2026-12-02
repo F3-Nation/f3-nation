@@ -186,30 +186,43 @@ class _Reply:
 
 
 class _Sockets:
-    """The sockets one lookup opens, so the lookup can be cut off from another thread."""
+    """Handles on the connections one lookup opens, so another thread can cut it off.
+
+    Each handle is a duplicate of the connection's socket. TLS wrapping detaches the
+    original socket object, but shutting down any duplicate still breaks the connection
+    that the wrapped socket is reading from.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._sockets: list[socket.socket] = []
+        self._handles: list[socket.socket] = []
         self.cancelled = False
 
     def add(self, sock: socket.socket) -> None:
+        handle = sock.dup()
         with self._lock:
-            self._sockets.append(sock)
+            self._handles.append(handle)
             if self.cancelled:
-                _shut(sock)
+                _shut(handle)
 
     def cancel(self) -> None:
-        """Break every open connection, so a read in progress fails at once."""
+        """Break every connection, so a read in progress fails at once."""
         with self._lock:
             self.cancelled = True
-            for sock in self._sockets:
-                _shut(sock)
+            for handle in self._handles:
+                _shut(handle)
+
+    def close(self) -> None:
+        """Release the handles once the lookup has finished with its connections."""
+        with self._lock:
+            for handle in self._handles:
+                handle.close()
+            self._handles.clear()
 
 
-def _shut(sock: socket.socket) -> None:
+def _shut(handle: socket.socket) -> None:
     try:
-        sock.shutdown(socket.SHUT_RDWR)
+        handle.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass  # Already closed.
 
@@ -226,7 +239,6 @@ class _TrackedHTTPConnection(urllib3.connection.HTTPConnection):
 
 
 class _TrackedHTTPSConnection(urllib3.connection.HTTPSConnection):
-    # HTTPS wraps this raw socket in TLS; shutting it down breaks the TLS reads too.
     def _new_conn(self) -> socket.socket:
         sock = super()._new_conn()
         _thread_sockets.tracker.add(sock)
@@ -241,14 +253,28 @@ class _TrackedHTTPSConnectionPool(urllib3.HTTPSConnectionPool):
     ConnectionCls = _TrackedHTTPSConnection
 
 
+_TRACKED_POOLS = {"http": _TrackedHTTPConnectionPool, "https": _TrackedHTTPSConnectionPool}
+
+
+class _TrackedAdapter(requests.adapters.HTTPAdapter):
+    """Opens tracked connections, directly or through an HTTP(S) proxy from the environment."""
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = _TRACKED_POOLS
+
+    def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:
+        manager = super().proxy_manager_for(proxy, **proxy_kwargs)
+        # A SOCKS proxy has pool classes of its own; its lookups rely on the wait limit alone.
+        if not proxy.lower().startswith("socks"):
+            manager.pool_classes_by_scheme = _TRACKED_POOLS
+        return manager
+
+
 def _tracked_session(sockets: _Sockets) -> requests.Session:
-    """A session whose sockets `sockets.cancel()` can break. Call from the worker thread."""
+    """A session whose connections `sockets.cancel()` can break. Call from the worker thread."""
     _thread_sockets.tracker = sockets
-    adapter = requests.adapters.HTTPAdapter()
-    adapter.poolmanager.pool_classes_by_scheme = {
-        "http": _TrackedHTTPConnectionPool,
-        "https": _TrackedHTTPSConnectionPool,
-    }
+    adapter = _TrackedAdapter()
     session = requests.Session()
     session.mount("http://", adapter)
     session.mount("https://", adapter)
@@ -529,8 +555,11 @@ def _look_up(
     latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime, sockets: _Sockets
 ) -> Optional[dict]:
     """Try each source in turn; the record `capture_weather` returns. Never raises."""
-    with _tracked_session(sockets) as session:
-        return _try_sources(session, sockets, latitude, longitude, local_start, now)
+    try:
+        with _tracked_session(sockets) as session:
+            return _try_sources(session, sockets, latitude, longitude, local_start, now)
+    finally:
+        sockets.close()
 
 
 def _try_sources(
