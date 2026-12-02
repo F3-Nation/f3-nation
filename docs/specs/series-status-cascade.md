@@ -82,8 +82,12 @@ hard-deleting or regenerating instances.
   on the series, in place or as a status change. An instance without a series
   exception takes the series' value for each changed field, even where it had
   drifted from the series, and keeps its own value for every field the edit
-  didn't change. Drift in unchanged fields is fixed by
-  `pnpm db:repair:series-drift`, not by a series save.
+  didn't change. Start and end time count as one field: when either changes,
+  both are written, so a drifted date can't end before it starts. Drift in an
+  unchanged time, location, name, description or AO is fixed by
+  `pnpm db:repair:series-drift`, not by a series save. Caution: that repair
+  also gives every non-closed date the series' event types, which would undo
+  the per-date types AC-14 keeps.
 - **AC-13** — GIVEN the same edit THEN whichever of `isPrivate`, `orgId`,
   `highlight` and `meta` it writes go to every instance dated today or later,
   exception or not; a series made private hides every date.
@@ -91,9 +95,10 @@ hard-deleting or regenerating instances.
   when the series' event types changed, and instance tags only when the edit
   sends tags that differ from the series' (compared as sets, in any order).
   When they are written, every instance dated today or later takes the
-  series' new types or tags except a closed one, which keeps its own. An edit
-  that leaves them unchanged (say, only the description) leaves every date's
-  own types and tags alone. See
+  series' new types or tags except a closed one, which keeps its own; that
+  includes an open date that had its own types (provisional, pending Declan's
+  review). An edit that leaves them unchanged (say, only the description)
+  leaves every date's own types and tags alone. See
   [`should keep a date's own event types when only the series description changes`](../../packages/api/src/router/event.test.ts).
 
 ## 5. Roles & authorization (RBAC)

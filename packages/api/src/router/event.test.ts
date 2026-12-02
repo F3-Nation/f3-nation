@@ -5390,6 +5390,61 @@ describe("Event Router", () => {
         });
       });
 
+      it("should give a drifted date the series' whole time when only the series end time changes", async () => {
+        const { instances, unchangedInput, rowsById } =
+          await setUpSeriesForInPlaceEdit();
+
+        // The drifted date is 0600-0645. Writing only the new end time would
+        // leave it ending (0600) no later than it starts.
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          endTime: "0600",
+        });
+
+        const rows = await rowsById();
+        for (const instance of [instances.plain, instances.drifted]) {
+          expect(rows.get(instance.id)).toMatchObject({
+            startTime: "0530",
+            endTime: "0600",
+          });
+        }
+      });
+
+      it("should write only the changed fields when a series is reactivated with a new description", async () => {
+        const {
+          types,
+          tags,
+          instances,
+          unchangedInput,
+          typesOf,
+          tagsOf,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await db
+          .update(schema.events)
+          .set({ isActive: false })
+          .where(eq(schema.events.id, unchangedInput.id));
+
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          description: "Meet at the new track",
+          eventTagIds: [tags.t1],
+        });
+
+        const rows = await rowsById();
+        expect(rows.get(instances.plain.id)?.description).toBe(
+          "Meet at the new track",
+        );
+        expect(rows.get(instances.drifted.id)).toMatchObject({
+          startTime: "0600",
+          endTime: "0645",
+          description: "Meet at the new track",
+        });
+        expect(await typesOf(instances.ownTypes.id)).toEqual([types.b]);
+        expect(await typesOf(instances.closed.id)).toEqual([types.b]);
+        expect(await tagsOf(instances.closed.id)).toEqual([tags.t2]);
+      });
+
       it("should move a drifted date to the series' new start time when the series time changes", async () => {
         const { instances, unchangedInput, rowsById } =
           await setUpSeriesForInPlaceEdit();

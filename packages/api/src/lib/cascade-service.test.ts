@@ -392,11 +392,18 @@ describe("Cascade Service", () => {
         }),
       ).toEqual([
         "startTime",
+        "endTime",
         "isPrivate",
         "meta",
         "eventTypeIds",
         "eventTagIds",
       ]);
+    });
+
+    it("lists start and end time together when only one of them changed", () => {
+      expect(
+        changedInstanceFields(snapshot, { ...snapshot, endTime: "0600" }),
+      ).toEqual(["startTime", "endTime"]);
     });
   });
 

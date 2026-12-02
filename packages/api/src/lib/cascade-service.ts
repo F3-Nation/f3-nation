@@ -728,23 +728,34 @@ const sameIds = (a: number[], b: number[]) => {
  * The fields of a series that differ between two snapshots of it, in the form
  * updateFutureInstances takes, so a series edit writes only what it changed
  * to the series' future dates. Event type and tag ids are compared as sets.
+ * A change to either start or end time lists both, so a date never gets half
+ * of the series' new time.
  */
 export function changedInstanceFields(
   before: SeriesSnapshot,
   after: SeriesSnapshot,
 ): InstanceSyncField[] {
-  const fields: InstanceSyncField[] = (
-    [
-      "locationId",
-      "startTime",
-      "endTime",
-      "description",
-      "name",
-      "orgId",
-      "isPrivate",
-      "highlight",
-    ] as const
-  ).filter((field) => before[field] !== after[field]);
+  const fields: InstanceSyncField[] = [];
+  // Start and end time travel as a pair: writing one alone onto a date whose
+  // time drifted could leave it ending before it starts.
+  if (
+    before.startTime !== after.startTime ||
+    before.endTime !== after.endTime
+  ) {
+    fields.push("startTime", "endTime");
+  }
+  fields.push(
+    ...(
+      [
+        "locationId",
+        "description",
+        "name",
+        "orgId",
+        "isPrivate",
+        "highlight",
+      ] as const
+    ).filter((field) => before[field] !== after[field]),
+  );
   if (!isDeepStrictEqual(before.meta, after.meta)) fields.push("meta");
   if (!sameIds(before.eventTypeIds, after.eventTypeIds)) {
     fields.push("eventTypeIds");
