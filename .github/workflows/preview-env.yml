@@ -171,13 +171,13 @@ jobs:
             .
           # Mailpit SMTP sink for the api preview (#1718). Mirrored into
           # Artifact Registry like every other preview image rather than
-          # pulled by Cloud Run from Docker Hub (rate limits). Same pinned
-          # image as docker-compose.yml's mailpit service; keep them in sync.
-          docker pull --platform=linux/amd64 \
-            axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
-          docker tag \
-            axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e \
-            "${{ steps.meta.outputs.image_mailpit }}"
+          # pulled by Cloud Run from Docker Hub (rate limits). The pinned
+          # image is read from docker-compose.yml's mailpit service (yq ships
+          # on ubuntu-latest), so Renovate's docker-compose bumps reach the
+          # preview too. `-e` fails the step if the service or image is gone.
+          MAILPIT_SOURCE="$(yq -e '.services.mailpit.image' docker-compose.yml)"
+          docker pull --platform=linux/amd64 "${MAILPIT_SOURCE}"
+          docker tag "${MAILPIT_SOURCE}" "${{ steps.meta.outputs.image_mailpit }}"
           docker push "${{ steps.meta.outputs.image_db }}"
           docker push "${{ steps.meta.outputs.image_mailpit }}"
           docker push "${{ steps.meta.outputs.image_api }}"
