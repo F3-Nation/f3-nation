@@ -1,4 +1,5 @@
 import datetime
+import gzip
 import json
 import os
 import sys
@@ -142,9 +143,10 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 class FakeResponse:
     """A streamed `requests` response whose body is `payload` as JSON."""
 
-    def __init__(self, status_code, payload=None):
+    def __init__(self, status_code, payload=None, headers=None):
         self.status_code = status_code
         self._payload = payload
+        self.headers = headers or {}
 
     @property
     def raw(self):
@@ -544,6 +546,49 @@ def test_a_read_timeout_mid_body_counts_as_an_outage(http, caplog):
 
     assert _capture() is None
     assert "Traceback" not in caplog.text
+
+
+class GzipResponse(FakeResponse):
+    """A gzip body sent one byte per second of the patched clock (or all at once without one)."""
+
+    def __init__(self, payload, clock=None):
+        super().__init__(200, payload, headers={"Content-Encoding": "gzip"})
+        self._clock = clock
+
+    def chunks(self):
+        compressed = gzip.compress(json.dumps(self._payload).encode())
+        if self._clock is None:
+            yield compressed
+            return
+        for byte in compressed:
+            self._clock["now"] += 1.0
+            yield bytes([byte])
+
+
+def test_requests_ask_for_an_uncompressed_reply(http):
+    fake = http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo()})
+
+    _capture()
+
+    assert all(call["headers"]["Accept-Encoding"] == "identity" for call in fake.calls)
+
+
+def test_a_compressed_reply_is_decompressed(http):
+    open_meteo = _open_meteo()
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: GzipResponse(open_meteo._payload)})
+
+    assert _capture()["temperature_f"] == 27.9
+
+
+def test_a_trickling_compressed_reply_is_cut_off_at_the_deadline(http, monkeypatch):
+    clock = {"now": 0.0}
+    monkeypatch.setattr(weather.time, "monotonic", lambda: clock["now"])
+    points_payload = {"properties": {"timeZone": "America/New_York", "observationStations": STATIONS_URL}}
+    fake = http({POINTS_URL: GzipResponse(points_payload, clock), OPEN_METEO_URL: _open_meteo()})
+
+    assert _capture()["source"] == "open-meteo"
+    assert fake.urls() == [POINTS_URL, OPEN_METEO_URL]
+    assert clock["now"] <= weather.NWS_BUDGET_SECONDS + 1
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():

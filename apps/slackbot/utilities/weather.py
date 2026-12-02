@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import time
+import zlib
 from typing import Any, Optional
 
 import pytz
@@ -188,27 +189,45 @@ class _Budget:
         if remaining <= 0:
             raise _BudgetSpent()
         # Streamed so the deadline is checked as data arrives: the requests timeout
-        # bounds each wait for data, not a response that keeps trickling in. read1
-        # returns whatever has arrived, where iter_content waits for a full chunk.
+        # bounds each wait for data, not a response that keeps trickling in. Raw
+        # read1 returns whatever has arrived; reading decoded content instead keeps
+        # reading inside urllib3 until the decoder has output, past the deadline.
         with requests.get(
             url,
             params=params,
-            headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json, application/json"},
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/geo+json, application/json",
+                # The replies are small, and an uncompressed body needs no decoding here.
+                "Accept-Encoding": "identity",
+            },
             timeout=min(REQUEST_TIMEOUT_SECONDS, remaining),
             stream=True,
         ) as response:
             body = bytearray()
             while True:
                 try:
-                    chunk = response.raw.read1(8192, decode_content=True)
+                    chunk = response.raw.read1(8192, decode_content=False)
                 except urllib3.exceptions.HTTPError as error:
                     # Raw reads raise urllib3's errors; report them as the outage they are.
                     raise requests.ConnectionError(error) from error
                 if not chunk:
-                    return _Reply(response.status_code, bytes(body))
+                    encoding = response.headers.get("Content-Encoding", "")
+                    return _Reply(response.status_code, _decompressed(bytes(body), encoding))
                 body.extend(chunk)
                 if time.monotonic() > self._deadline:
                     raise _BudgetSpent()
+
+
+def _decompressed(body: bytes, encoding: str) -> bytes:
+    """The body as sent before compression, for a server that compresses anyway."""
+    encoding = encoding.strip().lower()
+    if encoding in ("", "identity"):
+        return body
+    if encoding in ("gzip", "x-gzip", "deflate"):
+        # Accepts both gzip and zlib framing.
+        return zlib.decompress(body, wbits=zlib.MAX_WBITS | 32)
+    raise ValueError(f"unsupported Content-Encoding {encoding!r}")
 
 
 def _iso_z(moment: datetime.datetime) -> str:
