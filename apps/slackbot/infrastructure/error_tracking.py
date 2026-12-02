@@ -9,7 +9,7 @@ plus the app name), so PostHog alerts and filters work across apps.
 It sends nothing unless `POSTHOG_KEY` is set and `SLACKBOT_ENV` is `staging` or
 `production`. No person data is sent: one fixed distinct id per app, no person
 profile, no code variables, and message text is scrubbed of emails, phone
-numbers, Slack user ids, tokens and SQL parameters before it leaves.
+numbers, Slack user ids, tokens, URL credentials and SQL values before it leaves.
 """
 
 from __future__ import annotations
@@ -27,20 +27,49 @@ from posthog import Posthog
 
 ENVIRONMENTS = {"production": "prod", "staging": "staging"}
 FLUSH_TIMEOUT_SECONDS = 2.0
+# Per-request timeout, as the JS exporter's posthog-node client uses.
+SEND_TIMEOUT_SECONDS = 3.0
 MAX_MESSAGE_LENGTH = 1000
 
 # A message that starts with a dot-namespaced event name, e.g.
 # "slack.modal.update_failed error=not_found".
 _EVENT_NAME = re.compile(r"^([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)(?=$|[\s:])")
+# A trailing segment that makes the "name" a file or a host, e.g. "main.py failed" or "slack.com timed out".
+_NOT_EVENT_SUFFIXES = frozenset(
+    {
+        "py",
+        "pyc",
+        "js",
+        "ts",
+        "json",
+        "yml",
+        "yaml",
+        "toml",
+        "txt",
+        "csv",
+        "html",
+        "md",
+        "sh",
+        "com",
+        "org",
+        "net",
+        "io",
+    }
+)
 
 _SCRUBBERS: list[tuple[re.Pattern[str], str]] = [
     # SQLAlchemy appends bound parameters to the error text.
     (re.compile(r"\[parameters: [^\n]*"), "[parameters: <redacted>]"),
     # Postgres constraint details echo the row's values.
     (re.compile(r"(Key \([^)]*\))=\([^)]*\)"), r"\1=(<redacted>)"),
+    # psycopg2's NOT NULL / CHECK violations echo the whole row.
+    (re.compile(r"(Failing row contains )\(.*?\)"), r"\1(<redacted>)"),
+    # Credentials in a URL, e.g. postgresql://user:pass@host. Before the email
+    # pattern, which would otherwise eat "pass@host".
+    (re.compile(r"(://[^:/\s]+:)[^@\s]+@"), r"\1<redacted>@"),
     # slack_sdk puts the whole response body in SlackApiError's text.
     (re.compile(r"The server responded with: \{.*\}", re.DOTALL), "The server responded with: <redacted>"),
-    (re.compile(r"\bxox[a-z]-[A-Za-z0-9-]+"), "<slack_token>"),
+    (re.compile(r"\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]+"), "<slack_token>"),
     (re.compile(r"\bBearer\s+\S+", re.IGNORECASE), "Bearer <redacted>"),
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<email>"),
     (re.compile(r"\+\d{10,15}\b|\(?\b\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b"), "<phone>"),
@@ -65,8 +94,9 @@ def scrub(text: str) -> str:
 
 
 def _scrub_event(event: Any) -> Any:
-    # before_send hook: the SDK builds each exception's value from str(exc),
-    # which can carry SQL parameters or a Slack response body.
+    # before_send hook: the SDK builds each exception's value from exc.message,
+    # exc.detail or str(exc), any of which can carry SQL parameters or a Slack
+    # response body.
     properties = event.get("properties") or {}
     for entry in properties.get("$exception_list") or []:
         if isinstance(entry, dict) and isinstance(entry.get("value"), str):
@@ -79,10 +109,16 @@ def event_name(record: logging.LogRecord) -> str | None:
     json_fields = getattr(record, "json_fields", None)
     if isinstance(json_fields, dict):
         candidate = json_fields.get("event")
-        if isinstance(candidate, str) and _EVENT_NAME.fullmatch(candidate):
+        if (
+            isinstance(candidate, str)
+            and _EVENT_NAME.fullmatch(candidate)
+            and candidate.rsplit(".", 1)[1] not in _NOT_EVENT_SUFFIXES
+        ):
             return candidate
     match = _EVENT_NAME.match(record.getMessage())
-    return match.group(1) if match else None
+    if match is None or match.group(1).rsplit(".", 1)[1] in _NOT_EVENT_SUFFIXES:
+        return None
+    return match.group(1)
 
 
 class PostHogErrorHandler(logging.Handler):
@@ -122,17 +158,18 @@ class PostHogErrorHandler(logging.Handler):
         }
         if event:
             properties["event"] = event
-            properties["$exception_fingerprint"] = event
 
         exc_info = record.exc_info
         if exc_info and exc_info[1] is not None:
+            # A real exception: PostHog groups it by its stack, so one event
+            # name covering many failures (slack.handler.failed) still splits
+            # into one issue per cause.
             exception: BaseException = exc_info[1]
         else:
             exception = LoggedError(scrub(record.getMessage())[:MAX_MESSAGE_LENGTH])
-            if not event:
-                # No stack to group on: group by the logging call site so ids
-                # in the message don't split one error into many issues.
-                properties["$exception_fingerprint"] = f"{record.name}:{record.funcName}:{record.lineno}"
+            # No stack to group on: the event name, or else the logging call
+            # site, so ids in the message don't split one error into many issues.
+            properties["$exception_fingerprint"] = event or f"{record.name}:{record.funcName}:{record.lineno}"
 
         self.client.capture_exception(
             exception,
@@ -150,6 +187,25 @@ def _settings() -> tuple[str, str] | None:
     return key, environment
 
 
+def build_client(key: str, **overrides: Any) -> Posthog:
+    """The PostHog client with this module's settings; `overrides` exist for tests."""
+    options: dict[str, Any] = {
+        "host": os.environ.get("POSTHOG_HOST") or None,
+        "disable_geoip": True,
+        "enable_exception_autocapture": False,
+        "capture_exception_code_variables": False,
+        "before_send": _scrub_event,
+        # Send each report as soon as it's queued, during the request that
+        # logged it, rather than batching: Cloud Run may throttle CPU between
+        # requests, which would hold a batch until the next one.
+        "flush_at": 1,
+        "flush_interval": 1.0,
+        "timeout": SEND_TIMEOUT_SECONDS,
+    }
+    options.update(overrides)
+    return Posthog(key, **options)
+
+
 def install_error_tracking(app: str) -> PostHogErrorHandler | None:
     """Attach the PostHog handler to the root logger; return None when reporting is off."""
     global _client
@@ -162,14 +218,7 @@ def install_error_tracking(app: str) -> PostHogErrorHandler | None:
         if isinstance(existing, PostHogErrorHandler):
             return existing
     if _client is None:
-        _client = Posthog(
-            key,
-            host=os.environ.get("POSTHOG_HOST") or None,
-            disable_geoip=True,
-            enable_exception_autocapture=False,
-            capture_exception_code_variables=False,
-            before_send=_scrub_event,
-        )
+        _client = build_client(key)
     handler = PostHogErrorHandler(_client, app, environment)
     root.addHandler(handler)
     # Under gunicorn (the service) the worker re-installs its own SIGTERM
@@ -177,7 +226,7 @@ def install_error_tracking(app: str) -> PostHogErrorHandler | None:
     # first-out, so this 2-second flush runs before the SDK's 1-second one.
     atexit.register(flush_error_tracking)
     # The scripts job runs as a plain process, where SIGTERM would otherwise
-    # end it without running atexit.
+    # end it without running its finally block or atexit.
     _install_sigterm_flush()
     return handler
 
@@ -193,7 +242,12 @@ def flush_error_tracking(timeout_seconds: float = FLUSH_TIMEOUT_SECONDS) -> None
 
 
 def _install_sigterm_flush() -> None:
-    """Flush on SIGTERM, then hand the signal to whatever handled it before (e.g. gunicorn)."""
+    """Turn SIGTERM into SystemExit so `finally` blocks and atexit (which flush) run.
+
+    A handler installed earlier (e.g. gunicorn's) is called instead. Nothing
+    flushes inside the signal handler itself: it may have interrupted code
+    holding the SDK's locks.
+    """
     global _sigterm_handler
     try:
         previous = signal.getsignal(signal.SIGTERM)
@@ -203,12 +257,10 @@ def _install_sigterm_flush() -> None:
         return
 
     def on_sigterm(signum: int, frame: FrameType | None) -> None:
-        flush_error_tracking()
         if callable(previous):
             previous(signum, frame)
         elif previous != signal.SIG_IGN:
-            signal.signal(signum, signal.SIG_DFL)
-            os.kill(os.getpid(), signum)
+            raise SystemExit(128 + signum)
 
     try:
         signal.signal(signal.SIGTERM, on_sigterm)

@@ -81,15 +81,19 @@ def test_critical_record_is_sent_as_fatal(test_logger, client):
     assert kwargs["level"] == "fatal"
 
 
-def test_record_with_exception_sends_that_exception(test_logger, client):
+def test_record_with_exception_sends_that_exception_grouped_by_its_stack(test_logger, client):
     try:
         raise ValueError("boom")
     except ValueError as exc:
         raised = exc
-        test_logger.exception("slack.thing.failed id=%s", 42)
+        test_logger.exception("slack.handler.failed type=%s", "view_submission")
     exception, kwargs = client.captures[0]
     assert exception is raised
     assert kwargs["level"] == "error"
+    # The event name is kept for filtering, but a real exception is grouped by
+    # PostHog on its stack, not collapsed into one issue per event name.
+    assert kwargs["properties"]["event"] == "slack.handler.failed"
+    assert "$exception_fingerprint" not in kwargs["properties"]
 
 
 def test_record_without_exception_sends_a_synthetic_one_with_the_message(test_logger, client):
@@ -132,7 +136,17 @@ def test_exception_without_event_name_is_grouped_by_posthog(test_logger, client)
     assert "$exception_fingerprint" not in client.captures[0][1]["properties"]
 
 
-@pytest.mark.parametrize("message", ["Error with sendmail", "SdkBlockView.update_modal failed", "slack."])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Error with sendmail",
+        "SdkBlockView.update_modal failed",
+        "slack.",
+        "main.py failed to start",
+        "app.py: boom",
+        "slack.com timed out",
+    ],
+)
 def test_ordinary_messages_have_no_event_name(test_logger, client, message):
     test_logger.error(message)
     assert "event" not in client.captures[0][1]["properties"]
@@ -166,6 +180,10 @@ def test_properties_carry_app_and_environment_and_no_person_data(test_logger, cl
         ("Authorization: Bearer abc.def.ghi", "abc.def.ghi"),
         ("user U012ABCDEF9 missing", "U012ABCDEF9"),
         ("Key (email)=(member@example.invalid) already exists. Key (name)=(Synthetic Name)", "Synthetic Name"),
+        ("DETAIL:  Failing row contains (12, Synthetic Name, null, 2026-12-01).", "Synthetic Name"),
+        ("socket token xapp-1-A012-345-abcdef rejected", "xapp-1-A012-345-abcdef"),
+        ("could not connect to postgresql://f3user:p%40ss!word@db.internal:5432/f3", "p%40ss!"),
+        ("could not connect to postgresql://f3user:p%40ss!word@db.internal:5432/f3", "word@"),
     ],
 )
 def test_scrub_removes_person_data_and_credentials(text, secret):
@@ -177,15 +195,65 @@ def test_scrub_keeps_ordinary_error_codes():
     assert error_tracking.scrub(text) == text
 
 
-def test_scrub_hook_cleans_exception_values_from_provider_errors():
-    database = str(StatementError("query failed", "SELECT 1", {"email": "member@example.invalid"}, None))
-    slack = str(SlackApiError("request failed", {"ok": False, "error": "x", "real_name": "Synthetic Name"}))
-    event = {"properties": {"$exception_list": [{"value": database}, {"value": slack}]}}
-    cleaned = error_tracking._scrub_event(event)
-    values = " ".join(entry["value"] for entry in cleaned["properties"]["$exception_list"])
-    assert "member@example.invalid" not in values
-    assert "Synthetic Name" not in values
-    assert "query failed" in values
+class ErrorWithMessage(Exception):
+    def __init__(self, message):
+        super().__init__("safe text")
+        self.message = message
+
+
+class ErrorWithDetail(Exception):
+    def __init__(self, detail):
+        super().__init__("safe text")
+        self.detail = detail
+
+
+@pytest.mark.parametrize(
+    "error,secret,kept",
+    [
+        (
+            StatementError("query failed", "SELECT 1", {"email": "member@example.invalid"}, None),
+            "member@example.invalid",
+            "query failed",
+        ),
+        (
+            SlackApiError("request failed", {"ok": False, "error": "x", "real_name": "Synthetic Name"}),
+            "Synthetic Name",
+            "request failed",
+        ),
+        # The SDK reads exc.message, then exc.detail, before str(exc).
+        (ErrorWithMessage("lookup failed for member@example.invalid"), "member@example.invalid", "lookup failed"),
+        (ErrorWithDetail({"error": "bad", "email": "member@example.invalid"}), "member@example.invalid", "bad"),
+    ],
+)
+def test_real_sdk_events_have_scrubbed_exception_values(error, secret, kept):
+    recorded = []
+
+    def record_and_drop(event):
+        # Run the module's hook, then drop the event: nothing is ever sent.
+        recorded.append(error_tracking._scrub_event(event))
+        return None
+
+    client = error_tracking.build_client("phc_synthetic", send=False, sync_mode=True, before_send=record_and_drop)
+    logger = logging.getLogger("tests.error_tracking.real_sdk")
+    handler = PostHogErrorHandler(client, "slackbot", "staging")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        try:
+            raise error
+        except Exception:
+            logger.exception("slack.thing.failed")
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = True
+
+    assert len(recorded) == 1
+    properties = recorded[0]["properties"]
+    values = " ".join(entry["value"] for entry in properties["$exception_list"])
+    assert secret not in values
+    assert kept in values
+    assert properties["$process_person_profile"] is False
+    assert recorded[0]["distinct_id"] == "slackbot"
 
 
 def test_send_failure_does_not_raise_and_is_logged_below_error(caplog):
@@ -204,6 +272,25 @@ def test_send_failure_does_not_raise_and_is_logged_below_error(caplog):
     warnings = [r for r in caplog.records if r.name == error_tracking.__name__]
     assert [r.levelno for r in warnings] == [logging.WARNING]
     assert "send_failed" in warnings[0].getMessage()
+
+
+def test_an_error_logged_while_sending_is_not_reported_again(test_logger):
+    class LoggingClient(RecordingClient):
+        def capture_exception(self, exception, **kwargs):
+            super().capture_exception(exception, **kwargs)
+            # e.g. a library the SDK calls logs an error on this thread.
+            test_logger.error("nested.send.failed")
+
+    handler = test_logger.handlers[0]
+    handler.client = LoggingClient()
+    test_logger.error("slack.thing.failed")
+    assert [str(exception) for exception, _ in handler.client.captures] == ["slack.thing.failed"]
+    # The guard resets, so the next record is sent.
+    test_logger.error("slack.other.failed")
+    assert [str(exception) for exception, _ in handler.client.captures] == [
+        "slack.thing.failed",
+        "slack.other.failed",
+    ]
 
 
 def test_sdk_logger_records_are_not_reported(test_logger, client):
@@ -246,6 +333,10 @@ def test_install_configures_client_without_person_or_variable_capture(enabled, m
     assert client.init_kwargs["enable_exception_autocapture"] is False
     assert client.init_kwargs["disable_geoip"] is True
     assert client.init_kwargs["before_send"] is error_tracking._scrub_event
+    # Each report is sent as soon as it's queued, during the request that logged it.
+    assert client.init_kwargs["flush_at"] == 1
+    assert client.init_kwargs["flush_interval"] == 1.0
+    assert client.init_kwargs["timeout"] == 3.0
     assert handler.app == "slackbot-scripts"
 
 
@@ -276,14 +367,29 @@ def test_flush_uses_a_timeout_and_never_raises(enabled, monkeypatch):
     error_tracking.flush_error_tracking()
 
 
-def test_sigterm_flushes_then_calls_the_previous_handler(enabled):
+def test_sigterm_calls_the_previous_handler_without_flushing_in_the_handler(enabled):
     calls = []
     signal.signal(signal.SIGTERM, lambda signum, frame: calls.append(("previous", signum)))
     error_tracking.install_error_tracking(app="slackbot")
     client = error_tracking._client
 
-    current = signal.getsignal(signal.SIGTERM)
-    current(signal.SIGTERM, None)
+    signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
 
-    assert client.flushes == [error_tracking.FLUSH_TIMEOUT_SECONDS]
     assert calls == [("previous", signal.SIGTERM)]
+    assert client.flushes == []
+
+
+def test_sigterm_with_default_handling_exits_so_finally_blocks_flush(enabled):
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    error_tracking.install_error_tracking(app="slackbot")
+    client = error_tracking._client
+
+    with pytest.raises(SystemExit) as exited:
+        try:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        finally:
+            assert client.flushes == []
+            error_tracking.flush_error_tracking()
+
+    assert exited.value.code == 128 + signal.SIGTERM
+    assert client.flushes == [error_tracking.FLUSH_TIMEOUT_SECONDS]
