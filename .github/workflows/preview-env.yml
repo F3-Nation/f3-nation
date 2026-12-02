@@ -3,8 +3,9 @@ name: Preview Environment
 # Per-PR Cloud Run preview environments (AI-SDLC sandbox pilot, F3-56 + F3-57).
 # - Opt-in: PRs only get an environment while they carry the `preview` label.
 # - Stack per PR: pr-<n>-api (api app + seeded Postgres sidecar on localhost,
-#   F3-57), pr-<n>-auth (SSO/OIDC server + its own copy of the seeded
-#   Postgres sidecar) and pr-<n>-map pointed at them. Scale-to-zero, max 1
+#   F3-57, plus a Mailpit SMTP sink so its emails don't fail, #1718),
+#   pr-<n>-auth (SSO/OIDC server + its own copy of the seeded Postgres
+#   sidecar) and pr-<n>-map pointed at them. Scale-to-zero, max 1
 #   instance. Sessions cross run.app hosts via bearer JWTs / server-side
 #   cookie forwarding, never shared cookies — see docs/PREVIEW_AUTH.md.
 # - The DB is baked at deploy time: drizzle migrations + the deterministic
@@ -97,6 +98,7 @@ jobs:
             echo "image_api=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-api:${TAG}"
             echo "image_auth=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-auth:${TAG}"
             echo "image_db=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-preview-db:${TAG}"
+            echo "image_mailpit=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-preview-mailpit:${TAG}"
             # Cloud Run URLs are deterministic, so services can know their own
             # public URLs before they exist.
             echo "url_map=https://pr-${PR}-map-${PROJECT_NUMBER}.${REGION}.run.app"
@@ -167,17 +169,28 @@ jobs:
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${{ secrets.PREVIEW_POSTHOG_KEY }}" \
             --tag "${{ steps.meta.outputs.image_map }}" \
             .
+          # Mailpit SMTP sink for the api preview (#1718). Mirrored into
+          # Artifact Registry like every other preview image rather than
+          # pulled by Cloud Run from Docker Hub (rate limits). Same pinned
+          # image as docker-compose.yml's mailpit service; keep them in sync.
+          docker pull --platform=linux/amd64 \
+            axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+          docker tag \
+            axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e \
+            "${{ steps.meta.outputs.image_mailpit }}"
           docker push "${{ steps.meta.outputs.image_db }}"
+          docker push "${{ steps.meta.outputs.image_mailpit }}"
           docker push "${{ steps.meta.outputs.image_api }}"
           docker push "${{ steps.meta.outputs.image_auth }}"
           docker push "${{ steps.meta.outputs.image_map }}"
 
-      - name: Deploy api + DB sidecar
+      - name: Deploy api + DB and Mailpit sidecars
         env:
           SERVICE_API: ${{ steps.meta.outputs.service_api }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           API_IMAGE: ${{ steps.meta.outputs.image_api }}
           DB_IMAGE: ${{ steps.meta.outputs.image_db }}
+          MAILPIT_IMAGE: ${{ steps.meta.outputs.image_mailpit }}
           API_URL: ${{ steps.meta.outputs.url_api }}
           MAP_URL: ${{ steps.meta.outputs.url_map }}
           AUTH_URL: ${{ steps.meta.outputs.url_auth }}
@@ -191,7 +204,7 @@ jobs:
           echo "::add-mask::${PROXY_CLIENT_IP_SECRET}"
           echo "PROXY_CLIENT_IP_SECRET=${PROXY_CLIENT_IP_SECRET}" >> "${GITHUB_ENV}"
           export PROXY_CLIENT_IP_SECRET
-          envsubst '${SERVICE_API} ${PR_NUMBER} ${RUNTIME_SA} ${API_IMAGE} ${DB_IMAGE} ${API_URL} ${MAP_URL} ${AUTH_URL} ${NEXT_PUBLIC_POSTHOG_KEY} ${PROXY_CLIENT_IP_SECRET}' \
+          envsubst '${SERVICE_API} ${PR_NUMBER} ${RUNTIME_SA} ${API_IMAGE} ${DB_IMAGE} ${MAILPIT_IMAGE} ${API_URL} ${MAP_URL} ${AUTH_URL} ${NEXT_PUBLIC_POSTHOG_KEY} ${PROXY_CLIENT_IP_SECRET}' \
             < .github/preview/api-service.template.yaml > /tmp/api-service.yaml
           gcloud run services replace /tmp/api-service.yaml \
             --region "${REGION}" --project "${PROJECT}" --quiet
