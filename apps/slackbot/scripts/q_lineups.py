@@ -20,6 +20,7 @@ from f3_data_models.models import (
 )
 from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
 from slack_sdk.models.metadata import Metadata
 from sqlalchemy import or_
 
@@ -232,9 +233,10 @@ def send_q_lineup_message(
     """
     Post the lineup (or update the existing message), joining the channel and retrying once if Slack refuses.
 
-    Returns False when the message could not be sent after the retry, including when the bot can't join
-    the channel; the failure is logged with Slack's error code. Returns True otherwise, including when the
-    workspace has no installation or no lineup channel. A failed token lookup raises.
+    Only a Slack refusal (``SlackApiError``) is retried. Returns False when Slack still refuses after the
+    retry, including when the bot can't join the channel; the failure is logged with Slack's error code.
+    Returns True otherwise, including when the workspace has no installation or no lineup channel. A failed
+    token lookup, any other error, or a failed write of the new message's ts raises.
     """
     calendar_button_block = ActionsBlock(
         elements=[
@@ -268,6 +270,7 @@ def send_q_lineup_message(
             channel_id = slack_settings.send_q_lineups_channel
         else:
             channel_id = None
+        posted = None
         for attempt in range(2):
             try:
                 if channel_id:
@@ -281,17 +284,15 @@ def send_q_lineup_message(
                             metadata=metadata,
                         )
                     else:
-                        resp = slack_client.chat_postMessage(
+                        posted = slack_client.chat_postMessage(
                             channel=channel_id,
                             text="Q Lineup",
                             blocks=blocks,
                             metadata=metadata,
                         )
-                        org.meta = org.meta or {}
-                        org.meta["q_lineup_ts"] = resp["ts"]
-                        DbManager.update_record(Org, org.id, {Org.meta: org.meta})
                 break  # successfully sent, break out of retry loop
-            except Exception as e:
+            except SlackApiError as e:
+                # Only Slack refusals are retried; anything else raises so a resend can't post the lineup twice.
                 context = {"team_id": slack_settings.team_id, "org_id": org.id}
                 if channel_id and attempt == 0:
                     log_error_event(
@@ -303,20 +304,26 @@ def send_q_lineup_message(
                     )
                     try:
                         slack_client.conversations_join(channel=channel_id)
-                    except Exception as join_error:
+                    except SlackApiError as join_error:
                         # The bot can't join (e.g. a private or archived channel), so a resend would fail the
-                        # same way. Slack's error code tells the region admin to invite the bot.
+                        # same way. Slack's error code and the channel tell the region admin to invite the bot.
                         log_error_event(
                             logging.getLogger(__name__),
                             "slack.q_lineups.send_failed",
                             join_error,
                             slack_method="conversations.join",
+                            channel_id=channel_id,
                             **context,
                         )
                         return False
                 else:
                     log_error_event(logging.getLogger(__name__), "slack.q_lineups.send_failed", e, **context)
                     return False  # ran out of tries
+        if posted is not None:
+            # Outside the Slack try: a failed write raises to the caller instead of re-posting the lineup.
+            org.meta = org.meta or {}
+            org.meta["q_lineup_ts"] = posted["ts"]
+            DbManager.update_record(Org, org.id, {Org.meta: org.meta})
     return True
 
 
@@ -347,6 +354,7 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
         Attendance,
         filters=[Attendance.event_instance_id == event_instance_id, Attendance.user_id == user_id],
     )
+    signed_up = not event_info.q_name
     if event_info.q_name:
         client.chat_postEphemeral(
             user=slack_user_id,
@@ -369,6 +377,7 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
                 )
             )
     # Update the Q Lineup
+    refreshed = True
     if send_q_lineup_method == "yes_per_ao":
         org_info = PreblastList()
         org_info.pull_data(
@@ -380,7 +389,7 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
             ],
         )
         blocks = build_lineup_blocks(org_info.items, event_info.org)
-        send_q_lineup_message(
+        refreshed = send_q_lineup_message(
             event_info.org,
             blocks,
             region_record,
@@ -407,7 +416,7 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
             blocks.append(SectionBlock(label=f"*{org.name}:*").as_form_field())
             events = [e for e in org_info.items if e.org.id == org.id]
             blocks.extend(build_lineup_blocks(events, org))
-        send_q_lineup_message(
+        refreshed = send_q_lineup_message(
             event_info.org,
             blocks,
             region_record,
@@ -415,6 +424,32 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
             week_end=this_week_end,
             update_channel_id=slack_channel_id,
             update_ts=body["message"]["ts"],
+        )
+    if signed_up and not refreshed:
+        notify_lineup_not_refreshed(client, slack_user_id, region_record.team_id, event_instance_id)
+
+
+LINEUP_NOT_REFRESHED_TEXT = (
+    "You're signed up as Q, but the lineup message couldn't be refreshed. "
+    "Ask a region admin to invite the bot to the lineup channel."
+)
+
+
+def notify_lineup_not_refreshed(client: WebClient, slack_user_id: str, team_id: str, event_instance_id: int) -> None:
+    """DM the member that their signup was saved but the lineup message wasn't refreshed.
+
+    A DM rather than an ephemeral: an ephemeral in a channel the bot can't access fails the same way the
+    refresh did. A failed DM is logged, not raised, because the signup itself was saved.
+    """
+    try:
+        client.chat_postMessage(channel=slack_user_id, text=LINEUP_NOT_REFRESHED_TEXT)
+    except Exception as e:
+        log_error_event(
+            logging.getLogger(__name__),
+            "slack.q_lineups.signup_notice_failed",
+            e,
+            team_id=team_id,
+            event_id=event_instance_id,
         )
 
 
