@@ -487,4 +487,30 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
     expect(activeInSource).not.toContain(seriesLocation.id);
     expect(activeInSource).not.toContain(defaultOnly.id);
   });
+
+  it("updateAO copies a default that a staying AO's series uses, and keeps the original active", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const stayingAo = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const shared = await createLocationIn(source.id);
+    await createSeries(movingAo.id, seriesLocation.id);
+    const stayingSeries = await createSeries(stayingAo.id, shared.id);
+    await setDefaultLocation(movingAo.id, shared.id);
+
+    await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
+
+    const movedDefaultId = await defaultLocationOf(movingAo.id);
+    if (movedDefaultId == null) throw new Error("AO lost its default location");
+    expect(movedDefaultId).not.toBe(shared.id);
+    expect(await locationById(movedDefaultId)).toMatchObject({
+      orgId: destination.id,
+      isActive: true,
+    });
+    expect(await seriesLocationOf(stayingSeries.id)).toBe(shared.id);
+    expect(await locationById(shared.id)).toMatchObject({
+      orgId: source.id,
+      isActive: true,
+    });
+  });
 });
