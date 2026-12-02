@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 import pytest
 import requests
+import urllib3
 
 from utilities import weather
 
@@ -145,8 +146,17 @@ class FakeResponse:
         self.status_code = status_code
         self._payload = payload
 
-    def iter_content(self, chunk_size=1):
+    @property
+    def raw(self):
+        return self
+
+    def chunks(self):
         yield json.dumps(self._payload).encode()
+
+    def read1(self, amt=None, decode_content=None):
+        if not hasattr(self, "_unread"):
+            self._unread = self.chunks()
+        return next(self._unread, b"")
 
     def __enter__(self):
         return self
@@ -469,7 +479,7 @@ class TricklingResponse(FakeResponse):
         super().__init__(200, payload)
         self._clock = clock
 
-    def iter_content(self, chunk_size=1):
+    def chunks(self):
         for byte in json.dumps(self._payload).encode():
             self._clock["now"] += 1.0
             yield bytes([byte])
@@ -522,6 +532,18 @@ def test_open_meteo_reads_the_next_days_midnight_for_a_late_start(http):
     assert record["observed_at"] == "2026-12-03T05:00:00Z"
     params = fake.calls[-1]["params"]
     assert (params["start_date"], params["end_date"]) == ("2026-12-02", "2026-12-03")
+
+
+class BrokenStreamResponse(FakeResponse):
+    def read1(self, amt=None, decode_content=None):
+        raise urllib3.exceptions.ReadTimeoutError(None, "/points", "read timed out")
+
+
+def test_a_read_timeout_mid_body_counts_as_an_outage(http, caplog):
+    http({POINTS_URL: BrokenStreamResponse(200), OPEN_METEO_URL: FakeResponse(404, {})})
+
+    assert _capture() is None
+    assert "Traceback" not in caplog.text
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():

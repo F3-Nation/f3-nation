@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import pytz
 import requests
+import urllib3
 
 from utilities.helper_functions import escape_mrkdwn
 
@@ -186,8 +187,9 @@ class _Budget:
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
             raise _BudgetSpent()
-        # Streamed so the deadline is checked between chunks: the requests timeout
-        # bounds each socket read, not a response that keeps trickling in.
+        # Streamed so the deadline is checked as data arrives: the requests timeout
+        # bounds each wait for data, not a response that keeps trickling in. read1
+        # returns whatever has arrived, where iter_content waits for a full chunk.
         with requests.get(
             url,
             params=params,
@@ -196,11 +198,17 @@ class _Budget:
             stream=True,
         ) as response:
             body = bytearray()
-            for chunk in response.iter_content(chunk_size=8192):
+            while True:
+                try:
+                    chunk = response.raw.read1(8192, decode_content=True)
+                except urllib3.exceptions.HTTPError as error:
+                    # Raw reads raise urllib3's errors; report them as the outage they are.
+                    raise requests.ConnectionError(error) from error
+                if not chunk:
+                    return _Reply(response.status_code, bytes(body))
                 body.extend(chunk)
                 if time.monotonic() > self._deadline:
                     raise _BudgetSpent()
-            return _Reply(response.status_code, bytes(body))
 
 
 def _iso_z(moment: datetime.datetime) -> str:
