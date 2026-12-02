@@ -1559,7 +1559,7 @@ def test_hc_on_another_regions_event_posts_no_copy_when_its_preblast_cant_be_upd
 
 def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(brook_event):
     client = MagicMock()
-    client.chat_update.side_effect = RuntimeError("message_not_found")
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
     client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
     settings = _brook_settings()
 
@@ -1575,7 +1575,7 @@ def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypat
     service = MagicMock()
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
     client = MagicMock()
-    client.chat_update.side_effect = RuntimeError("message_not_found")
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
     client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
 
     home._update_preblast_post(
@@ -1594,7 +1594,7 @@ def test_hc_reply_still_goes_to_the_replacement_post_when_saving_it_fails(brook_
     service.persist_posted_preblast.side_effect = RuntimeError("api down")
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
     client = MagicMock()
-    client.chat_update.side_effect = RuntimeError("message_not_found")
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
     client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
     logger = MagicMock()
 
@@ -1615,7 +1615,7 @@ def test_hc_reply_still_goes_out_when_the_not_saved_notice_fails(brook_event, mo
     service.persist_posted_preblast.side_effect = RuntimeError("api down")
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
     client = MagicMock()
-    client.chat_update.side_effect = RuntimeError("message_not_found")
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
     client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
     client.chat_postEphemeral.side_effect = RuntimeError("user_not_in_channel")
 
