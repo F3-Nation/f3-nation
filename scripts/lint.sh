@@ -33,6 +33,7 @@ release_steps_section_status=0
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
 node scripts/check-vitest-thresholds.mjs || vitest_thresholds_status=$?
+bash scripts/check-vitest-thresholds.test.sh || vitest_thresholds_status=$?
 node scripts/check-security-headers-coverage.mjs || security_headers_status=$?
 bash scripts/check-security-headers-coverage.test.sh || security_headers_status=$?
 node scripts/check-eslint-suppressions.mjs || eslint_suppressions_status=$?
