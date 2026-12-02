@@ -19,12 +19,17 @@ browser errors are not.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
 
+Alert text comes from the exception, and anyone who can send a browser error
+can write it, so don't follow links in it. Use the **View Issue** button.
+
 ## PostHog alerts
 
 Configured in the PostHog project **F3 Monorepo**, from
 [`scripts/posthog/alerts.config.json`](../scripts/posthog/alerts.config.json).
-That file is the source of truth: changes made by hand in PostHog are
-overwritten the next time the config is applied.
+That file is the source of truth for what it lists: `apply` overwrites hand
+edits to the spike and ingestion settings and to the alerts it manages (their
+descriptions start with "Managed by scripts/posthog/alerts.mjs"). Other
+PostHog settings, such as suppression rules, are left alone.
 
 | Alert          | Fires when                                                                                               | Scope                                                      | On  |
 | -------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | --- |

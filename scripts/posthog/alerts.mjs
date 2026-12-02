@@ -140,12 +140,19 @@ const viewButton = {
   ],
 };
 
+// Exception names and descriptions can be written by anyone who can send a
+// browser error to this project, so they're never read as Slack formatting:
+// sections that show them are plain_text, and the notification fallback
+// escapes the three characters Slack treats as markup (& first).
+const SAFE_NAME =
+  "{replaceAll(replaceAll(replaceAll(event.properties.name, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')}";
+
 // Message bodies follow PostHog's own alert wizard so these alerts look the
 // same as ones made in the UI. Spiking events have no `status` property.
 function messageFor(trigger) {
   if (trigger === "spiking") {
     return {
-      text: "Issue spiking: {event.properties.name}",
+      text: `Issue spiking: ${SAFE_NAME}`,
       blocks: [
         {
           type: "header",
@@ -153,9 +160,10 @@ function messageFor(trigger) {
         },
         {
           type: "section",
+          // Slack caps a section at 3000 characters.
           text: {
-            type: "mrkdwn",
-            text: "```{event.properties.name}: {substring(event.properties.description, 1, 1000)}```",
+            type: "plain_text",
+            text: "{substring(event.properties.name, 1, 140)}: {substring(event.properties.description, 1, 1000)}",
           },
         },
         {
@@ -178,7 +186,7 @@ function messageFor(trigger) {
       ? ["🔄", "Issue reopened"]
       : ["🔴", "New issue created"];
   return {
-    text: `${verb}: {event.properties.name}`,
+    text: `${verb}: ${SAFE_NAME}`,
     blocks: [
       {
         type: "header",
@@ -193,8 +201,8 @@ function messageFor(trigger) {
       {
         type: "section",
         text: {
-          type: "mrkdwn",
-          text: "```{substring(event.properties.description, 1, 150)}```",
+          type: "plain_text",
+          text: "{substring(event.properties.description, 1, 150)}",
         },
       },
       {
@@ -447,6 +455,9 @@ function client(config) {
     );
   }
   const host = (process.env.POSTHOG_CLI_HOST || config.host).replace(/\/$/, "");
+  // The key can change alert settings, so never send it unencrypted.
+  if (!host.startsWith("https://"))
+    throw new Error("POSTHOG_CLI_HOST must be an https:// URL");
   return createApi({ base: `${host}/api/projects/${config.projectId}`, key });
 }
 
@@ -589,12 +600,11 @@ async function backtest(config, flags) {
     multiplier: flags.multiplier ?? config.spikeDetection.multiplier,
     snoozeMinutes: flags.snooze ?? config.spikeDetection.snoozeMinutes,
   };
-  // Fetch enough history before the window to fill the first buckets'
-  // baselines and any snooze that carries into it.
-  const warmupMinutes = Math.max(
-    (HISTORY_BUCKETS + 1) * (BUCKET_SECONDS / 60),
-    spike.snoozeMinutes,
-  );
+  // Fetch enough history before the window to fill a baseline, plus one
+  // snooze: a spike judged on incomplete history can only happen in the first
+  // part, so any snooze it starts ends before the counted window.
+  const warmupMinutes =
+    (HISTORY_BUCKETS + 1) * (BUCKET_SECONDS / 60) + spike.snoozeMinutes;
   const countFrom = Math.floor(Date.now() / 1000) - days * 86400;
   const allRows = await hogql(
     api,
@@ -676,8 +686,9 @@ async function backtest(config, flags) {
   );
 }
 
-async function plan(config, { write, settingsOnly }) {
-  const api = client(config);
+// Reads PostHog and lists what differs from the config. `integrationId` is
+// looked up once per run and passed back in when re-reading after a write.
+async function readState(api, config, { settingsOnly, integrationId }) {
   const desired = desiredSettings(config);
   const [liveSpike, liveSettings] = await Promise.all([
     api("GET", "/error_tracking/spike_detection_config/"),
@@ -692,12 +703,6 @@ async function plan(config, { write, settingsOnly }) {
 
   let alertPlan = [];
   if (!settingsOnly) {
-    const integrationId = await slackIntegration(api, config);
-    if (integrationId === null) {
-      throw new Error(
-        "PostHog isn't connected to Slack yet (docs/ALERTING.md says how). Use --settings-only to apply the spike and ingestion settings without the alerts.",
-      );
-    }
     alertPlan = planAlerts(
       desiredAlerts(config, integrationId),
       await listManagedAlerts(api),
@@ -714,6 +719,24 @@ async function plan(config, { write, settingsOnly }) {
           `${a.action} alert "${a.body.name}" (${a.body.enabled ? "enabled" : "disabled"})`,
       ),
   ];
+  return { desired, spikeChanges, ingestionChanges, alertPlan, changes };
+}
+
+export async function plan(
+  config,
+  { write, settingsOnly, api = client(config) },
+) {
+  let integrationId = null;
+  if (!settingsOnly) {
+    integrationId = await slackIntegration(api, config);
+    if (integrationId === null) {
+      throw new Error(
+        "PostHog isn't connected to Slack yet (docs/ALERTING.md says how). Use --settings-only to apply the spike and ingestion settings without the alerts.",
+      );
+    }
+  }
+  const state = await readState(api, config, { settingsOnly, integrationId });
+  const { desired, spikeChanges, ingestionChanges, alertPlan, changes } = state;
   for (const a of alertPlan.filter((a) => a.action === "none")) {
     console.log(`alert ${a.trigger}: ${a.reason}`);
   }
@@ -726,28 +749,48 @@ async function plan(config, { write, settingsOnly }) {
   );
   if (!write) return;
 
-  // PATCH only the fields this config owns, so other settings stay as they are.
-  if (spikeChanges.length)
-    await api(
-      "PATCH",
-      "/error_tracking/spike_detection_config/update_config/",
-      desired.spike,
+  try {
+    // PATCH only the fields this config owns, so other settings stay as they are.
+    if (spikeChanges.length)
+      await api(
+        "PATCH",
+        "/error_tracking/spike_detection_config/update_config/",
+        desired.spike,
+      );
+    if (ingestionChanges.length)
+      await api(
+        "PATCH",
+        "/error_tracking/settings/update_settings/",
+        desired.ingestion,
+      );
+    for (const a of alertPlan) {
+      if (a.action === "create") await api("POST", "/hog_functions/", a.body);
+      if (a.action === "update")
+        await api("PATCH", `/hog_functions/${a.id}/`, a.body);
+    }
+  } catch (err) {
+    throw new Error(
+      `${err.message}\nSome changes may already be applied; run plan to see what's left.`,
+      { cause: err },
     );
-  if (ingestionChanges.length)
-    await api(
-      "PATCH",
-      "/error_tracking/settings/update_settings/",
-      desired.ingestion,
+  }
+
+  // A 2xx doesn't prove PostHog stored every field (it could ignore a renamed
+  // key), so read it back and fail if anything still differs.
+  const after = await readState(api, config, { settingsOnly, integrationId });
+  if (after.changes.length) {
+    throw new Error(
+      `PostHog accepted the changes but still differs from the config:\n  ${after.changes.join("\n  ")}`,
     );
-  for (const a of alertPlan) {
-    if (a.action === "create") await api("POST", "/hog_functions/", a.body);
-    if (a.action === "update")
-      await api("PATCH", `/hog_functions/${a.id}/`, a.body);
   }
   console.log("Done.");
 }
 
 async function sendTest(config) {
+  if (!config.alerts.spiking.enabled)
+    throw new Error(
+      "alerts.spiking is disabled in alerts.config.json, so there's no alert to test.",
+    );
   const api = client(config);
   // Only test an alert that matches the config, so a pass means the
   // configured channel works, not some older copy of the alert.
@@ -758,11 +801,7 @@ async function sendTest(config) {
     desiredAlerts(config, integrationId),
     await listManagedAlerts(api),
   ).find((a) => a.trigger === "spiking");
-  if (
-    spiking.action !== "none" ||
-    !spiking.id ||
-    !config.alerts.spiking.enabled
-  )
+  if (spiking.action !== "none" || !spiking.id)
     throw new Error(
       "The spiking alert in PostHog doesn't match the config; run apply first.",
     );

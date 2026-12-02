@@ -13,6 +13,7 @@ import {
   diffObject,
   ingestionOverflow,
   parseFlags,
+  plan,
   planAlerts,
   simulateSpikes,
   validateConfig,
@@ -62,6 +63,31 @@ test("config validation rejects bad values", () => {
   const missing = clone();
   delete missing.alerts.reopened;
   assert.match(validateConfig(missing).join(), /alerts\.reopened is missing/);
+
+  const stringEnabled = clone();
+  stringEnabled.alerts.created.enabled = "false";
+  assert.match(
+    validateConfig(stringEnabled).join(),
+    /alerts\.created\.enabled must be true or false/,
+  );
+
+  const emptyWhere = clone();
+  emptyWhere.alerts.reopened.where.environment = [];
+  assert.match(validateConfig(emptyWhere).join(), /must be a non-empty list/);
+});
+
+test("settings map each config value to its PostHog field", () => {
+  // Five different numbers, so swapping any two fields fails.
+  const config = clone();
+  config.spikeDetection = { threshold: 11, multiplier: 3, snoozeMinutes: 45 };
+  config.perIssueIngestionLimit = { events: 700, windowMinutes: 30 };
+  assert.deepEqual(desiredSettings(config), {
+    spike: { threshold: 11, multiplier: 3, snooze_duration_minutes: 45 },
+    ingestion: {
+      per_issue_rate_limit_value: 700,
+      per_issue_rate_limit_bucket_size_minutes: 30,
+    },
+  });
 });
 
 test("a null ingestion limit is valid and clears the limit", () => {
@@ -245,10 +271,46 @@ test("headers built from issue names stay under Slack's 150-character limit", ()
   for (const { trigger, body } of desiredAlerts(committed, 42)) {
     const header = body.inputs.blocks.value.find((b) => b.type === "header");
     if (trigger === "spiking") continue; // a fixed header, no issue name
+    assert.equal(header.text.type, "plain_text");
     assert.match(
       header.text.text,
       /substring\(event\.properties\.name, 1, 140\)/,
     );
+  }
+});
+
+test("exception text is never read as Slack formatting", () => {
+  // Anyone can send a browser exception, so its name and description must not
+  // be able to add links or @channel pings.
+  const texts = (block) =>
+    [block.text, ...(block.elements ?? [])].filter(
+      (t) => t && typeof t === "object" && "type" in t,
+    );
+  for (const { trigger, body } of desiredAlerts(committed, 42)) {
+    const shown = body.inputs.blocks.value
+      .flatMap(texts)
+      .filter((t) => /event\.properties\.(name|description)/.test(t.text));
+    assert.ok(shown.length > 0, trigger);
+    for (const t of shown) {
+      assert.equal(t.type, "plain_text", `${trigger}: ${t.text}`);
+      assert.doesNotMatch(t.text, /```/);
+    }
+    const description = shown.find((t) =>
+      t.text.includes("event.properties.description"),
+    );
+    assert.match(
+      description.text,
+      /substring\(event\.properties\.description, 1, \d+\)/,
+    );
+    // The notification fallback is mrkdwn, so the name is escaped there.
+    const fallback = body.inputs.text.value;
+    assert.ok(
+      fallback.includes(
+        "{replaceAll(replaceAll(replaceAll(event.properties.name, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')}",
+      ),
+      fallback,
+    );
+    assert.doesNotMatch(fallback, /\{event\.properties\.name\}/);
   }
 });
 
@@ -302,6 +364,33 @@ test("a changed property type counts as drift", () => {
   }));
   live[1].filters.properties[0].type = "person";
   assert.equal(planAlerts(desired, live)[1].action, "update");
+});
+
+test("every field the script owns counts as drift", () => {
+  const desired = desiredAlerts(committed, 42);
+  const fresh = () =>
+    desired.map((d, i) => ({ id: `id${i}`, ...structuredClone(d.body) }));
+  // Index 1 is the reopened alert, the only enabled one with a where filter.
+  const edits = [
+    (l) => (l[1].name = "renamed"),
+    (l) => (l[1].description = l[1].description + " edited"),
+    (l) => (l[1].enabled = false),
+    (l) => (l[1].filters.events[0].id = "$pageview"),
+    (l) => (l[1].filters.properties[0].key = "$lib"),
+    (l) => (l[1].filters.properties[0].value = ["staging"]),
+    (l) => (l[1].filters.properties[0].operator = "icontains"),
+    (l) => (l[1].filters.properties[0].type = "person"),
+    (l) => (l[1].inputs.slack_workspace.value = 7),
+    (l) => (l[1].inputs.channel.value = "C999"),
+    (l) => (l[1].inputs.text.value = "edited"),
+    (l) => (l[1].inputs.blocks.value[0].text.text = "edited"),
+    (l) => l[1].inputs.blocks.value.reverse(),
+  ];
+  for (const edit of edits) {
+    const live = fresh();
+    edit(live);
+    assert.equal(planAlerts(desired, live)[1].action, "update", String(edit));
+  }
 });
 
 test("managed alerts are matched by their tag, not their event filter", () => {
@@ -365,5 +454,97 @@ test("blocks that come back with reordered keys aren't drift", () => {
   assert.deepEqual(
     planAlerts(desired, live).map((p) => p.action),
     ["none", "none", "none"],
+  );
+});
+
+// An in-memory PostHog for plan/apply. Settings PATCHes store only the keys
+// listed in `keep`, to imitate an endpoint that ignores a field.
+function fakePostHog({ keep, failOn } = {}) {
+  const spike = {};
+  const settings = {};
+  const fns = new Map();
+  const calls = [];
+  const store = (target, body) => {
+    for (const [k, v] of Object.entries(body))
+      if (!keep || keep.includes(k)) target[k] = v;
+  };
+  const api = async (method, path, body) => {
+    calls.push(`${method} ${path}`);
+    if (failOn === `${method} ${path}`) throw new Error("PostHog said no");
+    if (path === "/integrations/")
+      return { results: [{ id: 42, kind: "slack" }] };
+    if (path === "/integrations/42/channels/")
+      return { channels: [{ id: committed.slackChannel.id }] };
+    if (path === "/error_tracking/spike_detection_config/") return spike;
+    if (path === "/error_tracking/settings/retrieve_settings/") return settings;
+    if (path.endsWith("/update_config/")) return store(spike, body);
+    if (path.endsWith("/update_settings/")) return store(settings, body);
+    if (method === "GET" && path.startsWith("/hog_functions/?"))
+      return { results: [...fns.values()], next: null };
+    if (method === "POST" && path === "/hog_functions/") {
+      const id = `fn${fns.size}`;
+      fns.set(id, { id, ...structuredClone(body) });
+      return fns.get(id);
+    }
+    const id = path.split("/")[2];
+    if (method === "GET") return structuredClone(fns.get(id));
+    if (method === "PATCH") return Object.assign(fns.get(id), body);
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+  return { api, calls };
+}
+
+async function quietly(fn) {
+  const log = console.log;
+  const lines = [];
+  console.log = (...args) => lines.push(args.join(" "));
+  try {
+    await fn();
+  } finally {
+    console.log = log;
+  }
+  return lines;
+}
+
+test("apply reads PostHog back and ends with Done when it matches", async () => {
+  const { api } = fakePostHog();
+  const lines = await quietly(() =>
+    plan(committed, { write: true, settingsOnly: false, api }),
+  );
+  assert.equal(lines.at(-1), "Done.");
+  const again = await quietly(() =>
+    plan(committed, { write: false, settingsOnly: false, api }),
+  );
+  assert.ok(again.includes("PostHog already matches the config."), again);
+});
+
+test("apply fails when PostHog accepts a write but doesn't store it", async () => {
+  // The spike endpoint drops `multiplier`, so it still differs afterwards.
+  const { api } = fakePostHog({
+    keep: [
+      "threshold",
+      "snooze_duration_minutes",
+      "per_issue_rate_limit_value",
+      "per_issue_rate_limit_bucket_size_minutes",
+    ],
+  });
+  await assert.rejects(
+    quietly(() => plan(committed, { write: true, settingsOnly: true, api })),
+    /still differs from the config:\n {2}spike detection multiplier: null -> 5/,
+  );
+});
+
+test("a failed write says earlier changes may already be applied", async () => {
+  const { api, calls } = fakePostHog({
+    failOn: "PATCH /error_tracking/settings/update_settings/",
+  });
+  await assert.rejects(
+    quietly(() => plan(committed, { write: true, settingsOnly: true, api })),
+    /PostHog said no\nSome changes may already be applied; run plan/,
+  );
+  assert.ok(
+    calls.includes(
+      "PATCH /error_tracking/spike_detection_config/update_config/",
+    ),
   );
 });
