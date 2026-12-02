@@ -494,7 +494,7 @@ export const meRouter = {
             ),
         })
         .refine((v) => v.userId !== undefined || v.searchTerm !== undefined, {
-          message: "Provide userId or searchTerm",
+          error: "Provide userId or searchTerm",
         }),
     )
     .route({

@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.3.0...analytics@1.4.0) (2026-12-01)
+
+
+### Features
+
+* **analytics,github:** deploy release cleanup as a schedulable Cloud Run job ([#1854](https://github.com/F3-Nation/f3-nation/issues/1854)) ([f1dd4db](https://github.com/F3-Nation/f3-nation/commit/f1dd4dbe71168940655c7a1f9d988a334ab01c2e))
+
+
+### Bug Fixes
+
+* **deps:** update python dependencies (non-major) ([#1905](https://github.com/F3-Nation/f3-nation/issues/1905)) ([6a8ddc6](https://github.com/F3-Nation/f3-nation/commit/6a8ddc687d7d9c809a07610bc9f12c9c353a5fd6))
+
 ## [1.3.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.2.2...analytics@1.3.0) (2026-11-24)
 
 

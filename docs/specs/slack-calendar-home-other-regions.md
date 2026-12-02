@@ -4,7 +4,8 @@
 
 ## 1. Summary
 
-Calendar Home opens on the Slack workspace's own region. From its filters a
+Calendar Home opens on the Slack workspace's own region, or on the member's
+saved view ([`slack-calendar-home-saved-view.md`](slack-calendar-home-saved-view.md)). From its filters a
 member can add regions near theirs, or any region found by name, and see those
 regions' events in the same list. They can HC, Un-HC and take an open Q on
 another region's event without joining that region's Slack, and the event's
@@ -45,7 +46,8 @@ region decides whether PAX from other regions may take its Qs this way.
 - **AC-2** — GIVEN the filter inputs are shown WHEN the workspace's region has
   a mapped location THEN a "Nearby regions" multi-select lists the other active
   regions whose centre lies within 25 miles of its centre, nearest first, each
-  labelled with its distance, none selected. A region's centre is the average
+  labelled with its distance, none selected unless the member's current
+  filters or saved view select them. A region's centre is the average
   position of the active, mapped locations on the region and its AOs. With no
   region in range the picker is not shown.
 - **AC-3** — GIVEN the filter inputs are shown WHEN the member types two or
@@ -136,7 +138,8 @@ apply only to that region's events.
 ## 6. Out of scope / non-goals
 
 - Editing another region's preblast from the member's workspace.
-- Saving a member's selected regions as their default.
+- Saving a member's selected regions as their default: see
+  [`slack-calendar-home-saved-view.md`](slack-calendar-home-saved-view.md).
 - The Nearby Special Events view.
 
 ## 7. Critical-path test cases

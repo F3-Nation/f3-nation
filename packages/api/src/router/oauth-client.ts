@@ -50,11 +50,11 @@ const clientScopesSchema = z
   .array(z.enum(SUPPORTED_OAUTH_SCOPES))
   .min(1)
   .refine((scopes) => scopes.includes("openid"), {
-    message:
+    error:
       "scopes must include openid: auth3 only serves OpenID Connect requests",
   })
   .refine((scopes) => new Set(scopes).size === scopes.length, {
-    message: "scopes must not repeat",
+    error: "scopes must not repeat",
   })
   .describe(
     `Scopes the client may request. Each must be one of ${SUPPORTED_OAUTH_SCOPES.join(", ")}, and openid is required.`,

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from utilities import storage
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CALLER_WORKFLOW = REPO_ROOT / ".github/workflows/deploy-slackbot.yml"
 OVERRIDE_FLAGS = {
@@ -105,6 +107,35 @@ def test_scripts_job_deploy_blocks_set_slackbot_environment_and_forward_flags():
     )
     assert staging_step["env"]["FLAGS"] == "${{ inputs.staging_flags || inputs.flags }}"
     assert prod_step["env"]["FLAGS"] == "${{ inputs.prod_flags || inputs.flags }}"
+
+
+@pytest.mark.parametrize("job_name", ["deploy-main", "deploy-scripts"])
+@pytest.mark.parametrize("flag_name", ["staging_flags", "prod_flags"])
+def test_deploys_do_not_mount_the_retired_slack_installation_buckets(job_name: str, flag_name: str):
+    # Slack installations live in `slack_spaces`; the old file buckets hold plain-text copies of long-lived bot tokens.
+    flags = _job(_workflow_jobs(CALLER_WORKFLOW), job_name)["with"][flag_name]
+    assert "oauth_installations" not in flags
+    assert "bot-oauth-installation" not in flags
+
+
+def _calendar_volume(flags_value: str) -> str:
+    [volume] = [token for token in shlex.split(flags_value) if token.startswith("--add-volume=name=calendar-images,")]
+    return volume
+
+
+# Deployed, calendar images are written and deleted through this mount, so it
+# alone decides which bucket they land in; it must match where storage builds
+# their public URLs, and Staging must never mount Production's bucket.
+@pytest.mark.parametrize("job_name", ["deploy-main", "deploy-scripts"])
+def test_calendar_volume_matches_where_storage_builds_calendar_urls(job_name):
+    job = _job(_workflow_jobs(CALLER_WORKFLOW), job_name)
+    assert _calendar_volume(job["with"]["staging_flags"]) == (
+        "--add-volume=name=calendar-images,type=cloud-storage,"
+        f"bucket=f3-public-images-staging,mount-options=only-dir={storage.CALENDAR_IMAGES}"
+    )
+    assert _calendar_volume(job["with"]["prod_flags"]) == (
+        f"--add-volume=name=calendar-images,type=cloud-storage,bucket={storage.CALENDAR_IMAGES_BUCKET}"
+    )
 
 
 @pytest.mark.parametrize(

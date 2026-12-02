@@ -2,6 +2,26 @@
 
 <!-- version list -->
 
+## [2.15.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.14.0...slackbot@2.15.0) (2026-12-01)
+
+
+### Features
+
+* **slackbot:** save Calendar Home filters as my default view ([#1910](https://github.com/F3-Nation/f3-nation/issues/1910)) ([afa9e43](https://github.com/F3-Nation/f3-nation/commit/afa9e4308e9e0c9562d7a5daed28a6483b9b3f9e))
+
+
+### Bug Fixes
+
+* **deps:** update python dependencies (non-major) ([#1905](https://github.com/F3-Nation/f3-nation/issues/1905)) ([6a8ddc6](https://github.com/F3-Nation/f3-nation/commit/6a8ddc687d7d9c809a07610bc9f12c9c353a5fd6))
+* **slackbot,github:** keep Staging calendar images out of Production's bucket ([#1897](https://github.com/F3-Nation/f3-nation/issues/1897)) ([5fbf1dc](https://github.com/F3-Nation/f3-nation/commit/5fbf1dcad01da94b7cf01307202fca5583df0739))
+* **slackbot:** allow clearing preblast location field on mobile ([#1789](https://github.com/F3-Nation/f3-nation/issues/1789)) ([2eb8aa5](https://github.com/F3-Nation/f3-nation/commit/2eb8aa580288ffcccbbb0187353a39e14d04fd0c))
+* **slackbot:** fail the achievement job when its Slack announcements fail ([#1824](https://github.com/F3-Nation/f3-nation/issues/1824)) ([e19dccd](https://github.com/F3-Nation/f3-nation/commit/e19dccde9d1b605da6b5e2fe0bf17f0363e12345))
+
+
+### Performance Improvements
+
+* **slackbot:** find Calendar Home events through the org_id index ([#1912](https://github.com/F3-Nation/f3-nation/issues/1912)) ([14df4d0](https://github.com/F3-Nation/f3-nation/commit/14df4d03007106fa803ab8f9ab8ce7f1579d17e4))
+
 ## [2.14.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.13.0...slackbot@2.14.0) (2026-11-29)
 
 
