@@ -229,7 +229,7 @@ This script does everything automatically:
   [the setup script](../scripts/local-setup.sh) for the directories it prepares.
 - Starts the four Docker containers
 - Waits for Postgres to be ready
-- Creates the GCS emulator buckets (`f3-public-images`, `f3-public-images-staging`, `f3nation-calendar-images`)
+- Creates the GCS emulator buckets (`f3-public-images`, `f3-public-images-staging`)
 - Runs all database migrations
 - Seeds the database with sample F3 org data
 
@@ -535,7 +535,9 @@ On Cloud Run the slackbot writes files under `/mnt`, where GCS buckets are mount
 | Files                                     | Emulator location                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------- |
 | Backblast photos, user avatars, org logos | `FILE_BUCKET_PREFIX` bucket (`f3-public-images-staging`), by folder |
-| Generated calendar images                 | `f3nation-calendar-images` bucket                                   |
+| Generated calendar images                 | `calendar-images/` folder of the `FILE_BUCKET_PREFIX` bucket        |
+
+Calendar images follow `SLACKBOT_ENV`: Production keeps them in the root of the `f3nation-calendar-images` bucket, whose `<region>-<week>.png` files websites embed; every other environment uses the `calendar-images/` folder, so Staging can't overwrite or delete Production's images.
 
 Slack's servers download message images themselves and can't reach `localhost`, so a block with an emulator image URL would be rejected. Locally, the slackbot posts a link to each emulator image instead of embedding it; open the link in your browser to see the stored file. Deployed, URLs point at `storage.googleapis.com` and images embed as usual.
 
@@ -553,12 +555,10 @@ Or, to keep other data but clear just the GCS volume:
 ```bash
 docker volume rm f3-local_gcs_data
 pnpm docker:up
-# then re-create the buckets the local apps write to:
-for bucket in f3-public-images-staging f3nation-calendar-images; do
-  curl -X POST http://localhost:9023/storage/v1/b \
-    -H "Content-Type: application/json" \
-    -d "{\"name\": \"$bucket\"}"
-done
+# then re-create the bucket the local apps write to:
+curl -X POST http://localhost:9023/storage/v1/b \
+  -H "Content-Type: application/json" \
+  -d '{"name": "f3-public-images-staging"}'
 ```
 
 ---
@@ -705,14 +705,12 @@ pnpm local:setup
 
 ### GCS bucket not found (404 on upload)
 
-The buckets need to be created after the emulator starts. Run:
+The bucket the local apps write to needs to be created after the emulator starts. Run:
 
 ```bash
-for bucket in f3-public-images-staging f3nation-calendar-images; do
-  curl -X POST http://localhost:9023/storage/v1/b \
-    -H "Content-Type: application/json" \
-    -d "{\"name\": \"$bucket\"}"
-done
+curl -X POST http://localhost:9023/storage/v1/b \
+  -H "Content-Type: application/json" \
+  -d '{"name": "f3-public-images-staging"}'
 ```
 
 ### Migrations failing

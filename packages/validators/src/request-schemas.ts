@@ -9,10 +9,10 @@ export const EventFields = z.object({
   eventName: z.string().min(3, "Event name must be at least 3 characters"),
   eventDayOfWeek: z.enum(DayOfWeek),
   eventStartTime: z.string().regex(/^\d{4}$/, {
-    message: "Start time must be in 24hr format (HHmm)",
+    error: "Start time must be in 24hr format (HHmm)",
   }),
   eventEndTime: z.string().regex(/^\d{4}$/, {
-    message: "End time must be in 24hr format (HHmm)",
+    error: "End time must be in 24hr format (HHmm)",
   }),
   eventStartDate: z.string().nullish(),
   eventDescription: z.string().optional(),

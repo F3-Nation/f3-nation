@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.13.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.0...admin@2.13.1) (2026-12-01)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.19.1
+
 ## [2.13.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.12.0...admin@2.13.0) (2026-11-29)
 
 

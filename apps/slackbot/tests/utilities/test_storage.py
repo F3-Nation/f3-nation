@@ -26,6 +26,7 @@ def mount_root(tmp_path, monkeypatch):
 @pytest.fixture
 def emulator(monkeypatch):
     monkeypatch.setenv("GCS_EMULATOR_HOST", "localhost:9023")
+    monkeypatch.setenv("SLACKBOT_ENV", "local")
     monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", "f3-public-images-staging")
     calls = []
 
@@ -52,18 +53,64 @@ def test_public_url_without_emulator_points_at_gcs(monkeypatch):
     assert storage.public_url("user-avatars", "U1.png") == (
         "https://storage.googleapis.com/f3-public-images/user-avatars/U1.png"
     )
-    assert storage.public_url(storage.CALENDAR_IMAGES, "1-current.png") == (
-        "https://storage.googleapis.com/f3nation-calendar-images/1-current.png"
-    )
+
+
+@pytest.mark.parametrize(
+    "deployment,bucket_prefix,expected",
+    [
+        (
+            "production",
+            "f3-public-images",
+            "https://storage.googleapis.com/f3nation-calendar-images/1-current.png",
+        ),
+        (
+            "staging",
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+        (
+            "local",
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+        (
+            "test",
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+        (
+            None,
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+    ],
+)
+def test_public_url_keeps_calendar_images_where_the_deployment_stores_them(
+    monkeypatch, deployment, bucket_prefix, expected
+):
+    if deployment is None:
+        monkeypatch.delenv("SLACKBOT_ENV", raising=False)
+    else:
+        monkeypatch.setenv("SLACKBOT_ENV", deployment)
+    monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", bucket_prefix)
+
+    assert storage.public_url(storage.CALENDAR_IMAGES, "1-current.png") == expected
+
+
+def test_calendar_image_location_rejects_unknown_deployment(monkeypatch):
+    monkeypatch.setenv("SLACKBOT_ENV", "prod")
+    with pytest.raises(ValueError, match="SLACKBOT_ENV"):
+        storage.public_url(storage.CALENDAR_IMAGES, "1-current.png")
 
 
 @pytest.mark.parametrize("host", ["localhost:9023", "http://localhost:9023", "http://localhost:9023/"])
 def test_public_url_with_emulator_points_at_emulator(monkeypatch, host):
     monkeypatch.setenv("GCS_EMULATOR_HOST", host)
+    monkeypatch.setenv("SLACKBOT_ENV", "local")
     monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", "f3-public-images-staging")
     assert storage.public_url("org-logos", "7.png") == f"{EMULATOR}/f3-public-images-staging/org-logos/7.png"
     assert storage.public_url(storage.CALENDAR_IMAGES, "1-next.png") == (
-        f"{EMULATOR}/f3nation-calendar-images/1-next.png"
+        f"{EMULATOR}/f3-public-images-staging/calendar-images/1-next.png"
     )
 
 
@@ -112,8 +159,8 @@ def test_writable_path_with_emulator_uploads_file_on_exit(emulator):
         assert emulator.calls == []
 
     [(_, request_url, kwargs)] = emulator.calls
-    assert request_url == f"{EMULATOR}/upload/storage/v1/b/f3nation-calendar-images/o"
-    assert kwargs["params"]["name"] == "1-current.png"
+    assert request_url == f"{EMULATOR}/upload/storage/v1/b/f3-public-images-staging/o"
+    assert kwargs["params"]["name"] == "calendar-images/1-current.png"
     assert kwargs["data"] == b"calendar"
 
 
@@ -163,7 +210,10 @@ def test_delete_without_emulator_removes_mounted_file(mount_root):
 def test_delete_with_emulator_deletes_object(emulator):
     storage.delete(storage.CALENDAR_IMAGES, "old.png")
 
-    assert emulator.calls[0][:2] == ("DELETE", f"{EMULATOR}/storage/v1/b/f3nation-calendar-images/o/old.png")
+    assert emulator.calls[0][:2] == (
+        "DELETE",
+        f"{EMULATOR}/storage/v1/b/f3-public-images-staging/o/calendar-images%2Fold.png",
+    )
 
 
 @pytest.mark.parametrize("status,error", [(404, FileNotFoundError), (500, requests.HTTPError)])
