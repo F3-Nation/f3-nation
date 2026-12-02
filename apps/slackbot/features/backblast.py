@@ -60,7 +60,7 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
-from utilities.weather import capture_weather, gloom_misery_index, weather_lines
+from utilities.weather import capture_weather, feels_like_f, gloom_misery_index, weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
 META_WEATHER = "weather"
@@ -971,7 +971,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
 
     weather = backblast_weather(event, location_id)
     pax_count = safe_convert(count, int) or 0
-    gmi = gloom_misery_index(safe_get(weather, "temperature_f"), pax_count) if weather else None
+    gmi = gloom_misery_index(feels_like_f(weather), pax_count)
     show_weather = region_record.backblast_weather_enabled is not False
     weather_text = "".join(f"\n{line}" for line in weather_lines(weather, pax_count)) if show_weather else ""
     weather_plain = (

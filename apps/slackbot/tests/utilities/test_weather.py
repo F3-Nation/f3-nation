@@ -42,14 +42,14 @@ def _captured(**overrides):
 def test_weather_lines_show_conditions_and_gmi_below_freezing():
     assert weather.weather_lines(_captured(), pax_count=5) == [
         '*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip',
-        "*GMI*: 🥶 9 (4° below freezing + 5 PAX)",
+        "*GMI*: 🥶 9 (feels like 4° below freezing + 5 PAX)",
     ]
 
 
 def test_weather_lines_plain_text_drops_mrkdwn_bold():
     assert weather.weather_lines(_captured(), pax_count=5, bold=False) == [
         'WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip',
-        "GMI: 🥶 9 (4° below freezing + 5 PAX)",
+        "GMI: 🥶 9 (feels like 4° below freezing + 5 PAX)",
     ]
 
 
@@ -86,6 +86,40 @@ def test_weather_lines_omit_gmi_at_freezing():
     assert weather.weather_lines(_captured(temperature_f=32, description="Clear"), pax_count=8) == [
         '*WEATHER*: ☀️ 32°F, Clear, 0.02" precip'
     ]
+
+
+def test_weather_lines_show_feels_like_and_base_gmi_on_it():
+    assert weather.weather_lines(_captured(feels_like_f=19.4), pax_count=5) == [
+        '*WEATHER*: 🌨️ 28°F (feels like 19°F), Light Snow, 0.02" precip',
+        "*GMI*: 🥶 18 (feels like 13° below freezing + 5 PAX)",
+    ]
+
+
+def test_gmi_applies_when_only_the_feels_like_is_below_freezing():
+    lines = weather.weather_lines(_captured(temperature_f=35, description="Breezy", feels_like_f=27), pax_count=4)
+    assert lines == [
+        '*WEATHER*: 💨 35°F (feels like 27°F), Breezy, 0.02" precip',
+        "*GMI*: 🥶 9 (feels like 5° below freezing + 4 PAX)",
+    ]
+
+
+def test_gmi_is_skipped_when_the_feels_like_is_above_freezing():
+    record = _captured(temperature_f=31, description="Clear", feels_like_f=33)
+    assert weather.weather_lines(record, pax_count=4) == ['*WEATHER*: ☀️ 31°F (feels like 33°F), Clear, 0.02" precip']
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        (_captured(feels_like_f=19.4), 19.4),
+        (_captured(), 28),
+        (None, None),
+        ({"status": "unavailable"}, None),
+    ],
+    ids=["feels_like", "air_temperature_fallback", "no_record", "unavailable"],
+)
+def test_feels_like_falls_back_to_air_temperature(record, expected):
+    assert weather.feels_like_f(record) == expected
 
 
 @pytest.mark.parametrize("record", [None, {"status": "unavailable"}])
@@ -227,11 +261,28 @@ def test_capture_uses_nearest_nws_observation_to_start_time(http):
         "relative_humidity_pct": 86,
         "wind_speed_mph": 9,
         "wind_chill_f": 19.0,
+        "feels_like_f": 19.0,
     }
     observations_call = fake.calls[-1]
     assert observations_call["params"] == {"start": "2026-12-02T09:00:00Z", "end": "2026-12-02T12:00:00Z"}
     assert all("User-Agent" in call["headers"] for call in fake.calls)
     assert all(0 < call["timeout"] <= 3 for call in fake.calls)
+
+
+def test_nws_feels_like_is_the_air_temperature_without_wind_chill(http):
+    calm = {"unitCode": "wmoUnit:degC", "value": None}
+    http(
+        {
+            POINTS_URL: _points(),
+            STATIONS_URL: _stations(),
+            OBSERVATIONS_URL: _observations(_observation("2026-12-02T10:51:00+00:00", windChill=calm)),
+        }
+    )
+
+    record = _capture()
+
+    assert "wind_chill_f" not in record
+    assert record["feels_like_f"] == record["temperature_f"] == 28.0
 
 
 def test_capture_returns_none_before_the_start_time(http):

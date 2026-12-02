@@ -6,9 +6,9 @@
 
 When a Q saves a backblast, the Slack app records the weather at the workout's
 location and start time: temperature, a short description of conditions, and
-precipitation. It adds a weather line to the backblast. When the temperature is
-below freezing, it also works out the **Gloom Misery Index (GMI)**: the whole
-degrees °F below 32 plus the number of PAX. The GMI gets its own line. Both are
+precipitation. It adds a weather line to the backblast. When the "feels like"
+temperature is below freezing, it also works out the **Gloom Misery Index
+(GMI)**: the whole degrees °F that it felt below 32, plus the number of PAX. The GMI gets its own line. Both are
 stored on the event instance so they can be reported on later. Weather is looked
 up once per event, so later edits reuse the stored reading.
 
@@ -39,11 +39,14 @@ up once per event, so later edits reuse the stored reading.
 
 `meta.weather` is one of:
 
-- `{"status": "captured", "source": "nws" | "open-meteo", "observed_at": <UTC ISO>, "temperature_f": <number>, ...}`.
+- `{"status": "captured", "source": "nws" | "open-meteo", "observed_at": <UTC ISO>, "temperature_f": <number>, "feels_like_f": <number>, ...}`.
   It may also hold `description`, `precipitation_last_hour_in`,
-  `relative_humidity_pct`, `wind_speed_mph`, and, depending on the source,
-  `station_id`, `wind_chill_f`, `heat_index_f` or `feels_like_f`. A field the
-  source left empty is left out.
+  `relative_humidity_pct`, `wind_speed_mph`, and, from NWS, `station_id`,
+  `wind_chill_f` and `heat_index_f`. A field the source left empty is left out.
+- `feels_like_f` is NWS's wind chill or heat index, falling back to the air
+  temperature (NWS reports neither when they match it), or Open-Meteo's
+  apparent temperature. A reading without one counts as feeling like its air
+  temperature.
 - `{"status": "unavailable"}`: both sources answered and neither had a
   reading. It is never retried.
 
@@ -83,18 +86,20 @@ unexpected response), nothing is stored, so the next save tries again.
   is saved, THEN no weather request is made and no `meta.weather` is stored.
 - **AC-7 — Weather line:** GIVEN a captured reading and the setting on, WHEN
   the backblast posts, THEN a line follows `COUNT`, such as
-  `WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip`. The emoji matches the
-  description, the temperature is whole degrees °F, and precipitation appears
-  only when it is above zero. The line appears in the Slack post and in the
+  `WEATHER: 🌨️ 28°F (feels like 19°F), Light Snow, 0.02" precip`. The emoji
+  matches the description, temperatures are whole degrees °F, the feels-like
+  temperature appears only when it rounds differently from the air
+  temperature, and precipitation appears only when it is above zero. The line appears in the Slack post and in the
   plain-text `event_instances.backblast` copy.
-- **AC-8 — GMI:** GIVEN a captured temperature that rounds to below 32°F, WHEN
-  the backblast is saved, THEN `meta.gloom_misery_index` is
-  `(32 − temperature) + PAX count`, and with the setting on, a
-  `GMI: 🥶 <n> (<d>° below freezing + <count> PAX)` line follows the weather
-  line. At 32°F or above, neither is stored or shown.
+- **AC-8 — GMI:** GIVEN a captured feels-like temperature that rounds to below
+  32°F, WHEN the backblast is saved, THEN `meta.gloom_misery_index` is
+  `(32 − feels-like temperature) + PAX count`, and with the setting on, a
+  `GMI: 🥶 <n> (feels like <d>° below freezing + <count> PAX)` line follows the
+  weather line. At a feels-like of 32°F or above, neither is stored or shown,
+  even when the air temperature is below freezing.
 - **AC-9 — GMI follows the count:** GIVEN a stored reading below freezing, WHEN
   an edit changes the PAX count, THEN the GMI is recomputed from the stored
-  temperature and the new count, without a new weather request.
+  feels-like temperature and the new count, without a new weather request.
 - **AC-10 — Setting:** GIVEN a region that has never saved the setting, WHEN
   an admin opens Backblast & Preblast Settings, THEN "Add weather to
   backblasts?" shows Yes. Saving No hides the weather and GMI lines, but
@@ -131,7 +136,6 @@ save the backblast or the region's settings.
   leave out the weather and GMI values.
 - Readings older than Open-Meteo's recent window; those events are stored as
   unavailable.
-- Wind chill in the GMI: it uses the air temperature only.
 
 ## 7. Critical-path test cases
 

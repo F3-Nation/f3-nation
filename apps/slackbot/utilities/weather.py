@@ -50,8 +50,19 @@ def round_half_up(value: float) -> int:
     return int(math.floor(value + 0.5))
 
 
+def feels_like_f(weather: Optional[dict]) -> Optional[float]:
+    """The captured feels-like temperature, or the air temperature when the source gave none."""
+    if not weather or weather.get("status") != "captured":
+        return None
+    feels_like = weather.get("feels_like_f")
+    return feels_like if feels_like is not None else weather.get("temperature_f")
+
+
 def gloom_misery_index(temperature_f: Optional[float], pax_count: int) -> Optional[int]:
-    """Degrees below freezing (whole °F, as displayed) plus the PAX count; None at or above freezing."""
+    """Degrees below freezing (whole °F, as displayed) plus the PAX count; None at or above freezing.
+
+    Pass the feels-like temperature (`feels_like_f`): the GMI measures how cold it felt.
+    """
     if temperature_f is None:
         return None
     degrees_below = FREEZING_F - round_half_up(temperature_f)
@@ -94,7 +105,10 @@ def weather_lines(weather: Optional[dict], pax_count: int, bold: bool = True) ->
         return f"*{name}*" if bold else name
 
     temperature = round_half_up(weather["temperature_f"])
-    parts = [f"{_emoji_for(weather.get('description'))} {temperature}°F"]
+    raw_feels_like = weather.get("feels_like_f")
+    feels_like = temperature if raw_feels_like is None else round_half_up(raw_feels_like)
+    reading = f"{temperature}°F" if feels_like == temperature else f"{temperature}°F (feels like {feels_like}°F)"
+    parts = [f"{_emoji_for(weather.get('description'))} {reading}"]
     if weather.get("description"):
         parts.append(escape_mrkdwn(weather["description"]) if bold else weather["description"])
     precipitation = weather.get("precipitation_last_hour_in")
@@ -102,9 +116,10 @@ def weather_lines(weather: Optional[dict], pax_count: int, bold: bool = True) ->
         parts.append(f'{precipitation:.2f}" precip')
     lines = [f"{label('WEATHER')}: {', '.join(parts)}"]
 
-    gmi = gloom_misery_index(temperature, pax_count)
+    gmi = gloom_misery_index(feels_like, pax_count)
     if gmi is not None:
-        lines.append(f"{label('GMI')}: 🥶 {gmi} ({FREEZING_F - temperature}° below freezing + {pax_count} PAX)")
+        degrees = FREEZING_F - feels_like
+        lines.append(f"{label('GMI')}: 🥶 {gmi} (feels like {degrees}° below freezing + {pax_count} PAX)")
     return lines
 
 
@@ -231,6 +246,11 @@ def _from_nws(
     if not candidates:
         raise WeatherUnavailable("no NWS observation near the start time")
     _, observed_at, properties = min(candidates, key=lambda candidate: candidate[0])
+    temperature = _quantity(properties, "temperature")
+    wind_chill = _quantity(properties, "windChill")
+    heat_index = _quantity(properties, "heatIndex")
+    # NWS reports wind chill or heat index only when it differs from the air temperature.
+    feels_like = next((value for value in (wind_chill, heat_index, temperature) if value is not None), None)
 
     return _without_none(
         {
@@ -238,13 +258,14 @@ def _from_nws(
             "source": "nws",
             "station_id": station_id,
             "observed_at": _iso_z(observed_at),
-            "temperature_f": _round(_quantity(properties, "temperature"), 1),
+            "temperature_f": _round(temperature, 1),
             "description": properties.get("textDescription") or None,
             "precipitation_last_hour_in": _round(_quantity(properties, "precipitationLastHour"), 2),
             "relative_humidity_pct": _whole(_quantity(properties, "relativeHumidity")),
             "wind_speed_mph": _whole(_quantity(properties, "windSpeed")),
-            "wind_chill_f": _round(_quantity(properties, "windChill"), 1),
-            "heat_index_f": _round(_quantity(properties, "heatIndex"), 1),
+            "wind_chill_f": _round(wind_chill, 1),
+            "heat_index_f": _round(heat_index, 1),
+            "feels_like_f": _round(feels_like, 1),
         }
     )
 

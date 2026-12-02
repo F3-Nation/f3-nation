@@ -747,8 +747,14 @@ def test_first_backblast_captures_weather_into_meta_and_text(submission_body, po
     assert meta["weather"] == CAPTURED_WEATHER
     assert meta["gloom_misery_index"] == 5
     posted = _posted_text(posting_context)
-    assert '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GMI*: 🥶 5 (4° below freezing + 1 PAX)' in posted
-    assert 'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGMI: 🥶 5 (4° below freezing + 1 PAX)\n' in plain_text
+    assert (
+        '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GMI*: 🥶 5 (feels like 4° below freezing + 1 PAX)'
+        in posted
+    )
+    assert (
+        'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGMI: 🥶 5 (feels like 4° below freezing + 1 PAX)\n'
+        in plain_text
+    )
 
 
 def test_save_and_send_later_captures_weather(submission_body, posting_context, region_record):
@@ -774,7 +780,7 @@ def test_edit_keeps_stored_weather_without_fetching_again(submission_body, posti
     assert meta["weather"] == CAPTURED_WEATHER
     assert meta["gloom_misery_index"] == 10
     assert "Custom Removed" not in meta
-    assert "*GMI*: 🥶 10 (4° below freezing + 6 PAX)" in _posted_text(posting_context)
+    assert "*GMI*: 🥶 10 (feels like 4° below freezing + 6 PAX)" in _posted_text(posting_context)
 
 
 def test_unavailable_weather_is_stored_and_never_retried(submission_body, posting_context, region_record):
@@ -853,3 +859,12 @@ def test_a_non_record_in_meta_weather_is_not_treated_as_a_capture(submission_bod
 
     capture.assert_called_once()
     assert meta["weather"] == CAPTURED_WEATHER
+
+
+def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+    breezy = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
+    with patch("features.backblast.capture_weather", return_value=breezy):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert meta["gloom_misery_index"] == 8
+    assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in plain_text
