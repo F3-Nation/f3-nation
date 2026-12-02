@@ -81,7 +81,23 @@ describe("getAdminRequestsUrl", () => {
     },
   );
 
-  it.each(["local", "ci", "branch", "dev", undefined])(
+  // Local dev, CI and PR previews have no admin deployment to link to, so a
+  // missing URL there is expected and must not reach the error tracker
+  // (logError is bridged to PostHog; see #1718).
+  it.each(["local", "ci", "branch"])(
+    "warns (not errors) and returns the bare path when the %s channel has no URL",
+    (channel) => {
+      setEnv({ NEXT_PUBLIC_CHANNEL: channel });
+
+      expect(getAdminRequestsUrl()).toBe("/requests");
+      expect(logWarn).toHaveBeenCalledWith("api.admin_url.unresolved", {
+        channel,
+      });
+      expect(logError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["dev", undefined])(
     "logs an error and returns the bare path when the %s channel has no URL",
     (channel) => {
       setEnv({ NEXT_PUBLIC_CHANNEL: channel });
@@ -90,6 +106,7 @@ describe("getAdminRequestsUrl", () => {
       expect(logError).toHaveBeenCalledWith("api.admin_url.unresolved", {
         channel,
       });
+      expect(logWarn).not.toHaveBeenCalled();
     },
   );
 });
