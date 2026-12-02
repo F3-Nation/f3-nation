@@ -282,7 +282,7 @@ def selections_in_scope(
 ) -> tuple[list[int], list[int], list[int]]:
     """The AO, location and event-type selections the filter still offers, each in the order given: active AOs of a
     region in scope that lists AOs, active locations of a region in scope that lists locations
-    (`location_grouped_ids`), and event types of a region in scope or nation-wide. Any other selection would keep
+    (`location_grouped_ids`), and active event types of a region in scope or nation-wide. Any other selection would keep
     filtering the calendar with nothing on screen to clear it."""
     location_grouped = set(location_grouped_ids or [])
     ao_scope = [i for i in scope_ids if i not in location_grouped]
@@ -321,6 +321,7 @@ def selections_in_scope(
                     select(EventType.id).where(
                         EventType.id.in_(event_type_ids),
                         or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None)),
+                        EventType.is_active.is_(True),
                     )
                 )
             )

@@ -1351,19 +1351,33 @@ def test_another_regions_take_q_option_follows_its_saved_settings(monkeypatch):
     assert visiting.allow_take_q is True
 
 
+def _event_type_filters(schedule_query) -> list[str]:
+    """The SQL of each filter Calendar Home passed when it looked up the event types to offer."""
+    filters = next(
+        call.kwargs.get("filters") or call.args[1]
+        for call in schedule_query.find_records.call_args_list
+        if call.args[0] is EventType
+    )
+    return [str(f.compile(compile_kwargs={"literal_binds": True})) for f in filters]
+
+
 def test_event_types_cover_every_region_in_scope():
     body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
 
     _, schedule_query = _render([], body, regions=[BROOK])
 
-    (type_filter,) = next(
-        call.kwargs.get("filters") or call.args[1]
-        for call in schedule_query.find_records.call_args_list
-        if call.args[0] is EventType
+    assert "event_types.specific_org_id IN (25273, 200) OR event_types.specific_org_id IS NULL" in (
+        _event_type_filters(schedule_query)
     )
-    assert str(type_filter.compile(compile_kwargs={"literal_binds": True})) == (
-        "event_types.specific_org_id IN (25273, 200) OR event_types.specific_org_id IS NULL"
-    )
+
+
+def test_event_type_filter_offers_only_active_types():
+    # A type a region admin deleted is inactive; the filter must not offer it (#1907).
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS, value="show")
+
+    _, schedule_query = _render([], body)
+
+    assert "event_types.is_active IS true" in _event_type_filters(schedule_query)
 
 
 # ── Acting on another region's event ────────────────────────────────────────────────────────────────────────────
