@@ -97,6 +97,23 @@ describe("getAdminRequestsUrl", () => {
     },
   );
 
+  it("only warns on a preview (branch) with an invalid configured URL", () => {
+    setEnv({
+      NEXT_PUBLIC_ADMIN_URL: "admin.example.test",
+      NEXT_PUBLIC_CHANNEL: "branch",
+    });
+
+    expect(getAdminRequestsUrl()).toBe("/requests");
+    expect(logWarn).toHaveBeenCalledWith("api.admin_url.invalid_configured", {
+      channel: "branch",
+    });
+    expect(logWarn).toHaveBeenCalledWith("api.admin_url.unresolved", {
+      channel: "branch",
+    });
+    expect(logWarn).toHaveBeenCalledTimes(2);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
   it.each(["dev", undefined])(
     "logs an error and returns the bare path when the %s channel has no URL",
     (channel) => {
