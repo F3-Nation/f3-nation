@@ -4113,6 +4113,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all events",
         "tags": [
           "event"
@@ -7217,6 +7223,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all event types",
         "tags": [
           "event-type"
@@ -7925,6 +7937,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Event to region lookup",
         "tags": [
           "event"
@@ -8218,6 +8236,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get event by ID",
         "tags": [
           "event"
@@ -8563,6 +8587,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all locations",
         "tags": [
           "location"
@@ -10346,6 +10376,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get AOs in region",
         "tags": [
           "map.location"
@@ -10505,6 +10541,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get map data",
         "tags": [
           "map.location"
@@ -10537,6 +10579,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Location to region lookup",
         "tags": [
           "map"
@@ -11393,6 +11441,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get location workout data",
         "tags": [
           "map.location"
@@ -11581,6 +11635,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get regions with coordinates",
         "tags": [
           "map.location"
@@ -11855,6 +11915,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get upcoming event instance exceptions and one-off events",
         "tags": [
           "map.location"
@@ -11888,6 +11954,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get workout count",
         "tags": [
           "map.location"
@@ -11990,6 +12062,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Submit feedback",
         "tags": [
           "feedback"
@@ -13654,6 +13732,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all organizations",
         "tags": [
           "org"
@@ -14287,6 +14371,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List org chart orgs",
         "tags": [
           "Org Chart"
@@ -14395,6 +14485,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Search AOs by name",
         "tags": [
           "Org Chart"
@@ -14555,6 +14651,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List org chart leadership",
         "tags": [
           "Org Chart"
@@ -14775,6 +14877,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get AOs at a location",
         "tags": [
           "Org Chart"
@@ -15019,6 +15127,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get org chart org",
         "tags": [
           "Org Chart"
@@ -15675,6 +15789,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get organization by ID",
         "tags": [
           "org"
@@ -15804,6 +15924,7 @@
             "description": "OK"
           }
         },
+        "security": [],
         "summary": "Health check",
         "tags": [
           "ping"
@@ -17505,6 +17626,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get one region and its workouts",
         "tags": [
           "region-pages"
@@ -17706,6 +17833,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List regions for the region directory",
         "tags": [
           "region-pages"
