@@ -234,59 +234,66 @@ export const attendanceRouter = {
         });
       }
 
-      // Check if user already has attendance for this event
-      const existingAttendance = await ctx.db
-        .select({ id: schema.attendance.id })
-        .from(schema.attendance)
-        .where(
-          and(
-            eq(schema.attendance.eventInstanceId, input.eventInstanceId),
-            eq(schema.attendance.userId, input.userId),
-            eq(schema.attendance.isPlanned, true),
-          ),
-        );
-
-      let attendanceId: number;
-
-      if (existingAttendance.length > 0) {
-        // Update existing attendance - clear old types and add new ones
-        attendanceId = existingAttendance[0]!.id;
-
-        // Delete existing attendance type links
-        await ctx.db
-          .delete(schema.attendanceXAttendanceTypes)
-          .where(
-            eq(schema.attendanceXAttendanceTypes.attendanceId, attendanceId),
-          );
-      } else {
-        // Create new attendance record
-        const [newAttendance] = await ctx.db
+      // A double tap or a retry can send the same sign-up twice at once, so
+      // the insert must tolerate a row another request has just written
+      // (#1719), and the type relinking runs in the same transaction under a
+      // row lock so two calls never interleave their delete and insert of
+      // the link rows.
+      const attendanceId = await ctx.db.transaction(async (tx) => {
+        await tx
           .insert(schema.attendance)
           .values({
             eventInstanceId: input.eventInstanceId,
             userId: input.userId,
             isPlanned: true,
           })
-          .returning({ id: schema.attendance.id });
+          .onConflictDoNothing({
+            target: [
+              schema.attendance.userId,
+              schema.attendance.isPlanned,
+              schema.attendance.eventInstanceId,
+            ],
+          });
 
-        if (!newAttendance) {
+        // Lock the record, whether this call or an earlier one created it. A
+        // concurrent call waits here until this transaction commits, then
+        // relinks against the committed link rows.
+        const [attendance] = await tx
+          .select({ id: schema.attendance.id })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+              eq(schema.attendance.userId, input.userId),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          )
+          .for("update");
+
+        if (!attendance) {
           throw new ORPCError("INTERNAL_SERVER_ERROR", {
             message: "Failed to create attendance record",
           });
         }
 
-        attendanceId = newAttendance.id;
-      }
+        // Replace the record's types with the requested ones
+        await tx
+          .delete(schema.attendanceXAttendanceTypes)
+          .where(
+            eq(schema.attendanceXAttendanceTypes.attendanceId, attendance.id),
+          );
 
-      // Create attendance type links
-      if (input.attendanceTypeIds.length > 0) {
-        await ctx.db.insert(schema.attendanceXAttendanceTypes).values(
-          input.attendanceTypeIds.map((typeId) => ({
-            attendanceId,
-            attendanceTypeId: typeId,
-          })),
-        );
-      }
+        if (input.attendanceTypeIds.length > 0) {
+          await tx.insert(schema.attendanceXAttendanceTypes).values(
+            input.attendanceTypeIds.map((typeId) => ({
+              attendanceId: attendance.id,
+              attendanceTypeId: typeId,
+            })),
+          );
+        }
+
+        return attendance.id;
+      });
 
       return { success: true, attendanceId };
     }),
