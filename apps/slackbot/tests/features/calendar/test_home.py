@@ -1377,7 +1377,8 @@ def test_event_type_filter_offers_only_active_types():
 
     _, schedule_query = _render([], body)
 
-    assert "event_types.is_active IS true" in _event_type_filters(schedule_query)
+    active_only = str(EventType.is_active.is_(True).compile(compile_kwargs={"literal_binds": True}))
+    assert active_only in _event_type_filters(schedule_query)
 
 
 # ── Acting on another region's event ────────────────────────────────────────────────────────────────────────────
@@ -1781,6 +1782,35 @@ def test_a_saved_view_drops_regions_and_selections_no_longer_in_scope(monkeypatc
     schedule_query.save_view.assert_not_called()
     # The view is fingerprinted as it applies now, so the dropped ids don't make it look changed.
     assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+
+
+def _no_type_in_scope(_scope, aos, locations, _types, *_grouped):
+    """`selections_in_scope` when every selected event type was deleted."""
+    return aos, locations, []
+
+
+def test_a_saved_view_whose_only_type_was_deleted_shows_every_type(monkeypatch):
+    monkeypatch.setattr(home, "selections_in_scope", _no_type_in_scope)
+
+    view, schedule_query = _render([], saved_view={actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["4"]}, update_view_id=None)
+
+    assert _summary(view) == "Showing: all upcoming events"
+    assert not any("event_instances_x_event_types" in str(f) for f in schedule_query.call_args.args[1])
+    assert json.loads(view["private_metadata"])["filters"] == {}
+
+
+def test_a_deleted_type_selected_on_screen_is_not_an_initial_option(monkeypatch):
+    monkeypatch.setattr(home, "selections_in_scope", _no_type_in_scope)
+    body = _filter_body(
+        {actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["4"]}, action_id=actions.CALENDAR_HOME_EVENT_TYPE_FILTER
+    )
+
+    view, schedule_query = _render([], body, records={EventType: [SimpleNamespace(id=3, name="Ruck")]})
+
+    type_input = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_EVENT_TYPE_FILTER)
+    assert [o["value"] for o in type_input["element"]["options"]] == ["3"]
+    assert "initial_options" not in type_input["element"]
+    assert not any("event_instances_x_event_types" in str(f) for f in schedule_query.call_args.args[1])
 
 
 def test_a_redraw_inside_an_open_calendar_keeps_its_own_filters():
