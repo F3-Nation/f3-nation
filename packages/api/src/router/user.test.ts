@@ -2339,14 +2339,24 @@ describe("User Router", () => {
   });
 
   describe("crupdate database faults", () => {
-    // A Drizzle-shaped failure whose message carries a bound profile value.
+    // A Drizzle-shaped failure wrapping a Postgres check violation. Its
+    // message, params and the driver's `detail` all carry a profile value.
     const PHONE = "555-0142";
     const dbFault = () =>
       Object.assign(
         new Error(
           `Failed query: insert into "users" ("phone") values ($1)\nparams: ${PHONE}`,
+          {
+            cause: Object.assign(new Error("check constraint violated"), {
+              name: "PostgresError",
+              code: "23514",
+              constraint_name: "users_phone_check",
+              table_name: "users",
+              detail: `Failing row contains (42, ${PHONE}).`,
+            }),
+          },
         ),
-        { code: "XX000" },
+        { params: [PHONE] },
       );
 
     const signInAsNationAdmin = async () => {
@@ -2375,11 +2385,22 @@ describe("User Router", () => {
       roles: [{ orgId, roleName: "editor" as const }],
     });
 
-    // Only the event and `{ userId, code }` reach the log: no error argument,
-    // so neither the query's params nor its message can.
+    // Only the event and `{ userId, code, constraint, table }` reach the log:
+    // no error argument, so neither the query's params, its message nor the
+    // driver's detail can.
     const expectLoggedWithoutError = (event: string) => {
       const calls = logError.mock.calls.filter(([name]) => name === event);
-      expect(calls).toEqual([[event, { userId: undefined, code: "XX000" }]]);
+      expect(calls).toEqual([
+        [
+          event,
+          {
+            userId: undefined,
+            code: "23514",
+            constraint: "users_phone_check",
+            table: "users",
+          },
+        ],
+      ]);
       expect(JSON.stringify(calls)).not.toContain(PHONE);
     };
 
