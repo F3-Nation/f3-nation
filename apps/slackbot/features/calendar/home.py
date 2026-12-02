@@ -33,6 +33,7 @@ from features.backblast import build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     _build_attendance_service,
+    _build_preblast_service,
     _insert_preblast_image,
     _send_preblast_blocks,
     build_event_preblast_form,
@@ -1207,8 +1208,8 @@ def _update_preblast_post(
     """Redraw a posted preblast after its attendance changed, and announce an HC or Un-HC in its thread.
 
     `client` and `region_record` are those of the workspace the preblast is posted in. When the post can't be updated
-    it is posted again, unless `repost` is False: the new post's timestamp isn't saved, so an action from another
-    region, which can repeat, would leave a copy in that region's channel each time.
+    it is posted again and the new post is saved as the event's preblast, unless `repost` is False: an action from
+    another region, which can repeat, would leave a copy in that region's channel each time.
     """
     if not preblast_info.event_record.preblast_ts:
         return
@@ -1248,16 +1249,28 @@ def _update_preblast_post(
             logger.error(f"Error updating the preblast of {where}: {e}")
             return
         logger.error(f"Error updating the preblast of {where}, posting a new one: {e}")
+        new_channel = get_preblast_channel(region_record, preblast_info)
         response, _ = _send_preblast_blocks(
             client.chat_postMessage,
             blocks,
             logger,
-            channel=get_preblast_channel(region_record, preblast_info),
+            channel=new_channel,
             text="Event Preblast",
             metadata={"event_type": "preblast", "event_payload": metadata},
         )
         # The HC announcement belongs in the new post's thread, since the old one is gone.
-        thread_channel, thread_ts = safe_get(response, "channel"), safe_get(response, "ts")
+        thread_channel, thread_ts = safe_get(response, "channel") or new_channel, safe_get(response, "ts")
+        try:
+            _build_preblast_service().persist_posted_preblast(
+                instance_id=event_instance_id,
+                preblast_ts=float(thread_ts),
+                channel_id=thread_channel,
+                existing_event=preblast_info.event_record,
+            )
+        except Exception as persist_error:
+            logger.error(
+                f"Error persisting the replacement preblast of event instance {event_instance_id}: {persist_error}"
+            )
     if hc_action is not None:
         post_hc_thread_reply(
             client,
