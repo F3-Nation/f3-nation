@@ -3,6 +3,8 @@ import type { Logger, LoggerOptions } from "pino";
 import pino from "pino";
 import type PinoPretty from "pino-pretty";
 
+import { redactDatabaseError } from "./redact";
+
 const isProduction = process.env.NODE_ENV === "production";
 
 /**
@@ -104,7 +106,11 @@ export function createLogger(
     // identifier) as pino's message key rather than the default `msg`.
     messageKey: "event",
     serializers: {
-      err: (err: Error) => pino.stdSerializers.err(safeAuditError(err)),
+      // Audit failures are replaced wholesale; every other database error
+      // keeps its message, SQL and cause chain with the bound values redacted
+      // (see redact.ts). The error reporter redacts its copy separately.
+      err: (err: Error) =>
+        pino.stdSerializers.err(redactDatabaseError(safeAuditError(err))),
     },
   };
 
