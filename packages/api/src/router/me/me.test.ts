@@ -84,6 +84,21 @@ function deferred<T = void>() {
   return { promise, resolve };
 }
 
+// Waits for a checkpoint inside a paused request, failing fast if the request
+// settles first so an early error can't leave the test waiting for a timeout.
+function untilCheckpoint<T>(
+  checkpoint: Promise<T>,
+  request: Promise<unknown>,
+  label: string,
+) {
+  return Promise.race([
+    checkpoint,
+    request.then(() => {
+      throw new Error(`${label} save finished before its checkpoint`);
+    }),
+  ]);
+}
+
 const uniqueEmail = () =>
   `me-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
 
@@ -495,11 +510,11 @@ describe("Me Router", () => {
       });
       let second: Promise<unknown> | undefined;
       try {
-        await firstRead.promise;
+        await untilCheckpoint(firstRead.promise, first, "First");
         second = createDirectClient().me.updateProfile({
           homeRegionId: activeRegionId,
         });
-        const pid = await secondPid.promise;
+        const pid = await untilCheckpoint(secondPid.promise, second, "Second");
         await vi.waitFor(async () => {
           const [row] = await db.execute<{ blocked: boolean }>(
             sql`SELECT cardinality(pg_blocking_pids(${pid})) > 0 AS blocked`,
