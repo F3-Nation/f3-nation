@@ -14,6 +14,7 @@ numbers, Slack user ids, tokens and SQL parameters before it leaves.
 
 from __future__ import annotations
 
+import atexit
 import logging
 import os
 import re
@@ -171,6 +172,12 @@ def install_error_tracking(app: str) -> PostHogErrorHandler | None:
         )
     handler = PostHogErrorHandler(_client, app, environment)
     root.addHandler(handler)
+    # Under gunicorn (the service) the worker re-installs its own SIGTERM
+    # handler, so exit is the flush that counts there. atexit runs last-in
+    # first-out, so this 2-second flush runs before the SDK's 1-second one.
+    atexit.register(flush_error_tracking)
+    # The scripts job runs as a plain process, where SIGTERM would otherwise
+    # end it without running atexit.
     _install_sigterm_flush()
     return handler
 

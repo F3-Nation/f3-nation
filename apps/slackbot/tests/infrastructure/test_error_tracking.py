@@ -249,6 +249,13 @@ def test_install_configures_client_without_person_or_variable_capture(enabled, m
     assert handler.app == "slackbot-scripts"
 
 
+def test_install_flushes_at_exit(enabled, monkeypatch):
+    registered = []
+    monkeypatch.setattr(error_tracking.atexit, "register", registered.append)
+    error_tracking.install_error_tracking(app="slackbot")
+    assert registered == [error_tracking.flush_error_tracking]
+
+
 def test_install_is_idempotent(enabled):
     first = error_tracking.install_error_tracking(app="slackbot")
     second = error_tracking.install_error_tracking(app="slackbot")
