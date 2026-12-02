@@ -62,8 +62,9 @@ city X" to "this workout, this address, this time" in a few interactions.
 - **AC-20** — GIVEN AO or workout (event) search results THEN each result
   uses that result's own AO logo; a missing or empty logo uses the pin's
   logo only when the AO names match. Otherwise, or when neither has a
-  logo, the default F3 image is shown. This is the same rule nearby-list
-  rows follow in AC-12.
+  logo, the default F3 image is shown. Unlike nearby-list rows (AC-12), a
+  workout with no AO name is not given the pin's AO name, so it doesn't
+  borrow the pin's logo.
 
 ### Location detail
 
