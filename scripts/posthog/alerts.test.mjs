@@ -530,7 +530,9 @@ test("apply fails when PostHog accepts a write but doesn't store it", async () =
   });
   await assert.rejects(
     quietly(() => plan(committed, { write: true, settingsOnly: true, api })),
-    /still differs from the config:\n {2}spike detection multiplier: null -> 5/,
+    new RegExp(
+      `still differs from the config:\\n {2}spike detection multiplier: null -> ${committed.spikeDetection.multiplier}\\b`,
+    ),
   );
 });
 
