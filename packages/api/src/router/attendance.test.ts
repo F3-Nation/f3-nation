@@ -211,6 +211,20 @@ describe("Attendance Router", () => {
     return row?.attendanceType;
   };
 
+  // Helper to list why any of a batch of settled calls failed, following
+  // each error's cause chain so a database error shows its own message
+  const rejectionMessages = (results: PromiseSettledResult<unknown>[]) =>
+    results.flatMap((result) => {
+      if (result.status === "fulfilled") return [];
+      const messages: string[] = [];
+      let error: unknown = result.reason;
+      while (error instanceof Error) {
+        messages.push(error.message);
+        error = error.cause;
+      }
+      return [messages.join(" <- ")];
+    });
+
   // Helper to sign in as a plain member
   const signInAs = async (user: {
     id: number;
@@ -590,6 +604,95 @@ describe("Attendance Router", () => {
 
       // Should return same attendance ID
       expect(result2.attendanceId).toBe(result1.attendanceId);
+    });
+
+    // #1719: a double tap or a retry sends the same sign-up twice at once
+    it("should let two concurrent identical sign-ups both succeed with one record", async () => {
+      const { ao } = await createTestAO();
+      if (!ao) return;
+
+      const user = await createTestUser();
+      if (!user) return;
+      await signInAs(user);
+
+      const client = createTestClient();
+      const typeIds = [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q];
+
+      // Several event instances, so the race is hit even if one pair of
+      // calls happens not to overlap
+      for (let i = 0; i < 5; i++) {
+        const eventInstance = await createTestEventInstance(ao.id);
+        if (!eventInstance) return;
+
+        const signUp = () =>
+          client.attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceTypeIds: typeIds,
+          });
+        const results = await Promise.allSettled([signUp(), signUp()]);
+
+        const rows = await db
+          .select({ id: schema.attendance.id })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, eventInstance.id),
+              eq(schema.attendance.userId, user.id),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          );
+        createdAttendanceIds.push(...rows.map((row) => row.id));
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(rows).toHaveLength(1);
+        for (const result of results) {
+          if (result.status === "fulfilled") {
+            expect(result.value.attendanceId).toBe(rows[0]!.id);
+          }
+        }
+        expect(await getTypeIds(rows[0]!.id)).toEqual(
+          [...typeIds].sort((a, b) => a - b),
+        );
+      }
+    });
+
+    it("should let two concurrent sign-ups relink an existing record without a conflict", async () => {
+      const { ao } = await createTestAO();
+      if (!ao) return;
+
+      const user = await createTestUser();
+      if (!user) return;
+      await signInAs(user);
+
+      const client = createTestClient();
+      const paxOnly = [ATTENDANCE_TYPE_IDS!.PAX];
+      const paxAndQ = [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q].sort(
+        (a, b) => a - b,
+      );
+
+      for (let i = 0; i < 5; i++) {
+        const eventInstance = await createTestEventInstance(ao.id);
+        if (!eventInstance) return;
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstance.id,
+          user.id,
+          paxOnly,
+        );
+
+        const results = await Promise.allSettled(
+          [paxAndQ, paxAndQ].map((attendanceTypeIds) =>
+            client.attendance.createPlanned({
+              eventInstanceId: eventInstance.id,
+              userId: user.id,
+              attendanceTypeIds,
+            }),
+          ),
+        );
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(await getTypeIds(existing.id)).toEqual(paxAndQ);
+      }
     });
 
     it("should throw NOT_FOUND for non-existent event instance", async () => {
