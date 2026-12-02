@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "test": "pnpm with-env vitest --run --coverage",
     "test:org-hierarchy": "pnpm with-env tsx src/scripts/test-org-hierarchy.ts",
+    "repair:series-drift": "pnpm with-env tsx scripts/repair-series-drift.ts",
     "test:watch": "pnpm with-env vitest -w",
     "typecheck": "tsc --noEmit",
     "with-env": "dotenv -e ../env/.env --"

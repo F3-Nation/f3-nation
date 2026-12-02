@@ -266,16 +266,29 @@ export async function createEventInstancesForSeries(
   );
 }
 
-async function createEventInstancesForSeriesInTransaction(
-  db: AppDb,
-  series: SeriesData,
-  yearsAhead: number,
+/** The fields of a series that decide which dates it falls on. */
+export type SeriesSchedule = Pick<
+  SeriesData,
+  | "startDate"
+  | "endDate"
+  | "dayOfWeek"
+  | "recurrencePattern"
+  | "recurrenceInterval"
+  | "indexWithinInterval"
+>;
+
+/**
+ * The dates (YYYY-MM-DD) a series falls on, from `fromDate` (default today,
+ * UTC) or the series' start, whichever is later, through its end date or
+ * `yearsAhead` years after that start. A series without a day of week has
+ * none. Algorithm ported from Python reference implementation.
+ */
+export function seriesScheduleDates(
+  series: SeriesSchedule,
+  yearsAhead = 4,
   fromDate?: string,
-): Promise<number> {
-  if (!series.dayOfWeek) {
-    // Not a valid recurring series
-    return 0;
-  }
+): string[] {
+  if (!series.dayOfWeek) return [];
 
   const seriesStartDate = parseDate(series.startDate);
   const today = parseDate(fromDate ?? getCurrentDate());
@@ -296,7 +309,7 @@ async function createEventInstancesForSeriesInTransaction(
   const indexWithinInterval = series.indexWithinInterval ?? 1;
   const recurrencePattern = series.recurrencePattern ?? "weekly";
 
-  const instanceRecords: (typeof schema.eventInstances.$inferInsert)[] = [];
+  const dates: string[] = [];
 
   // Walk from the series start, not from startDate, so the recurrenceInterval
   // phase stays anchored to the series when generation begins at a later
@@ -333,21 +346,7 @@ async function createEventInstancesForSeriesInTransaction(
           : currentIndex === indexWithinInterval);
 
       if (shouldCreate && currentInterval === 1 && currentDate >= startDate) {
-        instanceRecords.push({
-          name: series.name,
-          description: series.description,
-          orgId: series.orgId,
-          locationId: series.locationId,
-          startDate: formatDate(currentDate),
-          endDate: formatDate(currentDate),
-          startTime: series.startTime,
-          endTime: series.endTime,
-          isActive: series.isActive,
-          seriesId: series.id,
-          isPrivate: series.isPrivate,
-          meta: series.meta,
-          highlight: series.highlight,
-        });
+        dates.push(formatDate(currentDate));
       }
 
       if (shouldCreate) {
@@ -363,6 +362,32 @@ async function createEventInstancesForSeriesInTransaction(
       currentIndex = 0;
     }
   }
+
+  return dates;
+}
+
+async function createEventInstancesForSeriesInTransaction(
+  db: AppDb,
+  series: SeriesData,
+  yearsAhead: number,
+  fromDate?: string,
+): Promise<number> {
+  const instanceRecords: (typeof schema.eventInstances.$inferInsert)[] =
+    seriesScheduleDates(series, yearsAhead, fromDate).map((date) => ({
+      name: series.name,
+      description: series.description,
+      orgId: series.orgId,
+      locationId: series.locationId,
+      startDate: date,
+      endDate: date,
+      startTime: series.startTime,
+      endTime: series.endTime,
+      isActive: series.isActive,
+      seriesId: series.id,
+      isPrivate: series.isPrivate,
+      meta: series.meta,
+      highlight: series.highlight,
+    }));
 
   if (instanceRecords.length === 0) {
     return 0;
