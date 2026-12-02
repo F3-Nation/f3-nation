@@ -777,8 +777,9 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
             SimpleNamespace(id=2, name="alpha"),
         ]
         mock_build_location.return_value.get_org_locations.return_value = [
-            SimpleNamespace(id=3, name="zebra park"),
-            SimpleNamespace(id=4, name="", description="Alpha Park", address_street=None),
+            SimpleNamespace(id=3, name="Zebra park"),
+            SimpleNamespace(id=4, name="", description="middle Park", address_street=None),
+            SimpleNamespace(id=5, name="alpha park"),
         ]
         mock_build_event_type.return_value.get_all_event_types_for_org.return_value = []
         mock_build_event_tag.return_value.get_all_tags_for_org.return_value = []
@@ -793,7 +794,12 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
             (CALENDAR_ADD_EVENT_INSTANCE_AO, [("2", "alpha"), ("1", "Zulu")]),
             (
                 CALENDAR_ADD_EVENT_INSTANCE_LOCATION,
-                [(CLEAR_LOCATION_OPTION_VALUE, "Clear selection"), ("4", "Alpha Park"), ("3", "zebra park")],
+                [
+                    (CLEAR_LOCATION_OPTION_VALUE, "Clear selection"),
+                    ("5", "alpha park"),
+                    ("4", "middle Park"),
+                    ("3", "Zebra park"),
+                ],
             ),
         ):
             block = next(block for block in view["blocks"] if block.get("block_id") == action)
