@@ -57,12 +57,13 @@ it("lets the PostHog error reporter load its scripts and send events", async () 
       .find(([key]) => key === name)
       ?.slice(1) ?? [];
 
-  for (const name of ["script-src", "connect-src"]) {
-    expect(directive(name)).toEqual(
-      expect.arrayContaining([
-        "https://us.i.posthog.com",
-        "https://us-assets.i.posthog.com",
-      ]),
-    );
-  }
+  expect(directive("connect-src")).toEqual(
+    expect.arrayContaining([
+      "https://us.i.posthog.com",
+      "https://us-assets.i.posthog.com",
+    ]),
+  );
+  expect(directive("script-src")).toContain("https://us-assets.i.posthog.com");
+  // The ingest host only receives events; it never serves scripts.
+  expect(directive("script-src")).not.toContain("https://us.i.posthog.com");
 });

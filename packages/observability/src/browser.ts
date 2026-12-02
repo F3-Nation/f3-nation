@@ -1,8 +1,7 @@
 /**
  * Browser error reporting for admin, auth, me, homepage and region-pages:
- * PostHog error
- * tracking only, no product analytics. (The map keeps its own full-analytics
- * setup in apps/map/src/instrumentation-client.ts.)
+ * PostHog error tracking only, no product analytics. (The map keeps its own
+ * full-analytics setup in apps/map/src/instrumentation-client.ts.)
  *
  * Imported from each app's `instrumentation-client.ts` via
  * `@acme/observability/browser`, a separate entry point so the browser bundle

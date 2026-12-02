@@ -24,7 +24,9 @@ describe("region-pages error boundaries", () => {
   it("error.tsx reports client errors but not server errors", () => {
     const clientError = new Error("x");
     render(<RouteError error={clientError} retry={vi.fn()} />);
-    expect(captureException).toHaveBeenCalledWith(clientError);
+    expect(captureException).toHaveBeenCalledWith(clientError, {
+      boundary: "route",
+    });
     cleanup();
     captureException.mockClear();
     render(
@@ -55,10 +57,21 @@ describe("region-pages error boundaries", () => {
     expect(html).toContain('href="/"');
   });
 
-  it("global-error.tsx reports every error, server ones included", () => {
+  it("global-error.tsx reports every error, server ones with their digest", () => {
     const serverError = Object.assign(new Error("y"), { digest: "d1" });
     render(<GlobalError error={serverError} retry={vi.fn()} />);
-    expect(captureException).toHaveBeenCalledWith(serverError);
+    expect(captureException).toHaveBeenCalledWith(serverError, {
+      digest: "d1",
+      boundary: "global",
+    });
+    cleanup();
+    captureException.mockClear();
+    const clientError = new Error("x");
+    render(<GlobalError error={clientError} retry={vi.fn()} />);
+    expect(captureException).toHaveBeenCalledWith(clientError, {
+      digest: undefined,
+      boundary: "global",
+    });
   });
 
   it("global-error.tsx retries", () => {

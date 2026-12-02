@@ -18,7 +18,8 @@ export default function RouteError({
     // Server render errors carry a digest and were already reported
     // server-side by onRequestError in instrumentation.ts.
     if (error instanceof Error && "digest" in error) return;
-    captureException(error);
+    // Tagged so route-level reports can be told apart from global ones.
+    captureException(error, { boundary: "route" });
   }, [error]);
 
   // Don't echo raw error messages to visitors.

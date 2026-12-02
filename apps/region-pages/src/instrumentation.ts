@@ -48,7 +48,10 @@ export const onRequestError: Instrumentation.onRequestError = async (
     },
     err,
   );
-  // The logger bridge reports asynchronously; flush before Cloud Run can reap
-  // a scale-to-zero instance.
+  // The logger bridge reports asynchronously; flushing (bounded) gives the
+  // report its best chance to leave the instance. Next doesn't hold the
+  // response open for this hook, and ISR revalidation errors fire after the
+  // response is sent, so delivery before Cloud Run idles the instance is
+  // likely, not guaranteed.
   await flushObservability();
 };

@@ -19,7 +19,15 @@ export default function GlobalError({
   retry: () => void;
 }) {
   useEffect(() => {
-    captureException(error);
+    // The digest lets a browser report be grouped with the server report of
+    // the same error.
+    captureException(error, {
+      digest:
+        error instanceof Error && "digest" in error
+          ? String(error.digest)
+          : undefined,
+      boundary: "global",
+    });
   }, [error]);
 
   // Don't echo raw error messages to visitors.
