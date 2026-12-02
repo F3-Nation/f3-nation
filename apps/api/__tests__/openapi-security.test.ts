@@ -3,7 +3,6 @@ import { resolveContractProcedures } from "@orpc/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { router } from "@acme/api";
-import { publicProcedure, publicReadProcedure } from "@acme/api/testing";
 
 import { openApiJson } from "../src/docs";
 
@@ -36,22 +35,23 @@ const BEARER_REQUIRED: Security = [{ bearerAuth: [] }];
 const BEARER_OPTIONAL: Security = [{}, { bearerAuth: [] }];
 const NO_CREDENTIAL: Security = [];
 
-/** Whether `procedure` was built on `tier` (its middleware chain starts with the tier's). */
-const isBuiltOn = (
-  procedure: AnyProcedure,
-  tier: { "~orpc": { middlewares: readonly unknown[] } },
-): boolean => {
-  const tierMiddlewares = tier["~orpc"].middlewares;
-  const middlewares = procedure["~orpc"].middlewares;
-  return tierMiddlewares.every(
-    (middleware, index) => middlewares[index] === middleware,
-  );
+type Tier = "publicRead" | "public" | "credential";
+
+/**
+ * The tier a procedure was built on, from the `tier` meta that
+ * publicProcedure and publicReadProcedure set (packages/api/src/shared.ts).
+ * It is independent of the docs middleware under test; every other tier
+ * leaves it unset.
+ */
+const tierOf = (procedure: AnyProcedure): Tier => {
+  const { tier } = procedure["~orpc"].meta as { tier?: unknown };
+  return tier === "public" || tier === "publicRead" ? tier : "credential";
 };
 
 describe("OpenAPI security follows each procedure's tier", () => {
   let spec: Spec;
   const operations = new Map<string, Operation & { where: string }>();
-  const tiers = new Map<string, "publicRead" | "public" | "credential">();
+  const tiers = new Map<string, Tier>();
 
   beforeAll(async () => {
     const response = await openApiJson(
@@ -70,17 +70,7 @@ describe("OpenAPI security follows each procedure's tier", () => {
     await resolveContractProcedures(
       { path: [], router },
       ({ contract, path }) => {
-        const procedure = contract as AnyProcedure;
-        // Checked most specific first: every tier is built on publicProcedure's
-        // rate limiter, so it would match everything.
-        tiers.set(
-          path.join("."),
-          isBuiltOn(procedure, publicReadProcedure)
-            ? "publicRead"
-            : isBuiltOn(procedure, publicProcedure)
-              ? "public"
-              : "credential",
-        );
+        tiers.set(path.join("."), tierOf(contract as AnyProcedure));
       },
     );
   });
