@@ -49,9 +49,9 @@ def send_lineups(force: bool = False):
     """
     Post next week's Q lineup for each region (or each AO) that has lineups scheduled now.
 
-    A send that raises, including a failed token lookup, is logged and recorded, the remaining
-    regions and AOs are still sent, and a ``RuntimeError`` afterward reports how many workspaces
-    failed so the hourly runner records the incomplete run.
+    A send that raises (such as a failed token lookup) or that Slack still refuses after the retry is
+    logged and recorded, the remaining regions and AOs are still sent, and a ``RuntimeError`` afterward
+    reports how many workspaces failed so the hourly runner records the incomplete run.
     """
     # get the current time in US/Central timezone
     current_time = datetime.now(pytz.timezone("US/Central"))
@@ -112,13 +112,14 @@ def send_lineups(force: bool = False):
                         ]
                         blocks.extend(build_lineup_blocks(org_events, org_record))
                         try:
-                            send_q_lineup_message(
+                            if not send_q_lineup_message(
                                 org_record,
                                 blocks,
                                 slack_settings,
                                 start_of_next_week,
                                 end_of_next_week,
-                            )
+                            ):
+                                failed_team_ids.add(slack_settings.team_id)
                         except Exception as e:
                             print(f"Error sending Q lineup for AO {org_record.id}: {type(e).__name__}")
                             failed_team_ids.add(slack_settings.team_id)
@@ -143,13 +144,14 @@ def send_lineups(force: bool = False):
                         )
                         blocks.extend(build_lineup_blocks(org_events, org_record))
                 try:
-                    send_q_lineup_message(
+                    if not send_q_lineup_message(
                         region_record,
                         blocks,
                         slack_settings,
                         start_of_next_week,
                         end_of_next_week,
-                    )
+                    ):
+                        failed_team_ids.add(slack_settings.team_id)
                 except Exception as e:
                     print(f"Error sending Q lineup for region {region_record.id}: {type(e).__name__}")
                     failed_team_ids.add(slack_settings.team_id)
@@ -226,7 +228,14 @@ def send_q_lineup_message(
     week_end: date = None,
     update_channel_id: str = None,
     update_ts: str = None,
-):
+) -> bool:
+    """
+    Post the lineup (or update the existing message), joining the channel and retrying once if Slack refuses.
+
+    Returns False when the message could not be sent after the retry, including when the bot can't join
+    the channel; the failure is logged with Slack's error code. Returns True otherwise, including when the
+    workspace has no installation or no lineup channel. A failed token lookup raises.
+    """
     calendar_button_block = ActionsBlock(
         elements=[
             ButtonElement(
@@ -292,10 +301,23 @@ def send_q_lineup_message(
                         level=logging.WARNING,
                         **context,
                     )
-                    slack_client.conversations_join(channel=channel_id)
+                    try:
+                        slack_client.conversations_join(channel=channel_id)
+                    except Exception as join_error:
+                        # The bot can't join (e.g. a private or archived channel), so a resend would fail the
+                        # same way. Slack's error code tells the region admin to invite the bot.
+                        log_error_event(
+                            logging.getLogger(__name__),
+                            "slack.q_lineups.send_failed",
+                            join_error,
+                            slack_method="conversations.join",
+                            **context,
+                        )
+                        return False
                 else:
                     log_error_event(logging.getLogger(__name__), "slack.q_lineups.send_failed", e, **context)
-                    break  # ran out of tries, break out of retry loop
+                    return False  # ran out of tries
+    return True
 
 
 def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
