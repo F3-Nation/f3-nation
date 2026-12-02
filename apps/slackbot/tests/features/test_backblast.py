@@ -230,6 +230,40 @@ def test_new_unscheduled_backblast_offers_only_active_event_types(region_record,
     assert org_record.event_types == original_event_types
 
 
+def test_new_unscheduled_backblast_orders_ao_and_location_options(region_record):
+    client = MagicMock()
+    body = {
+        "user": {"id": "U_TEST"},
+        "trigger_id": "T_TRIGGER",
+        "actions": [{"action_id": actions.BACKBLAST_NEW_BLANK_BUTTON}],
+    }
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.return_value = SimpleNamespace(
+            id=10, event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True)]
+        )
+        db_manager.find_records.return_value = [
+            SimpleNamespace(id=1, name="Zulu"),
+            SimpleNamespace(id=2, name="alpha"),
+        ]
+        db_manager.find_join_records2.return_value = [
+            (SimpleNamespace(id=3, name="zebra park"),),
+            (SimpleNamespace(id=4, name="Alpha Park"),),
+            (SimpleNamespace(id=3, name="zebra park"),),
+        ]
+        build_backblast_form(body, client, MagicMock(), {}, region_record)
+
+    view = client.views_open.call_args.kwargs["view"]
+    for action, expected in (
+        (actions.BACKBLAST_AO, [("2", "alpha"), ("1", "Zulu")]),
+        (actions.BACKBLAST_LOCATION, [("4", "Alpha Park"), ("3", "zebra park")]),
+    ):
+        block = next(block for block in view["blocks"] if block.get("block_id") == action)
+        assert [(option["value"], option["text"]["text"]) for option in block["element"]["options"]] == expected
+
+
 @pytest.mark.parametrize("update_view_id", [None, "V_BACKBLAST"])
 @pytest.mark.parametrize("has_inactive_types", [False, True], ids=["empty_catalog", "all_inactive"])
 def test_new_unscheduled_backblast_without_active_types_cannot_be_submitted(
