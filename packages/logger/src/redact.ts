@@ -105,7 +105,7 @@ const isPostgresError = (error: Error): boolean =>
  * The SQL text, error names and other fields (SQLSTATE `code`, constraint
  * names) are kept so the log stays useful. Returns `error` itself when
  * nothing in the chain needed redacting, and never mutates the original.
- * Cycle- and depth-bounded.
+ * A cyclic cause, or one deeper than the bound, is dropped from the copy.
  */
 export function redactDatabaseError<T>(error: T): T | Error {
   return error instanceof Error
@@ -119,7 +119,6 @@ function redactChain(
   seen: Set<unknown>,
   depth: number,
 ): Error {
-  if (seen.has(error) || depth >= MAX_CAUSE_DEPTH) return error;
   seen.add(error);
 
   const message = typeof error.message === "string" ? error.message : "";
@@ -131,10 +130,16 @@ function redactChain(
   const isQuery = message.startsWith(FAILED_QUERY_PREFIX);
 
   const cause: unknown = error.cause;
-  const safeCause =
-    cause instanceof Error
-      ? redactChain(cause, belowQuery || isQuery, seen, depth + 1)
-      : cause;
+  // A cause already visited (a cycle) or past the depth bound is dropped,
+  // not passed through: pino appends every cause's message and stack, so a
+  // raw one would bring its params back into the log line.
+  let safeCause = cause;
+  if (cause instanceof Error) {
+    safeCause =
+      seen.has(cause) || depth + 1 >= MAX_CAUSE_DEPTH
+        ? undefined
+        : redactChain(cause, belowQuery || isQuery, seen, depth + 1);
+  }
 
   const valueFields = Object.keys(error).filter((key) => VALUE_FIELDS.has(key));
   if (

@@ -2,6 +2,7 @@ import { createLogger, setErrorReporter } from "./index";
 import { redactDatabaseError } from "./redact";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -54,6 +55,10 @@ describe("redactDatabaseError", () => {
     );
     expect(safeDriver.code).toBe("22P02");
     expect(safeDriver.stack).not.toContain(PII);
+    // pino joins every cause's message and stack into the log line.
+    const serialized = pino.stdSerializers.err(safe);
+    expect(serialized.message).toContain("invalid input syntax for type uuid");
+    expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
   it("drops postgres.js parameters and args fields", () => {
@@ -79,11 +84,21 @@ describe("redactDatabaseError", () => {
     expect(redactDatabaseError(nonErrorCause)).toBe(nonErrorCause);
   });
 
-  it("terminates on cyclic causes", () => {
+  it("drops a cyclic cause instead of logging it raw", () => {
     const cyclic = queryError();
-    cyclic.cause = cyclic;
-    const safe = redactDatabaseError(cyclic);
-    expect(safe.message).not.toContain(PII);
+    cyclic.cause = new Error("wrapper", { cause: cyclic });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(cyclic));
+    expect(serialized.message).toContain("params: [redacted]: wrapper");
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+  });
+
+  it("drops causes past the depth bound instead of logging them raw", () => {
+    let deep: Error = queryError();
+    for (let i = 0; i < 12; i++)
+      deep = new Error(`level ${i}`, { cause: deep });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(deep));
+    expect(serialized.message).toMatch(/^level 11: level 10/);
+    expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
   it("drops a stack whose header can't be matched to the message", () => {
