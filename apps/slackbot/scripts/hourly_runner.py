@@ -10,6 +10,8 @@ import argparse
 import requests
 from google.cloud.logging_v2.handlers import StructuredLogHandler, setup_logging
 
+from infrastructure.error_tracking import flush_error_tracking, install_error_tracking
+
 # from features import canvas
 from scripts import (
     auto_preblast_send,
@@ -42,6 +44,8 @@ def configure_logging():
             root.removeHandler(handler)
             handler.close()
         setup_logging(StructuredLogHandler(), log_level=level)
+    # Sends ERROR records to PostHog; does nothing without POSTHOG_KEY or when SLACKBOT_ENV is local/test.
+    install_error_tracking(app="slackbot-scripts")
 
 
 logger = logging.getLogger(__name__)
@@ -177,18 +181,26 @@ def run_all_hourly_scripts(
     return sweep_ok
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
     configure_logging()
-    check_encryption_key()
-    parser = argparse.ArgumentParser(description="Run hourly scripts")
-    parser.add_argument("--force", action="store_true")
-    parser.add_argument("--skip-reporting", action="store_true")
-    parser.add_argument("--reporting-org-id", type=int, default=None)
-    args = parser.parse_args()
+    try:
+        check_encryption_key()
+        parser = argparse.ArgumentParser(description="Run hourly scripts")
+        parser.add_argument("--force", action="store_true")
+        parser.add_argument("--skip-reporting", action="store_true")
+        parser.add_argument("--reporting-org-id", type=int, default=None)
+        args = parser.parse_args(argv)
 
-    sweep_ok = run_all_hourly_scripts(
-        force=args.force,
-        run_reporting=not args.skip_reporting,
-        reporting_org_id=args.reporting_org_id,
-    )
-    sys.exit(0 if sweep_ok else 1)
+        sweep_ok = run_all_hourly_scripts(
+            force=args.force,
+            run_reporting=not args.skip_reporting,
+            reporting_org_id=args.reporting_org_id,
+        )
+        return 0 if sweep_ok else 1
+    finally:
+        # The job ends with process exit; send queued error reports first.
+        flush_error_tracking()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

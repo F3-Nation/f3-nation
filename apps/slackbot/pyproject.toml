@@ -54,6 +54,7 @@ dependencies = [
     "watchfiles==1.3.0",
     "python-dotenv==1.2.4",
     "pytz==2026.6",
+    "posthog==8.2.1",
 ]
 
 [dependency-groups]

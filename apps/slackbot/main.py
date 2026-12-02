@@ -26,6 +26,7 @@ from infrastructure.api_client.exceptions import (
     F3ApiError,
     F3ApiNotFoundError,
 )
+from infrastructure.error_tracking import install_error_tracking
 from infrastructure.strava_credentials import StravaNotConnectedError
 from utilities.builders import SUBMISSION_WAIT_VIEW, add_debug_form, add_loading_form, send_error_response
 from utilities.constants import ENABLE_DEBUGGING, LOCAL_DEVELOPMENT, SOCKET_MODE, is_production_deployment
@@ -85,6 +86,8 @@ if LOCAL_DEVELOPMENT:
 else:
     handler = StructuredLogHandler()
     setup_logging(handler, log_level=logging_level)
+# Sends ERROR records to PostHog; does nothing without POSTHOG_KEY or when SLACKBOT_ENV is local/test.
+install_error_tracking(app="slackbot")
 check_encryption_key()
 
 _app = None

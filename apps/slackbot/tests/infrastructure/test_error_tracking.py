@@ -1,0 +1,282 @@
+import logging
+import signal
+
+import pytest
+from slack_sdk.errors import SlackApiError
+from sqlalchemy.exc import StatementError
+
+from infrastructure import error_tracking
+from infrastructure.error_tracking import LoggedError, PostHogErrorHandler
+
+ALLOWED_PROPERTIES = {
+    "app",
+    "service.name",
+    "environment",
+    "logger",
+    "event",
+    "$exception_fingerprint",
+    "$process_person_profile",
+}
+
+
+class RecordingClient:
+    def __init__(self, *args, **kwargs):
+        self.init_args = args
+        self.init_kwargs = kwargs
+        self.captures = []
+        self.flushes = []
+
+    def capture_exception(self, exception, **kwargs):
+        self.captures.append((exception, kwargs))
+
+    def flush(self, timeout_seconds=None):
+        self.flushes.append(timeout_seconds)
+
+
+@pytest.fixture
+def client():
+    return RecordingClient()
+
+
+@pytest.fixture
+def test_logger(client):
+    handler = PostHogErrorHandler(client, "slackbot", "staging")
+    logger = logging.getLogger("tests.error_tracking")
+    logger.addHandler(handler)
+    logger.propagate = False
+    logger.setLevel(logging.DEBUG)
+    yield logger
+    logger.removeHandler(handler)
+    logger.propagate = True
+
+
+@pytest.fixture
+def enabled(monkeypatch):
+    """A clean root logger and module state, with reporting configured for staging."""
+    root = logging.getLogger()
+    previous_handlers = root.handlers[:]
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(error_tracking, "_client", None)
+    monkeypatch.setattr(error_tracking, "Posthog", RecordingClient)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_synthetic")
+    monkeypatch.setenv("SLACKBOT_ENV", "staging")
+    monkeypatch.delenv("POSTHOG_HOST", raising=False)
+    yield
+    root.handlers[:] = previous_handlers
+    signal.signal(signal.SIGTERM, previous_sigterm)
+
+
+def test_error_record_is_sent_and_warning_is_not(test_logger, client):
+    test_logger.warning("slack.thing.slow")
+    test_logger.info("slack.thing.ok")
+    assert client.captures == []
+
+    test_logger.error("slack.thing.failed")
+    assert len(client.captures) == 1
+
+
+def test_critical_record_is_sent_as_fatal(test_logger, client):
+    test_logger.critical("slack.thing.down")
+    _, kwargs = client.captures[0]
+    assert kwargs["level"] == "fatal"
+
+
+def test_record_with_exception_sends_that_exception(test_logger, client):
+    try:
+        raise ValueError("boom")
+    except ValueError as exc:
+        raised = exc
+        test_logger.exception("slack.thing.failed id=%s", 42)
+    exception, kwargs = client.captures[0]
+    assert exception is raised
+    assert kwargs["level"] == "error"
+
+
+def test_record_without_exception_sends_a_synthetic_one_with_the_message(test_logger, client):
+    test_logger.error("Error fetching region logo for org %s", 17)
+    exception, kwargs = client.captures[0]
+    assert isinstance(exception, LoggedError)
+    assert str(exception) == "Error fetching region logo for org 17"
+    # No stack to group on, so the call site is the group.
+    assert kwargs["properties"]["$exception_fingerprint"].startswith(
+        "tests.error_tracking:test_record_without_exception_sends_a_synthetic_one_with_the_message:"
+    )
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("slack.modal.update_failed error=not_found view=V123", "slack.modal.update_failed"),
+        ("slack.hourly.job_failed", "slack.hourly.job_failed"),
+        ("downrange.post_failed: Slack API error (not_in_channel)", "downrange.post_failed"),
+    ],
+)
+def test_fingerprint_comes_from_the_event_name_prefix(test_logger, client, message, expected):
+    test_logger.error(message)
+    test_logger.error(message.replace("V123", "V999"))
+    fingerprints = {kwargs["properties"]["$exception_fingerprint"] for _, kwargs in client.captures}
+    assert fingerprints == {expected}
+    assert client.captures[0][1]["properties"]["event"] == expected
+
+
+def test_fingerprint_comes_from_json_fields_event(test_logger, client):
+    test_logger.error("Token check failed", extra={"json_fields": {"event": "slack.token.check_failed"}})
+    assert client.captures[0][1]["properties"]["$exception_fingerprint"] == "slack.token.check_failed"
+
+
+def test_exception_without_event_name_is_grouped_by_posthog(test_logger, client):
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        test_logger.exception("Error building preblast form")
+    assert "$exception_fingerprint" not in client.captures[0][1]["properties"]
+
+
+@pytest.mark.parametrize("message", ["Error with sendmail", "SdkBlockView.update_modal failed", "slack."])
+def test_ordinary_messages_have_no_event_name(test_logger, client, message):
+    test_logger.error(message)
+    assert "event" not in client.captures[0][1]["properties"]
+
+
+def test_properties_carry_app_and_environment_and_no_person_data(test_logger, client):
+    test_logger.error(
+        "slack.user.lookup_failed user=U012ABCDEF9 email=member@example.invalid",
+        extra={"json_fields": {"event": "slack.user.lookup_failed", "user_id": "U012ABCDEF9"}},
+    )
+    exception, kwargs = client.captures[0]
+    properties = kwargs["properties"]
+    assert set(properties) <= ALLOWED_PROPERTIES
+    assert properties["app"] == "slackbot"
+    assert properties["service.name"] == "slackbot"
+    assert properties["environment"] == "staging"
+    assert properties["$process_person_profile"] is False
+    assert kwargs["distinct_id"] == "slackbot"
+    assert "U012ABCDEF9" not in repr(kwargs)
+    assert "U012ABCDEF9" not in str(exception)
+    assert "member@example.invalid" not in str(exception)
+
+
+@pytest.mark.parametrize(
+    "text,secret",
+    [
+        ("mail failed for member@example.invalid", "member@example.invalid"),
+        ("call +15551234567 or (555) 123-4567", "5551234567"),
+        ("call (555) 123-4567", "123-4567"),
+        ("token xoxb-123-456-abcdef leaked", "xoxb-123-456-abcdef"),
+        ("Authorization: Bearer abc.def.ghi", "abc.def.ghi"),
+        ("user U012ABCDEF9 missing", "U012ABCDEF9"),
+        ("Key (email)=(member@example.invalid) already exists. Key (name)=(Synthetic Name)", "Synthetic Name"),
+    ],
+)
+def test_scrub_removes_person_data_and_credentials(text, secret):
+    assert secret not in error_tracking.scrub(text)
+
+
+def test_scrub_keeps_ordinary_error_codes():
+    text = "UNAVAILABLE: channel_not_found for event 1234 in team T01234567"
+    assert error_tracking.scrub(text) == text
+
+
+def test_scrub_hook_cleans_exception_values_from_provider_errors():
+    database = str(StatementError("query failed", "SELECT 1", {"email": "member@example.invalid"}, None))
+    slack = str(SlackApiError("request failed", {"ok": False, "error": "x", "real_name": "Synthetic Name"}))
+    event = {"properties": {"$exception_list": [{"value": database}, {"value": slack}]}}
+    cleaned = error_tracking._scrub_event(event)
+    values = " ".join(entry["value"] for entry in cleaned["properties"]["$exception_list"])
+    assert "member@example.invalid" not in values
+    assert "Synthetic Name" not in values
+    assert "query failed" in values
+
+
+def test_send_failure_does_not_raise_and_is_logged_below_error(caplog):
+    class FailingClient(RecordingClient):
+        def capture_exception(self, exception, **kwargs):
+            raise RuntimeError("network down")
+
+    logger = logging.getLogger("tests.error_tracking.failing")
+    handler = PostHogErrorHandler(FailingClient(), "slackbot", "staging")
+    logger.addHandler(handler)
+    try:
+        with caplog.at_level(logging.WARNING):
+            logger.error("slack.thing.failed")
+    finally:
+        logger.removeHandler(handler)
+    warnings = [r for r in caplog.records if r.name == error_tracking.__name__]
+    assert [r.levelno for r in warnings] == [logging.WARNING]
+    assert "send_failed" in warnings[0].getMessage()
+
+
+def test_sdk_logger_records_are_not_reported(test_logger, client):
+    handler = test_logger.handlers[0]
+    for name in ("posthog", "posthog.consumer"):
+        handler.handle(logging.LogRecord(name, logging.ERROR, __file__, 1, "send failed", None, None))
+    assert client.captures == []
+
+
+@pytest.mark.parametrize(
+    "slackbot_env,expected",
+    [("production", "prod"), ("staging", "staging"), ("local", None), ("test", None)],
+)
+def test_environment_mapping_and_local_test_are_off(enabled, monkeypatch, slackbot_env, expected):
+    monkeypatch.setenv("SLACKBOT_ENV", slackbot_env)
+    handler = error_tracking.install_error_tracking(app="slackbot")
+    if expected is None:
+        assert handler is None
+        assert error_tracking._client is None
+    else:
+        assert handler is not None
+        assert handler.environment == expected
+        assert handler in logging.getLogger().handlers
+
+
+def test_nothing_is_sent_without_a_key(enabled, monkeypatch):
+    monkeypatch.setenv("POSTHOG_KEY", " ")
+    assert error_tracking.install_error_tracking(app="slackbot") is None
+    assert error_tracking._client is None
+    assert not [h for h in logging.getLogger().handlers if isinstance(h, PostHogErrorHandler)]
+
+
+def test_install_configures_client_without_person_or_variable_capture(enabled, monkeypatch):
+    monkeypatch.setenv("POSTHOG_HOST", "https://eu.i.posthog.com")
+    handler = error_tracking.install_error_tracking(app="slackbot-scripts")
+    client = handler.client
+    assert client.init_args == ("phc_synthetic",)
+    assert client.init_kwargs["host"] == "https://eu.i.posthog.com"
+    assert client.init_kwargs["capture_exception_code_variables"] is False
+    assert client.init_kwargs["enable_exception_autocapture"] is False
+    assert client.init_kwargs["disable_geoip"] is True
+    assert client.init_kwargs["before_send"] is error_tracking._scrub_event
+    assert handler.app == "slackbot-scripts"
+
+
+def test_install_is_idempotent(enabled):
+    first = error_tracking.install_error_tracking(app="slackbot")
+    second = error_tracking.install_error_tracking(app="slackbot")
+    assert first is second
+    assert [h for h in logging.getLogger().handlers if isinstance(h, PostHogErrorHandler)] == [first]
+
+
+def test_flush_uses_a_timeout_and_never_raises(enabled, monkeypatch):
+    error_tracking.install_error_tracking(app="slackbot")
+    client = error_tracking._client
+    error_tracking.flush_error_tracking()
+    assert client.flushes == [error_tracking.FLUSH_TIMEOUT_SECONDS]
+
+    def broken_flush(timeout_seconds=None):
+        raise RuntimeError("flush failed")
+
+    monkeypatch.setattr(client, "flush", broken_flush)
+    error_tracking.flush_error_tracking()
+
+
+def test_sigterm_flushes_then_calls_the_previous_handler(enabled):
+    calls = []
+    signal.signal(signal.SIGTERM, lambda signum, frame: calls.append(("previous", signum)))
+    error_tracking.install_error_tracking(app="slackbot")
+    client = error_tracking._client
+
+    current = signal.getsignal(signal.SIGTERM)
+    current(signal.SIGTERM, None)
+
+    assert client.flushes == [error_tracking.FLUSH_TIMEOUT_SECONDS]
+    assert calls == [("previous", signal.SIGTERM)]
