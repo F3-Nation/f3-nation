@@ -137,7 +137,8 @@ def _user_id_to_slack_id_map(team_id: str) -> dict:
     from utilities.helper_functions import ensure_slack_users_loaded
 
     ensure_slack_users_loaded()
-    return {su.user_id: su.slack_id for su in SLACK_USERS.values() if su.slack_team_id == team_id}
+    # list() copies the view in one step; update_local_slack_users mutates the dict from another thread
+    return {su.user_id: su.slack_id for su in list(SLACK_USERS.values()) if su.slack_team_id == team_id}
 
 
 # ---------------------------------------------------------------------------
