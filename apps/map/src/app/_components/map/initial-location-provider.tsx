@@ -14,7 +14,8 @@ import { useSearchParams } from "next/navigation";
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 
-import { getQueryData, orpc } from "~/orpc/react";
+import { getQueryData, orpc, useQuery } from "~/orpc/react";
+import { setView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
 import { getInitialZoom, parseZoomParam } from "~/utils/user-location-zoom";
 import { setSelectedItem } from "~/utils/store/selected-item";
@@ -67,7 +68,13 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
 
     return {
       center: queryParamCenter ?? mapStore.get("center"),
-      didSetQueryParamLocation: !!queryParamCenter,
+      // A shared locationId is the intended center even before its coordinates
+      // resolve below, so the first jump to the visitor's GPS must not win.
+      didSetQueryParamLocation: !!queryParamCenter || queryLocationId != null,
+      // eventsAndLocations only holds locations with recurring workouts, so a
+      // standalone event's location can be missing from it (#1846).
+      needsLocationLookup:
+        !queryParamCenter && queryLocationId != null && queryLocationId >= 0,
       zoom: getInitialZoom({
         queryZoom,
         hasQueryLocation:
@@ -78,6 +85,33 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
   });
 
   const hasSyncedInitialMapState = useRef(false);
+
+  // Same query (and cache entry) the details panel uses, so this adds no
+  // request: it covers every location a shared link can select.
+  const { data: lookedUpLocation } = useQuery(
+    orpc.map.location.locationWorkout.queryOptions({
+      input: { locationId: queryLocationId ?? -1 },
+      enabled: initialLocation.needsLocationLookup,
+    }),
+  );
+  const map = mapStore.use.map();
+  const hasCenteredOnLookedUpLocation = useRef(false);
+
+  useEffect(() => {
+    if (!initialLocation.needsLocationLookup) return;
+    if (hasCenteredOnLookedUpLocation.current) return;
+    const location = lookedUpLocation?.location;
+    // Wait for the map too: setView retries only once if it isn't ready.
+    if (!location || !map) return;
+    hasCenteredOnLookedUpLocation.current = true;
+    setView({
+      lat: location.lat,
+      lng: location.lon,
+      zoom: initialLocation.zoom,
+      // Late data must not pull the map away from where the visitor went.
+      options: { onlyIfNotMovedMap: true },
+    });
+  }, [initialLocation, lookedUpLocation, map]);
 
   // Sync the derived initial state into the external stores in an effect.
   // Writing to these stores during render updates other subscribed components
