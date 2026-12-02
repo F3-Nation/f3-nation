@@ -11,14 +11,18 @@ import {
 } from "react";
 import { useSearchParams } from "next/navigation";
 
-import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
+import {
+  DEFAULT_CENTER,
+  DEFAULT_ZOOM,
+  USER_LOCATION_ZOOM,
+} from "@acme/shared/app/constants";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 
 import { getQueryData, orpc, useQuery } from "~/orpc/react";
 import { setView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
-import { getInitialZoom, parseZoomParam } from "~/utils/user-location-zoom";
 import { setSelectedItem } from "~/utils/store/selected-item";
+import { getInitialZoom, parseZoomParam } from "~/utils/user-location-zoom";
 
 const InitialLocationContext = createContext<{
   initialCenter: google.maps.LatLngLiteral;
@@ -66,23 +70,38 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
           ? { lat: queryLat, lng: queryLon }
           : null;
 
+    // eventsAndLocations only holds locations with recurring workouts, so a
+    // standalone event's location can be missing from it (#1846).
+    const needsLocationLookup =
+      !queryParamCenter && queryLocationId != null && queryLocationId >= 0;
+    // The link's zoom: street level unless the URL sets one.
+    const linkZoom = getInitialZoom({
+      queryZoom,
+      hasQueryLocation:
+        !!queryLocationId || (queryLat != null && queryLon != null),
+      storedZoom: mapStore.get("zoom"),
+    });
+
     return {
       center: queryParamCenter ?? mapStore.get("center"),
-      // A shared locationId is the intended center even before its coordinates
-      // resolve below, so the first jump to the visitor's GPS must not win.
-      didSetQueryParamLocation: !!queryParamCenter || queryLocationId != null,
-      // eventsAndLocations only holds locations with recurring workouts, so a
-      // standalone event's location can be missing from it (#1846).
-      needsLocationLookup:
-        !queryParamCenter && queryLocationId != null && queryLocationId >= 0,
+      // A location still being looked up is the intended center, so the first
+      // jump to the visitor's GPS must not win while it resolves.
+      didSetQueryParamLocation: !!queryParamCenter || needsLocationLookup,
+      needsLocationLookup,
       // Read once: the URL drops locationId when the panel closes.
       lookupLocationId: queryLocationId,
-      zoom: getInitialZoom({
-        queryZoom,
-        hasQueryLocation:
-          !!queryLocationId || (queryLat != null && queryLon != null),
-        storedZoom: mapStore.get("zoom"),
-      }),
+      linkZoom,
+      // The GPS first jump's zoom, read before the map rewrites `zoom`.
+      gpsZoom: queryZoom ?? USER_LOCATION_ZOOM,
+      // Until the lookup centers the map, don't zoom the remembered center
+      // (another city) to street level.
+      zoom: needsLocationLookup
+        ? getInitialZoom({
+            queryZoom,
+            hasQueryLocation: false,
+            storedZoom: mapStore.get("zoom"),
+          })
+        : linkZoom,
     };
   });
 
@@ -90,7 +109,7 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
 
   // Same query (and cache entry) the details panel uses, so this adds no
   // request: it covers every location a shared link can select.
-  const { data: lookedUpLocation } = useQuery(
+  const { data: lookedUpLocation, isError: lookupFailed } = useQuery(
     orpc.map.location.locationWorkout.queryOptions({
       input: { locationId: initialLocation.lookupLocationId ?? -1 },
       enabled: initialLocation.needsLocationLookup,
@@ -102,18 +121,37 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
   useEffect(() => {
     if (!initialLocation.needsLocationLookup) return;
     if (hasCenteredOnLookedUpLocation.current) return;
+    const isStale = lookupFailed || lookedUpLocation?.location === null;
     const location = lookedUpLocation?.location;
     // Wait for the map too: setView retries only once if it isn't ready.
-    if (!location || !map) return;
+    if ((!location && !isStale) || !map) return;
     hasCenteredOnLookedUpLocation.current = true;
-    setView({
-      lat: location.lat,
-      lng: location.lon,
-      zoom: initialLocation.zoom,
-      // Late data must not pull the map away from where the visitor went.
-      options: { onlyIfNotMovedMap: true },
-    });
-  }, [initialLocation, lookedUpLocation, map]);
+
+    if (location) {
+      setView({
+        lat: location.lat,
+        lng: location.lon,
+        zoom: initialLocation.linkZoom,
+        // Late data must not pull the map away from where the visitor went.
+        options: { onlyIfNotMovedMap: true },
+      });
+      return;
+    }
+
+    // Stale link: nothing to center on, so the GPS first jump gets its turn.
+    // If GPS resolved while the lookup was in flight, it already stood down,
+    // so make that jump here.
+    mapStore.setState({ didSetQueryParamLocation: false });
+    const gps = mapStore.get("userGpsLocation");
+    if (gps) {
+      setView({
+        lat: gps.latitude,
+        lng: gps.longitude,
+        zoom: initialLocation.gpsZoom,
+        options: { onlyIfNotMovedMap: true },
+      });
+    }
+  }, [initialLocation, lookedUpLocation, lookupFailed, map]);
 
   // Sync the derived initial state into the external stores in an effect.
   // Writing to these stores during render updates other subscribed components

@@ -1,12 +1,13 @@
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CLOSE_ZOOM } from "@acme/shared/app/constants";
+import { CLOSE_ZOOM, USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
 
 import {
   InitialLocationProvider,
   useInitialLocation,
 } from "~/app/_components/map/initial-location-provider";
+import type { setView as SetView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
 import { setSelectedItem } from "~/utils/store/selected-item";
 
@@ -24,12 +25,22 @@ const h = vi.hoisted(() => ({
     { location: { lat: number; lon: number } | null } | undefined,
   queryOptions: [] as { input: { locationId: number }; enabled: boolean }[],
   setView: vi.fn(),
+  // Route setView to the real implementation (the map store + a fake map).
+  useRealSetView: false,
 }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
-vi.mock("~/utils/set-view", () => ({ setView: h.setView }));
+vi.mock("~/utils/set-view", async (importOriginal) => {
+  const actual = await importOriginal<{ setView: typeof SetView }>();
+  return {
+    setView: (...args: Parameters<typeof SetView>) => {
+      if (h.useRealSetView) actual.setView(...args);
+      else h.setView(...args);
+    },
+  };
+});
 vi.mock("~/orpc/react", () => ({
   getQueryData: () => h.eventsAndLocations,
   orpc: {
@@ -81,8 +92,13 @@ describe("InitialLocationProvider initial zoom", () => {
     expect(initialZoom("?lat=36.2&lon=-81.66")).toBe(CLOSE_ZOOM);
   });
 
-  it("opens a URL locationId at street level when there is no zoom", () => {
+  it("opens a known URL locationId at street level when there is no zoom", () => {
+    h.eventsAndLocations = [[5, "AO", 0, 35.1, -80.8]];
     expect(initialZoom("?locationId=5")).toBe(CLOSE_ZOOM);
+  });
+
+  it("keeps the stored zoom while a URL locationId is looked up", () => {
+    expect(initialZoom("?locationId=5")).toBe(7);
   });
 
   it("falls back to the stored zoom", () => {
@@ -98,9 +114,12 @@ const CHARLESTON = { lat: 32.78688, lon: -79.935692 };
 const SHARED_STANDALONE_LINK = "?locationId=52667&eventId=-2238431";
 
 const ShowCenter = () => {
-  const { initialCenter } = useInitialLocation();
+  const { initialCenter, initialZoom } = useInitialLocation();
   return (
-    <span data-testid="center">{`${initialCenter.lat},${initialCenter.lng}`}</span>
+    <>
+      <span data-testid="center">{`${initialCenter.lat},${initialCenter.lng}`}</span>
+      <span data-testid="zoom">{initialZoom}</span>
+    </>
   );
 };
 
@@ -127,12 +146,14 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     h.queryOptions = [];
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
+    h.useRealSetView = false;
     mapStore.setState({
       center: WICHITA,
       zoom: 7,
       map: null,
       hasMovedMap: false,
       didSetQueryParamLocation: false,
+      userGpsLocation: null,
     });
   });
 
@@ -141,6 +162,9 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     renderProvider(SHARED_STANDALONE_LINK);
     // Waits for the map rather than relying on setView's single retry.
     expect(h.setView).not.toHaveBeenCalled();
+    // Wichita isn't zoomed to street level while the lookup runs; setView
+    // applies the link's zoom when it centers on Charleston.
+    expect(screen.getByTestId("zoom").textContent).toBe("7");
 
     mapReady();
 
@@ -216,7 +240,7 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     expect(mapStore.get("didSetQueryParamLocation")).toBe(true);
   });
 
-  it("leaves the map put when the link's location no longer exists", () => {
+  it("hands a stale link back to the GPS first jump", () => {
     h.locationWorkout = { location: null };
     renderProvider(SHARED_STANDALONE_LINK);
     mapReady();
@@ -224,6 +248,35 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     expect(screen.getByTestId("center").textContent).toBe(
       `${WICHITA.lat},${WICHITA.lng}`,
     );
+    expect(h.setView).not.toHaveBeenCalled();
+    // GPS still pending: UserLocationProvider jumps when it resolves.
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
+  });
+
+  it("jumps to GPS that resolved while a stale link was being looked up", () => {
+    mapStore.setState({
+      userGpsLocation: { latitude: 36.2, longitude: -81.66 },
+    });
+    h.locationWorkout = { location: null };
+    renderProvider(SHARED_STANDALONE_LINK);
+    mapReady();
+
+    expect(h.setView).toHaveBeenCalledTimes(1);
+    expect(h.setView).toHaveBeenCalledWith({
+      lat: 36.2,
+      lng: -81.66,
+      zoom: USER_LOCATION_ZOOM,
+      options: { onlyIfNotMovedMap: true },
+    });
+  });
+
+  it("leaves GPS alone for a link with no location to look up", () => {
+    h.locationWorkout = { location: CHARLESTON };
+    renderProvider("?locationId=-5&eventId=-2238431");
+    mapReady();
+
+    expect(h.queryOptions.every((options) => !options.enabled)).toBe(true);
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
     expect(h.setView).not.toHaveBeenCalled();
   });
 
@@ -234,5 +287,56 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
 
     expect(screen.getByTestId("center").textContent).toBe("36.2,-81.66");
     expect(h.setView).not.toHaveBeenCalled();
+  });
+});
+
+describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
+  const fakeMap = () => ({ setCenter: vi.fn(), setZoom: vi.fn() });
+
+  beforeEach(() => {
+    h.useRealSetView = true;
+    h.queryOptions = [];
+    h.eventsAndLocations = [];
+    h.locationWorkout = undefined;
+    mapStore.setState({
+      center: WICHITA,
+      zoom: 7,
+      map: null,
+      hasMovedMap: false,
+      didSetQueryParamLocation: false,
+      userGpsLocation: null,
+    });
+  });
+
+  const openLinkThenResolve = (beforeResolve: () => void) => {
+    const map = fakeMap();
+    const view = renderProvider(SHARED_STANDALONE_LINK);
+    act(() => {
+      mapStore.setState({ map: map as unknown as google.maps.Map });
+    });
+    beforeResolve();
+    h.locationWorkout = { location: CHARLESTON };
+    view.rerender(providerTree());
+    return map;
+  };
+
+  it("centers the real map on the event when the visitor hasn't moved it", () => {
+    const map = openLinkThenResolve(() => undefined);
+
+    expect(map.setCenter).toHaveBeenCalledWith({
+      lat: CHARLESTON.lat,
+      lng: CHARLESTON.lon,
+    });
+    expect(map.setZoom).toHaveBeenCalledWith(CLOSE_ZOOM);
+  });
+
+  it("doesn't pull the map back once the visitor has moved it", () => {
+    const map = openLinkThenResolve(() => {
+      // What MapEventListener records on dragstart / center_changed.
+      mapStore.setState({ hasMovedMap: true });
+    });
+
+    expect(map.setCenter).not.toHaveBeenCalled();
+    expect(map.setZoom).not.toHaveBeenCalled();
   });
 });
