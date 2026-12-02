@@ -146,14 +146,14 @@ describe("docs openapi route", () => {
     expect(spec.paths).toBeUndefined();
   });
 
-  it("sets security:[] and omits ClientHeader for public paths", async () => {
+  it("keeps the generated security and omits ClientHeader for /v1/status", async () => {
     process.env.NEXT_PUBLIC_API_URL = "https://api.f3nation.com/";
 
     generateMock.mockResolvedValueOnce({
       servers: [{ url: "https://api.f3nation.com" }],
       paths: {
         "/v1/ping": { get: {} },
-        "/v1/status": { get: {} },
+        "/v1/status": { get: { security: [] } },
       },
     } as never);
 
@@ -177,13 +177,16 @@ describe("docs openapi route", () => {
     expect(spec.paths["/v1/status"].get.parameters).toBeUndefined();
   });
 
-  it("marks the event-instance GET, not its POST, as optional-auth", async () => {
+  it("passes each operation's generated security through untouched", async () => {
     process.env.NEXT_PUBLIC_API_URL = "https://api.f3nation.com/";
 
     generateMock.mockResolvedValueOnce({
       servers: [{ url: "https://api.f3nation.com" }],
       paths: {
-        "/v1/event-instance": { get: {}, post: {} },
+        "/v1/event-instance": {
+          get: { security: [{}, { bearerAuth: [] }] },
+          post: {},
+        },
       },
     } as never);
 
@@ -211,13 +214,15 @@ describe("docs openapi route", () => {
     );
   });
 
-  it("marks the calendar home schedule GET as optional-auth", async () => {
+  it("passes the calendar home schedule GET security through", async () => {
     process.env.NEXT_PUBLIC_API_URL = "https://api.f3nation.com/";
 
     generateMock.mockResolvedValueOnce({
       servers: [{ url: "https://api.f3nation.com" }],
       paths: {
-        "/v1/event-instance/calendar-home-schedule": { get: {} },
+        "/v1/event-instance/calendar-home-schedule": {
+          get: { security: [{}, { bearerAuth: [] }] },
+        },
       },
     } as never);
 
