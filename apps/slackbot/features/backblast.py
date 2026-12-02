@@ -60,8 +60,11 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
+from utilities.weather import capture_weather, gloom_misery_index, weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
+META_WEATHER = "weather"
+META_GLOOM_MISERY_INDEX = "gloom_misery_index"
 
 
 def add_custom_field_blocks(
@@ -778,6 +781,24 @@ def build_backblast_form(
         )
 
 
+def backblast_weather(event: EventInstance | None, location_id: int | None) -> dict | None:
+    """The event's weather record: the one already in its meta, else a one-time capture.
+
+    Returns None when there is nothing to store yet: an unscheduled event (no start
+    time), a location without coordinates, or a workout that hasn't started.
+    """
+    stored = safe_get(event.meta if event else None, META_WEATHER)
+    if stored:
+        return stored
+    start_time = safe_get(event, "start_time")
+    if not start_time or not location_id:
+        return None
+    location: Location | None = DbManager.get(Location, location_id)
+    if location is None or location.latitude is None or location.longitude is None:
+        return None
+    return capture_weather(location.latitude, location.longitude, event.start_date, start_time)
+
+
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     create_or_edit = "create" if safe_get(body, "view", "callback_id") == actions.BACKBLAST_CALLBACK_ID else "edit"
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
@@ -948,13 +969,22 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     q_url = q_user.avatar_url
     count = count or auto_count
 
+    weather = backblast_weather(event, location_id)
+    pax_count = safe_convert(count, int) or 0
+    gmi = gloom_misery_index(safe_get(weather, "temperature_f"), pax_count) if weather else None
+    show_weather = region_record.backblast_weather_enabled is not False
+    weather_text = "".join(f"\n{line}" for line in weather_lines(weather, pax_count)) if show_weather else ""
+    weather_plain = (
+        "".join(f"{line}\n" for line in weather_lines(weather, pax_count, bold=False)) if show_weather else ""
+    )
+
     post_msg = f"""*Backblast! {title}*
 *DATE*: {the_date}
 *AO*: {event_org.name}
 *Q*: <@{the_q}>{the_coqs_formatted}
 *PAX*: {pax_formatted}
 *FNGs*: {fngs_formatted}
-*COUNT*: {count}"""
+*COUNT*: {count}{weather_text}"""
 
     custom_fields = {}
     for field, value in backblast_data.items():
@@ -969,6 +999,12 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     if selected_options:
         for option in selected_options:
             custom_fields[option] = True
+
+    # Rebuilt from the form on every save, so the one-time weather capture is carried over here.
+    if weather:
+        custom_fields[META_WEATHER] = weather
+    if gmi is not None:
+        custom_fields[META_GLOOM_MISERY_INDEX] = gmi
 
     msg_block = slack_orm.SectionBlock(label=post_msg)
 
@@ -1055,7 +1091,7 @@ Q: {q_name} {the_coqs_names}
 PAX: {pax_names}
 FNGs: {fngs_formatted}
 COUNT: {count}
-{moleskin_text_w_names}
+{weather_plain}{moleskin_text_w_names}
 """
         db_fields = {
             EventInstance.start_date: the_date,
@@ -1193,7 +1229,7 @@ Q: {q_name} {the_coqs_names}
 PAX: {pax_names}
 FNGs: {fngs_formatted}
 COUNT: {count}
-{moleskin_text_w_names}
+{weather_plain}{moleskin_text_w_names}
 """
     rich_blocks: list = res["message"]["blocks"]
     rich_blocks.pop(-1)

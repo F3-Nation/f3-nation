@@ -1,0 +1,131 @@
+# Backblast weather and Gloom Misery Index
+
+> Human designer: Moneyball (@evanpetzoldt)
+
+## 1. Summary
+
+When a Q saves a backblast, the Slack app records the weather at the workout's
+location and start time: temperature, a short description of conditions, and
+precipitation. It adds a weather line to the backblast. When the temperature is
+below freezing, it also works out the **Gloom Misery Index (GMI)**: the whole
+degrees °F below 32 plus the number of PAX. The GMI gets its own line. Both are
+stored on the event instance so they can be reported on later. Weather is looked
+up once per event, so later edits reuse the stored reading.
+
+## 2. Context & links
+
+- App affected: `apps/slackbot`
+- Key code:
+  - [`apps/slackbot/utilities/weather.py`](../../apps/slackbot/utilities/weather.py):
+    the lookup, the GMI and the backblast lines
+  - [`apps/slackbot/features/backblast.py`](../../apps/slackbot/features/backblast.py):
+    `backblast_weather` and `handle_backblast_post`
+  - [`apps/slackbot/features/config.py`](../../apps/slackbot/features/config.py):
+    the Backblast & Preblast Settings modal
+- Sources:
+  - Primary: the [National Weather Service API](https://www.weather.gov/documentation/services-web-api),
+    which needs no key and covers the US. It uses the nearest station's
+    observation closest to the start time.
+  - Fallback: [Open-Meteo](https://open-meteo.com/docs), which needs no key and
+    works worldwide. It uses the hourly reading closest to the start time and
+    covers roughly the last three months.
+- Storage:
+  - The reading goes in `event_instances.meta.weather`, and the GMI in
+    `event_instances.meta.gloom_misery_index`.
+  - The on/off setting is `backblast_weather_enabled` in `slack_spaces.settings`.
+    An unset value counts as on.
+
+### Stored reading
+
+`meta.weather` is one of:
+
+- `{"status": "captured", "source": "nws" | "open-meteo", "observed_at": <UTC ISO>, "temperature_f": <number>, ...}`.
+  It may also hold `description`, `precipitation_last_hour_in`,
+  `relative_humidity_pct`, `wind_speed_mph`, and, depending on the source,
+  `station_id`, `wind_chill_f`, `heat_index_f` or `feels_like_f`. A field the
+  source left empty is left out.
+- `{"status": "unavailable"}`: both sources were tried and neither had a
+  reading. It is never retried.
+
+## 3. User stories
+
+- As a Q, I want the weather added to my backblast automatically, so the PAX
+  can see what conditions we pushed through.
+- As a PAX, I want a Gloom Misery Index on the cold mornings, so we get
+  bragging rights for showing up.
+- As a region admin, I want to hide the weather lines from our backblasts
+  without losing the recorded data.
+- As a data analyst, I want temperature and conditions stored per event, so I
+  can compare attendance with the weather.
+
+## 4. Acceptance criteria
+
+- **AC-1 — Capture on save:** GIVEN a scheduled event whose location has
+  coordinates, whose start time has passed, and whose `meta` has no `weather`,
+  WHEN its backblast is saved (posted, edited, or saved to send later), THEN
+  `meta.weather` holds the reading nearest the start time.
+- **AC-2 — NWS first:** GIVEN a US location with an NWS observation within 90
+  minutes of the start time, WHEN weather is captured, THEN `source` is `nws`.
+- **AC-3 — Open-Meteo fallback:** GIVEN a location outside NWS coverage, no NWS
+  observation within 90 minutes, or a failed NWS request, WHEN weather is
+  captured, THEN the reading comes from Open-Meteo (`source` is `open-meteo`).
+- **AC-4 — Once only:** GIVEN an event whose `meta.weather` exists (captured or
+  unavailable), WHEN the backblast is saved again, THEN no weather request is
+  made and `meta.weather` is unchanged.
+- **AC-5 — Before the start time:** GIVEN a backblast saved before the
+  workout's start time, WHEN it is saved, THEN no `meta.weather` is stored, and
+  the first save after the start time captures it.
+- **AC-6 — Nothing to look up:** GIVEN an event with no start time (an
+  unscheduled backblast) or a location without coordinates, WHEN the backblast
+  is saved, THEN no weather request is made and no `meta.weather` is stored.
+- **AC-7 — Weather line:** GIVEN a captured reading and the setting on, WHEN
+  the backblast posts, THEN a line follows `COUNT`, such as
+  `WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip`. The emoji matches the
+  description, the temperature is whole degrees °F, and precipitation appears
+  only when it is above zero. The line appears in the Slack post and in the
+  plain-text `event_instances.backblast` copy.
+- **AC-8 — GMI:** GIVEN a captured temperature that rounds to below 32°F, WHEN
+  the backblast is saved, THEN `meta.gloom_misery_index` is
+  `(32 − temperature) + PAX count`, and with the setting on, a
+  `GMI: 🥶 <n> (<d>° below freezing + <count> PAX)` line follows the weather
+  line. At 32°F or above, neither is stored or shown.
+- **AC-9 — GMI follows the count:** GIVEN a stored reading below freezing, WHEN
+  an edit changes the PAX count, THEN the GMI is recomputed from the stored
+  temperature and the new count, without a new weather request.
+- **AC-10 — Setting:** GIVEN a region that has never saved the setting, WHEN
+  an admin opens Backblast & Preblast Settings, THEN "Add weather to
+  backblasts?" shows Yes. Saving No hides the weather and GMI lines, but
+  weather and GMI are still captured and stored.
+- **AC-11 — Unavailable:** GIVEN neither source returns a reading, WHEN the
+  backblast is saved, THEN it posts without a weather line and
+  `meta.weather.status` is `unavailable`.
+- **AC-12 — Never blocks a post:** GIVEN slow or failing weather services,
+  WHEN the backblast is saved, THEN the lookup gives up within its time budget
+  (3 seconds per request, 8 seconds in total) and the backblast posts.
+
+## 5. Roles & authorization (RBAC)
+
+The Slack app has no oRPC procedure tiers. Weather follows whoever may already
+save the backblast or the region's settings.
+
+| Action                           | Allowed                                                                               | Explicitly denied                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Trigger a weather capture        | Anyone allowed to post or edit the backblast (as editing locks and roles allow today) | Anyone the backblast's existing edit rules reject |
+| Change the "Add weather" setting | Users who can open Backblast & Preblast Settings                                      | Users without access to the region's settings     |
+| Overwrite a stored reading       | Nobody: a stored reading is never replaced                                            | Everyone, including admins, through the Slack app |
+
+## 6. Out of scope / non-goals
+
+- Weather on preblasts (forecasts).
+- Weather lines in downrange cross-posts and backblast emails.
+- Readings older than Open-Meteo's recent window; those events are stored as
+  unavailable.
+- Wind chill in the GMI: it uses the air temperature only.
+
+## 7. Critical-path test cases
+
+- AC-1 with AC-7 and AC-8: a first post below freezing stores the reading and
+  GMI and shows both lines.
+- AC-4 with AC-9: an edit makes no request and recomputes the GMI.
+- AC-10: the setting turned off stores the data but shows no lines.
+- AC-3 and AC-11: the fallback, and the post when both sources fail.

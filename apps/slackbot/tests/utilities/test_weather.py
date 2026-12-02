@@ -1,0 +1,348 @@
+import datetime
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
+import pytest
+import requests
+
+from utilities import weather
+
+
+@pytest.mark.parametrize(
+    ("temperature_f", "pax_count", "expected"),
+    [
+        (28, 5, 9),
+        (31, 1, 2),
+        (31.4, 3, 4),
+        (31.6, 3, None),
+        (-4, 10, 46),
+        (32, 5, None),
+        (33, 5, None),
+        (None, 5, None),
+    ],
+)
+def test_gloom_misery_index_counts_degrees_below_freezing_plus_pax(temperature_f, pax_count, expected):
+    assert weather.gloom_misery_index(temperature_f, pax_count) == expected
+
+
+def _captured(**overrides):
+    record = {
+        "status": "captured",
+        "source": "nws",
+        "temperature_f": 28,
+        "description": "Light Snow",
+        "precipitation_last_hour_in": 0.02,
+    }
+    record.update(overrides)
+    return record
+
+
+def test_weather_lines_show_conditions_and_gmi_below_freezing():
+    assert weather.weather_lines(_captured(), pax_count=5) == [
+        '*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip',
+        "*GMI*: 🥶 9 (4° below freezing + 5 PAX)",
+    ]
+
+
+def test_weather_lines_plain_text_drops_mrkdwn_bold():
+    assert weather.weather_lines(_captured(), pax_count=5, bold=False) == [
+        'WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip',
+        "GMI: 🥶 9 (4° below freezing + 5 PAX)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("description", "emoji"),
+    [
+        ("Clear", "☀️"),
+        ("Sunny", "☀️"),
+        ("Partly Cloudy", "⛅"),
+        ("Mostly Cloudy", "☁️"),
+        ("Overcast", "☁️"),
+        ("Light Rain", "🌧️"),
+        ("Drizzle", "🌧️"),
+        ("Thunderstorms and Rain", "⛈️"),
+        ("Heavy Snow", "🌨️"),
+        ("Freezing Rain", "🌨️"),
+        ("Fog", "🌫️"),
+        ("Breezy", "💨"),
+        ("Something Unexpected", "🌡️"),
+        (None, "🌡️"),
+    ],
+)
+def test_weather_line_emoji_follows_description(description, emoji):
+    line = weather.weather_lines(_captured(temperature_f=50, description=description), pax_count=3)[0]
+    assert line.startswith(f"*WEATHER*: {emoji} 50°F")
+
+
+def test_weather_lines_hide_zero_precipitation_and_missing_description():
+    record = _captured(temperature_f=45.4, description=None, precipitation_last_hour_in=0)
+    assert weather.weather_lines(record, pax_count=3) == ["*WEATHER*: 🌡️ 45°F"]
+
+
+def test_weather_lines_omit_gmi_at_freezing():
+    assert weather.weather_lines(_captured(temperature_f=32, description="Clear"), pax_count=8) == [
+        '*WEATHER*: ☀️ 32°F, Clear, 0.02" precip'
+    ]
+
+
+@pytest.mark.parametrize("record", [None, {"status": "unavailable"}])
+def test_weather_lines_empty_without_a_capture(record):
+    assert weather.weather_lines(record, pax_count=3) == []
+
+
+LAT, LON = 35.2271, -80.8431
+EVENT_DATE = datetime.date(2026, 12, 2)
+# 05:30 US/Eastern on 2026-12-02 is 10:30 UTC.
+AFTER_START = datetime.datetime(2026, 12, 2, 12, 0, tzinfo=datetime.timezone.utc)
+POINTS_URL = "https://api.weather.gov/points/35.2271,-80.8431"
+STATIONS_URL = "https://api.weather.gov/gridpoints/GSP/119,65/stations"
+OBSERVATIONS_URL = "https://api.weather.gov/stations/KCLT/observations"
+OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+
+
+class FakeResponse:
+    def __init__(self, status_code, payload=None):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} error")
+
+
+class FakeHttp:
+    """Answers `requests.get` by URL and records every call."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls = []
+
+    def __call__(self, url, params=None, headers=None, timeout=None):
+        self.calls.append({"url": url, "params": params, "headers": headers, "timeout": timeout})
+        route = self.routes.get(url)
+        if route is None:
+            raise AssertionError(f"Unexpected request to {url}")
+        if isinstance(route, Exception):
+            raise route
+        return route
+
+    def urls(self):
+        return [call["url"] for call in self.calls]
+
+
+def _points():
+    return FakeResponse(
+        200,
+        {"properties": {"timeZone": "America/New_York", "observationStations": STATIONS_URL}},
+    )
+
+
+def _stations():
+    return FakeResponse(
+        200,
+        {
+            "features": [
+                {"properties": {"stationIdentifier": "KCLT"}},
+                {"properties": {"stationIdentifier": "KJQF"}},
+            ]
+        },
+    )
+
+
+def _observation(timestamp, temperature_c=-2.2, **overrides):
+    properties = {
+        "timestamp": timestamp,
+        "textDescription": "Light Snow",
+        "temperature": {"unitCode": "wmoUnit:degC", "value": temperature_c},
+        "precipitationLastHour": {"unitCode": "wmoUnit:mm", "value": 0.508},
+        "relativeHumidity": {"unitCode": "wmoUnit:percent", "value": 86.2},
+        "windSpeed": {"unitCode": "wmoUnit:km_h-1", "value": 14.8},
+        "windChill": {"unitCode": "wmoUnit:degC", "value": -7.2},
+        "heatIndex": {"unitCode": "wmoUnit:degC", "value": None},
+    }
+    properties.update(overrides)
+    return {"properties": properties}
+
+
+def _observations(*observations):
+    return FakeResponse(200, {"features": list(observations)})
+
+
+def _open_meteo(hours=None, **overrides):
+    hours = hours or ["2026-12-02T05:00", "2026-12-02T06:00"]
+    hourly = {
+        "time": hours,
+        "temperature_2m": [27.9, 29.5][: len(hours)],
+        "precipitation": [0.0, 0.01][: len(hours)],
+        "weather_code": [71, 3][: len(hours)],
+        "relative_humidity_2m": [80, 78][: len(hours)],
+        "wind_speed_10m": [6.2, 7.0][: len(hours)],
+        "apparent_temperature": [20.1, 22.0][: len(hours)],
+    }
+    hourly.update(overrides)
+    return FakeResponse(200, {"utc_offset_seconds": -18000, "hourly": hourly})
+
+
+@pytest.fixture
+def http(monkeypatch):
+    def install(routes):
+        fake = FakeHttp(routes)
+        monkeypatch.setattr(weather.requests, "get", fake)
+        return fake
+
+    return install
+
+
+def _capture(start_time="0530", now=AFTER_START, latitude=LAT, longitude=LON):
+    return weather.capture_weather(latitude, longitude, EVENT_DATE, start_time, now=now)
+
+
+def test_capture_uses_nearest_nws_observation_to_start_time(http):
+    fake = http(
+        {
+            POINTS_URL: _points(),
+            STATIONS_URL: _stations(),
+            OBSERVATIONS_URL: _observations(
+                _observation("2026-12-02T11:51:00+00:00", temperature_c=5.0),
+                _observation("2026-12-02T10:51:00+00:00"),
+                _observation("2026-12-02T09:51:00+00:00", temperature_c=0.0),
+            ),
+        }
+    )
+
+    assert _capture() == {
+        "status": "captured",
+        "source": "nws",
+        "station_id": "KCLT",
+        "observed_at": "2026-12-02T10:51:00Z",
+        "temperature_f": 28.0,
+        "description": "Light Snow",
+        "precipitation_last_hour_in": 0.02,
+        "relative_humidity_pct": 86,
+        "wind_speed_mph": 9,
+        "wind_chill_f": 19.0,
+    }
+    observations_call = fake.calls[-1]
+    assert observations_call["params"] == {"start": "2026-12-02T09:00:00Z", "end": "2026-12-02T12:00:00Z"}
+    assert all("User-Agent" in call["headers"] for call in fake.calls)
+    assert all(0 < call["timeout"] <= 3 for call in fake.calls)
+
+
+def test_capture_returns_none_before_the_start_time(http):
+    fake = http({POINTS_URL: _points()})
+    before_start = datetime.datetime(2026, 12, 2, 10, 0, tzinfo=datetime.timezone.utc)
+
+    assert _capture(now=before_start) is None
+    assert fake.urls() == [POINTS_URL]
+
+
+def test_capture_falls_back_to_open_meteo_outside_nws_coverage(http):
+    fake = http(
+        {
+            POINTS_URL: FakeResponse(404, {"title": "Data Unavailable For Requested Point"}),
+            OPEN_METEO_URL: _open_meteo(),
+        }
+    )
+
+    assert _capture() == {
+        "status": "captured",
+        "source": "open-meteo",
+        "observed_at": "2026-12-02T10:00:00Z",
+        "temperature_f": 27.9,
+        "description": "Slight Snow",
+        "relative_humidity_pct": 80,
+        "wind_speed_mph": 6,
+        "feels_like_f": 20.1,
+        "precipitation_last_hour_in": 0.0,
+    }
+    params = fake.calls[-1]["params"]
+    assert params["start_date"] == params["end_date"] == "2026-12-02"
+    assert params["timezone"] == "auto"
+    assert params["temperature_unit"] == "fahrenheit"
+    assert params["precipitation_unit"] == "inch"
+
+
+def test_open_meteo_picks_the_hour_nearest_the_start(http):
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo()})
+
+    record = _capture(start_time="0545")
+
+    assert record["observed_at"] == "2026-12-02T11:00:00Z"
+    assert record["temperature_f"] == 29.5
+    assert record["description"] == "Overcast"
+    assert record["precipitation_last_hour_in"] == 0.01
+
+
+def test_open_meteo_returns_none_before_the_start_time(http):
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo()})
+    before_start = datetime.datetime(2026, 12, 2, 10, 0, tzinfo=datetime.timezone.utc)
+
+    assert _capture(now=before_start) is None
+
+
+@pytest.mark.parametrize(
+    "observations",
+    [
+        _observations(),
+        _observations(_observation("2026-12-02T10:51:00+00:00", temperature_c=None)),
+        _observations(_observation("2026-12-02T08:51:00+00:00")),
+    ],
+    ids=["none_returned", "temperature_missing", "outside_90_minutes"],
+)
+def test_capture_falls_back_to_open_meteo_without_a_usable_nws_observation(http, observations):
+    http(
+        {
+            POINTS_URL: _points(),
+            STATIONS_URL: _stations(),
+            OBSERVATIONS_URL: observations,
+            OPEN_METEO_URL: _open_meteo(),
+        }
+    )
+
+    assert _capture()["source"] == "open-meteo"
+
+
+def test_capture_falls_back_to_open_meteo_when_nws_times_out(http):
+    http({POINTS_URL: requests.Timeout("slow"), OPEN_METEO_URL: _open_meteo()})
+
+    assert _capture()["source"] == "open-meteo"
+
+
+@pytest.mark.parametrize(
+    "open_meteo",
+    [
+        FakeResponse(400, {"error": True, "reason": "Parameter 'start_date' is out of allowed range"}),
+        requests.ConnectionError("down"),
+        _open_meteo(hours=["2026-12-02T05:00"], temperature_2m=[None]),
+    ],
+    ids=["out_of_range", "connection_error", "temperature_missing"],
+)
+def test_capture_is_unavailable_when_both_sources_fail(http, open_meteo, caplog):
+    http({POINTS_URL: requests.ConnectionError("down"), OPEN_METEO_URL: open_meteo})
+
+    assert _capture() == {"status": "unavailable"}
+    assert "slack.backblast.weather_unavailable" in caplog.text
+
+
+def test_weather_lines_escape_description_for_mrkdwn_only():
+    record = _captured(temperature_f=50, description="Rain <!channel> & Wind")
+    assert weather.weather_lines(record, pax_count=3)[0].endswith('Rain &lt;!channel&gt; &amp; Wind, 0.02" precip')
+    assert weather.weather_lines(record, pax_count=3, bold=False)[0].endswith('Rain <!channel> & Wind, 0.02" precip')
+
+
+def test_capture_never_raises_on_an_unexpected_response_shape(http):
+    http(
+        {
+            POINTS_URL: _points(),
+            STATIONS_URL: FakeResponse(200, ["not", "an", "object"]),
+            OPEN_METEO_URL: FakeResponse(200, {"utc_offset_seconds": 0, "hourly": ["garbage"]}),
+        }
+    )
+
+    assert _capture() == {"status": "unavailable"}
