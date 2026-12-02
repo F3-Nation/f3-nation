@@ -11,6 +11,7 @@ import datetime
 import json
 import logging
 import math
+import socket
 import threading
 import time
 import zlib
@@ -18,7 +19,9 @@ from typing import Any, Optional
 
 import pytz
 import requests
+import requests.adapters
 import urllib3
+import urllib3.connection
 
 from utilities.helper_functions import escape_mrkdwn
 
@@ -31,10 +34,11 @@ USER_AGENT = "F3NationSlackbot/1.0 (https://github.com/F3-Nation/f3-nation)"
 REQUEST_TIMEOUT_SECONDS = 3.0
 # The longest a backblast waits for weather. The lookup (NWS plus the Open-Meteo
 # fallback) runs in a worker thread, so this holds however a weather service
-# misbehaves, including headers or framing sent a byte at a time. Inside the lookup,
-# no request starts and no response is read further after this budget, so a worker
-# left behind ends soon after. NWS stops one request timeout early, so the fallback
-# gets its turn unless a stalled NWS read uses up that time.
+# misbehaves, including headers or framing sent a byte at a time. At this budget the
+# worker's connections are broken, so it ends rather than piling up across saves.
+# Inside the lookup no request starts and no response is read further after it.
+# NWS stops one request timeout early, so the fallback gets its turn unless a stalled
+# NWS read uses up that time.
 TOTAL_BUDGET_SECONDS = 8.0
 NWS_BUDGET_SECONDS = TOTAL_BUDGET_SECONDS - REQUEST_TIMEOUT_SECONDS
 # The furthest ahead of UTC any time zone runs, so a local start more than this far
@@ -181,19 +185,91 @@ class _Reply:
             raise requests.HTTPError(f"weather source answered {self.status_code}")
 
 
+class _Sockets:
+    """The sockets one lookup opens, so the lookup can be cut off from another thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self.cancelled = False
+
+    def add(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.append(sock)
+            if self.cancelled:
+                _shut(sock)
+
+    def cancel(self) -> None:
+        """Break every open connection, so a read in progress fails at once."""
+        with self._lock:
+            self.cancelled = True
+            for sock in self._sockets:
+                _shut(sock)
+
+
+def _shut(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # Already closed.
+
+
+# The lookup's sockets, set in its worker thread only.
+_thread_sockets = threading.local()
+
+
+class _TrackedHTTPConnection(urllib3.connection.HTTPConnection):
+    def _new_conn(self) -> socket.socket:
+        sock = super()._new_conn()
+        _thread_sockets.tracker.add(sock)
+        return sock
+
+
+class _TrackedHTTPSConnection(urllib3.connection.HTTPSConnection):
+    # HTTPS wraps this raw socket in TLS; shutting it down breaks the TLS reads too.
+    def _new_conn(self) -> socket.socket:
+        sock = super()._new_conn()
+        _thread_sockets.tracker.add(sock)
+        return sock
+
+
+class _TrackedHTTPConnectionPool(urllib3.HTTPConnectionPool):
+    ConnectionCls = _TrackedHTTPConnection
+
+
+class _TrackedHTTPSConnectionPool(urllib3.HTTPSConnectionPool):
+    ConnectionCls = _TrackedHTTPSConnection
+
+
+def _tracked_session(sockets: _Sockets) -> requests.Session:
+    """A session whose sockets `sockets.cancel()` can break. Call from the worker thread."""
+    _thread_sockets.tracker = sockets
+    adapter = requests.adapters.HTTPAdapter()
+    adapter.poolmanager.pool_classes_by_scheme = {
+        "http": _TrackedHTTPConnectionPool,
+        "https": _TrackedHTTPSConnectionPool,
+    }
+    session = requests.Session()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
 class _Budget:
-    def __init__(self, seconds: float):
+    def __init__(self, seconds: float, session: requests.Session, sockets: _Sockets):
         self._deadline = time.monotonic() + seconds
+        self._session = session
+        self._sockets = sockets
 
     def get(self, url: str, params: Optional[dict] = None) -> _Reply:
         remaining = self._deadline - time.monotonic()
-        if remaining <= 0:
+        if remaining <= 0 or self._sockets.cancelled:
             raise _BudgetSpent()
         # Streamed so the deadline is checked as data arrives: the requests timeout
         # bounds each wait for data, not a response that keeps trickling in. Raw
         # read1 returns whatever has arrived; reading decoded content instead keeps
         # reading inside urllib3 until the decoder has output, past the deadline.
-        with requests.get(
+        with self._session.get(
             url,
             params=params,
             headers={
@@ -429,8 +505,9 @@ def capture_weather(
         return None
 
     result: list[Optional[dict]] = []
+    sockets = _Sockets()
     worker = threading.Thread(
-        target=lambda: result.append(_look_up(latitude, longitude, local_start, now)),
+        target=lambda: result.append(_look_up(latitude, longitude, local_start, now, sockets)),
         name="backblast-weather",
         # A worker still stuck on a weather service must not hold up shutdown.
         daemon=True,
@@ -438,6 +515,8 @@ def capture_weather(
     worker.start()
     worker.join(TOTAL_BUDGET_SECONDS)
     if not result:
+        # Ends the worker too: its read fails and it starts no new request.
+        sockets.cancel()
         _logger.info(
             "slack.backblast.weather_source_failed",
             extra={"json_fields": {"source": "all", "error_type": "DeadlinePassed"}},
@@ -447,12 +526,24 @@ def capture_weather(
 
 
 def _look_up(
-    latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime
+    latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime, sockets: _Sockets
 ) -> Optional[dict]:
     """Try each source in turn; the record `capture_weather` returns. Never raises."""
-    total_budget = _Budget(TOTAL_BUDGET_SECONDS)
+    with _tracked_session(sockets) as session:
+        return _try_sources(session, sockets, latitude, longitude, local_start, now)
+
+
+def _try_sources(
+    session: requests.Session,
+    sockets: _Sockets,
+    latitude: float,
+    longitude: float,
+    local_start: datetime.datetime,
+    now: datetime.datetime,
+) -> Optional[dict]:
+    total_budget = _Budget(TOTAL_BUDGET_SECONDS, session, sockets)
     sources = (
-        ("nws", _from_nws, _Budget(NWS_BUDGET_SECONDS)),
+        ("nws", _from_nws, _Budget(NWS_BUDGET_SECONDS, session, sockets)),
         ("open-meteo", _from_open_meteo, total_budget),
     )
     answered_without_reading = True

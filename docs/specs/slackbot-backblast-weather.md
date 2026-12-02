@@ -111,7 +111,8 @@ unexpected response), nothing is stored, so the next save tries again.
   `meta.weather.status` is `unavailable`.
 - **AC-12 — Never blocks a post:** GIVEN slow or failing weather services,
   WHEN the backblast is saved, THEN it waits at most 8 seconds for weather,
-  however the services respond, and then posts. Within that time no request
+  however the services respond, and then posts. At 8 seconds the lookup's
+  connections are closed, so it stops too. Within that time no request
   starts and no response is read further after the budget, and NWS stops 3
   seconds early so the Open-Meteo fallback can run, unless a stalled NWS
   connection uses that time.

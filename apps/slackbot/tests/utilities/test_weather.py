@@ -249,11 +249,20 @@ def _open_meteo(hours=None, **overrides):
     return FakeResponse(200, {"timezone": "America/New_York", "utc_offset_seconds": -18000, "hourly": hourly})
 
 
+def _as_method(get):
+    """A stand-in for `requests.Session.get` that answers through `get`."""
+
+    def session_get(self, url, **kwargs):
+        return get(url, **kwargs)
+
+    return session_get
+
+
 @pytest.fixture
 def http(monkeypatch):
     def install(routes):
         fake = FakeHttp(routes)
-        monkeypatch.setattr(weather.requests, "get", fake)
+        monkeypatch.setattr(weather.requests.Session, "get", _as_method(fake))
         return fake
 
     return install
@@ -467,7 +476,7 @@ def test_slow_nws_leaves_time_for_open_meteo(http, monkeypatch):
         finally:
             clock["now"] += timeout
 
-    monkeypatch.setattr(weather.requests, "get", slow_call)
+    monkeypatch.setattr(weather.requests.Session, "get", _as_method(slow_call))
 
     record = _capture()
 
@@ -642,6 +651,23 @@ def test_a_service_trickling_its_headers_cannot_hold_the_backblast(trickling_ser
 
     assert record is None
     assert time.monotonic() - started < 1.5
+
+
+def test_the_abandoned_lookup_stops_while_the_service_keeps_trickling(trickling_server, monkeypatch):
+    monkeypatch.setattr(weather, "NWS_BASE_URL", trickling_server)
+    monkeypatch.setattr(weather, "OPEN_METEO_URL", trickling_server)
+    monkeypatch.setattr(weather, "TOTAL_BUDGET_SECONDS", 1.0)
+    monkeypatch.setattr(weather, "NWS_BUDGET_SECONDS", 0.5)
+
+    assert _capture() is None
+
+    def lookups_running():
+        return any(thread.name == "backblast-weather" for thread in threading.enumerate())
+
+    gives_up_at = time.monotonic() + 1
+    while lookups_running() and time.monotonic() < gives_up_at:
+        time.sleep(0.05)
+    assert not lookups_running()
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():
