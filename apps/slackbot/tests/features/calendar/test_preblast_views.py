@@ -393,7 +393,8 @@ class PreblastViewsTest(unittest.TestCase):
                 region_record=MagicMock(team_id="T123"),
                 event_instance_id=event_id,
             )
-        logger.exception.assert_called_once()
+        logger.log.assert_called_once()
+        logger.exception.assert_not_called()
 
     @patch("features.calendar.event_preblast.get_user")
     @patch("features.calendar.event_preblast.extract_state_values")
