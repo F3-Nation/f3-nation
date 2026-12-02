@@ -48,7 +48,14 @@ vi.mock("../check-has-role-on-org", async (importOriginal) => {
 
 import type * as CheckHasRoleOnOrgModule from "../check-has-role-on-org";
 import { and, count, eq, gte, inArray, schema, sql } from "@acme/db";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
 import {
   cleanup,
   createAdminSession,
@@ -1122,6 +1129,123 @@ describe("Org Router", () => {
         ),
       );
     });
+
+    // The Admin edit form sends the AO's current defaultLocationId along with
+    // the new parent; an API caller may leave it out. Either way the default
+    // must follow the series to its copy in the new region. (#1920)
+    it.each([
+      { label: "sends the old default back", sendDefault: true },
+      { label: "omits the default", sendDefault: false },
+    ])(
+      "points an AO's default location at its copy when a region move $label",
+      async ({ sendDefault }) => {
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        const nation = await getOrCreateF3NationOrg();
+        const [source, destination] = await db
+          .insert(schema.orgs)
+          .values([
+            {
+              name: `Default source ${uniqueId()}`,
+              orgType: "region",
+              parentId: nation.id,
+              isActive: true,
+            },
+            {
+              name: `Default destination ${uniqueId()}`,
+              orgType: "region",
+              parentId: nation.id,
+              isActive: true,
+            },
+          ])
+          .returning();
+        if (!source || !destination) {
+          throw new Error("Failed to create regions");
+        }
+        createdOrgIds.push(source.id, destination.id);
+
+        const [location] = await db
+          .insert(schema.locations)
+          .values({
+            name: `Default location ${uniqueId()}`,
+            orgId: source.id,
+            isActive: true,
+            latitude: 35.2,
+            longitude: -80.8,
+          })
+          .returning();
+        if (!location) throw new Error("Failed to create location");
+        createdLocationIds.push(location.id);
+
+        const [ao] = await db
+          .insert(schema.orgs)
+          .values({
+            name: `Default moving AO ${uniqueId()}`,
+            orgType: "ao",
+            parentId: source.id,
+            isActive: true,
+            defaultLocationId: location.id,
+          })
+          .returning();
+        if (!ao) throw new Error("Failed to create AO");
+        createdOrgIds.push(ao.id);
+
+        const [series] = await db
+          .insert(schema.events)
+          .values({
+            name: `Default series ${uniqueId()}`,
+            orgId: ao.id,
+            locationId: location.id,
+            dayOfWeek: "monday",
+            startTime: "0530",
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            startDate: "2026-01-05",
+            isActive: true,
+            highlight: false,
+            isPrivate: false,
+          })
+          .returning();
+        if (!series) throw new Error("Failed to create series");
+        onTestFinished(() => cleanup.event(series.id));
+
+        await client.org.crupdate({
+          ...blankFields,
+          id: ao.id,
+          name: ao.name,
+          orgType: "ao",
+          parentId: destination.id,
+          ...(sendDefault ? { defaultLocationId: location.id } : {}),
+        });
+
+        const copies = await db
+          .select()
+          .from(schema.locations)
+          .where(eq(schema.locations.orgId, destination.id));
+        createdLocationIds.push(...copies.map((copy) => copy.id));
+        expect(copies).toHaveLength(1);
+        const [copy] = copies;
+
+        const [movedSeries] = await db
+          .select({ locationId: schema.events.locationId })
+          .from(schema.events)
+          .where(eq(schema.events.id, series.id));
+        expect(movedSeries?.locationId).toBe(copy?.id);
+
+        const [movedAo] = await db
+          .select({
+            parentId: schema.orgs.parentId,
+            defaultLocationId: schema.orgs.defaultLocationId,
+          })
+          .from(schema.orgs)
+          .where(eq(schema.orgs.id, ao.id));
+        expect(movedAo).toEqual({
+          parentId: destination.id,
+          defaultLocationId: copy?.id,
+        });
+        expect(copy?.isActive).toBe(true);
+      },
+    );
 
     it("preserves an existing region notification marker for omitted or stale metadata", async () => {
       await mockAuthWithSession(await createAdminSession());
