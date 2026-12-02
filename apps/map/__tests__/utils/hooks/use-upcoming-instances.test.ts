@@ -144,7 +144,9 @@ describe("useUpcomingInstances", () => {
     expect(result.current).toEqual({ instances, isUnavailable: true });
   });
 
-  it("reports a failed first load after a failed refresh was skipped", () => {
+  it("reports once the kept list is gone", () => {
+    // TanStack never drops data from a mounted query on its own; this pins
+    // that the gate reads the current data, not the first render's.
     queryResult.current = {
       data: [{ id: 1 }],
       isError: true,
