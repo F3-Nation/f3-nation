@@ -108,9 +108,11 @@ unexpected response), nothing is stored, so the next save tries again.
   the backblast is saved, THEN it posts without a weather line and
   `meta.weather.status` is `unavailable`.
 - **AC-12 — Never blocks a post:** GIVEN slow or failing weather services,
-  WHEN the backblast is saved, THEN the lookup starts no request after its time
-  budget (3 seconds per request timeout, 8 seconds in total, with NWS stopping
-  early enough for the Open-Meteo fallback to run) and the backblast posts.
+  WHEN the backblast is saved, THEN the lookup starts no request and reads no
+  more of a response after its time budget (8 seconds in total, each wait for
+  data capped at 3 seconds), and the backblast posts. NWS stops 3 seconds early
+  so the Open-Meteo fallback can run, unless a stalled NWS connection uses that
+  time.
 - **AC-13 — Retry after an outage:** GIVEN a source fails without answering
   and no other source has a reading, WHEN the backblast is saved, THEN no
   `meta.weather` is stored and a later save tries again.

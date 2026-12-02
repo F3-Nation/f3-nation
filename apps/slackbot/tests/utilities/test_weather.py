@@ -1,4 +1,5 @@
 import datetime
+import json
 import os
 import sys
 
@@ -138,16 +139,20 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
 
 class FakeResponse:
+    """A streamed `requests` response whose body is `payload` as JSON."""
+
     def __init__(self, status_code, payload=None):
         self.status_code = status_code
         self._payload = payload
 
-    def json(self):
-        return self._payload
+    def iter_content(self, chunk_size=1):
+        yield json.dumps(self._payload).encode()
 
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code} error")
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
 
 
 class FakeHttp:
@@ -157,8 +162,8 @@ class FakeHttp:
         self.routes = routes
         self.calls = []
 
-    def __call__(self, url, params=None, headers=None, timeout=None):
-        self.calls.append({"url": url, "params": params, "headers": headers, "timeout": timeout})
+    def __call__(self, url, params=None, headers=None, timeout=None, stream=False):
+        self.calls.append({"url": url, "params": params, "headers": headers, "timeout": timeout, "stream": stream})
         route = self.routes.get(url)
         if route is None:
             raise AssertionError(f"Unexpected request to {url}")
@@ -220,7 +225,7 @@ def _open_meteo(hours=None, **overrides):
         "apparent_temperature": [20.1, 22.0][: len(hours)],
     }
     hourly.update(overrides)
-    return FakeResponse(200, {"utc_offset_seconds": -18000, "hourly": hourly})
+    return FakeResponse(200, {"timezone": "America/New_York", "utc_offset_seconds": -18000, "hourly": hourly})
 
 
 @pytest.fixture
@@ -395,8 +400,17 @@ def test_capture_is_unavailable_when_open_meteo_has_no_temperature(http):
         (FakeResponse(404, {}), requests.ConnectionError("down")),
         (FakeResponse(404, {}), FakeResponse(500, {})),
         (FakeResponse(404, {}), FakeResponse(429, {})),
+        (FakeResponse(404, {}), FakeResponse(401, {})),
+        (FakeResponse(404, {}), FakeResponse(403, {})),
     ],
-    ids=["nws_down", "open_meteo_down", "open_meteo_5xx", "open_meteo_rate_limited"],
+    ids=[
+        "nws_down",
+        "open_meteo_down",
+        "open_meteo_5xx",
+        "open_meteo_rate_limited",
+        "open_meteo_unauthorized",
+        "open_meteo_forbidden",
+    ],
 )
 def test_capture_stores_nothing_when_a_source_failed_without_answering(http, nws, open_meteo):
     http({POINTS_URL: nws, OPEN_METEO_URL: open_meteo})
@@ -425,9 +439,9 @@ def test_slow_nws_leaves_time_for_open_meteo(http, monkeypatch):
     )
     real_call = fake.__call__
 
-    def slow_call(url, params=None, headers=None, timeout=None):
+    def slow_call(url, params=None, headers=None, timeout=None, stream=False):
         try:
-            return real_call(url, params=params, headers=headers, timeout=timeout)
+            return real_call(url, params=params, headers=headers, timeout=timeout, stream=stream)
         finally:
             clock["now"] += timeout
 
@@ -439,6 +453,54 @@ def test_slow_nws_leaves_time_for_open_meteo(http, monkeypatch):
     assert fake.calls[-1]["url"] == OPEN_METEO_URL
     assert fake.calls[-1]["timeout"] == weather.REQUEST_TIMEOUT_SECONDS
     assert clock["now"] <= weather.TOTAL_BUDGET_SECONDS
+
+
+class TricklingResponse(FakeResponse):
+    """Sends its body one byte per second of the patched clock, as a stuck server might."""
+
+    def __init__(self, clock, payload):
+        super().__init__(200, payload)
+        self._clock = clock
+
+    def iter_content(self, chunk_size=1):
+        for byte in json.dumps(self._payload).encode():
+            self._clock["now"] += 1.0
+            yield bytes([byte])
+
+
+def test_a_trickling_nws_response_is_cut_off_and_open_meteo_answers(http, monkeypatch):
+    clock = {"now": 0.0}
+    monkeypatch.setattr(weather.time, "monotonic", lambda: clock["now"])
+    points_payload = {"properties": {"timeZone": "America/New_York", "observationStations": STATIONS_URL}}
+    fake = http({POINTS_URL: TricklingResponse(clock, points_payload), OPEN_METEO_URL: _open_meteo()})
+
+    record = _capture()
+
+    assert record["source"] == "open-meteo"
+    assert fake.urls() == [POINTS_URL, OPEN_METEO_URL]
+    assert all(call["stream"] for call in fake.calls)
+    assert clock["now"] <= weather.NWS_BUDGET_SECONDS + 1
+
+
+def test_open_meteo_reads_local_times_in_the_workout_dates_offset(http):
+    # A July workout in New York runs on daylight time (UTC-4), even when Open-Meteo
+    # reports the standard-time offset in force when the request is made.
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-07-01T05:00", "2026-07-01T06:00"])})
+    after_start = datetime.datetime(2026, 7, 1, 12, 0, tzinfo=datetime.timezone.utc)
+
+    record = weather.capture_weather(LAT, LON, datetime.date(2026, 7, 1), "0530", now=after_start)
+
+    assert record["observed_at"] == "2026-07-01T09:00:00Z"
+
+
+def test_open_meteo_before_a_daylight_time_start_stores_nothing(http):
+    # 05:30 EDT is 09:30 UTC; read with the -5h standard offset it would look like 10:30.
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-07-01T05:00", "2026-07-01T06:00"])})
+    between = datetime.datetime(2026, 7, 1, 9, 45, tzinfo=datetime.timezone.utc)
+
+    assert weather.capture_weather(LAT, LON, datetime.date(2026, 7, 1), "0530", now=between)["source"] == "open-meteo"
+    before = datetime.datetime(2026, 7, 1, 9, 15, tzinfo=datetime.timezone.utc)
+    assert weather.capture_weather(LAT, LON, datetime.date(2026, 7, 1), "0530", now=before) is None
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():

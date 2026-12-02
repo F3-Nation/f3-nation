@@ -2,11 +2,13 @@
 
 Looks up the conditions at the event's location and start time from the
 National Weather Service, falling back to Open-Meteo outside NWS coverage or
-when NWS has no usable observation. Every lookup is best effort: a failure is
-logged and reported as unavailable, never raised, so a backblast always posts.
+when NWS has no usable observation. Lookups are best effort: a source failure
+leaves the weather unset for a later save, while a confirmed lack of readings is
+stored as unavailable. Neither stops the backblast from posting.
 """
 
 import datetime
+import json
 import logging
 import math
 import time
@@ -24,9 +26,12 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 # NWS asks every client to identify itself in the User-Agent.
 USER_AGENT = "F3NationSlackbot/1.0 (https://github.com/F3-Nation/f3-nation)"
 REQUEST_TIMEOUT_SECONDS = 3.0
-# No request starts after this many seconds of lookup (NWS plus the Open-Meteo
-# fallback), so a slow weather service delays a backblast post by seconds at most.
-# NWS stops one request timeout early, so the fallback always gets its turn.
+# No request starts, and no response is read further, after this many seconds of
+# lookup (NWS plus the Open-Meteo fallback), so a slow or trickling weather service
+# delays a backblast post by seconds at most. A connection that stalls mid-read can
+# still hold one read for up to a request timeout past the budget.
+# NWS stops one request timeout early, so the fallback gets its turn unless a stalled
+# NWS read uses up that time.
 TOTAL_BUDGET_SECONDS = 8.0
 NWS_BUDGET_SECONDS = TOTAL_BUDGET_SECONDS - REQUEST_TIMEOUT_SECONDS
 # The furthest ahead of UTC any time zone runs, so a local start more than this far
@@ -156,20 +161,44 @@ _WMO_DESCRIPTIONS = {
 }
 
 
+class _Reply:
+    """A response read in full before the budget ran out."""
+
+    def __init__(self, status_code: int, body: bytes):
+        self.status_code = status_code
+        self._body = body
+
+    def json(self) -> Any:
+        return json.loads(self._body)
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"weather source answered {self.status_code}")
+
+
 class _Budget:
     def __init__(self, seconds: float):
         self._deadline = time.monotonic() + seconds
 
-    def get(self, url: str, params: Optional[dict] = None) -> requests.Response:
+    def get(self, url: str, params: Optional[dict] = None) -> _Reply:
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
             raise _BudgetSpent()
-        return requests.get(
+        # Streamed so the deadline is checked between chunks: the requests timeout
+        # bounds each socket read, not a response that keeps trickling in.
+        with requests.get(
             url,
             params=params,
             headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json, application/json"},
             timeout=min(REQUEST_TIMEOUT_SECONDS, remaining),
-        )
+            stream=True,
+        ) as response:
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=8192):
+                body.extend(chunk)
+                if time.monotonic() > self._deadline:
+                    raise _BudgetSpent()
+            return _Reply(response.status_code, bytes(body))
 
 
 def _iso_z(moment: datetime.datetime) -> str:
@@ -270,6 +299,18 @@ def _from_nws(
     )
 
 
+def _open_meteo_zone(payload: dict) -> Any:
+    """The location's time zone, for local times on any date.
+
+    `utc_offset_seconds` is the offset when the request is made, which is wrong for a
+    workout on the other side of a daylight-saving change, so it is only a fallback.
+    """
+    name = payload.get("timezone")
+    if name in pytz.all_timezones_set:
+        return pytz.timezone(name)
+    return pytz.FixedOffset(payload["utc_offset_seconds"] // 60)
+
+
 def _from_open_meteo(
     budget: _Budget, latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime
 ) -> Optional[dict]:
@@ -288,13 +329,14 @@ def _from_open_meteo(
             "end_date": local_start.date().isoformat(),
         },
     )
-    # Open-Meteo answers a date outside its range with 400; 429 is a rate limit, not an answer.
-    if 400 <= response.status_code < 500 and response.status_code != 429:
-        raise WeatherUnavailable(f"Open-Meteo rejected the request ({response.status_code})")
+    # Open-Meteo answers a date outside its range with 400. Any other error (an access
+    # failure, a rate limit, an outage) says nothing about the reading, so it is retried.
+    if response.status_code == 400:
+        raise WeatherUnavailable("Open-Meteo rejected the request (400)")
     response.raise_for_status()
     payload = response.json()
-    utc_offset = datetime.timedelta(seconds=payload["utc_offset_seconds"])
-    start = (local_start - utc_offset).replace(tzinfo=datetime.timezone.utc)
+    zone = _open_meteo_zone(payload)
+    start = zone.localize(local_start).astimezone(datetime.timezone.utc)
     if start > now:
         return None
 
@@ -317,7 +359,7 @@ def _from_open_meteo(
         {
             "status": "captured",
             "source": "open-meteo",
-            "observed_at": _iso_z((hours[index] - utc_offset).replace(tzinfo=datetime.timezone.utc)),
+            "observed_at": _iso_z(zone.localize(hours[index])),
             "temperature_f": _round(temperature, 1),
             "description": _WMO_DESCRIPTIONS.get(int(code)) if code is not None else None,
             "precipitation_last_hour_in": _round(value("precipitation"), 2),
