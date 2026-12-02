@@ -75,3 +75,5 @@ jobs:
       # so they repeat the instance pinning.
       staging_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
       prod_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data"
+    secrets:
+      posthog_key: ${{ secrets.POSTHOG_KEY }}
