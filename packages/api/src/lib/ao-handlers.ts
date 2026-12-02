@@ -108,6 +108,15 @@ export const updateAO = async (
           newRegionId: params.parentId,
         });
         newLocationIds.push(...result.newLocationIds);
+        // The move already pointed the AO's default at its copy. A caller
+        // that echoes the old default back must not write it over the copy.
+        const copiedDefaultLocationId =
+          set.defaultLocationId != null
+            ? result.copiedLocationIds.get(set.defaultLocationId)
+            : undefined;
+        if (copiedDefaultLocationId !== undefined) {
+          set.defaultLocationId = copiedDefaultLocationId;
+        }
       }
     }
 

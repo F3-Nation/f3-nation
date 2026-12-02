@@ -14,6 +14,7 @@ import type { Context } from "../shared";
  * We need to make a copy of the locations for AO 1's Event 1 and Event 2 to the new region
  * We need to move the Events to the new location
  * We need to delete the old locations if no events exist on it
+ * We need to point AO 1's default location at its copy (copying it too if no event uses it)
  *
  * Example 2
  * Region 1 moves from Area 1 to Area 2
@@ -28,6 +29,8 @@ export const moveAOLocsToNewRegion = async (
   },
 ) => {
   const newLocationIds: number[] = [];
+  // Old location id -> its copy in the new region.
+  const copiedLocationIds = new Map<number, number>();
   logDebug("api.move_ao_locs.start", { input });
   const { aoId, oldRegionId, newRegionId } = input;
 
@@ -76,6 +79,7 @@ export const moveAOLocsToNewRegion = async (
       });
     }
     newLocationIds.push(newLocation.id);
+    copiedLocationIds.set(aoEventLocation.id, newLocation.id);
     logDebug("api.move_ao_locs.created_location", {
       newLocationId: newLocation.id,
     });
@@ -118,5 +122,88 @@ export const moveAOLocsToNewRegion = async (
     }
   }
 
-  return { newLocationIds };
+  await moveAODefaultLocation(ctx, {
+    aoId,
+    oldRegionId,
+    newRegionId,
+    copiedLocationIds,
+    newLocationIds,
+  });
+
+  return { newLocationIds, copiedLocationIds };
+};
+
+/**
+ * Points the AO's default location at its copy in the new region, the way
+ * handleMoveAOToNewLocation / handleMoveAOToDifferentLocation keep it in sync
+ * with the events. Without this the default keeps pointing at the old
+ * region's location, which the loop above deactivates once no event uses it,
+ * and the Slackbot and Admin forms pre-fill that switched-off location. (#1920)
+ *
+ * A default no event uses wasn't copied above; copy it here so the AO keeps its
+ * address on the Map. Its original stays active: another AO may use it as its
+ * own default. A default that isn't in the old region (e.g. a location owned by
+ * the AO itself) is left alone.
+ */
+const moveAODefaultLocation = async (
+  ctx: Context,
+  input: {
+    aoId: number;
+    oldRegionId: number;
+    newRegionId: number;
+    copiedLocationIds: Map<number, number>;
+    newLocationIds: number[];
+  },
+) => {
+  const { aoId, oldRegionId, newRegionId, copiedLocationIds, newLocationIds } =
+    input;
+
+  const [ao] = await ctx.db
+    .select({ defaultLocationId: schema.orgs.defaultLocationId })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, aoId));
+  const oldDefaultLocationId = ao?.defaultLocationId;
+  if (oldDefaultLocationId == null) return;
+
+  let newDefaultLocationId = copiedLocationIds.get(oldDefaultLocationId);
+
+  if (newDefaultLocationId === undefined) {
+    const [defaultLocation] = await ctx.db
+      .select()
+      .from(schema.locations)
+      .where(eq(schema.locations.id, oldDefaultLocationId));
+
+    if (defaultLocation?.orgId !== oldRegionId) {
+      logDebug("api.move_ao_locs.default_location_skipped", {
+        aoId,
+        defaultLocationId: oldDefaultLocationId,
+      });
+      return;
+    }
+
+    const [newLocation] = await ctx.db
+      .insert(schema.locations)
+      .values({ ...defaultLocation, orgId: newRegionId, id: undefined })
+      .returning();
+
+    if (!newLocation) {
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "Failed to create new location",
+      });
+    }
+    newLocationIds.push(newLocation.id);
+    copiedLocationIds.set(oldDefaultLocationId, newLocation.id);
+    newDefaultLocationId = newLocation.id;
+  }
+
+  await ctx.db
+    .update(schema.orgs)
+    .set({ defaultLocationId: newDefaultLocationId })
+    .where(eq(schema.orgs.id, aoId));
+
+  logDebug("api.move_ao_locs.default_location_moved", {
+    aoId,
+    oldDefaultLocationId,
+    newDefaultLocationId,
+  });
 };

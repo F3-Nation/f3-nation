@@ -1066,7 +1066,7 @@ export const orgRouter = {
           destinationParentOrgId !== null &&
           lockedOrg.parentId !== null
         ) {
-          await moveAOLocsToNewRegion(
+          const { copiedLocationIds } = await moveAOLocsToNewRegion(
             { ...ctx, db: tx as unknown as AppDb },
             {
               oldRegionId: lockedOrg.parentId,
@@ -1074,6 +1074,20 @@ export const orgRouter = {
               aoId: lockedOrg.id,
             },
           );
+          // The move already pointed the AO's default location at its copy.
+          // The Admin edit form sends the old default back with the new
+          // parent, so swap it for the copy rather than undo the move. (#1920)
+          const copiedDefaultLocationId =
+            input.defaultLocationId != null
+              ? copiedLocationIds.get(input.defaultLocationId)
+              : undefined;
+          if (copiedDefaultLocationId !== undefined) {
+            orgToCrupdate.defaultLocationId = copiedDefaultLocationId;
+            orgUpdateSet = {
+              ...orgUpdateSet,
+              defaultLocationId: copiedDefaultLocationId,
+            };
+          }
         }
 
         const [updatedOrg] = await tx
