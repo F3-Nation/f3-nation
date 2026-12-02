@@ -57,7 +57,7 @@ const DEFAULT_ORG_TYPES = ["region"] as const satisfies readonly OrgType[];
 const orgFilterSchema = z.object({
   orgTypes: arrayOrSingle(z.enum(OrgType))
     .refine((val) => val.length >= 1, {
-      message: "At least one orgType is required",
+      error: "At least one orgType is required",
     })
     .default([...DEFAULT_ORG_TYPES])
     .describe(

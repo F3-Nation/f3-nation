@@ -1,5 +1,19 @@
 # Changelog
 
+## [6.15.1](https://github.com/F3-Nation/f3-nation/compare/api@6.15.0...api@6.15.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **map,api:** show a date's own note on the map ([#1751](https://github.com/F3-Nation/f3-nation/issues/1751)) ([669188a](https://github.com/F3-Nation/f3-nation/commit/669188a97600f187767f07119cf14a2d4eaf383c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.19.1
+
 ## [6.15.0](https://github.com/F3-Nation/f3-nation/compare/api@6.14.0...api@6.15.0) (2026-11-29)
 
 

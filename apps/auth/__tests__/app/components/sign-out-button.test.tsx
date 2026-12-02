@@ -108,7 +108,7 @@ describe("sign out", () => {
       } else {
         await waitFor(() =>
           expect(nextAuthSignOut).toHaveBeenCalledExactlyOnceWith({
-            callbackUrl: "/login",
+            redirectTo: "/login",
           }),
         );
         expect(betterAuthSignOut).not.toHaveBeenCalled();

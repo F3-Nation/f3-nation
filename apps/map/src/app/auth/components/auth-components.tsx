@@ -102,7 +102,7 @@ const AuthForm = () => {
     const data = getValues();
     const normalizedEmail = normalizeEmail(data.email);
     void signIn(ProviderId.EMAIL, {
-      callbackUrl: authStore.get("callbackUrl"),
+      redirectTo: authStore.get("callbackUrl"),
       email: normalizedEmail,
       redirect: false,
     }).finally(() => {
