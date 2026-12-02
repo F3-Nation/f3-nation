@@ -18,6 +18,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import { and, eq, inArray, schema } from "@acme/db";
+import { db as appDb } from "@acme/db/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   cleanup,
@@ -716,6 +717,139 @@ describe("Attendance Router", () => {
         expect(rejectionMessages(results)).toEqual([]);
         expect(await getTypeIds(existing.id)).toEqual(paxAndQ);
       }
+    });
+
+    describe("retry", () => {
+      // A Postgres error as the driver surfaces it: the PostgresError, with
+      // its SQLSTATE, wrapped in the query error's cause
+      const pgError = (code: string) =>
+        new Error("Failed query", {
+          cause: Object.assign(new Error("deadlock detected"), { code }),
+        });
+
+      // ctx.db is a lazy proxy over the real client; spy on that client
+      const spyOnTransaction = () => {
+        void appDb.transaction;
+        return vi.spyOn(globalThis.db!, "transaction");
+      };
+
+      const setUp = async () => {
+        const { ao } = await createTestAO();
+        const eventInstance = await createTestEventInstance(ao!.id);
+        const user = await createTestUser();
+        await signInAs(user!);
+        const input = {
+          eventInstanceId: eventInstance!.id,
+          userId: user!.id,
+          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+        };
+        const plannedRows = async () => {
+          const rows = await db
+            .select({ id: schema.attendance.id })
+            .from(schema.attendance)
+            .where(
+              and(
+                eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+                eq(schema.attendance.userId, input.userId),
+                eq(schema.attendance.isPlanned, true),
+              ),
+            );
+          createdAttendanceIds.push(...rows.map((row) => row.id));
+          return rows;
+        };
+        return { input, plannedRows };
+      };
+
+      it("should retry once after a deadlock", async () => {
+        const { input, plannedRows } = await setUp();
+        const transaction = spyOnTransaction().mockRejectedValueOnce(
+          pgError("40P01"),
+        );
+        try {
+          const result =
+            await createTestClient().attendance.createPlanned(input);
+          const rows = await plannedRows();
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(rows).toEqual([{ id: result.attendanceId }]);
+          expect(await getTypeIds(result.attendanceId)).toEqual(
+            [...input.attendanceTypeIds].sort((a, b) => a - b),
+          );
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should fail after a second deadlock and not retry other errors", async () => {
+        const { input, plannedRows } = await setUp();
+        const transaction = spyOnTransaction()
+          .mockRejectedValueOnce(pgError("40P01"))
+          .mockRejectedValueOnce(pgError("40P01"));
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toThrow();
+          expect(transaction).toHaveBeenCalledTimes(2);
+
+          transaction.mockClear();
+          transaction.mockRejectedValueOnce(pgError("23503"));
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toThrow();
+          expect(transaction).toHaveBeenCalledTimes(1);
+          expect(await plannedRows()).toEqual([]);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should start over when the record is deleted mid-call", async () => {
+        const { input, plannedRows } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          input.eventInstanceId,
+          input.userId,
+          [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+        // The first attempt's insert skips the existing record, then a
+        // concurrent removePlanned deletes it before the lock, so the
+        // attempt finds no record and writes nothing
+        const transaction = spyOnTransaction().mockImplementationOnce(
+          async () => {
+            await db
+              .delete(schema.attendance)
+              .where(eq(schema.attendance.id, existing.id));
+            return null;
+          },
+        );
+        try {
+          const result =
+            await createTestClient().attendance.createPlanned(input);
+          const rows = await plannedRows();
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(rows).toEqual([{ id: result.attendanceId }]);
+          expect(result.attendanceId).not.toBe(existing.id);
+          expect(await getTypeIds(result.attendanceId)).toEqual(
+            [...input.attendanceTypeIds].sort((a, b) => a - b),
+          );
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should fail when the record keeps disappearing", async () => {
+        const { input, plannedRows } = await setUp();
+        const transaction = spyOnTransaction()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(null);
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(await plannedRows()).toEqual([]);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
     });
 
     it("should throw NOT_FOUND for non-existent event instance", async () => {

@@ -11,6 +11,7 @@ import {
   assertEditorOnEventOrg,
   assertSelfOrEditorOnEventOrg,
 } from "../lib/attendance-auth";
+import { getPgError } from "../lib/user";
 import { protectedProcedure } from "../shared";
 
 /**
@@ -29,6 +30,15 @@ const ATTENDANCE_TYPE_MEANINGS = {
   q: "leader",
   co_q: "co-leader",
 } as const satisfies Record<AttendanceType, string>;
+
+/** Postgres SQLSTATE for deadlock_detected. */
+const DEADLOCK_DETECTED = "40P01";
+
+/**
+ * How many times createPlanned runs its transaction: once, plus one retry
+ * after a deadlock or a record deleted mid-call.
+ */
+const PLANNED_ATTENDANCE_ATTEMPTS = 2;
 
 /**
  * Refuses a write that would give `userId` the Q type on an event instance
@@ -65,6 +75,102 @@ async function assertNoOtherQ(
     throw new ORPCError("CONFLICT", {
       message: "Event already has a Q assigned",
     });
+  }
+}
+
+/**
+ * Creates or updates a user's planned attendance on an event instance and
+ * sets its types to exactly `attendanceTypeIds`, returning the record's id.
+ *
+ * A double tap or a retry can send the same sign-up twice at once (#1719), so
+ * the insert tolerates a row another request has just written, and the type
+ * relinking runs in the same transaction under a row lock so two calls never
+ * interleave their delete and insert of the link rows. The lock is
+ * FOR NO KEY UPDATE, the mode the sync_attendance_type trigger takes.
+ *
+ * Other link writers (the other attendance endpoints and the Slack bot) change
+ * link rows first and let that trigger lock the record afterwards, the
+ * opposite order, so a concurrent edit of the same record can deadlock. The
+ * whole transaction is retried once on a deadlock, and once when the record
+ * is deleted between the insert and the lock (a concurrent removePlanned).
+ */
+async function upsertPlannedAttendance(
+  db: AppDb,
+  input: {
+    eventInstanceId: number;
+    userId: number;
+    attendanceTypeIds: number[];
+  },
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    const isLastAttempt = attempt >= PLANNED_ATTENDANCE_ATTEMPTS;
+    let attendanceId: number | null;
+    try {
+      attendanceId = await db.transaction(async (tx) => {
+        await tx
+          .insert(schema.attendance)
+          .values({
+            eventInstanceId: input.eventInstanceId,
+            userId: input.userId,
+            isPlanned: true,
+          })
+          .onConflictDoNothing({
+            target: [
+              schema.attendance.userId,
+              schema.attendance.isPlanned,
+              schema.attendance.eventInstanceId,
+            ],
+          });
+
+        // Lock the record, whether this call or an earlier one created it. A
+        // concurrent call waits here until this transaction commits, then
+        // relinks against the committed link rows.
+        const [attendance] = await tx
+          .select({ id: schema.attendance.id })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+              eq(schema.attendance.userId, input.userId),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          )
+          .for("no key update");
+
+        // Deleted after the insert skipped it; nothing was written
+        if (!attendance) return null;
+
+        // Replace the record's types with the requested ones
+        await tx
+          .delete(schema.attendanceXAttendanceTypes)
+          .where(
+            eq(schema.attendanceXAttendanceTypes.attendanceId, attendance.id),
+          );
+
+        if (input.attendanceTypeIds.length > 0) {
+          await tx.insert(schema.attendanceXAttendanceTypes).values(
+            input.attendanceTypeIds.map((typeId) => ({
+              attendanceId: attendance.id,
+              attendanceTypeId: typeId,
+            })),
+          );
+        }
+
+        return attendance.id;
+      });
+    } catch (error) {
+      if (!isLastAttempt && getPgError(error)?.code === DEADLOCK_DETECTED) {
+        continue;
+      }
+      throw error;
+    }
+
+    if (attendanceId !== null) return attendanceId;
+    if (isLastAttempt) {
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "Failed to create attendance record",
+      });
+    }
   }
 }
 
@@ -234,66 +340,7 @@ export const attendanceRouter = {
         });
       }
 
-      // A double tap or a retry can send the same sign-up twice at once, so
-      // the insert must tolerate a row another request has just written
-      // (#1719), and the type relinking runs in the same transaction under a
-      // row lock so two calls never interleave their delete and insert of
-      // the link rows.
-      const attendanceId = await ctx.db.transaction(async (tx) => {
-        await tx
-          .insert(schema.attendance)
-          .values({
-            eventInstanceId: input.eventInstanceId,
-            userId: input.userId,
-            isPlanned: true,
-          })
-          .onConflictDoNothing({
-            target: [
-              schema.attendance.userId,
-              schema.attendance.isPlanned,
-              schema.attendance.eventInstanceId,
-            ],
-          });
-
-        // Lock the record, whether this call or an earlier one created it. A
-        // concurrent call waits here until this transaction commits, then
-        // relinks against the committed link rows.
-        const [attendance] = await tx
-          .select({ id: schema.attendance.id })
-          .from(schema.attendance)
-          .where(
-            and(
-              eq(schema.attendance.eventInstanceId, input.eventInstanceId),
-              eq(schema.attendance.userId, input.userId),
-              eq(schema.attendance.isPlanned, true),
-            ),
-          )
-          .for("update");
-
-        if (!attendance) {
-          throw new ORPCError("INTERNAL_SERVER_ERROR", {
-            message: "Failed to create attendance record",
-          });
-        }
-
-        // Replace the record's types with the requested ones
-        await tx
-          .delete(schema.attendanceXAttendanceTypes)
-          .where(
-            eq(schema.attendanceXAttendanceTypes.attendanceId, attendance.id),
-          );
-
-        if (input.attendanceTypeIds.length > 0) {
-          await tx.insert(schema.attendanceXAttendanceTypes).values(
-            input.attendanceTypeIds.map((typeId) => ({
-              attendanceId: attendance.id,
-              attendanceTypeId: typeId,
-            })),
-          );
-        }
-
-        return attendance.id;
-      });
+      const attendanceId = await upsertPlannedAttendance(ctx.db, input);
 
       return { success: true, attendanceId };
     }),
