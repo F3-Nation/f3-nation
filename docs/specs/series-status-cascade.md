@@ -78,13 +78,23 @@ hard-deleting or regenerating instances.
   place or as a status change) THEN that field keeps the instance's value.
   Start and end time are judged together: when either differs, both are kept,
   so the date can't end before it starts.
-- **AC-12** — GIVEN the same edit THEN an instance without a series exception
-  takes the series' value for each field the edit writes, as before, even where
-  it had drifted from the series. An in-place edit writes every detail field;
-  a status change writes only the fields that changed on the series.
+- **AC-12** — GIVEN the same edit THEN it writes only the fields that changed
+  on the series, in place or as a status change. An instance without a series
+  exception takes the series' value for each changed field, even where it had
+  drifted from the series, and keeps its own value for every field the edit
+  didn't change. Drift in unchanged fields is fixed by
+  `pnpm db:repair:series-drift`, not by a series save.
 - **AC-13** — GIVEN the same edit THEN whichever of `isPrivate`, `orgId`,
   `highlight` and `meta` it writes go to every instance dated today or later,
   exception or not; a series made private hides every date.
+- **AC-14** — GIVEN the same edit THEN instance event types are written only
+  when the series' event types changed, and instance tags only when the edit
+  sends tags that differ from the series' (compared as sets, in any order).
+  When they are written, every instance dated today or later takes the
+  series' new types or tags except a closed one, which keeps its own. An edit
+  that leaves them unchanged (say, only the description) leaves every date's
+  own types and tags alone. See
+  [`should keep a date's own event types when only the series description changes`](../../packages/api/src/router/event.test.ts).
 
 ## 5. Roles & authorization (RBAC)
 
