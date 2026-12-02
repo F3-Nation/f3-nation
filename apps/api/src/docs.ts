@@ -97,7 +97,7 @@ Most endpoints require a Bearer token passed in the Authorization header. Public
 
 Requests include the following headers:
 
-### 1. Authorization Header (Required except for public reads)
+### 1. Authorization Header (Required except for public endpoints)
 \`\`\`
 Authorization: Bearer YOUR_API_KEY
 \`\`\`
