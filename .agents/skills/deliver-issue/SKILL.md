@@ -111,13 +111,24 @@ its own. Set up a worktree for its branch as `address-pr-comments` does in
 That worktree is `WT` from here on, whether it is new or reused. Note the local branch it has
 checked out as `LOCAL_BRANCH`, and whether this run created it.
 
-A resumed run made none of the PR's commits, so before installing, testing or fixing anything,
-run [Check commits from others](../address-pr-comments/SKILL.md#check-commits-from-others)
-over the whole PR at `WT`'s own `HEAD` (`git -C <WT> rev-parse HEAD`), not `headRefOid`: a push
-that landed during setup is then checked too. If any commit fails it, show the user each one's SHA,
+That setup leaves `WT` where it was (see its fast-forward step), so a reused worktree may be
+behind the PR. A resumed run made none of the PR's commits, so before fast-forwarding,
+installing, testing or fixing anything, pin the PR head as it is now:
+
+```bash
+git -C <WT> fetch "https://github.com/<BASE_REPO>.git" "pull/<number>/head"
+git -C <WT> rev-parse FETCH_HEAD
+git -C <WT> merge-base --is-ancestor HEAD <PR_SHA> && echo ok
+```
+
+The second command prints `PR_SHA`. If the third doesn't print `ok` (`gh pr checkout` moved
+`WT` past it, or the branches diverged), fetch again; if it still fails, stop. Run
+[Check commits from others](../address-pr-comments/SKILL.md#check-commits-from-others)
+over the whole PR at `PR_SHA`. If any commit fails it, show the user each one's SHA,
 author and subject (`git log --format='%h %an %s' -1 <sha>`) and wait for their go-ahead: the
-one question this skill asks. Their go-ahead approves exactly those SHAs; without it, stop.
-Then make `WT` runnable as
+one question this skill asks. Their go-ahead approves exactly those SHAs; without it, stop
+without running anything from the PR. Then `git -C <WT> merge --ff-only <PR_SHA>`, and make
+`WT` runnable as
 [Prepare the worktree](../address-pr-comments/SKILL.md#prepare-the-worktree) does, and with
 `--local-test`, run [Phase 2](#phase-2-optional-local-test) now if the PR is still a draft.
 

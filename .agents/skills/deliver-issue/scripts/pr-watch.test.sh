@@ -40,17 +40,25 @@ export POLL_COUNT="$tmp_dir/polls"
 
 # Fake gh: poll N answers with $RESPONSE_DIR/N, or with the highest-numbered
 # response once the sequence runs out. A response file holding FAIL fails the call.
+# Like GitHub, it returns only the newest K comments of each review thread, where
+# K comes from the query's thread `comments(last: K)`; a query without it fails.
 cat >"$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 args="$*"
-printf '%s\n' "${args//$'\n'/ }" >>"$CALL_LOG"
+flat="${args//$'\n'/ }"
+printf '%s\n' "$flat" >>"$CALL_LOG"
 case "$1 $2" in "api graphql") ;; *) exit 1 ;; esac
+k="$(printf '%s\n' "$flat" | sed -n 's/.*isResolved comments(last: \([0-9][0-9]*\)).*/\1/p')"
+[ -n "$k" ] || exit 1
 n=$(($(cat "$POLL_COUNT" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$POLL_COUNT"
 last="$(ls "$RESPONSE_DIR" | sort -n | tail -1)"
 [ "$n" -le "$last" ] || n="$last"
 [ "$(cat "$RESPONSE_DIR/$n")" != FAIL ] || exit 1
-cat "$RESPONSE_DIR/$n"
+jq --argjson k "$k" '
+  if (.data.repository.pullRequest.reviewThreads.nodes | type) == "array"
+  then .data.repository.pullRequest.reviewThreads.nodes[].comments.nodes |= .[-$k:]
+  else . end' "$RESPONSE_DIR/$n"
 GH
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp_dir/bin/sleep"
 chmod +x "$tmp_dir/bin/gh" "$tmp_dir/bin/sleep"
