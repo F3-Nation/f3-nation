@@ -570,6 +570,15 @@ class ApiEventInstanceRepositoryTest(unittest.TestCase):
         self.assertEqual(result.id, 11)
         self.assertEqual(self.client.get.call_count, 1)
 
+    def test_persist_posted_preblast_keeps_every_event_type(self):
+        existing = _make_instance(id=11, event_type_ids=[5, 8])
+        self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
+        self.repo.persist_posted_preblast(
+            11, preblast_ts=222, preblast_post_channel_id="CPOST", existing_instance=existing
+        )
+        _, kwargs = self.client.post.call_args
+        self.assertEqual(kwargs["json"]["eventTypeIds"], [5, 8])
+
     def test_persist_posted_preblast_can_reuse_existing_instance(self):
         existing = _make_instance(id=11, meta={"keep": "yes"})
         self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
