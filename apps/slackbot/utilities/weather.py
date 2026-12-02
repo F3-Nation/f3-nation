@@ -37,6 +37,8 @@ NWS_BUDGET_SECONDS = TOTAL_BUDGET_SECONDS - REQUEST_TIMEOUT_SECONDS
 # The furthest ahead of UTC any time zone runs, so a local start more than this far
 # past the current UTC time cannot have begun anywhere.
 _MAX_UTC_OFFSET = datetime.timedelta(hours=14)
+# Open-Meteo hours are requested this far either side of the start.
+_OPEN_METEO_MARGIN = datetime.timedelta(hours=2)
 # An NWS observation further than this from the start time doesn't describe the workout.
 OBSERVATION_WINDOW = datetime.timedelta(minutes=90)
 
@@ -300,7 +302,7 @@ def _from_nws(
 
 
 def _open_meteo_zone(payload: dict) -> Any:
-    """The location's time zone, for local times on any date.
+    """The location's time zone, to place the workout's local start on its own date.
 
     `utc_offset_seconds` is the offset when the request is made, which is wrong for a
     workout on the other side of a daylight-saving change, so it is only a fallback.
@@ -325,8 +327,12 @@ def _from_open_meteo(
             "wind_speed_unit": "mph",
             "precipitation_unit": "inch",
             "timezone": "auto",
-            "start_date": local_start.date().isoformat(),
-            "end_date": local_start.date().isoformat(),
+            # Hours as UTC instants: local labels use one offset for the whole response,
+            # which is an hour off across a daylight-saving change.
+            "timeformat": "unixtime",
+            # Wide enough to hold the nearest hour on either side of midnight.
+            "start_date": (local_start - _OPEN_METEO_MARGIN).date().isoformat(),
+            "end_date": (local_start + _OPEN_METEO_MARGIN).date().isoformat(),
         },
     )
     # Open-Meteo answers a date outside its range with 400. Any other error (an access
@@ -341,11 +347,11 @@ def _from_open_meteo(
         return None
 
     hourly = payload["hourly"]
-    hours = [datetime.datetime.fromisoformat(hour) for hour in hourly["time"]]
+    hours = [datetime.datetime.fromtimestamp(hour, datetime.timezone.utc) for hour in hourly["time"]]
     if not hours:
         raise WeatherUnavailable("no Open-Meteo hours")
     # min() keeps the first of equally near hours, so a :30 start reads the hour before.
-    index = min(range(len(hours)), key=lambda i: abs(hours[i] - local_start))
+    index = min(range(len(hours)), key=lambda i: abs(hours[i] - start))
 
     def value(name: str) -> Optional[float]:
         values = hourly.get(name) or []
@@ -359,7 +365,7 @@ def _from_open_meteo(
         {
             "status": "captured",
             "source": "open-meteo",
-            "observed_at": _iso_z(zone.localize(hours[index])),
+            "observed_at": _iso_z(hours[index]),
             "temperature_f": _round(temperature, 1),
             "description": _WMO_DESCRIPTIONS.get(int(code)) if code is not None else None,
             "precipitation_last_hour_in": _round(value("precipitation"), 2),

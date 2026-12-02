@@ -213,10 +213,16 @@ def _observations(*observations):
     return FakeResponse(200, {"features": list(observations)})
 
 
+def _unix(utc_hour):
+    """An Open-Meteo `timeformat=unixtime` hour from a UTC `YYYY-MM-DDTHH:MM`."""
+    return int(datetime.datetime.fromisoformat(utc_hour).replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
 def _open_meteo(hours=None, **overrides):
-    hours = hours or ["2026-12-02T05:00", "2026-12-02T06:00"]
+    """An Open-Meteo answer; `hours` are UTC. The defaults are 05:00 and 06:00 in New York."""
+    hours = hours or ["2026-12-02T10:00", "2026-12-02T11:00"]
     hourly = {
-        "time": hours,
+        "time": [_unix(hour) for hour in hours],
         "temperature_2m": [27.9, 29.5][: len(hours)],
         "precipitation": [0.0, 0.01][: len(hours)],
         "weather_code": [71, 3][: len(hours)],
@@ -320,6 +326,7 @@ def test_capture_falls_back_to_open_meteo_outside_nws_coverage(http):
     params = fake.calls[-1]["params"]
     assert params["start_date"] == params["end_date"] == "2026-12-02"
     assert params["timezone"] == "auto"
+    assert params["timeformat"] == "unixtime"
     assert params["temperature_unit"] == "fahrenheit"
     assert params["precipitation_unit"] == "inch"
 
@@ -386,7 +393,7 @@ def test_capture_is_unavailable_when_open_meteo_has_no_temperature(http):
     http(
         {
             POINTS_URL: FakeResponse(404, {}),
-            OPEN_METEO_URL: _open_meteo(hours=["2026-12-02T05:00"], temperature_2m=[None]),
+            OPEN_METEO_URL: _open_meteo(hours=["2026-12-02T10:00"], temperature_2m=[None]),
         }
     )
 
@@ -482,10 +489,10 @@ def test_a_trickling_nws_response_is_cut_off_and_open_meteo_answers(http, monkey
     assert clock["now"] <= weather.NWS_BUDGET_SECONDS + 1
 
 
-def test_open_meteo_reads_local_times_in_the_workout_dates_offset(http):
+def test_open_meteo_places_the_start_in_the_workout_dates_offset(http):
     # A July workout in New York runs on daylight time (UTC-4), even when Open-Meteo
     # reports the standard-time offset in force when the request is made.
-    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-07-01T05:00", "2026-07-01T06:00"])})
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-07-01T09:00", "2026-07-01T10:00"])})
     after_start = datetime.datetime(2026, 7, 1, 12, 0, tzinfo=datetime.timezone.utc)
 
     record = weather.capture_weather(LAT, LON, datetime.date(2026, 7, 1), "0530", now=after_start)
@@ -495,12 +502,26 @@ def test_open_meteo_reads_local_times_in_the_workout_dates_offset(http):
 
 def test_open_meteo_before_a_daylight_time_start_stores_nothing(http):
     # 05:30 EDT is 09:30 UTC; read with the -5h standard offset it would look like 10:30.
-    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-07-01T05:00", "2026-07-01T06:00"])})
+    http({POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-07-01T09:00", "2026-07-01T10:00"])})
     between = datetime.datetime(2026, 7, 1, 9, 45, tzinfo=datetime.timezone.utc)
 
     assert weather.capture_weather(LAT, LON, datetime.date(2026, 7, 1), "0530", now=between)["source"] == "open-meteo"
     before = datetime.datetime(2026, 7, 1, 9, 15, tzinfo=datetime.timezone.utc)
     assert weather.capture_weather(LAT, LON, datetime.date(2026, 7, 1), "0530", now=before) is None
+
+
+def test_open_meteo_reads_the_next_days_midnight_for_a_late_start(http):
+    # 23:45 EST on 2026-12-02 is 04:45 UTC on the 3rd; local midnight (05:00 UTC) is nearest.
+    fake = http(
+        {POINTS_URL: FakeResponse(404), OPEN_METEO_URL: _open_meteo(hours=["2026-12-03T04:00", "2026-12-03T05:00"])}
+    )
+    after_start = datetime.datetime(2026, 12, 3, 6, 0, tzinfo=datetime.timezone.utc)
+
+    record = _capture(start_time="2345", now=after_start)
+
+    assert record["observed_at"] == "2026-12-03T05:00:00Z"
+    params = fake.calls[-1]["params"]
+    assert (params["start_date"], params["end_date"]) == ("2026-12-02", "2026-12-03")
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():

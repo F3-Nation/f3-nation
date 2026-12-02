@@ -719,6 +719,8 @@ def _post_scheduled_backblast(
             return event_record
         if model is Location:
             assert record_id == 7
+            if isinstance(location, Exception):
+                raise location
             return location
         return SimpleNamespace(id=10, name="Test Region")
 
@@ -831,6 +833,33 @@ def test_weather_is_skipped_without_start_time_or_coordinates(
 
     capture.assert_not_called()
     assert "weather" not in meta
+
+
+def test_a_failed_location_read_posts_without_weather(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather") as capture:
+        meta, plain_text = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, location=TimeoutError("pool exhausted")
+        )
+
+    capture.assert_not_called()
+    assert "weather" not in meta
+    assert "COUNT: 1" in plain_text
+    posting_context.client.chat_postMessage.assert_called_once()
+
+
+def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
+    submission_body, posting_context, region_record, monkeypatch
+):
+    # A limit the header alone fits under but the weather lines would push it past.
+    monkeypatch.setattr("features.backblast.SLACK_SECTION_TEXT_LIMIT", 150)
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    posted = _posted_text(posting_context)
+    assert "WEATHER" not in posted and "GMI" not in posted
+    assert "*COUNT*: 1" in posted
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert "WEATHER: 🌨️ 28°F" in plain_text
 
 
 def _with_custom_field(name, value):

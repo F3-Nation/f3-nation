@@ -90,7 +90,9 @@ unexpected response), nothing is stored, so the next save tries again.
   matches the description, temperatures are whole degrees °F, the feels-like
   temperature appears only when it rounds differently from the air
   temperature, and precipitation appears only when it is above zero. The line appears in the Slack post and in the
-  plain-text `event_instances.backblast` copy.
+  plain-text `event_instances.backblast` copy. When the lines would push
+  the post past Slack's 3,000-character section limit, the Slack post leaves
+  them out; the reading is still stored and in the plain-text copy.
 - **AC-8 — GMI:** GIVEN a captured feels-like temperature that rounds to below
   32°F, WHEN the backblast is saved, THEN `meta.gloom_misery_index` is
   `(32 − feels-like temperature) + PAX count`, and with the setting on, a
@@ -113,8 +115,8 @@ unexpected response), nothing is stored, so the next save tries again.
   data capped at 3 seconds), and the backblast posts. NWS stops 3 seconds early
   so the Open-Meteo fallback can run, unless a stalled NWS connection uses that
   time.
-- **AC-13 — Retry after an outage:** GIVEN a source fails without answering
-  and no other source has a reading, WHEN the backblast is saved, THEN no
+- **AC-13 — Retry after an outage:** GIVEN the location can't be read, or a
+  source fails without answering and no other source has a reading, WHEN the backblast is saved, THEN no
   `meta.weather` is stored and a later save tries again.
 - **AC-14 — Reserved keys:** GIVEN a region custom field named `weather` or
   `gloom_misery_index`, WHEN the backblast is saved, THEN its value does not

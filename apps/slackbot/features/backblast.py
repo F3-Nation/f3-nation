@@ -65,6 +65,8 @@ from utilities.weather import capture_weather, feels_like_f, gloom_misery_index,
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
 META_WEATHER = "weather"
 META_GLOOM_MISERY_INDEX = "gloom_misery_index"
+# Slack's maximum length for a section block's text.
+SLACK_SECTION_TEXT_LIMIT = 3000
 
 
 def add_custom_field_blocks(
@@ -781,11 +783,12 @@ def build_backblast_form(
         )
 
 
-def backblast_weather(event: EventInstance | None, location_id: int | None) -> dict | None:
+def backblast_weather(event: EventInstance | None, location_id: int | None, logger: Logger) -> dict | None:
     """The event's weather record: the one already in its meta, else a one-time capture.
 
     Returns None when there is nothing to store yet: an unscheduled event (no start
-    time), a location without coordinates, or a workout that hasn't started.
+    time), a location without coordinates or that can't be read, or a workout that
+    hasn't started.
     """
     stored = safe_get(event.meta if event else None, META_WEATHER)
     if isinstance(stored, dict) and stored.get("status") in ("captured", "unavailable"):
@@ -793,7 +796,12 @@ def backblast_weather(event: EventInstance | None, location_id: int | None) -> d
     start_time = safe_get(event, "start_time")
     if not start_time or not location_id:
         return None
-    location: Location | None = DbManager.get(Location, location_id)
+    # Weather is best effort: a failed read skips it rather than stopping the backblast.
+    try:
+        location: Location | None = DbManager.get(Location, location_id)
+    except Exception:
+        logger.warning("slack.backblast.weather_location_read_failed", exc_info=True)
+        return None
     if location is None or location.latitude is None or location.longitude is None:
         return None
     return capture_weather(location.latitude, location.longitude, event.start_date, start_time)
@@ -969,7 +977,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     q_url = q_user.avatar_url
     count = count or auto_count
 
-    weather = backblast_weather(event, location_id)
+    weather = backblast_weather(event, location_id, logger)
     pax_count = safe_convert(count, int) or 0
     gmi = gloom_misery_index(feels_like_f(weather), pax_count)
     show_weather = region_record.backblast_weather_enabled is not False
@@ -978,19 +986,26 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         "".join(f"{line}\n" for line in weather_lines(weather, pax_count, bold=False)) if show_weather else ""
     )
 
-    post_msg = f"""*Backblast! {title}*
+    post_header = f"""*Backblast! {title}*
 *DATE*: {the_date}
 *AO*: {event_org.name}
 *Q*: <@{the_q}>{the_coqs_formatted}
 *PAX*: {pax_formatted}
 *FNGs*: {fngs_formatted}
-*COUNT*: {count}{weather_text}"""
+*COUNT*: {count}"""
 
     custom_fields = {}
+    custom_text = ""
     for field, value in backblast_data.items():
         if (field[: len(actions.CUSTOM_FIELD_PREFIX)] == actions.CUSTOM_FIELD_PREFIX) and value:
-            post_msg += f"\n*{field[len(actions.CUSTOM_FIELD_PREFIX) :]}*: {str(value)}"
+            custom_text += f"\n*{field[len(actions.CUSTOM_FIELD_PREFIX) :]}*: {str(value)}"
             custom_fields[field[len(actions.CUSTOM_FIELD_PREFIX) :]] = value
+
+    # Slack rejects a section longer than its text limit, which would stop the post and
+    # the save. Weather is best effort, so its lines give way rather than push it over.
+    if len(post_header + weather_text + custom_text) > SLACK_SECTION_TEXT_LIMIT:
+        weather_text = ""
+    post_msg = post_header + weather_text + custom_text
 
     if file_list:
         custom_fields["files"] = file_list
