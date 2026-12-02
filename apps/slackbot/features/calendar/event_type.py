@@ -11,7 +11,7 @@ from application.event_type import EventTypeData
 from application.event_type.service import EventTypeService
 from infrastructure.api_client import get_api_event_type_repository
 from utilities.bot_logger import post_bot_log
-from utilities.builders import add_loading_form
+from utilities.builders import add_loading_form, send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_convert, safe_get
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
@@ -143,37 +143,38 @@ def manage_event_types(body: dict, client: WebClient, logger: Logger, context: d
 
 def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = EVENT_TYPE_FORM.get_selected_values(body)
-    event_type_name = form_data.get(CALENDAR_ADD_EVENT_TYPE_NEW)
+    event_type_name = (form_data.get(CALENDAR_ADD_EVENT_TYPE_NEW) or "").strip()
     event_category = form_data.get(CALENDAR_ADD_EVENT_TYPE_CATEGORY)
-    event_type_acronym = form_data.get(CALENDAR_ADD_EVENT_TYPE_ACRONYM)
+    event_type_acronym = (form_data.get(CALENDAR_ADD_EVENT_TYPE_ACRONYM) or "").strip()
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     edit_event_type_id = safe_convert(metadata.get("edit_event_type_id"), int)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
+    # The form marks name and category required, so Slack blocks an empty submit; this
+    # catches anything that gets past it (an older open modal, a cleared field) and says
+    # what's missing instead of dropping the submission without a word.
+    missing = [label for label, value in (("name", event_type_name), ("category", event_category)) if not value]
+    if missing:
+        verb = "is" if len(missing) == 1 else "are"
+        error = f"The event type wasn't saved: a {' and a '.join(missing)} {verb} required."
+        send_error_response(body=body, client=client, error=error)
+        return
+
+    # Acronym is optional: an empty one falls back to the first two letters of the name,
+    # the same default the form's hint describes, on create and on edit.
+    display_acronym = event_type_acronym or event_type_name[:2]
     service = _build_event_type_service()
 
     if edit_event_type_id:
-        service.update_org_specific_type(
-            edit_event_type_id,
-            event_type_name or "",
-            event_type_acronym or "",
-            event_category or "",
-        )
-        display_acronym = event_type_acronym or (event_type_name[:2] if event_type_name else "")
+        service.update_org_specific_type(edit_event_type_id, event_type_name, display_acronym, event_category)
         post_bot_log(
             client=client,
             region_record=region_record,
             text=f":pencil2: Event type edited: {event_type_name} by <@{slack_user_id or 'app'}>",
             logger=logger,
         )
-    elif event_type_name and event_category:
-        display_acronym = event_type_acronym or event_type_name[:2]
-        service.create_org_specific_type(
-            event_type_name,
-            display_acronym,
-            event_category,
-            region_record.org_id,
-        )
+    else:
+        service.create_org_specific_type(event_type_name, display_acronym, event_category, region_record.org_id)
         post_bot_log(
             client=client,
             region_record=region_record,
@@ -241,7 +242,7 @@ EVENT_TYPE_FORM = SdkBlockView(
             label=PlainTextObject(text="Create a new event type"),
             element=PlainTextInputElement(placeholder="New event type"),
             block_id=CALENDAR_ADD_EVENT_TYPE_NEW,
-            optional=True,
+            optional=False,
         ),
         InputBlock(
             label=PlainTextObject(text="Select an event category"),
@@ -250,7 +251,7 @@ EVENT_TYPE_FORM = SdkBlockView(
                 options=as_selector_options(names=_CATEGORY_LABELS, values=_CATEGORY_VALUES),
             ),
             block_id=CALENDAR_ADD_EVENT_TYPE_CATEGORY,
-            optional=True,
+            optional=False,
             hint=PlainTextObject(text="This is required for national aggregations (achievements, etc)."),
         ),
         InputBlock(
