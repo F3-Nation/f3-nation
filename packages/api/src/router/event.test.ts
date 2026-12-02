@@ -5150,6 +5150,266 @@ describe("Event Router", () => {
         });
       });
 
+      // An in-place series edit (#1754): a series with event type A and tag 1,
+      // and four upcoming dates: one that follows the series, one an admin
+      // gave its own type B (no series exception), a closed one with its own
+      // type B and tag 2, and one whose time drifted from the series without
+      // being marked. The edit leaves the schedule and status alone.
+      const setUpSeriesForInPlaceEdit = async () => {
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create test region");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create test AO");
+        const location = await createTestLocation(region.id);
+        if (!location) throw new Error("Failed to create test location");
+        const [typeA, typeB, typeC] = await Promise.all([
+          createTestEventType(),
+          createTestEventType(),
+          createTestEventType(),
+        ]);
+        const [tag1, tag2, tag3] = await Promise.all([
+          createTestEventTag(),
+          createTestEventTag(),
+          createTestEventTag(),
+        ]);
+        if (!typeA || !typeB || !typeC || !tag1 || !tag2 || !tag3) {
+          throw new Error("Failed to create event types or tags");
+        }
+
+        const [series] = await db
+          .insert(schema.events)
+          .values({
+            name: `In-place Series ${uniqueId()}`,
+            description: "Meet at the track",
+            orgId: ao.id,
+            locationId: location.id,
+            dayOfWeek: "monday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2026-01-01",
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            indexWithinInterval: null,
+            isActive: true,
+            highlight: false,
+          })
+          .returning();
+        if (!series) throw new Error("Failed to create series");
+        createdEventIds.push(series.id);
+        await db
+          .insert(schema.eventsXEventTypes)
+          .values({ eventId: series.id, eventTypeId: typeA.id });
+        await db
+          .insert(schema.eventTagsXEvents)
+          .values({ eventId: series.id, eventTagId: tag1.id });
+
+        const instanceBase = {
+          name: series.name,
+          description: "Meet at the track",
+          orgId: ao.id,
+          locationId: location.id,
+          startTime: "0530",
+          endTime: "0615",
+          isActive: true,
+          highlight: false,
+          seriesId: series.id,
+          isPrivate: false,
+        };
+        const [plain, ownTypes, closed, drifted] = await db
+          .insert(schema.eventInstances)
+          .values([
+            { ...instanceBase, startDate: nextFutureMonday(2) },
+            { ...instanceBase, startDate: nextFutureMonday(3) },
+            {
+              ...instanceBase,
+              seriesException: "closed",
+              startDate: nextFutureMonday(4),
+            },
+            {
+              ...instanceBase,
+              startTime: "0600",
+              endTime: "0645",
+              startDate: nextFutureMonday(5),
+            },
+          ])
+          .returning();
+        if (!plain || !ownTypes || !closed || !drifted) {
+          throw new Error("Failed to create instances");
+        }
+        await db.insert(schema.eventInstancesXEventTypes).values([
+          { eventInstanceId: plain.id, eventTypeId: typeA.id },
+          { eventInstanceId: ownTypes.id, eventTypeId: typeB.id },
+          { eventInstanceId: closed.id, eventTypeId: typeB.id },
+          { eventInstanceId: drifted.id, eventTypeId: typeA.id },
+        ]);
+        await db.insert(schema.eventTagsXEventInstances).values([
+          { eventInstanceId: plain.id, eventTagId: tag1.id },
+          { eventInstanceId: ownTypes.id, eventTagId: tag1.id },
+          { eventInstanceId: closed.id, eventTagId: tag2.id },
+          { eventInstanceId: drifted.id, eventTagId: tag1.id },
+        ]);
+
+        await mockAuthWithSession(
+          createEditorSession({ orgId: ao.id, orgName: ao.name }),
+        );
+        // The series as it stands, ready to resubmit with a change.
+        const unchangedInput = {
+          id: series.id,
+          name: series.name,
+          description: "Meet at the track",
+          aoId: ao.id,
+          regionId: region.id,
+          locationId: location.id,
+          dayOfWeek: "monday" as const,
+          startTime: "0530",
+          endTime: "0615",
+          startDate: "2026-01-01",
+          recurrencePattern: "weekly" as const,
+          recurrenceInterval: 1,
+          indexWithinInterval: null,
+          highlight: false,
+          isActive: true,
+          eventTypeIds: [typeA.id],
+          email: null,
+        };
+        const typesOf = async (instanceId: number) =>
+          (
+            await db
+              .select({
+                id: schema.eventInstancesXEventTypes.eventTypeId,
+              })
+              .from(schema.eventInstancesXEventTypes)
+              .where(
+                eq(
+                  schema.eventInstancesXEventTypes.eventInstanceId,
+                  instanceId,
+                ),
+              )
+          ).map(({ id }) => id);
+        const tagsOf = async (instanceId: number) =>
+          (
+            await db
+              .select({ id: schema.eventTagsXEventInstances.eventTagId })
+              .from(schema.eventTagsXEventInstances)
+              .where(
+                eq(schema.eventTagsXEventInstances.eventInstanceId, instanceId),
+              )
+          ).map(({ id }) => id);
+        const rowsById = async () =>
+          new Map(
+            (
+              await db
+                .select()
+                .from(schema.eventInstances)
+                .where(eq(schema.eventInstances.seriesId, series.id))
+            ).map((row) => [row.id, row]),
+          );
+
+        return {
+          types: { a: typeA.id, b: typeB.id, c: typeC.id },
+          tags: { t1: tag1.id, t2: tag2.id, t3: tag3.id },
+          instances: { plain, ownTypes, closed, drifted },
+          unchangedInput,
+          typesOf,
+          tagsOf,
+          rowsById,
+        };
+      };
+
+      it("should keep a date's own event types when only the series description changes", async () => {
+        const { types, instances, unchangedInput, typesOf, rowsById } =
+          await setUpSeriesForInPlaceEdit();
+
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          description: "Meet at the new track",
+        });
+
+        expect(await typesOf(instances.ownTypes.id)).toEqual([types.b]);
+        expect(await typesOf(instances.plain.id)).toEqual([types.a]);
+        const rows = await rowsById();
+        expect(rows.get(instances.ownTypes.id)?.description).toBe(
+          "Meet at the new track",
+        );
+        expect(rows.get(instances.plain.id)?.description).toBe(
+          "Meet at the new track",
+        );
+      });
+
+      it("should leave a closed date's event types and tags alone when only the series description changes", async () => {
+        const { types, tags, instances, unchangedInput, typesOf, tagsOf } =
+          await setUpSeriesForInPlaceEdit();
+
+        // Resending the unchanged tags must not count as a tag change.
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          description: "Meet at the new track",
+          eventTagIds: [tags.t1],
+        });
+
+        expect(await typesOf(instances.closed.id)).toEqual([types.b]);
+        expect(await tagsOf(instances.closed.id)).toEqual([tags.t2]);
+      });
+
+      it("should update event types and tags on open dates but not closed ones when the series' types and tags change", async () => {
+        const { types, tags, instances, unchangedInput, typesOf, tagsOf } =
+          await setUpSeriesForInPlaceEdit();
+
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          eventTypeIds: [types.c],
+          eventTagIds: [tags.t3],
+        });
+
+        expect(await typesOf(instances.plain.id)).toEqual([types.c]);
+        expect(await tagsOf(instances.plain.id)).toEqual([tags.t3]);
+        expect(await typesOf(instances.drifted.id)).toEqual([types.c]);
+        expect(await typesOf(instances.closed.id)).toEqual([types.b]);
+        expect(await tagsOf(instances.closed.id)).toEqual([tags.t2]);
+      });
+
+      it("should keep a date's drifted start time when only the series description changes", async () => {
+        const { instances, unchangedInput, rowsById } =
+          await setUpSeriesForInPlaceEdit();
+
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          description: "Meet at the new track",
+        });
+
+        const rows = await rowsById();
+        expect(rows.get(instances.drifted.id)).toMatchObject({
+          seriesException: null,
+          startTime: "0600",
+          endTime: "0645",
+          description: "Meet at the new track",
+        });
+        expect(rows.get(instances.plain.id)).toMatchObject({
+          startTime: "0530",
+          endTime: "0615",
+        });
+      });
+
+      it("should move a drifted date to the series' new start time when the series time changes", async () => {
+        const { instances, unchangedInput, rowsById } =
+          await setUpSeriesForInPlaceEdit();
+
+        await createTestClient().event.crupdate({
+          ...unchangedInput,
+          startTime: "0545",
+          endTime: "0630",
+        });
+
+        const rows = await rowsById();
+        for (const instance of [instances.plain, instances.drifted]) {
+          expect(rows.get(instance.id)).toMatchObject({
+            startTime: "0545",
+            endTime: "0630",
+            description: "Meet at the track",
+          });
+        }
+      });
+
       it("should recreate future instances for structural changes", async () => {
         const session = await createAdminSession();
         await mockAuthWithSession(session);
