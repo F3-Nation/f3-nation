@@ -75,6 +75,8 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
       // standalone event's location can be missing from it (#1846).
       needsLocationLookup:
         !queryParamCenter && queryLocationId != null && queryLocationId >= 0,
+      // Read once: the URL drops locationId when the panel closes.
+      lookupLocationId: queryLocationId,
       zoom: getInitialZoom({
         queryZoom,
         hasQueryLocation:
@@ -90,7 +92,7 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
   // request: it covers every location a shared link can select.
   const { data: lookedUpLocation } = useQuery(
     orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId: queryLocationId ?? -1 },
+      input: { locationId: initialLocation.lookupLocationId ?? -1 },
       enabled: initialLocation.needsLocationLookup,
     }),
   );

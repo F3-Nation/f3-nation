@@ -192,6 +192,18 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     expect(h.setView).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps looking up the link's location after the URL drops it", () => {
+    const view = renderProvider(SHARED_STANDALONE_LINK);
+    // Closing the panel rewrites the URL to lat/lng/zoom without locationId.
+    h.search = "?lat=32.79&lng=-79.94&zoom=15";
+    view.rerender(providerTree());
+
+    expect(h.queryOptions.at(-1)).toMatchObject({
+      input: { locationId: 52667 },
+      enabled: true,
+    });
+  });
+
   it("keeps a recurring location's link instant, from eventsAndLocations", () => {
     h.eventsAndLocations = [[52667, "AO", 0, 35.1, -80.8]];
     h.locationWorkout = { location: CHARLESTON };
