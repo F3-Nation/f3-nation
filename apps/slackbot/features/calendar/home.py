@@ -1208,8 +1208,8 @@ def _update_preblast_post(
     """Redraw a posted preblast after its attendance changed, and announce an HC or Un-HC in its thread.
 
     `client` and `region_record` are those of the workspace the preblast is posted in. When the post can't be updated
-    it is posted again and the new post is saved as the event's preblast, unless `repost` is False: an action from
-    another region, which can repeat, would leave a copy in that region's channel each time.
+    it is posted again and, best effort, saved as the event's preblast, unless `repost` is False: an action on
+    another region's event must never post a new copy in that region's channel.
     """
     if not preblast_info.event_record.preblast_ts:
         return
@@ -1261,16 +1261,29 @@ def _update_preblast_post(
         # The HC announcement belongs in the new post's thread, since the old one is gone.
         thread_channel, thread_ts = safe_get(response, "channel") or new_channel, safe_get(response, "ts")
         try:
+            # No existing_event: the repository reads the event again, so edits made since it was loaded survive.
             _build_preblast_service().persist_posted_preblast(
                 instance_id=event_instance_id,
                 preblast_ts=float(thread_ts),
                 channel_id=thread_channel,
-                existing_event=preblast_info.event_record,
             )
         except Exception as persist_error:
             logger.error(
-                f"Error persisting the replacement preblast of event instance {event_instance_id}: {persist_error}"
+                f"Error persisting the replacement preblast {thread_channel}/{thread_ts} of event instance "
+                f"{event_instance_id}: {type(persist_error).__name__}: {persist_error}",
+                exc_info=True,
             )
+            try:
+                client.chat_postEphemeral(
+                    channel=thread_channel,
+                    user=slack_user_id,
+                    text=(
+                        "The preblast was posted again but couldn't be linked to the event, "
+                        "so a later update may post another copy."
+                    ),
+                )
+            except Exception as notice_error:
+                logger.error(f"Error telling {slack_user_id} the replacement preblast wasn't saved: {notice_error}")
     if hc_action is not None:
         post_hc_thread_reply(
             client,
