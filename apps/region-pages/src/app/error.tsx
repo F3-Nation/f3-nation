@@ -1,18 +1,27 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 
-export default function Error({
+import { captureException } from "@acme/observability/browser";
+
+export default function RouteError({
+  error,
   retry,
 }: {
-  error: Error & { digest?: string };
+  error: unknown;
   // `retry` refetches the failed segment from the server; `reset` would only
   // re-render it and could show the same failed result after the API recovers.
   retry: () => void;
 }) {
-  // Server render errors are logged server-side (matched by digest). Errors
-  // thrown in client components are not reported anywhere. Don't echo raw
-  // error messages to visitors.
+  useEffect(() => {
+    // Server render errors carry a digest and were already reported
+    // server-side by onRequestError in instrumentation.ts.
+    if (error instanceof Error && "digest" in error) return;
+    captureException(error);
+  }, [error]);
+
+  // Don't echo raw error messages to visitors.
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
       <div className="text-center">

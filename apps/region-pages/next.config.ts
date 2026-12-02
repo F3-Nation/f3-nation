@@ -1,12 +1,20 @@
 import type { NextConfig } from "next";
 
+// PostHog error reporting (src/instrumentation-client.ts): events go to the
+// ingest host, and posthog-js loads its exception-autocapture script and remote
+// config from the assets host.
+const POSTHOG_HOSTS = [
+  "https://us.i.posthog.com",
+  "https://us-assets.i.posthog.com",
+].join(" ");
+
 // Next's inline RSC payload and the GA bootstrap need 'unsafe-inline' scripts
 // (no nonce pipeline); sources, framing, base and form targets stay locked down.
 // Dev adds 'unsafe-eval' for React refresh.
 const contentSecurityPolicy = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""} https://www.googletagmanager.com`,
-  "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
+  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""} https://www.googletagmanager.com ${POSTHOG_HOSTS}`,
+  `connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com ${POSTHOG_HOSTS}`,
   "img-src 'self' data: blob: https://storage.googleapis.com https://*.google-analytics.com https://*.googletagmanager.com",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
@@ -37,7 +45,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   headers: () =>
     Promise.resolve([{ source: "/:path*", headers: securityHeaders }]),
-  transpilePackages: ["@acme/logger"],
+  transpilePackages: ["@acme/logger", "@acme/observability"],
   // pino-pretty relies on worker threads (thread-stream); keep pino external so
   // Next.js does not try to bundle it.
   serverExternalPackages: ["pino", "pino-pretty", "thread-stream"],
