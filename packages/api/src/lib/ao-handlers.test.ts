@@ -383,4 +383,28 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
       await seriesLocationOf(series.id),
     );
   });
+
+  it("updateAO leaves a default location from another region alone and still moves the AO", async () => {
+    const { source, destination } = await createRegions();
+    const { source: otherRegion } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const elsewhere = await createLocationIn(otherRegion.id);
+    const series = await createSeries(ao.id, seriesLocation.id);
+    await setDefaultLocation(ao.id, elsewhere.id);
+
+    const updated = await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+    });
+
+    expect(updated.parentId).toBe(destination.id);
+    expect(await defaultLocationOf(ao.id)).toBe(elsewhere.id);
+    expect(await locationById(elsewhere.id)).toMatchObject({
+      orgId: otherRegion.id,
+      isActive: true,
+    });
+    // Only the series' location was copied; the default wasn't.
+    expect(updated.newLocationIds).toEqual([await seriesLocationOf(series.id)]);
+  });
 });
