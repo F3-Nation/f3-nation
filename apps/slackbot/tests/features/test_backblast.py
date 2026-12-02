@@ -13,6 +13,7 @@ from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_Ev
 
 from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
 from utilities.slack import actions, forms
+from utilities.slack import orm as slack_orm
 
 
 @pytest.fixture(autouse=True)
@@ -526,16 +527,15 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
     assert event_record.event_types == original_event_types
 
 
-def test_downrange_cross_post_continues_after_a_client_lookup_error(
-    region_record, submission_body, posting_context, monkeypatch
-):
+def _post_downrange_backblast(submission_body, posting_context, region_record, monkeypatch, client_for_team, meta):
+    """Edit a backblast whose two PAX come from home regions (100, 200) that both accept cross-posts."""
     event_record = SimpleNamespace(
         id=42,
         start_date=datetime.date(2026, 9, 30),
         org=posting_context.ao_record,
         event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
         location_id=None,
-        meta={},
+        meta=meta,
     )
     submission_body["view"]["callback_id"] = actions.BACKBLAST_EDIT_CALLBACK_ID
     submission_body["view"]["private_metadata"] = json.dumps(
@@ -544,7 +544,6 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
         del submission_body["view"]["state"]["values"][action]
 
-    # Two PAX whose home regions (100, 200) both accept downrange cross-posts.
     spaces = {
         1: SimpleNamespace(
             id=1,
@@ -579,6 +578,15 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
     db_manager.find_records.side_effect = find_records
     db_manager.find_first_record.side_effect = lambda *args, **kwargs: next(links)
 
+    monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
+    monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+
+def test_downrange_cross_post_continues_after_a_client_lookup_error(
+    region_record, submission_body, posting_context, monkeypatch
+):
     second_client = MagicMock()
     second_client.chat_postMessage.return_value = {"channel": "C_DR2", "ts": "999.000"}
 
@@ -587,13 +595,30 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
             raise RuntimeError("lookup failed")
         return second_client
 
-    monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
-    monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
-
-    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+    _post_downrange_backblast(submission_body, posting_context, region_record, monkeypatch, client_for_team, meta={})
 
     second_client.chat_postMessage.assert_called_once()
     assert second_client.chat_postMessage.call_args.kwargs["channel"] == "C_DR2"
+
+
+def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submission_body, posting_context, monkeypatch):
+    downrange_client = MagicMock()
+    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team_id: downrange_client,
+        meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 6},
+    )
+
+    assert downrange_client.chat_postMessage.call_count == 2
+    for call in downrange_client.chat_postMessage.call_args_list:
+        text = json.dumps(call.kwargs["blocks"])
+        assert "weather" not in text.lower()
+        assert "gloom_misery_index" not in text and "GMI" not in text
 
 
 def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
@@ -800,3 +825,31 @@ def test_weather_is_skipped_without_start_time_or_coordinates(
 
     capture.assert_not_called()
     assert "weather" not in meta
+
+
+def _with_custom_field(name, value):
+    """Make the backblast form also return a region custom field, as if the Q filled it in."""
+    original = slack_orm.BlockView.get_selected_values
+
+    def get_selected_values(self, body):
+        return {**original(self, body), actions.CUSTOM_FIELD_PREFIX + name: value}
+
+    return patch.object(slack_orm.BlockView, "get_selected_values", get_selected_values)
+
+
+@pytest.mark.parametrize("field_name", ["weather", "gloom_misery_index"])
+def test_custom_field_cannot_write_the_weather_keys(submission_body, posting_context, region_record, field_name):
+    with patch("features.backblast.capture_weather", return_value=None), _with_custom_field(field_name, "Rainy"):
+        meta, _ = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert field_name not in meta
+
+
+def test_a_non_record_in_meta_weather_is_not_treated_as_a_capture(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)) as capture:
+        meta, _ = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, meta={"weather": "Rainy"}, edit=True
+        )
+
+    capture.assert_called_once()
+    assert meta["weather"] == CAPTURED_WEATHER

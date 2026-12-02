@@ -788,7 +788,7 @@ def backblast_weather(event: EventInstance | None, location_id: int | None) -> d
     time), a location without coordinates, or a workout that hasn't started.
     """
     stored = safe_get(event.meta if event else None, META_WEATHER)
-    if stored:
+    if isinstance(stored, dict) and stored.get("status") in ("captured", "unavailable"):
         return stored
     start_time = safe_get(event, "start_time")
     if not start_time or not location_id:
@@ -1001,6 +1001,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             custom_fields[option] = True
 
     # Rebuilt from the form on every save, so the one-time weather capture is carried over here.
+    # A region custom field with the same name never takes these keys.
+    custom_fields.pop(META_WEATHER, None)
+    custom_fields.pop(META_GLOOM_MISERY_INDEX, None)
     if weather:
         custom_fields[META_WEATHER] = weather
     if gmi is not None:
@@ -1326,7 +1329,11 @@ COUNT: {count}
 *FNGs*: {fngs_formatted}
 *COUNT*: {count}"""
             for field, value in custom_fields.items():
-                if field not in ("files", "file_ids", "downrange_posts") and not field.endswith("_low_rez") and value:
+                if (
+                    field not in ("files", "file_ids", "downrange_posts", META_WEATHER, META_GLOOM_MISERY_INDEX)
+                    and not field.endswith("_low_rez")
+                    and value
+                ):
                     cross_post_msg += f"\n*{field}*: {str(value)}"
 
             cross_blocks = [

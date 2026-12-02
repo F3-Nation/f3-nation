@@ -314,20 +314,80 @@ def test_capture_falls_back_to_open_meteo_when_nws_times_out(http):
     assert _capture()["source"] == "open-meteo"
 
 
-@pytest.mark.parametrize(
-    "open_meteo",
-    [
-        FakeResponse(400, {"error": True, "reason": "Parameter 'start_date' is out of allowed range"}),
-        requests.ConnectionError("down"),
-        _open_meteo(hours=["2026-12-02T05:00"], temperature_2m=[None]),
-    ],
-    ids=["out_of_range", "connection_error", "temperature_missing"],
-)
-def test_capture_is_unavailable_when_both_sources_fail(http, open_meteo, caplog):
-    http({POINTS_URL: requests.ConnectionError("down"), OPEN_METEO_URL: open_meteo})
+def test_capture_is_unavailable_when_neither_source_has_a_reading(http, caplog):
+    http(
+        {
+            POINTS_URL: FakeResponse(404, {}),
+            OPEN_METEO_URL: FakeResponse(400, {"error": True, "reason": "start_date is out of allowed range"}),
+        }
+    )
 
     assert _capture() == {"status": "unavailable"}
     assert "slack.backblast.weather_unavailable" in caplog.text
+
+
+def test_capture_is_unavailable_when_open_meteo_has_no_temperature(http):
+    http(
+        {
+            POINTS_URL: FakeResponse(404, {}),
+            OPEN_METEO_URL: _open_meteo(hours=["2026-12-02T05:00"], temperature_2m=[None]),
+        }
+    )
+
+    assert _capture() == {"status": "unavailable"}
+
+
+@pytest.mark.parametrize(
+    ("nws", "open_meteo"),
+    [
+        (requests.ConnectionError("down"), FakeResponse(404, {})),
+        (FakeResponse(404, {}), requests.ConnectionError("down")),
+        (FakeResponse(404, {}), FakeResponse(500, {})),
+        (FakeResponse(404, {}), FakeResponse(429, {})),
+    ],
+    ids=["nws_down", "open_meteo_down", "open_meteo_5xx", "open_meteo_rate_limited"],
+)
+def test_capture_stores_nothing_when_a_source_failed_without_answering(http, nws, open_meteo):
+    http({POINTS_URL: nws, OPEN_METEO_URL: open_meteo})
+
+    assert _capture() is None
+
+
+def test_capture_makes_no_request_for_a_workout_days_away(http):
+    fake = http({})
+    days_before = datetime.datetime(2026, 11, 30, 12, 0, tzinfo=datetime.timezone.utc)
+
+    assert _capture(now=days_before) is None
+    assert fake.calls == []
+
+
+def test_slow_nws_leaves_time_for_open_meteo(http, monkeypatch):
+    clock = {"now": 0.0}
+    monkeypatch.setattr(weather.time, "monotonic", lambda: clock["now"])
+    fake = http(
+        {
+            POINTS_URL: _points(),
+            STATIONS_URL: _stations(),
+            OBSERVATIONS_URL: requests.Timeout("slow"),
+            OPEN_METEO_URL: _open_meteo(),
+        }
+    )
+    real_call = fake.__call__
+
+    def slow_call(url, params=None, headers=None, timeout=None):
+        try:
+            return real_call(url, params=params, headers=headers, timeout=timeout)
+        finally:
+            clock["now"] += timeout
+
+    monkeypatch.setattr(weather.requests, "get", slow_call)
+
+    record = _capture()
+
+    assert record["source"] == "open-meteo"
+    assert fake.calls[-1]["url"] == OPEN_METEO_URL
+    assert fake.calls[-1]["timeout"] == weather.REQUEST_TIMEOUT_SECONDS
+    assert clock["now"] <= weather.TOTAL_BUDGET_SECONDS
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():
@@ -336,7 +396,7 @@ def test_weather_lines_escape_description_for_mrkdwn_only():
     assert weather.weather_lines(record, pax_count=3, bold=False)[0].endswith('Rain <!channel> & Wind, 0.02" precip')
 
 
-def test_capture_never_raises_on_an_unexpected_response_shape(http):
+def test_capture_never_raises_on_an_unexpected_response_shape(http, caplog):
     http(
         {
             POINTS_URL: _points(),
@@ -345,4 +405,5 @@ def test_capture_never_raises_on_an_unexpected_response_shape(http):
         }
     )
 
-    assert _capture() == {"status": "unavailable"}
+    assert _capture() is None
+    assert "Traceback" in caplog.text

@@ -24,9 +24,14 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 # NWS asks every client to identify itself in the User-Agent.
 USER_AGENT = "F3NationSlackbot/1.0 (https://github.com/F3-Nation/f3-nation)"
 REQUEST_TIMEOUT_SECONDS = 3.0
-# Bounds the whole lookup (every NWS call plus the Open-Meteo fallback), so a slow
-# weather service delays a backblast post by seconds at most.
+# No request starts after this many seconds of lookup (NWS plus the Open-Meteo
+# fallback), so a slow weather service delays a backblast post by seconds at most.
+# NWS stops one request timeout early, so the fallback always gets its turn.
 TOTAL_BUDGET_SECONDS = 8.0
+NWS_BUDGET_SECONDS = TOTAL_BUDGET_SECONDS - REQUEST_TIMEOUT_SECONDS
+# The furthest ahead of UTC any time zone runs, so a local start more than this far
+# past the current UTC time cannot have begun anywhere.
+_MAX_UTC_OFFSET = datetime.timedelta(hours=14)
 # An NWS observation further than this from the start time doesn't describe the workout.
 OBSERVATION_WINDOW = datetime.timedelta(minutes=90)
 
@@ -34,7 +39,11 @@ _logger = logging.getLogger(__name__)
 
 
 class WeatherUnavailable(Exception):
-    """A source has no usable reading for this place and time."""
+    """A source answered and has no usable reading for this place and time."""
+
+
+class _BudgetSpent(Exception):
+    """The lookup ran out of time before a source could answer."""
 
 
 def round_half_up(value: float) -> int:
@@ -139,7 +148,7 @@ class _Budget:
     def get(self, url: str, params: Optional[dict] = None) -> requests.Response:
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
-            raise WeatherUnavailable("time budget spent")
+            raise _BudgetSpent()
         return requests.get(
             url,
             params=params,
@@ -258,6 +267,9 @@ def _from_open_meteo(
             "end_date": local_start.date().isoformat(),
         },
     )
+    # Open-Meteo answers a date outside its range with 400; 429 is a rate limit, not an answer.
+    if 400 <= response.status_code < 500 and response.status_code != 429:
+        raise WeatherUnavailable(f"Open-Meteo rejected the request ({response.status_code})")
     response.raise_for_status()
     payload = response.json()
     utc_offset = datetime.timedelta(seconds=payload["utc_offset_seconds"])
@@ -302,31 +314,55 @@ def capture_weather(
     start_time: str,
     now: Optional[datetime.datetime] = None,
 ) -> Optional[dict]:
-    """The weather record to store in the event's `meta["weather"]`.
+    """The weather record to store in the event's `meta["weather"]`, or None to store nothing.
 
-    `start_time` is the event's local `HHMM`. Returns None when the workout hasn't
-    started yet (store nothing, so a later save tries again), a `status: "captured"`
-    record from NWS or Open-Meteo, or `{"status": "unavailable"}` when neither
-    source has a reading. Never raises.
+    `start_time` is the event's local `HHMM`. Returns a `status: "captured"` record
+    from NWS or Open-Meteo, or `{"status": "unavailable"}` when both sources answered
+    without a reading. Returns None, so a later save tries again, when the workout
+    hasn't started or a source failed without answering (timeout, server error, an
+    unexpected response). Never raises.
     """
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    budget = _Budget(TOTAL_BUDGET_SECONDS)
     try:
         local_start = _parse_local_start(start_date, start_time)
     except ValueError:
         _logger.warning("slack.backblast.weather_unavailable", extra={"json_fields": {"reason": "invalid_start_time"}})
         return {"status": "unavailable"}
+    if local_start - _MAX_UTC_OFFSET > now.replace(tzinfo=None):
+        return None
 
-    for source, lookup in (("nws", _from_nws), ("open-meteo", _from_open_meteo)):
+    total_budget = _Budget(TOTAL_BUDGET_SECONDS)
+    sources = (
+        ("nws", _from_nws, _Budget(NWS_BUDGET_SECONDS)),
+        ("open-meteo", _from_open_meteo, total_budget),
+    )
+    answered_without_reading = True
+    for source, lookup, budget in sources:
         try:
             return lookup(budget, latitude, longitude, local_start, now)
-        # Broad on purpose: a malformed or changed response from an outside service must
-        # never stop a backblast from posting, so any failure moves on to the next source.
-        except Exception as error:
+        except WeatherUnavailable as error:
+            _logger.info(
+                "slack.backblast.weather_source_failed",
+                extra={"json_fields": {"source": source, "reason": str(error)}},
+            )
+        except (requests.RequestException, _BudgetSpent) as error:
+            answered_without_reading = False
             _logger.info(
                 "slack.backblast.weather_source_failed",
                 extra={"json_fields": {"source": source, "error_type": type(error).__name__}},
             )
+        # Broad on purpose: a malformed or changed response from an outside service must
+        # never stop a backblast from posting. It is logged with its stack because it
+        # points at a bug or an API change rather than a passing outage.
+        except Exception as error:
+            answered_without_reading = False
+            _logger.warning(
+                "slack.backblast.weather_source_failed",
+                extra={"json_fields": {"source": source, "error_type": type(error).__name__}},
+                exc_info=True,
+            )
 
-    _logger.warning("slack.backblast.weather_unavailable", extra={"json_fields": {"reason": "all_sources_failed"}})
+    if not answered_without_reading:
+        return None
+    _logger.warning("slack.backblast.weather_unavailable", extra={"json_fields": {"reason": "no_source_had_a_reading"}})
     return {"status": "unavailable"}

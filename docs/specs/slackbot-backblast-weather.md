@@ -44,8 +44,11 @@ up once per event, so later edits reuse the stored reading.
   `relative_humidity_pct`, `wind_speed_mph`, and, depending on the source,
   `station_id`, `wind_chill_f`, `heat_index_f` or `feels_like_f`. A field the
   source left empty is left out.
-- `{"status": "unavailable"}`: both sources were tried and neither had a
+- `{"status": "unavailable"}`: both sources answered and neither had a
   reading. It is never retried.
+
+When a source fails without answering (a timeout, a server error or an
+unexpected response), nothing is stored, so the next save tries again.
 
 ## 3. User stories
 
@@ -96,12 +99,19 @@ up once per event, so later edits reuse the stored reading.
   an admin opens Backblast & Preblast Settings, THEN "Add weather to
   backblasts?" shows Yes. Saving No hides the weather and GMI lines, but
   weather and GMI are still captured and stored.
-- **AC-11 — Unavailable:** GIVEN neither source returns a reading, WHEN the
-  backblast is saved, THEN it posts without a weather line and
+- **AC-11 — Unavailable:** GIVEN both sources answer without a reading, WHEN
+  the backblast is saved, THEN it posts without a weather line and
   `meta.weather.status` is `unavailable`.
 - **AC-12 — Never blocks a post:** GIVEN slow or failing weather services,
-  WHEN the backblast is saved, THEN the lookup gives up within its time budget
-  (3 seconds per request, 8 seconds in total) and the backblast posts.
+  WHEN the backblast is saved, THEN the lookup starts no request after its time
+  budget (3 seconds per request timeout, 8 seconds in total, with NWS stopping
+  early enough for the Open-Meteo fallback to run) and the backblast posts.
+- **AC-13 — Retry after an outage:** GIVEN a source fails without answering
+  and no other source has a reading, WHEN the backblast is saved, THEN no
+  `meta.weather` is stored and a later save tries again.
+- **AC-14 — Reserved keys:** GIVEN a region custom field named `weather` or
+  `gloom_misery_index`, WHEN the backblast is saved, THEN its value does not
+  replace or create those `meta` keys.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -117,7 +127,8 @@ save the backblast or the region's settings.
 ## 6. Out of scope / non-goals
 
 - Weather on preblasts (forecasts).
-- Weather lines in downrange cross-posts and backblast emails.
+- Weather lines in downrange cross-posts and backblast emails: cross-posts
+  leave out the weather and GMI values.
 - Readings older than Open-Meteo's recent window; those events are stored as
   unavailable.
 - Wind chill in the GMI: it uses the air temperature only.
@@ -129,3 +140,5 @@ save the backblast or the region's settings.
 - AC-4 with AC-9: an edit makes no request and recomputes the GMI.
 - AC-10: the setting turned off stores the data but shows no lines.
 - AC-3 and AC-11: the fallback, and the post when both sources fail.
+- AC-12 and AC-13: a slow NWS still leaves time for Open-Meteo, and an outage
+  stores nothing.
