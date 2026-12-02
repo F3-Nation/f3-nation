@@ -9,7 +9,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { eq, inArray, schema } from "@acme/db";
+import { and, eq, inArray, schema } from "@acme/db";
 import { db } from "@acme/db/client";
 import { TEST_SECTOR_ORG_ID } from "@acme/shared/app/constants";
 import { afterAll, describe, expect, it } from "vitest";
@@ -318,8 +318,9 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
       latitude: defaultOnly.latitude,
       longitude: defaultOnly.longitude,
     });
-    // The original isn't deactivated: another AO may use it as its default.
-    expect((await locationById(defaultOnly.id)).isActive).toBe(true);
+    // Nothing else uses the original, so it's switched off like the series'
+    // old location rather than left behind as an active duplicate.
+    expect((await locationById(defaultOnly.id)).isActive).toBe(false);
   });
 
   it("updateAO leaves an AO without a default location alone", async () => {
@@ -406,5 +407,84 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
     });
     // Only the series' location was copied; the default wasn't.
     expect(updated.newLocationIds).toEqual([await seriesLocationOf(series.id)]);
+  });
+
+  it("updateAO keeps a series location active while an AO that stays uses it as its default", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const stayingAo = await createAoIn(source.id);
+    const shared = await createLocationIn(source.id);
+    const series = await createSeries(movingAo.id, shared.id);
+    await setDefaultLocation(stayingAo.id, shared.id);
+
+    await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
+
+    const seriesLocationId = await seriesLocationOf(series.id);
+    expect(seriesLocationId).not.toBe(shared.id);
+    expect((await locationById(seriesLocationId)).orgId).toBe(destination.id);
+    expect(await defaultLocationOf(stayingAo.id)).toBe(shared.id);
+    expect(await locationById(shared.id)).toMatchObject({
+      orgId: source.id,
+      isActive: true,
+    });
+  });
+
+  it("updateAO leaves an inactive default location alone instead of copying it", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const inactiveDefault = await createLocationIn(source.id);
+    await db
+      .update(schema.locations)
+      .set({ isActive: false })
+      .where(eq(schema.locations.id, inactiveDefault.id));
+    const series = await createSeries(ao.id, seriesLocation.id);
+    await setDefaultLocation(ao.id, inactiveDefault.id);
+
+    const updated = await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+    });
+
+    expect(await defaultLocationOf(ao.id)).toBe(inactiveDefault.id);
+    expect(updated.newLocationIds).toEqual([await seriesLocationOf(series.id)]);
+  });
+
+  it("moving an AO away and back leaves one active copy of each location", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const defaultOnly = await createLocationIn(source.id);
+    const series = await createSeries(ao.id, seriesLocation.id);
+    await setDefaultLocation(ao.id, defaultOnly.id);
+
+    await updateAO(ctx, { id: ao.id, parentId: destination.id });
+    await updateAO(ctx, { id: ao.id, parentId: source.id });
+
+    const activeLocationsIn = async (regionId: number) =>
+      (
+        await db
+          .select({ id: schema.locations.id })
+          .from(schema.locations)
+          .where(
+            and(
+              eq(schema.locations.orgId, regionId),
+              eq(schema.locations.isActive, true),
+            ),
+          )
+      ).map(({ id }) => id);
+
+    // Each move copies; the copies left behind are switched off, not piled up.
+    expect(await activeLocationsIn(destination.id)).toEqual([]);
+    const activeInSource = await activeLocationsIn(source.id);
+    expect(activeInSource).toHaveLength(2);
+    expect(activeInSource).toEqual(
+      expect.arrayContaining([
+        await seriesLocationOf(series.id),
+        await defaultLocationOf(ao.id),
+      ]),
+    );
+    expect(activeInSource).not.toContain(seriesLocation.id);
+    expect(activeInSource).not.toContain(defaultOnly.id);
   });
 });
