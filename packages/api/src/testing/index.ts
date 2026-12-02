@@ -350,9 +350,3 @@ export const cleanup: Cleanup = {
 
 export { db };
 export * from "./org-tree";
-
-/**
- * Two procedure tiers, so apps/api's OpenAPI test can tell which procedures
- * are built on them and check each one's documented auth.
- */
-export { publicProcedure, publicReadProcedure } from "../shared";

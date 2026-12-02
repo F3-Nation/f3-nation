@@ -123,7 +123,7 @@ Navigate to **https://admin.f3nation.com/api-keys** if you are an admin on a spe
 Use the generated API key and a descriptive client identifier in your application:
 
 \`\`\`bash
-curl -X GET "https://api.f3nation.com/v1/ping" \\
+curl -X GET "https://api.f3nation.com/v1/position" \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Client: my-app"
 \`\`\`
