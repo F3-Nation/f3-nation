@@ -107,6 +107,138 @@ describe("redactDatabaseError", () => {
     expect(redactDatabaseError(error).stack).toBeUndefined();
   });
 
+  const postgresError = (code: string, detail: string) =>
+    Object.assign(new Error("violation"), {
+      name: "PostgresError",
+      code,
+      detail,
+      table_name: "users",
+      column_name: "phone",
+      constraint_name: "users_email_key",
+    });
+
+  it.each([
+    [
+      "23502",
+      `Failing row contains (12, null, ${PII}).`,
+      "Failing row contains [redacted]",
+    ],
+    [
+      "23514",
+      `Failing row contains (12, ${PII}, x).`,
+      "Failing row contains [redacted]",
+    ],
+    [
+      "23505",
+      `Key (email)=(${PII}) already exists.`,
+      "Key (email)=[redacted] already exists.",
+    ],
+    [
+      "23505",
+      `Key (org_id, email)=(7, x) already exists.) ${PII}) already exists.`,
+      "Key (org_id, email)=[redacted] already exists.",
+    ],
+    [
+      "23503",
+      `Key (home_region_id)=(${PII}) is not present in table "orgs".`,
+      'Key (home_region_id)=[redacted] is not present in table "orgs".',
+    ],
+    ["23505", `Key (email)=(${PII}`, "Key (email)=[redacted]"],
+    ["XX000", `Something about ${PII}`, "[redacted]"],
+  ])(
+    "redacts the values in a %s detail when the driver error is logged itself",
+    (code, detail, expected) => {
+      const error = postgresError(code, detail);
+      const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+      expect(serialized).toMatchObject({
+        detail: expected,
+        code,
+        table_name: "users",
+        column_name: "phone",
+        constraint_name: "users_email_key",
+      });
+      expect(JSON.stringify(serialized)).not.toContain(PII);
+      expect(error.detail).toBe(detail);
+    },
+  );
+
+  it("redacts detail below a failed query even without a SQLSTATE", () => {
+    const driver = Object.assign(new Error("violation"), {
+      detail: `Failing row contains (${PII}).`,
+    });
+    // pino logs only a cause's message and stack, but the copy is what an
+    // error reporter given it would see, so its detail is redacted too.
+    const safe = redactDatabaseError(queryError(driver));
+    expect((safe.cause as { detail: string }).detail).toBe(
+      "Failing row contains [redacted]",
+    );
+  });
+
+  it("leaves detail alone outside a database error", () => {
+    const error = Object.assign(new Error("not a database error"), {
+      detail: "kept",
+    });
+    expect(redactDatabaseError(error)).toBe(error);
+  });
+
+  it("redacts the members of an AggregateError", () => {
+    const aggregate = new AggregateError(
+      [queryError(), new Error("unrelated"), "not an error"],
+      "all attempts failed",
+    );
+    const safe = redactDatabaseError(aggregate);
+    expect(safe).toBeInstanceOf(AggregateError);
+    const serialized = pino.stdSerializers.err(safe);
+    expect(serialized.aggregateErrors).toHaveLength(3);
+    expect(JSON.stringify(serialized)).toContain("unrelated");
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+    expect(aggregate.errors[0]).toMatchObject({ params: [PII] });
+  });
+
+  it("drops an AggregateError member that is already in the chain", () => {
+    const aggregate = new AggregateError([], "retry failed");
+    Object.assign(aggregate, { errors: [queryError(), aggregate] });
+    const safe = redactDatabaseError(aggregate) as AggregateError;
+    expect(safe.errors).toHaveLength(1);
+    expect(JSON.stringify(pino.stdSerializers.err(safe))).not.toContain(PII);
+  });
+
+  it("returns an AggregateError with nothing to redact unchanged", () => {
+    const aggregate = new AggregateError([new Error("a")], "b");
+    expect(redactDatabaseError(aggregate)).toBe(aggregate);
+  });
+
+  it("redacts error-like causes that aren't Error instances", () => {
+    const message = `Failed query: ${SQL}\nparams: ${PII}`;
+    const cause = {
+      message,
+      stack: `Error: ${message}\n    at somewhere`,
+      params: [PII],
+    };
+    const wrapper = new Error("Internal server error", { cause });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(wrapper));
+    expect(serialized.message).toContain("params: [redacted]");
+    expect(serialized.stack).toContain("params: [redacted]");
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+    // A logged error-like value (not an Error) is redacted too.
+    expect(JSON.stringify(redactDatabaseError(cause))).not.toContain(PII);
+    expect(cause.params).toEqual([PII]);
+  });
+
+  it("redacts a failed query partway through a message", () => {
+    const error = new Error(
+      `Internal server error: Failed query: ${SQL}\nparams: ${PII}`,
+      { cause: new Error('invalid input syntax for type uuid: "x@y.z"') },
+    );
+    const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(serialized.message).toContain(
+      `Internal server error: Failed query: ${SQL}\nparams: [redacted]`,
+    );
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+    // Its cause sits below the failed query, so Postgres's echo is redacted.
+    expect(JSON.stringify(serialized)).not.toContain("x@y.z");
+  });
+
   it("leaves the reporter's copy to the reporter", () => {
     const instance = createLogger("db-error-test");
     vi.spyOn(instance.logger, "error").mockImplementation(() => undefined);

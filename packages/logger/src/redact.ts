@@ -20,12 +20,44 @@ const FAILED_QUERY_PREFIX = "Failed query: ";
  * raw user data (names, emails, free text) and must not leave the process.
  * Everything after the marker is dropped: params can contain anything,
  * including newlines, so there is no safe way to find where they end.
- * Text without that shape is returned unchanged.
+ * The failed query may sit partway through the message (a wrapper that
+ * prefixed its own text); text before it is kept. Text without that shape
+ * is returned unchanged.
  */
 export function redactQueryParams(message: string): string {
-  if (!message.startsWith(FAILED_QUERY_PREFIX)) return message;
-  const start = message.indexOf(PARAMS_MARKER);
+  const query = message.indexOf(FAILED_QUERY_PREFIX);
+  if (query < 0) return message;
+  const start = message.indexOf(PARAMS_MARKER, query);
   return start < 0 ? message : message.slice(0, start) + REDACTED_PARAMS;
+}
+
+const FAILING_ROW = "Failing row contains ";
+const KEY_PREFIX = "Key (";
+const KEY_VALUES = ")=(";
+// What Postgres writes after a key's values; kept because it names the table.
+const KEY_SUFFIXES = [") already exists.", ") is not present in table "];
+
+/**
+ * Redact the values from a Postgres error `detail`. It echoes the row or key
+ * that failed: `Failing row contains (12, null, bob@x.com).` for not-null and
+ * check violations, `Key (email)=(bob@x.com) already exists.` for unique
+ * violations, `Key (org_id)=(7) is not present in table "orgs".` for foreign
+ * keys. Column, table and constraint names are kept; values become
+ * `[redacted]`. A detail in any other shape is redacted whole, since there's
+ * no telling what it repeats.
+ */
+export function redactDetail(detail: string): string {
+  if (detail.startsWith(FAILING_ROW)) return `${FAILING_ROW}${REDACTED_VALUE}`;
+  const values = detail.indexOf(KEY_VALUES);
+  if (!detail.startsWith(KEY_PREFIX) || values < 0) return REDACTED_VALUE;
+  const head = detail.slice(0, values + 2);
+  // The suffix is the last thing Postgres writes, so its last occurrence is
+  // the real one even when a value happens to contain the same text.
+  for (const suffix of KEY_SUFFIXES) {
+    const at = detail.lastIndexOf(suffix);
+    if (at > values) return `${head}${REDACTED_VALUE}${detail.slice(at + 1)}`;
+  }
+  return `${head}${REDACTED_VALUE}`;
 }
 
 /**
@@ -92,59 +124,103 @@ const VALUE_FIELDS = new Set(["params", "parameters", "args"]);
 // Deep enough for any real wrapper stack (oRPC → Drizzle → postgres.js is 2).
 const MAX_CAUSE_DEPTH = 10;
 
-const isPostgresError = (error: Error): boolean =>
-  error.name === "PostgresError";
+const SQLSTATE = /^[0-9A-Z]{5}$/;
 
 /**
- * A copy of `error` that is safe to write to the log: in every error of its
- * `.cause` chain, Drizzle's bound params are redacted from the message and
- * stack and dropped from the `params` field (also postgres.js's `parameters`
- * and `args`). Below a failed query, and in a `PostgresError`, quoted values
- * Postgres echoes back are redacted as well (see `redactCauseMessage`).
+ * pino's test for what it serializes as an error, causes and aggregate
+ * members included: anything with a string `message`, Error or not.
+ */
+interface ErrorLike {
+  message: string;
+  stack?: unknown;
+  cause?: unknown;
+  errors?: unknown;
+  name?: unknown;
+  code?: unknown;
+  detail?: unknown;
+}
+
+const isErrorLike = (value: unknown): value is ErrorLike =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { message?: unknown }).message === "string";
+
+// A driver error: postgres.js names its errors PostgresError; other drivers
+// are recognised by a SQLSTATE `code`.
+const isDatabaseError = (error: ErrorLike): boolean =>
+  error.name === "PostgresError" ||
+  (typeof error.code === "string" && SQLSTATE.test(error.code));
+
+/**
+ * A copy of `error` that is safe to write to the log. In every error of its
+ * `.cause` chain and every member of an AggregateError's `errors`, Error or
+ * merely error-like (`{ message, stack }`):
  *
- * The SQL text, error names and other fields (SQLSTATE `code`, constraint
- * names) are kept so the log stays useful. Returns `error` itself when
- * nothing in the chain needed redacting, and never mutates the original.
+ * - Drizzle's bound params are redacted from the message and stack, wherever
+ *   the `Failed query: …` sits in the message, and the `params` field is
+ *   dropped (also postgres.js's `parameters` and `args`);
+ * - below a failed query, and in a driver error, quoted values Postgres
+ *   echoes back are redacted (see `redactCauseMessage`) and so is the
+ *   values part of `detail` (see `redactDetail`).
+ *
+ * The SQL text, error names and other fields (SQLSTATE `code`, constraint,
+ * table and column names) are kept so the log stays useful. Returns `error`
+ * itself when nothing needed redacting, and never mutates the original.
  * A cyclic cause, or one deeper than the bound, is dropped from the copy.
  */
 export function redactDatabaseError<T>(error: T): T | Error {
-  return error instanceof Error
-    ? redactChain(error, false, new Set(), 0)
+  return isErrorLike(error)
+    ? (redactChain(error, false, new Set(), 0) as T | Error)
     : error;
 }
 
 function redactChain(
-  error: Error,
+  error: ErrorLike,
   belowQuery: boolean,
   seen: Set<unknown>,
   depth: number,
-): Error {
+): ErrorLike {
   seen.add(error);
 
-  const message = typeof error.message === "string" ? error.message : "";
-  const redact =
-    belowQuery || isPostgresError(error)
-      ? redactCauseMessage
-      : redactQueryParams;
+  const message = error.message;
+  const inDatabase = belowQuery || isDatabaseError(error);
+  const redact = inDatabase ? redactCauseMessage : redactQueryParams;
   const safeMessage = redact(message);
-  const isQuery = message.startsWith(FAILED_QUERY_PREFIX);
+  const childBelowQuery = belowQuery || message.includes(FAILED_QUERY_PREFIX);
 
-  const cause: unknown = error.cause;
-  // A cause already visited (a cycle) or past the depth bound is dropped,
-  // not passed through: pino appends every cause's message and stack, so a
-  // raw one would bring its params back into the log line.
-  let safeCause = cause;
-  if (cause instanceof Error) {
-    safeCause =
-      seen.has(cause) || depth + 1 >= MAX_CAUSE_DEPTH
-        ? undefined
-        : redactChain(cause, belowQuery || isQuery, seen, depth + 1);
-  }
+  // A cause or member already visited (a cycle) or past the depth bound is
+  // dropped, not passed through: pino appends every cause's message and
+  // stack, so a raw one would bring its params back into the log line.
+  const redactLinked = (linked: unknown): unknown => {
+    if (!isErrorLike(linked)) return linked;
+    if (seen.has(linked) || depth + 1 >= MAX_CAUSE_DEPTH) return undefined;
+    return redactChain(linked, childBelowQuery, seen, depth + 1);
+  };
+
+  const cause = error.cause;
+  const safeCause = redactLinked(cause);
+
+  const members = Array.isArray(error.errors)
+    ? (error.errors as unknown[])
+    : undefined;
+  const safeMembers = members
+    ?.map(redactLinked)
+    .filter((member) => member !== undefined);
+  const membersChanged =
+    members !== undefined &&
+    (safeMembers?.length !== members.length ||
+      safeMembers.some((member, index) => member !== members[index]));
+
+  const detail = error.detail;
+  const safeDetail =
+    inDatabase && typeof detail === "string" ? redactDetail(detail) : detail;
 
   const valueFields = Object.keys(error).filter((key) => VALUE_FIELDS.has(key));
   if (
     safeMessage === message &&
     safeCause === cause &&
+    !membersChanged &&
+    safeDetail === detail &&
     valueFields.length === 0
   ) {
     return error;
@@ -152,9 +228,11 @@ function redactChain(
 
   // Keep the prototype so `instanceof` and pino's `type` (the constructor
   // name) still describe the original error.
-  const copy = Object.create(Object.getPrototypeOf(error) as object) as Error;
+  const copy = Object.create(
+    Object.getPrototypeOf(error) as object | null,
+  ) as ErrorLike;
   for (const key of Object.keys(error)) {
-    if (key === "cause" || VALUE_FIELDS.has(key)) continue;
+    if (key === "cause" || key === "errors" || VALUE_FIELDS.has(key)) continue;
     Reflect.set(copy, key, Reflect.get(error, key));
   }
   const hidden = (value: unknown) => ({
@@ -167,10 +245,20 @@ function redactChain(
   Object.defineProperty(
     copy,
     "stack",
-    hidden(redactStack(error.stack, message, redact)),
+    hidden(
+      redactStack(
+        typeof error.stack === "string" ? error.stack : undefined,
+        message,
+        redact,
+      ),
+    ),
   );
   if (cause !== undefined) {
     Object.defineProperty(copy, "cause", hidden(safeCause));
   }
+  if (safeMembers !== undefined) {
+    Object.defineProperty(copy, "errors", hidden(safeMembers));
+  }
+  if (safeDetail !== detail) copy.detail = safeDetail;
   return copy;
 }
