@@ -23,7 +23,8 @@ from f3_data_models.models import (
     User,
 )
 from f3_data_models.utils import _joinedloads, get_session
-from sqlalchemy import and_, case, exists, func, nulls_last, or_, select
+from sqlalchemy import and_, case, cast, exists, func, literal, nulls_last, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased, joinedload
 
 from utilities.constants import ALL_PERMISSIONS, LEADER_ATTENDANCE_TYPES, PERMISSIONS
@@ -90,6 +91,14 @@ def _public_event():
     )
 
 
+def _orgs_at_or_under(org_ids: list[int]):
+    """Ids of the given orgs and their direct children. Matching events with `EventInstance.org_id.in_(...)` lets
+    Postgres find them through the org_id index; an OR across `event_instances` and `orgs` can't use an index and reads
+    every future event in the nation."""
+    org = aliased(Org)
+    return select(org.id).where(or_(org.id.in_(org_ids), org.parent_id.in_(org_ids)))
+
+
 def calendar_scope_filter(
     region_ids: list[int] | None,
     ao_ids: list[int] | None = None,
@@ -102,12 +111,12 @@ def calendar_scope_filter(
     `home_region_id`, other regions' private events are left out."""
     filters = []
     if region_ids is not None:
-        filters.append(or_(EventInstance.org_id.in_(region_ids), Org.parent_id.in_(region_ids)))
+        filters.append(EventInstance.org_id.in_(_orgs_at_or_under(region_ids)))
     if home_region_id is not None:
         filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, _public_event()))
     selections = []
     if ao_ids:
-        selections.append(or_(EventInstance.org_id.in_(ao_ids), Org.parent_id.in_(ao_ids)))
+        selections.append(EventInstance.org_id.in_(_orgs_at_or_under(ao_ids)))
     if location_ids:
         selections.append(EventInstance.location_id.in_(location_ids))
     if selections:
@@ -332,6 +341,38 @@ def get_active_regions(org_ids: list[int]) -> list[Org]:
                 select(Org).where(Org.id.in_(org_ids), Org.org_type == Org_Type.region, Org.is_active)
             ).all()
         )
+
+
+# Key in `slack_users.meta` holding a member's saved Calendar Home filters, per Slack workspace.
+CALENDAR_HOME_VIEW_META_KEY = "calendar_home_view"
+
+
+def get_calendar_home_view(slack_user_pk: int) -> dict | None:
+    """The Calendar Home filters this Slack user saved, read from the database rather than the Slack user cache."""
+    with get_session() as session:
+        view = session.scalar(select(SlackUser.meta[CALENDAR_HOME_VIEW_META_KEY]).where(SlackUser.id == slack_user_pk))
+    return view if isinstance(view, dict) else None
+
+
+def _update_slack_user_meta(slack_user_pk: int, meta) -> bool:
+    with get_session() as session:
+        result = session.execute(update(SlackUser).where(SlackUser.id == slack_user_pk).values(meta=meta))
+        if result.rowcount != 1:
+            session.rollback()
+            return False
+        session.commit()
+        return True
+
+
+def save_calendar_home_view(slack_user_pk: int, view: dict) -> bool:
+    """Store `view` as this Slack user's Calendar Home default, changing no other `meta` key. False if no row."""
+    meta = func.coalesce(func.nullif(SlackUser.meta, cast(literal("null"), JSONB)), cast({}, JSONB))
+    return _update_slack_user_meta(slack_user_pk, meta.op("||")(cast({CALENDAR_HOME_VIEW_META_KEY: view}, JSONB)))
+
+
+def clear_calendar_home_view(slack_user_pk: int) -> bool:
+    """Remove this Slack user's saved Calendar Home view, changing no other `meta` key. False if no row."""
+    return _update_slack_user_meta(slack_user_pk, SlackUser.meta.op("-")(CALENDAR_HOME_VIEW_META_KEY))
 
 
 @dataclass

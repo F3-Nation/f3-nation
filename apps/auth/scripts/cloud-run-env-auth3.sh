@@ -84,6 +84,7 @@ declare -A REFERENCED_SECRET_MAP=(
 # Per-environment env vars read from the env file (not sensitive, set as plain
 # Cloud Run env vars)
 ENV_FILE_VARS=(
+  F3_CHANNEL
   NEXTAUTH_URL
   NEXT_PUBLIC_AUTH_URL
   NEXT_PUBLIC_API_URL
@@ -136,13 +137,17 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 
 # Source the env file. APPS_DIRECTORY_ENABLED and APPS_DIRECTORY_URL are
-# removed from the service when the file leaves them out, so drop any value
-# the calling shell exported first: otherwise that value, not the file's,
-# would be applied.
-unset APPS_DIRECTORY_ENABLED APPS_DIRECTORY_URL
+# removed from the service when the file leaves them out, and F3_CHANNEL must
+# come from the file rather than an inherited shell value.
+unset F3_CHANNEL APPS_DIRECTORY_ENABLED APPS_DIRECTORY_URL
 set -a
 source "$ENV_FILE"
 set +a
+
+if [[ "${F3_CHANNEL:-}" != "$ENV_NAME" ]]; then
+  echo "Error: F3_CHANNEL in $ENV_FILE must be '$ENV_NAME' for --env $ENV_NAME." >&2
+  exit 1
+fi
 
 echo "Environment:  $ENV_NAME"
 echo "GCP Project:  $PROJECT"

@@ -1,5 +1,6 @@
 import copy
 import datetime
+import hashlib
 import json
 import re
 import time
@@ -32,6 +33,7 @@ from features.backblast import build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     _build_attendance_service,
+    _build_preblast_service,
     _insert_preblast_image,
     _send_preblast_blocks,
     build_event_preblast_form,
@@ -51,13 +53,16 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import (
     CalendarHomeQuery,
     calendar_scope_filter,
+    clear_calendar_home_view,
     get_active_regions,
     get_admin_users,
     get_aoq_users,
+    get_calendar_home_view,
     get_event_region_id,
     has_other_planned_q,
     home_schedule_query,
     is_event_open_to_other_regions,
+    save_calendar_home_view,
     selections_in_scope,
 )
 from utilities.helper_functions import (
@@ -92,7 +97,19 @@ IN_PLACE_ACTIONS = FILTER_ACTIONS | {
     actions.CALENDAR_HOME_SHOW_MORE,
     actions.CALENDAR_HOME_SHOW_FIRST,
     actions.CALENDAR_HOME_FILTERS,
+    actions.CALENDAR_HOME_SAVE_VIEW,
+    actions.CALENDAR_HOME_RESET_VIEW,
 }
+# The filters a saved view keeps. The start date is left out: a fixed date would soon hide every upcoming event.
+SAVED_VIEW_FILTERS = (
+    actions.CALENDAR_HOME_NEARBY_REGIONS,
+    actions.CALENDAR_HOME_REGION_SEARCH,
+    actions.CALENDAR_HOME_AO_FILTER,
+    actions.CALENDAR_HOME_EVENT_TYPE_FILTER,
+    actions.CALENDAR_HOME_Q_FILTER,
+)
+# Metadata key holding a fingerprint of the member's saved view, absent when they have none.
+SAVED_VIEW_DIGEST_KEY = "saved_view"
 OPTION_LABELS = {
     actions.FILTER_OPEN_Q: "Show only open Q slots",
     actions.FILTER_MY_EVENTS: "Show only my events",
@@ -102,6 +119,13 @@ OPTION_SUMMARIES = {
     actions.FILTER_OPEN_Q: "Open Q only",
     actions.FILTER_MY_EVENTS: "My events only",
     actions.FILTER_SPECIAL_EVENTS: "Special events only",
+}
+SAVED_VIEW_NOTES = {
+    "saved": ":white_check_mark: Saved as your default view.",
+    "reset": ":leftwards_arrow_with_hook: Your default view is cleared.",
+    "save_failed": ":warning: Couldn't save your view. Try again.",
+    "reset_failed": ":warning: Couldn't reset your view. Try again.",
+    "nothing_to_save": ":information_source: Set a filter to save a view.",
 }
 LEGEND = ":muscle: you're Q · :white_check_mark: you're going · :pencil: preblast · :star: special event"
 
@@ -256,7 +280,8 @@ def _fill_filter_options(
     selected: dict | None = None,
 ) -> list[orm.InputBlock]:
     """Fill in the options that depend on the regions in scope, and return the inputs to show. `selected` maps a
-    filter's action id to its selected values, which are kept when a list is cut to Slack's limit."""
+    filter's action id to its selected values, which are kept when a list is cut to Slack's limit. A selected nearby
+    region that is no longer offered as nearby is moved to the other regions in `selected`, so it stays selected."""
 
     def chosen(action: str) -> set[str]:
         return {str(v) for v in (safe_get(selected, action) or [])}
@@ -266,6 +291,14 @@ def _fill_filter_options(
     except Exception as e:
         logger.error(f"Error finding regions near region {regions.home_id}: {e}")
         nearby = []
+    if selected is not None:
+        offered = {str(r.org_id) for r in nearby}
+        picked = [str(v) for v in safe_get(selected, actions.CALENDAR_HOME_NEARBY_REGIONS) or []]
+        moved = [v for v in picked if v not in offered]
+        if moved:
+            selected[actions.CALENDAR_HOME_NEARBY_REGIONS] = [v for v in picked if v in offered]
+            searched = [str(v) for v in safe_get(selected, actions.CALENDAR_HOME_REGION_SEARCH) or []]
+            selected[actions.CALENDAR_HOME_REGION_SEARCH] = list(dict.fromkeys(searched + moved))
     _input(filter_inputs, actions.CALENDAR_HOME_NEARBY_REGIONS).element.options = _cap_options(
         orm.as_selector_options(
             names=[f"{r.name} ({r.distance_miles:.0f} mi)" for r in nearby], values=[str(r.org_id) for r in nearby]
@@ -486,10 +519,39 @@ def _filters_open(action_id: str | None, were_shown: bool) -> bool:
 
 
 def _home_state(body: dict) -> dict:
-    """The calendar's filters and filter visibility, for a modal opened on top of it to hand back when it redraws the
-    calendar."""
+    """The calendar's filters, filter visibility and saved-view fingerprint, for a modal opened on top of it to hand
+    back when it redraws the calendar."""
     stored = _parse_view_private_metadata(body)
-    return {"filters": safe_get(stored, "filters") or {}, "filters_open": bool(safe_get(stored, "filters_open"))}
+    state = {"filters": safe_get(stored, "filters") or {}, "filters_open": bool(safe_get(stored, "filters_open"))}
+    if safe_get(stored, SAVED_VIEW_DIGEST_KEY):
+        state[SAVED_VIEW_DIGEST_KEY] = stored[SAVED_VIEW_DIGEST_KEY]
+    return state
+
+
+def _saveable_filters(filter_data: dict | None) -> dict[str, list[str]]:
+    """The filters a saved view keeps, as lists of strings, leaving out empty ones and unknown options."""
+    view = {}
+    for key in SAVED_VIEW_FILTERS:
+        values = safe_get(filter_data, key)
+        if not isinstance(values, list):
+            continue
+        values = [str(v) for v in values if isinstance(v, (str, int))]
+        if key == actions.CALENDAR_HOME_Q_FILTER:
+            values = [v for v in values if v in OPTION_LABELS]
+        if values:
+            view[key] = values
+    return view
+
+
+def _view_digest(view: dict[str, list[str]]) -> str:
+    """A short fingerprint of a saved view that ignores the order of its selections, and whether a region was picked
+    as nearby or searched for, since a nearby region no longer offered moves to the other regions."""
+    view = dict(view)
+    regions = view.pop(actions.CALENDAR_HOME_NEARBY_REGIONS, []) + view.pop(actions.CALENDAR_HOME_REGION_SEARCH, [])
+    if regions:
+        view["regions"] = list(set(regions))
+    canonical = json.dumps({k: sorted(v) for k, v in view.items()}, sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 def _filters_button_label(filters_open: bool, active_count: int) -> str:
@@ -511,6 +573,28 @@ def handle_event_preblast_select_button(
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
 
 
+def _load_saved_view(slack_user_pk: int, logger: Logger) -> dict | None:
+    """The member's saved view, or None when they have none or it can't be read: the calendar then opens unfiltered."""
+    try:
+        return get_calendar_home_view(slack_user_pk)
+    except Exception as e:
+        # The exception's type only: a database error's text can carry the saved filters.
+        logger.error(f"Error reading the saved Calendar Home view of slack user {slack_user_pk}: {type(e).__name__}")
+        return None
+
+
+def _write_saved_view(write, slack_user_pk: int, logger: Logger, *args) -> bool:
+    """Save or clear the member's saved view; False, after logging, when the write fails or finds no row."""
+    try:
+        if write(slack_user_pk, *args):
+            return True
+        logger.error(f"No slack user {slack_user_pk} to write a saved Calendar Home view to")
+    except Exception as e:
+        # The exception's type only: a database error's text can carry the filters being saved.
+        logger.error(f"Error writing the saved Calendar Home view of slack user {slack_user_pk}: {type(e).__name__}")
+    return False
+
+
 def build_home_form(
     body: dict,
     client: WebClient,
@@ -523,7 +607,8 @@ def build_home_form(
     if action_id == actions.CALENDAR_HOME_DATE_FILTER and not safe_get(body, "actions", 0, "selected_date"):
         return
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    user_id = get_user(slack_user_id, region_record, client, logger, require_link=False).user_id
+    slack_user = get_user(slack_user_id, region_record, client, logger, require_link=False)
+    user_id = slack_user.user_id
 
     metadata = safe_convert(safe_get(body, "view", "metadata", "event_payload"), json.loads) or {}
     user_is_admin = safe_get(metadata, "user_is_admin")
@@ -560,6 +645,25 @@ def build_home_form(
     else:
         existing_filter_data = dict(safe_get(stored, "filters") or {})
 
+    # Every calendar this module draws stores `filters_open`, so state without it means the calendar was just opened.
+    newly_opened = "filters_open" not in (stored or {})
+    saved_digest = None if newly_opened else safe_get(stored, SAVED_VIEW_DIGEST_KEY)
+    note = None
+    saved_view = None
+    if newly_opened:
+        saved_view = _load_saved_view(slack_user.id, logger)
+        if saved_view is not None:
+            existing_filter_data = _saveable_filters(saved_view)
+    elif action_id == actions.CALENDAR_HOME_RESET_VIEW:
+        if _write_saved_view(clear_calendar_home_view, slack_user.id, logger):
+            existing_filter_data, saved_digest, note = {}, None, "reset"
+            # Back to the first page, and the inputs hidden: Slack keeps what was entered in an input redrawn under
+            # the same block id, so redrawn inputs would still show the cleared selections.
+            metadata["offset"] = offset = 0
+            filters_open = False
+        else:
+            note = "reset_failed"
+
     # Regions in scope: this region, then the selected regions that are still active, by name.
     nearby_ids = _int_values(existing_filter_data, actions.CALENDAR_HOME_NEARBY_REGIONS)
     search_ids = _int_values(existing_filter_data, actions.CALENDAR_HOME_REGION_SEARCH)
@@ -587,8 +691,24 @@ def build_home_form(
         *(f"loc:{i}" for i in location_ids),
     ]
     existing_filter_data[actions.CALENDAR_HOME_EVENT_TYPE_FILTER] = [str(i) for i in event_type_ids]
-    metadata["filters"] = {k: v for k, v in existing_filter_data.items() if v}
     metadata["filters_open"] = filters_open
+
+    current_view = _saveable_filters(existing_filter_data)
+    if newly_opened and saved_view is not None:
+        # Fingerprint the view as it applies now, so ids dropped since it was saved don't offer Save view again.
+        saved_digest = _view_digest(current_view)
+    elif action_id == actions.CALENDAR_HOME_SAVE_VIEW:
+        if not current_view:
+            note = "nothing_to_save"
+        elif _write_saved_view(save_calendar_home_view, slack_user.id, logger, current_view):
+            saved_digest, note = _view_digest(current_view), "saved"
+        else:
+            note = "save_failed"
+    if saved_digest:
+        metadata[SAVED_VIEW_DIGEST_KEY] = saved_digest
+    else:
+        metadata.pop(SAVED_VIEW_DIGEST_KEY, None)
+    show_save = bool(current_view) and _view_digest(current_view) != saved_digest
 
     if filters_open:
         filter_inputs = _fill_filter_options(filter_inputs, regions, scope_ids, logger, existing_filter_data)
@@ -596,6 +716,7 @@ def build_home_form(
             {"text": regions.name(i), "value": str(i)}
             for i in _int_values(existing_filter_data, actions.CALENDAR_HOME_REGION_SEARCH)
         ] or None
+    metadata["filters"] = {k: v for k, v in existing_filter_data.items() if v}
     split_time = time.time()
     logger.debug(f"Region, AO and Event Type query time: {split_time - start_time:.2f} seconds")
     start_time = time.time()
@@ -652,10 +773,30 @@ def build_home_form(
                     value="hide" if filters_open else "show",
                     action=actions.CALENDAR_HOME_FILTERS,
                 ),
+                *(
+                    [orm.ButtonElement(":pushpin: Save view", value="save", action=actions.CALENDAR_HOME_SAVE_VIEW)]
+                    if show_save
+                    else []
+                ),
+                *(
+                    [
+                        orm.ButtonElement(
+                            ":leftwards_arrow_with_hook: Reset to default",
+                            value="reset",
+                            action=actions.CALENDAR_HOME_RESET_VIEW,
+                        )
+                    ]
+                    if saved_digest
+                    else []
+                ),
             ]
         ),
         *(filter_inputs if filters_open else []),
-        orm.ContextBlock(element=orm.ContextElement(initial_value=f"{showing}\n{LEGEND}")),
+        orm.ContextBlock(
+            element=orm.ContextElement(
+                initial_value="\n".join([showing, *([SAVED_VIEW_NOTES[note]] if note else []), LEGEND])
+            )
+        ),
     ]
 
     # Run the query
@@ -1067,8 +1208,8 @@ def _update_preblast_post(
     """Redraw a posted preblast after its attendance changed, and announce an HC or Un-HC in its thread.
 
     `client` and `region_record` are those of the workspace the preblast is posted in. When the post can't be updated
-    it is posted again, unless `repost` is False: the new post's timestamp isn't saved, so an action from another
-    region, which can repeat, would leave a copy in that region's channel each time.
+    it is posted again and, best effort, saved as the event's preblast, unless `repost` is False: an action on
+    another region's event must never post a new copy in that region's channel.
     """
     if not preblast_info.event_record.preblast_ts:
         return
@@ -1108,16 +1249,41 @@ def _update_preblast_post(
             logger.error(f"Error updating the preblast of {where}: {e}")
             return
         logger.error(f"Error updating the preblast of {where}, posting a new one: {e}")
+        new_channel = get_preblast_channel(region_record, preblast_info)
         response, _ = _send_preblast_blocks(
             client.chat_postMessage,
             blocks,
             logger,
-            channel=get_preblast_channel(region_record, preblast_info),
+            channel=new_channel,
             text="Event Preblast",
             metadata={"event_type": "preblast", "event_payload": metadata},
         )
         # The HC announcement belongs in the new post's thread, since the old one is gone.
-        thread_channel, thread_ts = safe_get(response, "channel"), safe_get(response, "ts")
+        thread_channel, thread_ts = safe_get(response, "channel") or new_channel, safe_get(response, "ts")
+        try:
+            # No existing_event: the repository reads the event again, so edits made since it was loaded survive.
+            _build_preblast_service().persist_posted_preblast(
+                instance_id=event_instance_id,
+                preblast_ts=float(thread_ts),
+                channel_id=thread_channel,
+            )
+        except Exception as persist_error:
+            logger.error(
+                f"Error persisting the replacement preblast {thread_channel}/{thread_ts} of event instance "
+                f"{event_instance_id}: {type(persist_error).__name__}: {persist_error}",
+                exc_info=True,
+            )
+            try:
+                client.chat_postEphemeral(
+                    channel=thread_channel,
+                    user=slack_user_id,
+                    text=(
+                        "The preblast was posted again but couldn't be linked to the event, "
+                        "so a later update may post another copy."
+                    ),
+                )
+            except Exception as notice_error:
+                logger.error(f"Error telling {slack_user_id} the replacement preblast wasn't saved: {notice_error}")
     if hc_action is not None:
         post_hc_thread_reply(
             client,

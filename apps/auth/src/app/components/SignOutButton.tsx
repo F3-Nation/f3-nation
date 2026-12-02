@@ -47,7 +47,7 @@ export default function SignOutButton({
         }
         router.push("/login");
       } else {
-        await signOut({ callbackUrl: "/login" });
+        await signOut({ redirectTo: "/login" });
       }
     } catch {
       setError("Failed to log out. Please try again.");

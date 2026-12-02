@@ -652,6 +652,7 @@ def build_backblast_form(
         aos: List[Org] = DbManager.find_records(
             Org, [Org.parent_id == region_record.org_id, Org.is_active, Org.org_type == Org_Type.ao]
         )
+        aos = sorted(aos, key=lambda ao: (ao.name or "").casefold())
         ao_location_records = DbManager.find_join_records2(
             Location,
             Org,

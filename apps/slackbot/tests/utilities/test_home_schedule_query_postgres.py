@@ -19,6 +19,7 @@ from f3_data_models.models import (
 )
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.sql.operators import in_op
 
 from tests import postgres_fixture
 from utilities.database import special_queries
@@ -276,6 +277,16 @@ def test_scope_over_several_regions_lists_each_regions_events(three_regions):
     results = special_queries.home_schedule_query(1, _scope(region_ids=[100, 200]), limit=20)
 
     assert [r.event.id for r in results] == [21, 5, 22, 3, 4, 1, 2]
+
+
+@pytest.mark.parametrize("kwargs", [{"region_ids": [100, 200]}, {"region_ids": [100], "ao_ids": [10]}])
+def test_region_and_ao_scope_filter_only_on_the_events_org_id(kwargs):
+    """Each scope filter is one `event_instances.org_id IN (...)` condition, so Postgres can find a region's events
+    through the org_id index. An OR that also reads the outer `orgs` join can't use any index, so Postgres would read
+    every future event in the nation."""
+    for clause in special_queries.calendar_scope_filter(**kwargs):
+        assert clause.left.compare(EventInstance.__table__.c.org_id), str(clause)
+        assert clause.operator is in_op, str(clause)
 
 
 def test_ao_and_location_selections_from_different_regions_combine(three_regions):

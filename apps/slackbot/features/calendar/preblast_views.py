@@ -98,6 +98,7 @@ class PreblastViews:
         )
 
         # ── Location ─────────────────────────────────────────────────────
+        locations = sorted(locations, key=lambda loc: str(loc.get("name", loc.get("id", ""))).casefold())
         loc_options = as_selector_options(
             names=[str(loc.get("name", loc.get("id", ""))) for loc in locations],
             values=[str(loc["id"]) for loc in locations if "id" in loc],
