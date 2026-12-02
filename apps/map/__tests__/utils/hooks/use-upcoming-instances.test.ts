@@ -126,6 +126,46 @@ describe("useUpcomingInstances", () => {
     expect(captureException).toHaveBeenCalledTimes(2);
   });
 
+  it("does not report a failed refresh of a list it already has", () => {
+    // A background refetch that fails keeps the earlier data. In PostHog these
+    // came from idle desktop tabs waking up, not from anyone missing a closure
+    // (#1720), so they are not failed loads.
+    const instances = [{ id: 1 }];
+    queryResult.current = {
+      data: instances,
+      isError: true,
+      error: new Error("Could not reach the F3 Nation API"),
+    };
+
+    const { result } = renderHook(() => useUpcomingInstances());
+
+    expect(captureException).not.toHaveBeenCalled();
+    // What the callers see is unchanged: the kept list, and the failure.
+    expect(result.current).toEqual({ instances, isUnavailable: true });
+  });
+
+  it("reports a failed first load after a failed refresh was skipped", () => {
+    queryResult.current = {
+      data: [{ id: 1 }],
+      isError: true,
+      error: new Error("refresh"),
+    };
+    const { rerender } = renderHook(() => useUpcomingInstances());
+
+    const firstLoadError = new Error("first load");
+    queryResult.current = {
+      data: undefined,
+      isError: true,
+      error: firstLoadError,
+    };
+    rerender();
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(firstLoadError, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
+  });
+
   it("survives a throwing reporter rather than taking the map down with it", () => {
     // The hook exists precisely so a failed fetch can't replace a working map
     // with the global error page. An ad-blocker making captureException throw
