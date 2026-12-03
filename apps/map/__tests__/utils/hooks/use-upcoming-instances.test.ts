@@ -21,7 +21,7 @@ interface QueryResult {
 const { captureException, queryCalls, queryResult } = vi.hoisted(() => {
   const queryCalls: Record<string, unknown>[] = [];
   const queryResult: { current: QueryResult } = {
-    current: { data: undefined, isError: false, error: null },
+    current: { data: undefined, dataUpdatedAt: 0, isError: false, error: null },
   };
   return { captureException: vi.fn(), queryCalls, queryResult };
 });
@@ -59,7 +59,12 @@ describe("useUpcomingInstances", () => {
     vi.clearAllMocks();
     vi.useFakeTimers({ now: NOW });
     queryCalls.length = 0;
-    queryResult.current = { data: undefined, isError: false, error: null };
+    queryResult.current = {
+      data: undefined,
+      dataUpdatedAt: 0,
+      isError: false,
+      error: null,
+    };
   });
 
   afterEach(() => {
@@ -137,9 +142,8 @@ describe("useUpcomingInstances", () => {
   });
 
   it("does not report a failed refresh of a list it already has", () => {
-    // A background refetch that fails keeps the earlier data. In PostHog these
-    // came from idle desktop tabs waking up, not from anyone missing a closure
-    // (#1720), so they are not failed loads.
+    // A background refetch that fails keeps the earlier data, so the map
+    // still shows a recently loaded schedule: that is not a failed load.
     const instances = [{ id: 1 }];
     queryResult.current = {
       data: instances,
@@ -153,6 +157,38 @@ describe("useUpcomingInstances", () => {
     expect(captureException).not.toHaveBeenCalled();
     // What the callers see is unchanged: the kept list, and the failure.
     expect(result.current).toEqual({ instances, isUnavailable: true });
+  });
+
+  it("does not report a failed refresh of a recently loaded empty list", () => {
+    queryResult.current = {
+      data: [],
+      dataUpdatedAt: NOW - 60 * 60 * 1000,
+      isError: true,
+      error: new Error("refresh"),
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed first load even when its timestamp is recent", () => {
+    // Pins the hasData half of the gate: with no list at all, a recent
+    // dataUpdatedAt must not suppress the report.
+    const error = new Error("first load");
+    queryResult.current = {
+      data: undefined,
+      dataUpdatedAt: NOW,
+      isError: true,
+      error,
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
   });
 
   it("reports a failed refresh once the kept list is more than a day old", () => {
