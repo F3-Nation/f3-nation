@@ -14,14 +14,10 @@ import { reportQueryError } from "~/utils/report-query-error";
  * callers must surface `isUnavailable`; and since skipping the throw also
  * skips `global-error.tsx`, the exception capture happens here.
  *
- * A failed first load is reported. A failed refresh keeps the earlier list in
- * `instances`, so the map lost little, and is reported only once that list is
- * more than a day old (`STALE_LIST_MS`). That covers every refresh trigger:
- * window focus, reconnect, and the outage banner's 30-second retries
- * (`~/app/_components/api-outage-banner`). In PostHog nearly all failed
- * refreshes came from desktop tabs idle for 30 minutes or more, with no clicks
- * afterwards: most likely a computer waking before its network is back
- * (#1720). A tab whose list is days old is still worth hearing about.
+ * A failed first load is reported. A failed refresh, whatever started it,
+ * keeps the earlier list in `instances`, so the map lost little, and is
+ * reported only once that list is more than a day old (`STALE_LIST_MS`): a
+ * list that old can no longer pass for a recently loaded schedule.
  */
 const STALE_LIST_MS = 24 * 60 * 60 * 1000;
 
