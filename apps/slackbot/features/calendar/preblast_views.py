@@ -26,7 +26,7 @@ from slack_sdk.models.blocks.block_elements import (
 from application.event_instance import EventInstanceData
 from application.preblast import PreblastEventTypeData
 from application.preblast.service import PreblastService
-from utilities.helper_functions import current_date_cst
+from utilities.helper_functions import current_date_cst, escape_mrkdwn
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
@@ -35,6 +35,108 @@ from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 # ---------------------------------------------------------------------------
 PREBLAST_CHANNEL_SELECTOR = "preblast_channel_selector"
 PREBLAST_CHANNEL_SELECTOR_HINT = "preblast_channel_selector_hint"
+
+
+# ---------------------------------------------------------------------------
+# Blocks shared by both preblast forms
+# ---------------------------------------------------------------------------
+
+
+def _title_block() -> InputBlock:
+    return InputBlock(
+        label="Title",
+        element=PlainTextInputElement(action_id=actions.EVENT_PREBLAST_TITLE, placeholder="Event Title"),
+        hint="Studies show that fun titles generate 42% more HC's!",
+        optional=False,
+        block_id=actions.EVENT_PREBLAST_TITLE,
+    )
+
+
+def _remove_q_block(action_id: str, event: EventInstanceData) -> ActionsBlock:
+    return ActionsBlock(
+        elements=[ButtonElement(text=":no_entry_sign: Take myself off Q", action_id=action_id, value=str(event.id))]
+    )
+
+
+def _moleskin_block() -> InputBlock:
+    return InputBlock(
+        label="Preblast",
+        element=RichTextInputElement(
+            action_id=actions.EVENT_PREBLAST_MOLESKINE_EDIT,
+            placeholder="Give us an event preview!",
+        ),
+        optional=False,
+        block_id=actions.EVENT_PREBLAST_MOLESKINE_EDIT,
+    )
+
+
+def _image_block() -> InputBlock:
+    return InputBlock(
+        label="Preblast Image",
+        element=FileInputElement(
+            action_id=actions.EVENT_PREBLAST_IMAGE,
+            filetypes=["jpg", "jpeg", "png", "gif"],
+            max_files=1,
+        ),
+        optional=True,
+        hint=(
+            "Missing images from iOS? HEICs are a pain, write Tim Cook and tell him to stop using "
+            "proprietary formats that break everything"
+        ),
+        block_id=actions.EVENT_PREBLAST_IMAGE,
+    )
+
+
+def _send_choice_block(event: EventInstanceData, is_posted: bool, can_schedule: bool = True) -> InputBlock:
+    """Update or repost a posted preblast; otherwise send it now or, when ``can_schedule``, a day before, defaulting
+    to a day before when the event is more than a day away."""
+    if is_posted:
+        return InputBlock(
+            label="How would you like to update the preblast?",
+            element=RadioButtonsElement(
+                action_id=actions.EVENT_PREBLAST_UPDATE_MODE,
+                options=as_selector_options(names=["Update preblast", "Repost preblast"]),
+                initial_option=as_selector_options(names=["Update preblast"])[0],
+            ),
+            optional=False,
+            block_id=actions.EVENT_PREBLAST_UPDATE_MODE,
+        )
+    schedule_default = "Send now"
+    if can_schedule and event.start_date:
+        today = current_date_cst()
+        if event.start_date > today and (event.start_date - today).days > 1:
+            schedule_default = "Send a day before the event"
+    send_options = as_selector_options(
+        names=["Send now", "Send a day before the event"] if can_schedule else ["Send now"]
+    )
+    initial_option = next((o for o in send_options if o.value == schedule_default), send_options[0])
+    return InputBlock(
+        label="When would you like to send the preblast?",
+        element=RadioButtonsElement(
+            action_id=actions.EVENT_PREBLAST_SEND_OPTIONS,
+            options=send_options,
+            initial_option=initial_option,
+        ),
+        optional=False,
+        block_id=actions.EVENT_PREBLAST_SEND_OPTIONS,
+    )
+
+
+def _title_and_preblast_values(event: EventInstanceData, preblast_moleskin_template: Any | None) -> dict[str, Any]:
+    """The title, and the written preblast (rich, or plain text saved without it) or else the region's template."""
+    values: dict[str, Any] = {}
+    if event.name:
+        values[actions.EVENT_PREBLAST_TITLE] = event.name
+    if event.preblast_rich:
+        values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = event.preblast_rich
+    elif event.preblast:
+        values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = {
+            "type": "rich_text",
+            "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": event.preblast}]}],
+        }
+    elif preblast_moleskin_template:
+        values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = preblast_moleskin_template
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -84,18 +186,7 @@ class PreblastViews:
         existing_preblast_ts:
             When set, the form is for an already-posted preblast (edit mode).
         """
-        blocks: list = []
-
-        # ── Title ────────────────────────────────────────────────────────
-        blocks.append(
-            InputBlock(
-                label="Title",
-                element=PlainTextInputElement(action_id=actions.EVENT_PREBLAST_TITLE, placeholder="Event Title"),
-                hint="Studies show that fun titles generate 42% more HC's!",
-                optional=False,
-                block_id=actions.EVENT_PREBLAST_TITLE,
-            )
-        )
+        blocks: list = [_title_block()]
 
         # ── Location ─────────────────────────────────────────────────────
         locations = sorted(locations, key=lambda loc: str(loc.get("name", loc.get("id", ""))).casefold())
@@ -141,17 +232,7 @@ class PreblastViews:
         )
 
         if user_is_q:
-            blocks.append(
-                ActionsBlock(
-                    elements=[
-                        ButtonElement(
-                            text=":no_entry_sign: Take myself off Q",
-                            action_id=actions.EVENT_PREBLAST_REMOVE_Q,
-                            value=str(event.id),
-                        )
-                    ]
-                )
-            )
+            blocks.append(_remove_q_block(actions.EVENT_PREBLAST_REMOVE_Q, event))
 
         # ── Event Tag ────────────────────────────────────────────────────
         tag_options = as_selector_options(
@@ -172,36 +253,7 @@ class PreblastViews:
             )
         )
 
-        # ── Preblast rich text ───────────────────────────────────────────
-        blocks.append(
-            InputBlock(
-                label="Preblast",
-                element=RichTextInputElement(
-                    action_id=actions.EVENT_PREBLAST_MOLESKINE_EDIT,
-                    placeholder="Give us an event preview!",
-                ),
-                optional=False,
-                block_id=actions.EVENT_PREBLAST_MOLESKINE_EDIT,
-            )
-        )
-
-        # ── Preblast Image ───────────────────────────────────────────────
-        blocks.append(
-            InputBlock(
-                label="Preblast Image",
-                element=FileInputElement(
-                    action_id=actions.EVENT_PREBLAST_IMAGE,
-                    filetypes=["jpg", "jpeg", "png", "gif"],
-                    max_files=1,
-                ),
-                optional=True,
-                hint=(
-                    "Missing images from iOS? HEICs are a pain, write Tim Cook and tell him to stop using "
-                    "proprietary formats that break everything"
-                ),
-                block_id=actions.EVENT_PREBLAST_IMAGE,
-            )
-        )
+        blocks += [_moleskin_block(), _image_block()]
 
         # ── Channel selector (conditionally shown) ──────────────────────
         show_channel_selector = False
@@ -248,60 +300,15 @@ class PreblastViews:
                     block_id="preblast_no_channel_notice",
                 )
             )
-        elif is_posted:
-            blocks.append(
-                InputBlock(
-                    label="How would you like to update the preblast?",
-                    element=RadioButtonsElement(
-                        action_id=actions.EVENT_PREBLAST_UPDATE_MODE,
-                        options=as_selector_options(names=["Update preblast", "Repost preblast"]),
-                        initial_option=as_selector_options(names=["Update preblast"])[0],
-                    ),
-                    optional=False,
-                    block_id=actions.EVENT_PREBLAST_UPDATE_MODE,
-                )
-            )
         else:
-            # Not posted yet — show send options
-            # Default to "Send a day before" if event is >1 day away, else "Send now"
-
-            schedule_default = "Send now"
-            if event.start_date:
-                today = current_date_cst()
-                if event.start_date > today and (event.start_date - today).days > 1:
-                    schedule_default = "Send a day before the event"
-            send_options = as_selector_options(
-                names=["Send now", "Send a day before the event"],
-            )
-            initial_option = next(
-                (o for o in send_options if o.value == schedule_default),
-                send_options[0],
-            )
-            blocks.append(
-                InputBlock(
-                    label="When would you like to send the preblast?",
-                    element=RadioButtonsElement(
-                        action_id=actions.EVENT_PREBLAST_SEND_OPTIONS,
-                        options=send_options,
-                        initial_option=initial_option,
-                    ),
-                    optional=False,
-                    block_id=actions.EVENT_PREBLAST_SEND_OPTIONS,
-                )
-            )
+            blocks.append(_send_choice_block(event, is_posted))
 
         form = SdkBlockView(blocks=blocks)
 
         # ── Populate initial values ─────────────────────────────────────
-        initial_values: dict[str, Any] = {}
-        if event.name:
-            initial_values[actions.EVENT_PREBLAST_TITLE] = event.name
+        initial_values = _title_and_preblast_values(event, preblast_moleskin_template)
         if event.start_time:
             initial_values[actions.EVENT_PREBLAST_START_TIME] = f"{event.start_time[:2]}:{event.start_time[2:]}"
-        if event.preblast_rich:
-            initial_values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = event.preblast_rich
-        elif preblast_moleskin_template:
-            initial_values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = preblast_moleskin_template
         if event.location_id:
             initial_values[actions.EVENT_PREBLAST_LOCATION] = str(event.location_id)
         if event.event_tag_ids:
@@ -314,6 +321,56 @@ class PreblastViews:
         if initial_values:
             form.set_initial_values(initial_values)
 
+        return form
+
+    @staticmethod
+    def build_other_region_preblast_form(
+        event: EventInstanceData,
+        *,
+        region_name: str,
+        can_post: bool,
+        can_schedule: bool = True,
+        preblast_moleskin_template: Any | None = None,
+    ) -> SdkBlockView:
+        """Build the preblast form for a Q editing another region's event from their own workspace.
+
+        It leaves out every input whose options come from the event's workspace or the viewer's: the Co-Q and
+        channel pickers list the viewer's workspace, and location, event tag and start time stay as that region set
+        them. ``can_post`` is False when the event's region has no channel to post in, or isn't on Slack, and
+        ``can_schedule`` is False when its day-before preblast job won't send this event's preblast.
+        """
+        blocks: list = [
+            _title_block(),
+            _remove_q_block(actions.OTHER_REGION_PREBLAST_REMOVE_Q, event),
+            _moleskin_block(),
+            _image_block(),
+        ]
+        if can_post:
+            blocks.append(
+                SectionBlock(
+                    text=MarkdownTextObject(
+                        text=f"This preblast is posted in {escape_mrkdwn(region_name)}'s Slack.",
+                    ),
+                    block_id=PREBLAST_CHANNEL_SELECTOR_HINT,
+                )
+            )
+            blocks.append(_send_choice_block(event, event.preblast_ts is not None, can_schedule))
+        else:
+            blocks.append(
+                SectionBlock(
+                    text=MarkdownTextObject(
+                        text=(
+                            f"{escape_mrkdwn(region_name)} has no Slack channel for this preblast, so it will be "
+                            "saved but will not be posted."
+                        )
+                    ),
+                    block_id="preblast_no_channel_notice",
+                )
+            )
+        form = SdkBlockView(blocks=blocks)
+        initial_values = _title_and_preblast_values(event, preblast_moleskin_template)
+        if initial_values:
+            form.set_initial_values(initial_values)
         return form
 
     @staticmethod

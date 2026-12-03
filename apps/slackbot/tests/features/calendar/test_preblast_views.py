@@ -83,7 +83,7 @@ def test_preblast_selector_emits_unscheduled_event_confirmation(view_source):
 
     with (
         patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=1)),
-        patch("features.calendar.event_preblast.event_attendance_query", return_value=[event]),
+        patch("features.calendar.event_preblast.upcoming_qs_awaiting_preblast", return_value=[event]),
     ):
         build_event_preblast_select_form(body, client, MagicMock(), {}, region)
 
