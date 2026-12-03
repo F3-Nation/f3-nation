@@ -810,9 +810,9 @@ export const attendanceRouter = {
       });
 
       return ctx.db.transaction(async (tx) => {
-        // Get all existing planned attendance for this event, in id order so
-        // the demotions below lock rows in the same order as any concurrent
-        // call
+        // Lock every existing planned record for this event up front, in id
+        // order, so a concurrent call for the same event waits here instead
+        // of locking the same rows in another order and deadlocking
         const existingAttendance = await tx
           .select({
             id: schema.attendance.id,
@@ -826,7 +826,8 @@ export const attendanceRouter = {
               eq(schema.attendance.isPlanned, true),
             ),
           )
-          .orderBy(asc(schema.attendance.id));
+          .orderBy(asc(schema.attendance.id))
+          .for("update");
 
         const assignedUserIds = new Set([
           ...(qUserId ? [qUserId] : []),
@@ -843,15 +844,8 @@ export const attendanceRouter = {
           }
         }
 
-        if (qUserId) {
-          await upsertAttendance(tx, {
-            eventInstanceId,
-            userId: qUserId,
-            isPlanned: true,
-            attendanceType: "q",
-          });
-        }
-
+        // Co-Qs first: a current Q moving to Co-Q is demoted before the new Q
+        // is written, so the event never holds two Q records at once.
         for (const coQUserId of assignedUserIds) {
           if (coQUserId === qUserId) continue;
           await upsertAttendance(tx, {
@@ -859,6 +853,15 @@ export const attendanceRouter = {
             userId: coQUserId,
             isPlanned: true,
             attendanceType: "co_q",
+          });
+        }
+
+        if (qUserId) {
+          await upsertAttendance(tx, {
+            eventInstanceId,
+            userId: qUserId,
+            isPlanned: true,
+            attendanceType: "q",
           });
         }
 

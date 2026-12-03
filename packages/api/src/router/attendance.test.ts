@@ -1884,26 +1884,25 @@ describe("Attendance Router", () => {
       const user2 = await createTestUser();
       if (!user1 || !user2) return;
 
-      // Create actual attendance for both users
-      await db
-        .insert(schema.attendance)
-        .values({
-          eventInstanceId: eventInstance.id,
-          userId: user1.id,
-          isPlanned: false,
-        })
-        .returning();
-
-      await db
-        .insert(schema.attendance)
-        .values({
-          eventInstanceId: eventInstance.id,
-          userId: user2.id,
-          isPlanned: false,
-        })
-        .returning();
-
-      // Don't add to cleanup since we're deleting them
+      // Create actual attendance for both users, each with a link row
+      const actualIds = [
+        (
+          await createPlannedAttendanceWithTypes(
+            eventInstance.id,
+            user1.id,
+            [ATTENDANCE_TYPE_IDS!.Q],
+            false,
+          )
+        ).id,
+        (
+          await createPlannedAttendanceWithTypes(
+            eventInstance.id,
+            user2.id,
+            [ATTENDANCE_TYPE_IDS!.PAX],
+            false,
+          )
+        ).id,
+      ];
 
       const client = createTestClient();
       const result = await client.attendance.deleteActualForEvent({
@@ -1925,6 +1924,15 @@ describe("Attendance Router", () => {
         );
 
       expect(remaining.length).toBe(0);
+      // The link rows go with their records (ON DELETE CASCADE)
+      expect(
+        await db
+          .select()
+          .from(schema.attendanceXAttendanceTypes)
+          .where(
+            inArray(schema.attendanceXAttendanceTypes.attendanceId, actualIds),
+          ),
+      ).toEqual([]);
     });
 
     it("should reject deleting actual attendance without editor role", async () => {
@@ -2162,6 +2170,29 @@ describe("Attendance Router", () => {
         createdAttendanceIds.push(result.attendanceId);
 
         expect(await getStored(result.attendanceId)).toEqual(stored("q"));
+      });
+
+      // A record inserted as pax would be corrected by the sync trigger when
+      // its link row goes in, at the cost of a second audit entry.
+      it("should insert a new record with its type already set", async () => {
+        const { eventInstanceId, userId } = await setUp();
+
+        const result = await createTestClient().attendance.createPlanned({
+          eventInstanceId,
+          userId,
+          attendanceType: "q",
+        });
+        createdAttendanceIds.push(result.attendanceId);
+
+        const history = await db.execute<{
+          op: string;
+          attendance_type: string;
+        }>(
+          sql`SELECT op, new_row ->> 'attendance_type' AS attendance_type
+              FROM public_history.attendance
+              WHERE row_id = ${String(result.attendanceId)} ORDER BY id`,
+        );
+        expect([...history]).toEqual([{ op: "I", attendance_type: "q" }]);
       });
 
       it("should change an existing record to a named attendanceType", async () => {
@@ -2430,6 +2461,28 @@ describe("Attendance Router", () => {
         expect(await getStored(existing.id)).toEqual(stored("q"));
       });
 
+      // The link rows already match, so the sync trigger never fires: only
+      // the API's own UPDATE can bring the column back in step.
+      it("should set the column when the link rows already match but the column is stale", async () => {
+        const { eventInstanceId, userId } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          userId,
+          [ATTENDANCE_TYPE_IDS!.Q],
+        );
+        await db
+          .update(schema.attendance)
+          .set({ attendanceType: "pax" })
+          .where(eq(schema.attendance.id, existing.id));
+
+        await createTestClient().attendance.updateAttendanceTypes({
+          attendanceId: existing.id,
+          attendanceType: "q",
+        });
+
+        expect(await getStored(existing.id)).toEqual(stored("q"));
+      });
+
       it("should throw NOT_FOUND for an attendance id that does not exist", async () => {
         await setUp();
 
@@ -2517,6 +2570,27 @@ describe("Attendance Router", () => {
         expect(await getStored(result.attendanceId)).toEqual(stored("q"));
       });
 
+      it("should create a fresh record when the existing one is withdrawn mid-request", async () => {
+        const { eventInstanceId, userId } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          userId,
+          [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+
+        const outcome = await withdrawDuring(existing.id, () =>
+          createTestClient().attendance.takeQ({ eventInstanceId, userId }),
+        );
+
+        expect(outcome).toMatchObject({ value: { success: true } });
+        const { attendanceId } = (
+          outcome as { value: { attendanceId: number } }
+        ).value;
+        expect(attendanceId).not.toBe(existing.id);
+        expect(await getStored(attendanceId)).toEqual(stored("q"));
+        expect(await countPlannedRecords(eventInstanceId)).toBe(1);
+      });
+
       it.each([["PAX"], ["COQ"]] as const)(
         "should change a %s record to q",
         async (from) => {
@@ -2584,6 +2658,50 @@ describe("Attendance Router", () => {
     });
 
     describe("assignQAndCoQs", () => {
+      // Co-Qs are written before the Q, so the event never holds two Q
+      // records, even inside the transaction.
+      it("should swap the Q to Co-Q and a Co-Q to Q", async () => {
+        const { eventInstanceId, userId: oldQId } = await setUp();
+        const oldCoQ = await createTestUser();
+        const oldQAttendance = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          oldQId,
+          [ATTENDANCE_TYPE_IDS!.Q],
+        );
+        const oldCoQAttendance = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          oldCoQ!.id,
+          [ATTENDANCE_TYPE_IDS!.COQ],
+        );
+
+        const [{ lastId }] = [
+          ...(await db.execute<{ lastId: number }>(
+            sql`SELECT coalesce(max(id), 0)::int AS "lastId" FROM public_history.attendance`,
+          )),
+        ] as [{ lastId: number }];
+
+        await createTestClient().attendance.assignQAndCoQs({
+          eventInstanceId,
+          qUserId: oldCoQ!.id,
+          coQUserIds: [oldQId],
+        });
+
+        expect(await getStored(oldQAttendance.id)).toEqual(stored("co_q"));
+        expect(await getStored(oldCoQAttendance.id)).toEqual(stored("q"));
+        const qHistory = await db.execute<{ attendance_type: string }>(
+          sql`SELECT new_row ->> 'attendance_type' AS attendance_type
+              FROM public_history.attendance
+              WHERE row_id IN (${String(oldQAttendance.id)}, ${String(oldCoQAttendance.id)})
+                AND op = 'U' AND id > ${lastId}
+              ORDER BY id`,
+        );
+        // The old Q's demotion is recorded before the new Q's promotion
+        expect([...qHistory].map((row) => row.attendance_type)).toEqual([
+          "co_q",
+          "q",
+        ]);
+      });
+
       it("should assign Co-Qs without a Q and demote the prior Q to pax", async () => {
         const { eventInstanceId, userId: oldQId } = await setUp();
         const newCoQ = await createTestUser();
