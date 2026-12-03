@@ -2,6 +2,7 @@ import datetime
 import gzip
 import ipaddress
 import json
+import logging
 import os
 import socket
 import ssl
@@ -772,3 +773,130 @@ def test_capture_never_raises_on_an_unexpected_response_shape(http, caplog):
 
     assert _capture() is None
     assert "Traceback" in caplog.text
+
+
+def _failure_records(caplog):
+    return [record for record in caplog.records if record.getMessage() == "slack.backblast.weather_source_failed"]
+
+
+def test_an_invalid_start_time_stores_nothing_and_makes_no_request(http):
+    fake = http({})
+
+    assert _capture(start_time="5:30") is None
+    assert fake.calls == []
+
+
+def test_an_open_meteo_rejection_that_is_not_about_the_date_is_retried(http, caplog):
+    reason = "Cannot initialize WeatherVariable from invalid String value apparent_temperature"
+    http({POINTS_URL: FakeResponse(404, {}), OPEN_METEO_URL: FakeResponse(400, {"error": True, "reason": reason})})
+
+    assert _capture() is None
+    open_meteo = next(record for record in _failure_records(caplog) if record.json_fields["source"] == "open-meteo")
+    assert open_meteo.levelno == logging.WARNING
+    assert open_meteo.json_fields["status"] == 400
+    assert reason in open_meteo.json_fields["reason"]
+
+
+def test_a_lasting_rejection_is_logged_as_a_warning_with_its_status(http, caplog):
+    http({POINTS_URL: FakeResponse(403, {}), OPEN_METEO_URL: FakeResponse(429, {})})
+
+    assert _capture() is None
+    records = _failure_records(caplog)
+    assert [(r.json_fields["source"], r.levelno, r.json_fields["status"]) for r in records] == [
+        ("nws", logging.WARNING, 403),
+        ("open-meteo", logging.WARNING, 429),
+    ]
+
+
+def test_a_server_error_stays_at_info(http, caplog):
+    http({POINTS_URL: FakeResponse(503, {}), OPEN_METEO_URL: requests.Timeout("slow")})
+
+    assert _capture() is None
+    assert [(r.json_fields["source"], r.levelno) for r in _failure_records(caplog)] == [
+        ("nws", logging.INFO),
+        ("open-meteo", logging.INFO),
+    ]
+
+
+def test_log_lines_carry_the_callers_ids(http, caplog):
+    http({POINTS_URL: FakeResponse(404, {}), OPEN_METEO_URL: FakeResponse(500, {})})
+
+    weather.capture_weather(
+        LAT, LON, EVENT_DATE, "0530", now=AFTER_START, log_context={"event_instance_id": 42, "location_id": 7}
+    )
+
+    records = _failure_records(caplog)
+    assert len(records) == 2
+    assert all(r.json_fields["event_instance_id"] == 42 and r.json_fields["location_id"] == 7 for r in records)
+
+
+def test_a_crash_setting_up_the_lookup_is_logged_as_a_bug_not_a_timeout(http, monkeypatch, caplog):
+    http({})
+
+    def broken_session(sockets):
+        raise RuntimeError("adapter changed")
+
+    monkeypatch.setattr(weather, "_tracked_session", broken_session)
+
+    assert _capture() is None
+    [record] = _failure_records(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.json_fields["error_type"] == "RuntimeError"
+    assert "adapter changed" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("stations_url", "station_id"),
+    [
+        ("http://169.254.169.254/computeMetadata/v1/", "KCLT"),
+        ("https://api.weather.gov.example.com/stations", "KCLT"),
+        (STATIONS_URL, "../../internal"),
+    ],
+    ids=["metadata_server", "lookalike_host", "path_in_station_id"],
+)
+def test_nws_links_off_its_own_host_are_not_followed(http, stations_url, station_id):
+    points = FakeResponse(200, {"properties": {"timeZone": "America/New_York", "observationStations": stations_url}})
+    stations = FakeResponse(200, {"features": [{"properties": {"stationIdentifier": station_id}}]})
+    fake = http({POINTS_URL: points, STATIONS_URL: stations, OPEN_METEO_URL: _open_meteo()})
+
+    assert _capture()["source"] == "open-meteo"
+    assert all(url in (POINTS_URL, STATIONS_URL, OPEN_METEO_URL) for url in fake.urls())
+
+
+def test_a_workout_east_of_utc_that_has_started_is_captured(http):
+    # 05:30 in Berlin in winter is 04:30 UTC, half an hour before "now".
+    hourly = {
+        "time": [_unix("2026-12-02T04:00")],
+        "temperature_2m": [30.0],
+        "apparent_temperature": [24.0],
+    }
+    berlin = FakeResponse(200, {"timezone": "Europe/Berlin", "utc_offset_seconds": 3600, "hourly": hourly})
+    http({POINTS_URL: FakeResponse(404, {}), OPEN_METEO_URL: berlin})
+    now = datetime.datetime(2026, 12, 2, 5, 0, tzinfo=datetime.timezone.utc)
+
+    result = _capture(start_time="0530", now=now)
+
+    assert result["source"] == "open-meteo"
+    assert result["observed_at"] == "2026-12-02T04:00:00Z"
+
+
+def test_nws_feels_like_is_the_heat_index_on_a_hot_morning(http):
+    http(
+        {
+            POINTS_URL: _points(),
+            STATIONS_URL: _stations(),
+            OBSERVATIONS_URL: _observations(
+                _observation(
+                    "2026-12-02T10:51:00+00:00",
+                    temperature_c=32.0,
+                    windChill={"unitCode": "wmoUnit:degC", "value": None},
+                    heatIndex={"unitCode": "wmoUnit:degC", "value": 35.0},
+                )
+            ),
+        }
+    )
+
+    result = _capture()
+
+    assert result["temperature_f"] == 89.6
+    assert result["feels_like_f"] == result["heat_index_f"] == 95.0

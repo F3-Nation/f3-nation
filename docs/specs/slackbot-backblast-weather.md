@@ -48,10 +48,13 @@ up once per event, so later edits reuse the stored reading.
   apparent temperature. A reading without one counts as feeling like its air
   temperature.
 - `{"status": "unavailable"}`: both sources answered and neither had a
-  reading. It is never retried.
+  reading. For Open-Meteo that includes rejecting the date as outside its
+  range. It is never retried.
 
-When a source fails without answering (a timeout, a server error or an
-unexpected response), nothing is stored, so the next save tries again.
+When a source fails without answering (a timeout, a server error, a rejected
+request that isn't about the date, or an unexpected response), nothing is
+stored, so the next save tries again. Rejections a source may keep giving,
+such as a blocked or rate-limited client (4xx), are logged as warnings.
 
 ## 3. User stories
 
@@ -116,12 +119,14 @@ unexpected response), nothing is stored, so the next save tries again.
   starts and no response is read further after the budget, and NWS stops 3
   seconds early so the Open-Meteo fallback can run, unless a stalled NWS
   connection uses that time.
-- **AC-13 — Retry after an outage:** GIVEN the location can't be read, or a
-  source fails without answering and no other source has a reading, WHEN the backblast is saved, THEN no
+- **AC-13 — Retry after an outage:** GIVEN the location can't be read, the
+  start time isn't a valid time, or a source fails without answering and no
+  other source has a reading, WHEN the backblast is saved, THEN no
   `meta.weather` is stored and a later save tries again.
 - **AC-14 — Reserved keys:** GIVEN a region custom field named `weather` or
   `gloom_misery_index`, WHEN the backblast is saved, THEN its value does not
-  replace or create those `meta` keys.
+  replace or create those `meta` keys, and WHEN the edit form opens, THEN the
+  field is empty rather than showing the stored value.
 
 ## 5. Roles & authorization (RBAC)
 

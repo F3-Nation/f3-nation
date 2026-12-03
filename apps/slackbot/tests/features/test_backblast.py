@@ -691,6 +691,7 @@ def _post_scheduled_backblast(
     send="Send now",
     location=None,
     start_time="0530",
+    logger=None,
 ):
     """Submit a backblast for a scheduled event with one Slack PAX, and return the meta and text saved."""
     event_record = SimpleNamespace(
@@ -730,7 +731,7 @@ def _post_scheduled_backblast(
         "ts": "999.000",
         "message": {"blocks": [{}, {}]},
     }
-    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+    handle_backblast_post(submission_body, posting_context.client, logger or MagicMock(), {}, region_record)
 
     fields = posting_context.db_manager.update_record.call_args.kwargs["fields"]
     return fields[EventInstance.meta], fields[EventInstance.backblast]
@@ -745,7 +746,13 @@ def test_first_backblast_captures_weather_into_meta_and_text(submission_body, po
     with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)) as capture:
         meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    capture.assert_called_once_with(35.2271, -80.8431, datetime.date(2026, 10, 5), "0530")
+    capture.assert_called_once_with(
+        35.2271,
+        -80.8431,
+        datetime.date(2026, 10, 5),
+        "0530",
+        log_context={"event_instance_id": 42, "location_id": 7},
+    )
     assert meta["weather"] == CAPTURED_WEATHER
     assert meta["gloom_misery_index"] == 5
     posted = _posted_text(posting_context)
@@ -785,7 +792,7 @@ def test_edit_keeps_stored_weather_without_fetching_again(submission_body, posti
     assert "*GMI*: 🥶 10 (feels like 4° below freezing + 6 PAX)" in _posted_text(posting_context)
 
 
-def test_unavailable_weather_is_stored_and_never_retried(submission_body, posting_context, region_record):
+def test_unavailable_weather_is_stored(submission_body, posting_context, region_record):
     with patch("features.backblast.capture_weather", return_value={"status": "unavailable"}):
         meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
@@ -793,6 +800,17 @@ def test_unavailable_weather_is_stored_and_never_retried(submission_body, postin
     assert "gloom_misery_index" not in meta
     assert "WEATHER" not in plain_text
     assert "WEATHER" not in _posted_text(posting_context)
+
+
+def test_edit_keeps_stored_unavailable_without_fetching_again(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather") as capture:
+        meta, plain_text = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, meta={"weather": {"status": "unavailable"}}, edit=True
+        )
+
+    capture.assert_not_called()
+    assert meta["weather"] == {"status": "unavailable"}
+    assert "WEATHER" not in plain_text
 
 
 def test_backblast_before_start_stores_no_weather(submission_body, posting_context, region_record):
@@ -836,12 +854,16 @@ def test_weather_is_skipped_without_start_time_or_coordinates(
 
 
 def test_a_failed_location_read_posts_without_weather(submission_body, posting_context, region_record):
+    logger = MagicMock()
     with patch("features.backblast.capture_weather") as capture:
         meta, plain_text = _post_scheduled_backblast(
-            submission_body, posting_context, region_record, location=TimeoutError("pool exhausted")
+            submission_body, posting_context, region_record, location=TimeoutError("pool exhausted"), logger=logger
         )
 
     capture.assert_not_called()
+    logger.warning.assert_called_once_with(
+        "slack.backblast.weather_location_read_failed", extra={"json_fields": {"location_id": 7}}, exc_info=True
+    )
     assert "weather" not in meta
     assert "COUNT: 1" in plain_text
     posting_context.client.chat_postMessage.assert_called_once()
@@ -897,3 +919,52 @@ def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, r
 
     assert meta["gloom_misery_index"] == 8
     assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in plain_text
+
+
+def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(region_record):
+    region_record.custom_fields = {"weather": {"name": "weather", "type": "Text", "enabled": True}}
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 5},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    fields = {
+        block["block_id"]: block["element"].get("initial_value")
+        for block in view["blocks"]
+        if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
+    }
+    assert fields == {actions.CUSTOM_FIELD_PREFIX + "weather": ""}

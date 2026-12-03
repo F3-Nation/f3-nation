@@ -11,6 +11,7 @@ import datetime
 import json
 import logging
 import math
+import re
 import socket
 import threading
 import time
@@ -182,7 +183,7 @@ class _Reply:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise requests.HTTPError(f"weather source answered {self.status_code}")
+            raise _http_error(self.status_code, f"weather source answered {self.status_code}")
 
 
 class _Sockets:
@@ -386,12 +387,19 @@ def _from_nws(
     if start > now:
         return None
 
-    stations = budget.get(point["observationStations"])
+    # The reply names the next URLs; only follow ones on the NWS host, so a changed or
+    # spoofed reply can't point the bot at another address.
+    stations_url = point["observationStations"]
+    if not isinstance(stations_url, str) or not stations_url.startswith(f"{NWS_BASE_URL}/"):
+        raise ValueError("unexpected NWS stations URL")
+    stations = budget.get(stations_url)
     stations.raise_for_status()
     station_features = stations.json().get("features") or []
     if not station_features:
         raise WeatherUnavailable("no NWS stations")
     station_id = station_features[0]["properties"]["stationIdentifier"]
+    if not isinstance(station_id, str) or not re.fullmatch(r"[A-Za-z0-9]+", station_id):
+        raise ValueError("unexpected NWS station id")
 
     observations = budget.get(
         f"{NWS_BASE_URL}/stations/{station_id}/observations",
@@ -443,6 +451,21 @@ def _open_meteo_zone(payload: dict) -> Any:
     return pytz.FixedOffset(payload["utc_offset_seconds"] // 60)
 
 
+def _open_meteo_reason(response: _Reply) -> str:
+    """Open-Meteo's explanation of a rejected request, or "" when the body has none."""
+    try:
+        reason = response.json().get("reason", "")
+    except (ValueError, AttributeError):
+        return ""
+    return str(reason)[:200]
+
+
+def _http_error(status_code: int, message: str) -> requests.HTTPError:
+    error = requests.HTTPError(message)
+    error.status_code = status_code  # type: ignore[attr-defined]
+    return error
+
+
 def _from_open_meteo(
     budget: _Budget, latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime
 ) -> Optional[dict]:
@@ -465,10 +488,14 @@ def _from_open_meteo(
             "end_date": (local_start + _OPEN_METEO_MARGIN).date().isoformat(),
         },
     )
-    # Open-Meteo answers a date outside its range with 400. Any other error (an access
-    # failure, a rate limit, an outage) says nothing about the reading, so it is retried.
+    # Open-Meteo answers a date outside its range with 400 and a reason naming the date
+    # parameter. Any other rejection (a parameter it stopped accepting, a rate limit, an
+    # outage) says nothing about the reading, so it is retried.
     if response.status_code == 400:
-        raise WeatherUnavailable("Open-Meteo rejected the request (400)")
+        reason = _open_meteo_reason(response)
+        if "start_date" in reason or "end_date" in reason:
+            raise WeatherUnavailable(f"Open-Meteo has no readings for the date: {reason}")
+        raise _http_error(400, f"Open-Meteo rejected the request: {reason}")
     response.raise_for_status()
     payload = response.json()
     zone = _open_meteo_zone(payload)
@@ -512,52 +539,72 @@ def capture_weather(
     start_date: datetime.date,
     start_time: str,
     now: Optional[datetime.datetime] = None,
+    log_context: Optional[dict] = None,
 ) -> Optional[dict]:
     """The weather record to store in the event's `meta["weather"]`, or None to store nothing.
 
     `start_time` is the event's local `HHMM`. Returns a `status: "captured"` record
     from NWS or Open-Meteo, or `{"status": "unavailable"}` when both sources answered
     without a reading. Returns None, so a later save tries again, when the workout
-    hasn't started or a source failed without answering (timeout, server error, an
-    unexpected response). Never raises.
+    hasn't started, the start time isn't a valid `HHMM`, or a source failed without
+    answering (timeout, server error, an unexpected response). Never raises.
+    `log_context` (ids, never PII) is added to every log line, so a lookup can be traced
+    to its event.
     """
     now = now or datetime.datetime.now(datetime.timezone.utc)
+    context = dict(log_context or {})
     try:
         local_start = _parse_local_start(start_date, start_time)
     except ValueError:
-        _logger.warning("slack.backblast.weather_unavailable", extra={"json_fields": {"reason": "invalid_start_time"}})
-        return {"status": "unavailable"}
+        _logger.warning(
+            "slack.backblast.weather_skipped", extra={"json_fields": {**context, "reason": "invalid_start_time"}}
+        )
+        return None
     if local_start - _MAX_UTC_OFFSET > now.replace(tzinfo=None):
         return None
 
     result: list[Optional[dict]] = []
     sockets = _Sockets()
     worker = threading.Thread(
-        target=lambda: result.append(_look_up(latitude, longitude, local_start, now, sockets)),
+        target=lambda: result.append(_look_up(latitude, longitude, local_start, now, sockets, context)),
         name="backblast-weather",
         # A worker still stuck on a weather service must not hold up shutdown.
         daemon=True,
     )
     worker.start()
     worker.join(TOTAL_BUDGET_SECONDS)
-    if not result:
+    if worker.is_alive():
         # Ends the worker too: its read fails and it starts no new request.
         sockets.cancel()
         _logger.info(
             "slack.backblast.weather_source_failed",
-            extra={"json_fields": {"source": "all", "error_type": "DeadlinePassed"}},
+            extra={"json_fields": {**context, "source": "all", "error_type": "DeadlinePassed"}},
         )
         return None
-    return result[0]
+    return result[0] if result else None
 
 
 def _look_up(
-    latitude: float, longitude: float, local_start: datetime.datetime, now: datetime.datetime, sockets: _Sockets
+    latitude: float,
+    longitude: float,
+    local_start: datetime.datetime,
+    now: datetime.datetime,
+    sockets: _Sockets,
+    context: dict,
 ) -> Optional[dict]:
     """Try each source in turn; the record `capture_weather` returns. Never raises."""
     try:
         with _tracked_session(sockets) as session:
-            return _try_sources(session, sockets, latitude, longitude, local_start, now)
+            return _try_sources(session, sockets, latitude, longitude, local_start, now, context)
+    # Setting up or closing the session failing is a bug, not an outage: log it with its
+    # stack rather than let the thread die and the wait end looking like a timeout.
+    except Exception as error:
+        _logger.warning(
+            "slack.backblast.weather_source_failed",
+            extra={"json_fields": {**context, "source": "all", "error_type": type(error).__name__}},
+            exc_info=True,
+        )
+        return None
     finally:
         sockets.close()
 
@@ -569,6 +616,7 @@ def _try_sources(
     longitude: float,
     local_start: datetime.datetime,
     now: datetime.datetime,
+    context: dict,
 ) -> Optional[dict]:
     total_budget = _Budget(TOTAL_BUDGET_SECONDS, session, sockets)
     sources = (
@@ -582,13 +630,25 @@ def _try_sources(
         except WeatherUnavailable as error:
             _logger.info(
                 "slack.backblast.weather_source_failed",
-                extra={"json_fields": {"source": source, "reason": str(error)}},
+                extra={"json_fields": {**context, "source": source, "reason": str(error)}},
             )
         except (requests.RequestException, _BudgetSpent) as error:
             answered_without_reading = False
-            _logger.info(
+            status = getattr(error, "status_code", None)
+            # A 4xx (a blocked User-Agent, a rate limit) can last, so it is logged where
+            # it will be noticed; timeouts and 5xx are passing outages.
+            _logger.log(
+                logging.WARNING if status is not None and 400 <= status < 500 else logging.INFO,
                 "slack.backblast.weather_source_failed",
-                extra={"json_fields": {"source": source, "error_type": type(error).__name__}},
+                extra={
+                    "json_fields": {
+                        **context,
+                        "source": source,
+                        "error_type": type(error).__name__,
+                        **({"status": status} if status is not None else {}),
+                        **({"reason": str(error)} if status == 400 else {}),
+                    }
+                },
             )
         # Broad on purpose: a malformed or changed response from an outside service must
         # never stop a backblast from posting. It is logged with its stack because it
@@ -597,11 +657,13 @@ def _try_sources(
             answered_without_reading = False
             _logger.warning(
                 "slack.backblast.weather_source_failed",
-                extra={"json_fields": {"source": source, "error_type": type(error).__name__}},
+                extra={"json_fields": {**context, "source": source, "error_type": type(error).__name__}},
                 exc_info=True,
             )
 
     if not answered_without_reading:
         return None
-    _logger.warning("slack.backblast.weather_unavailable", extra={"json_fields": {"reason": "no_source_had_a_reading"}})
+    _logger.warning(
+        "slack.backblast.weather_unavailable", extra={"json_fields": {**context, "reason": "no_source_had_a_reading"}}
+    )
     return {"status": "unavailable"}

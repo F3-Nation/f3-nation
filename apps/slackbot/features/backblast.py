@@ -65,6 +65,7 @@ from utilities.weather import capture_weather, feels_like_f, gloom_misery_index,
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
 META_WEATHER = "weather"
 META_GLOOM_MISERY_INDEX = "gloom_misery_index"
+RESERVED_META_KEYS = (META_WEATHER, META_GLOOM_MISERY_INDEX)
 # Slack's maximum length for a section block's text.
 SLACK_SECTION_TEXT_LIMIT = 3000
 
@@ -730,7 +731,10 @@ def build_backblast_form(
 
     backblast_form.set_options({actions.BACKBLAST_EVENT_TYPE: event_type_options})
     backblast_form.set_initial_values(initial_backblast_data)
-    backblast_form = add_custom_field_blocks(backblast_form, region_record, initial_values=event_metadata)
+    # The weather keys share meta with custom fields; a field of the same name must not
+    # show the stored record.
+    custom_field_values = {key: value for key, value in event_metadata.items() if key not in RESERVED_META_KEYS}
+    backblast_form = add_custom_field_blocks(backblast_form, region_record, initial_values=custom_field_values)
 
     if safe_get(backblast_metadata, actions.BACKBLAST_FILE, 0):
         backblast_form.blocks.insert(
@@ -787,8 +791,9 @@ def backblast_weather(event: EventInstance | None, location_id: int | None, logg
     """The event's weather record: the one already in its meta, else a one-time capture.
 
     Returns None when there is nothing to store yet: an unscheduled event (no start
-    time), a location without coordinates or that can't be read, or a workout that
-    hasn't started.
+    time), a location without coordinates or that can't be read, a workout that
+    hasn't started, or a weather source that failed without answering (a later save
+    tries again).
     """
     stored = safe_get(event.meta if event else None, META_WEATHER)
     if isinstance(stored, dict) and stored.get("status") in ("captured", "unavailable"):
@@ -800,11 +805,21 @@ def backblast_weather(event: EventInstance | None, location_id: int | None, logg
     try:
         location: Location | None = DbManager.get(Location, location_id)
     except Exception:
-        logger.warning("slack.backblast.weather_location_read_failed", exc_info=True)
+        logger.warning(
+            "slack.backblast.weather_location_read_failed",
+            extra={"json_fields": {"location_id": location_id}},
+            exc_info=True,
+        )
         return None
     if location is None or location.latitude is None or location.longitude is None:
         return None
-    return capture_weather(location.latitude, location.longitude, event.start_date, start_time)
+    return capture_weather(
+        location.latitude,
+        location.longitude,
+        event.start_date,
+        start_time,
+        log_context={"event_instance_id": safe_get(event, "id"), "location_id": location_id},
+    )
 
 
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -1017,8 +1032,8 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
 
     # Rebuilt from the form on every save, so the one-time weather capture is carried over here.
     # A region custom field with the same name never takes these keys.
-    custom_fields.pop(META_WEATHER, None)
-    custom_fields.pop(META_GLOOM_MISERY_INDEX, None)
+    for key in RESERVED_META_KEYS:
+        custom_fields.pop(key, None)
     if weather:
         custom_fields[META_WEATHER] = weather
     if gmi is not None:
