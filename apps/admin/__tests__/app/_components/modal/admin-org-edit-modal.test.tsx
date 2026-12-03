@@ -1579,6 +1579,7 @@ it.each(["region", "ao"] as const)(
       resolveRecord({ org: record });
     });
     await waitFor(() => expect(field("ID").value).toBe("40"));
+    expect(field("Name").value).toBe("Typed before loading");
     fireEvent.change(field("Name"), { target: { value: "Loaded draft" } });
     save();
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
@@ -1604,6 +1605,7 @@ it.each([null, {}])(
       name: "Name only",
       meta,
     });
+    expect(mocks.save.mock.calls[0]![0].meta).toEqual(meta);
   },
 );
 
@@ -1616,6 +1618,7 @@ it.each([null, { region_location_short_description: "Original" }])(
     fireEvent.change(field("Short Location Description"), {
       target: { value: "My description" },
     });
+    // Reverting an unrelated field recomputes nested dirty state from defaults.
     fireEvent.change(field("Name"), { target: { value: "Temporary" } });
     fireEvent.change(field("Name"), { target: { value: record.name } });
     mocks.byId.mockResolvedValue({

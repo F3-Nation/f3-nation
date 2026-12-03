@@ -264,7 +264,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     // Keep edited fields while refreshing untouched values so saving a draft
     // does not undo concurrent changes, such as another admin disabling a vault.
     // Region metadata stays an object so dirty tracking remains per key.
-    // The save payload restores untouched null metadata.
+    // Empty metadata is sent as null when the loaded Region has no metadata.
     // badImage is omitted here; logo schemas default it to false on submit.
     form.reset(
       {

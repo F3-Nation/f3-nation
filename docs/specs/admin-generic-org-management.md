@@ -191,10 +191,13 @@ Preserve each type's outgoing field set. Area includes `logoUrl` in form
 defaults/reset values despite having no logo control; Sector and Nation omit
 it. A common defaults object must not begin sending absent fields or clearing
 stored values. Verify payloads as well as persisted values.
-Include metadata in defaults/reset verification: Nation/Sector/Area/Region
+Include metadata in defaults/reset verification: Nation/Sector/Area
 use `{}` as the missing-metadata default and `null` on reset; AO uses `null`
-in both. Verify the resulting create/edit payloads after form initialization
-and record loading, rather than assuming default values are submitted as-is.
+in both. Region keeps an object in both defaults and reset values so nested
+edits merge per key; its request sends `null` when the loaded record has no
+metadata and the form metadata is empty. Verify the resulting create/edit
+payloads after form initialization and record loading, rather than assuming
+default values are submitted as-is.
 AO currently resets from a spread of its loaded record; preserve observable
 form and payload behavior without requiring that literal implementation.
 Region/AO extend their editor schemas with `badImage` preview state. Preserve
@@ -332,9 +335,9 @@ shared editor without treating it as a new persisted organization field.
   the logo selection remain unchanged, while untouched fields adopt the latest
   record values. This prevents saving a draft from silently undoing another
   admin's changes, including password vault access settings. Saving submits
-  the combined values, retaining any confirmed vault edit. Metadata merges
-  per key even when the saved record initially has no metadata. An untouched editor
-  adopts refreshed record data, including when opened from cache. The first
+  the combined values, retaining any confirmed vault edit. Region metadata merges
+  per key even when the saved Region initially has no metadata. An untouched
+  editor adopts refreshed record data, including when opened from cache. The first
   successful load supplies the existing record's ID even if editing began
   before it arrived. Opening a different organization initializes a new draft
   from that record and clears the previous logo selection.
