@@ -144,6 +144,9 @@ assert_eq "unresolved threads or a codeowner's comment, even before the inline r
   "#4 #17 #22 #26" "$(refs MY_FEEDBACK)"
 assert_eq "a codeowner's comment before the inline review is noted on the card" \
   "needs /pr-review-inline; a codeowner commented; waiting on the author" "$(note "#26")"
+assert_eq "a feedback card dates from the codeowner's comment, not the PR's turnSince" \
+  "2026-10-22T05:00:00Z 0" \
+  "$(jq -r '.sections[].items[] | select(.ref == "#26") | "\(.since) \(.days)"' <<<"$report")"
 assert_eq "your approved PR waits to merge" "#5" "$(refs MY_APPROVED)"
 assert_eq "your draft is listed for reference" "#3" "$(refs MY_DRAFTS)"
 assert_eq "your PRs waiting on reviewers, even if approved early, are listed for reference" \

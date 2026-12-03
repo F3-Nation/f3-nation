@@ -456,6 +456,10 @@ classify='
       | ($ownerCommentTimes | max // 0) as $lastOwnerCommentAt
       | ($lastOwnerCommentAt > $authorLastAt) as $commentAwaitingAuthor
       | ($awaitingFixes or $descriptionAwaitingAuthor or $commentAwaitingAuthor) as $authorOwes
+      # When the oldest of those still-open requests was made.
+      | ([if $awaitingFixes or $descriptionAwaitingAuthor then $lastLocalAt else empty end,
+          if $commentAwaitingAuthor then $lastOwnerCommentAt else empty end]
+        | min) as $owedSince
       | ([if $awaitingFixes then "local test asked for changes; waiting on a push" else empty end,
           if $descriptionAwaitingAuthor then "local test asked for description fixes" else empty end,
           if $commentAwaitingAuthor then "a codeowner commented; waiting on the author" else empty end]
@@ -586,6 +590,7 @@ classify='
           # would otherwise stay hidden from the author.
           authorOwes: $authorOwes,
           owedNote: $owedNote,
+          owedSince: (if $owedSince == null then null else $owedSince | todate end),
           turnSince: ($turnSince | todate),
           url: $pr.url,
           mine: ($author == $me),

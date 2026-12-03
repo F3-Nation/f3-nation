@@ -145,9 +145,13 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
 
   [$board.prs[] | {section: section, pr: .} | select(.section != null)
     | .pr as $pr
+    # Feedback a codeowner or local test asked for dates from that request; turnSince is when
+    # the PR last became the reviewers'"'"' turn, which can be earlier.
+    | (if .section == "MY_FEEDBACK" and $pr.owedSince != null then $pr.owedSince else $pr.turnSince end)
+      as $since
     | {section, kind: "pr", ref: ($pr.ref // "#\($pr.number)"), number: $pr.number,
        title: $pr.title, url: $pr.url, author: $pr.author, assignee: $pr.assignee,
-       advisory: ($pr.advisory // null), since: $pr.turnSince, days: days_since($pr.turnSince),
+       advisory: ($pr.advisory // null), since: $since, days: days_since($since),
        note: ([($pr | stage), ($pr.note | split("; ")[]), (($pr.owedNote // "") | split("; ")[]), ($pr | checks),
                (if $pr.changesRequested then "changes requested" else "" end)]
               | reduce .[] as $part ([]; if $part == "" or any(.[]; . == $part) then . else . + [$part] end)
