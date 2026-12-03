@@ -11,8 +11,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 import pytest
 from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_EventInstance, Org
 
-from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
+from features.backblast import (
+    add_custom_field_blocks,
+    backblast_middleware,
+    build_backblast_form,
+    handle_backblast_post,
+)
 from utilities.slack import actions, forms
+from utilities.slack import orm as slack_orm
 
 
 @pytest.fixture(autouse=True)
@@ -642,3 +648,21 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
     elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
     assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
     assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]
+
+
+def test_custom_fields_of_the_same_type_keep_their_own_values_and_options(region_record):
+    region_record.custom_fields = {
+        "A": {"name": "A", "type": "Text", "enabled": True},
+        "B": {"name": "B", "type": "Text", "enabled": True},
+        "C": {"name": "C", "type": "Dropdown", "enabled": True, "options": ["x", "y"]},
+        "D": {"name": "D", "type": "Dropdown", "enabled": True, "options": ["p", "q"]},
+    }
+    form = add_custom_field_blocks(
+        slack_orm.BlockView(blocks=[]), region_record, initial_values={"A": "one", "B": "two"}
+    )
+    elements = {block.action: block.element for block in form.blocks}
+    prefix = actions.CUSTOM_FIELD_PREFIX
+    assert elements[prefix + "A"].initial_value == "one"
+    assert elements[prefix + "B"].initial_value == "two"
+    assert [option.value for option in elements[prefix + "C"].options] == ["x", "y"]
+    assert [option.value for option in elements[prefix + "D"].options] == ["p", "q"]
