@@ -40,7 +40,10 @@ vi.mock("~/orpc/react", async () => {
   };
 });
 
-import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+import {
+  STALE_LIST_MS,
+  useUpcomingInstances,
+} from "~/utils/hooks/use-upcoming-instances";
 
 let queryClient: QueryClient;
 
@@ -57,6 +60,7 @@ describe("useUpcomingInstances with a real QueryClient", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     queryClient.clear();
   });
 
@@ -74,6 +78,29 @@ describe("useUpcomingInstances with a real QueryClient", () => {
     await waitFor(() => expect(result.current.isUnavailable).toBe(true));
     expect(result.current.instances).toEqual(instances);
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed refetch once the loaded list is more than a day old", async () => {
+    const instances = [{ id: 1 }];
+    fetchInstances.mockResolvedValueOnce(instances);
+    const { result } = renderHook(() => useUpcomingInstances(), { wrapper });
+    await waitFor(() => expect(result.current.instances).toEqual(instances));
+
+    // The tab sat open for a day and a bit before this refetch.
+    const loadedAt = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(loadedAt + STALE_LIST_MS + 60_000);
+    const error = new Error("Failed to fetch");
+    fetchInstances.mockRejectedValueOnce(error);
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    await waitFor(() => expect(result.current.isUnavailable).toBe(true));
+    expect(result.current.instances).toEqual(instances);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
   });
 
   it("reports a failed first fetch once", async () => {

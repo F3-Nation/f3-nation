@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface QueryResult {
   data?: unknown;
+  dataUpdatedAt?: number;
   isError?: boolean;
   error?: Error | null;
 }
@@ -47,7 +48,10 @@ vi.mock("~/orpc/react", () => ({
   },
 }));
 
-import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+import {
+  STALE_LIST_MS,
+  useUpcomingInstances,
+} from "~/utils/hooks/use-upcoming-instances";
 
 describe("useUpcomingInstances", () => {
   beforeEach(() => {
@@ -133,6 +137,7 @@ describe("useUpcomingInstances", () => {
     const instances = [{ id: 1 }];
     queryResult.current = {
       data: instances,
+      dataUpdatedAt: Date.now() - 60 * 60 * 1000,
       isError: true,
       error: new Error("Could not reach the F3 Nation API"),
     };
@@ -144,11 +149,44 @@ describe("useUpcomingInstances", () => {
     expect(result.current).toEqual({ instances, isUnavailable: true });
   });
 
+  it("reports a failed refresh once the kept list is more than a day old", () => {
+    // A tab left open for days is showing an old schedule, which is worth
+    // hearing about even though the map still has a list.
+    const error = new Error("Could not reach the F3 Nation API");
+    queryResult.current = {
+      data: [{ id: 1 }],
+      dataUpdatedAt: Date.now() - STALE_LIST_MS - 60_000,
+      isError: true,
+      error,
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
+  });
+
+  it("still skips a failed refresh of a list just under a day old", () => {
+    queryResult.current = {
+      data: [{ id: 1 }],
+      dataUpdatedAt: Date.now() - STALE_LIST_MS + 60_000,
+      isError: true,
+      error: new Error("refresh"),
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("reports once the kept list is gone", () => {
     // TanStack never drops data from a mounted query on its own; this pins
     // that the gate reads the current data, not the first render's.
     queryResult.current = {
       data: [{ id: 1 }],
+      dataUpdatedAt: Date.now(),
       isError: true,
       error: new Error("refresh"),
     };
