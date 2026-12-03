@@ -2105,6 +2105,43 @@ describe("Attendance Router", () => {
       return { eventInstanceId: eventInstance!.id, userId: user!.id };
     };
 
+    // Deletes the record in a transaction on another connection, starts
+    // `call` while that delete is uncommitted, and commits it once `call` has
+    // had time to read the record. Returns how `call` settled.
+    const withdrawDuring = async (
+      attendanceId: number,
+      call: () => Promise<unknown>,
+    ) => {
+      let deleted!: () => void;
+      const deletedPromise = new Promise<void>(
+        (resolve) => (deleted = resolve),
+      );
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const holder = db.transaction(async (tx) => {
+        await tx
+          .delete(schema.attendance)
+          .where(eq(schema.attendance.id, attendanceId));
+        deleted();
+        await released;
+      });
+
+      try {
+        await deletedPromise;
+        const settled = call().then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        release();
+        await holder;
+        return await settled;
+      } finally {
+        release();
+        await holder;
+      }
+    };
+
     const countPlannedRecords = async (eventInstanceId: number) =>
       (
         await db
@@ -2230,6 +2267,18 @@ describe("Attendance Router", () => {
     });
 
     describe("createActual", () => {
+      it("should store pax on actual attendance when no type is sent", async () => {
+        const { eventInstanceId, userId } = await setUp();
+
+        const result = await createTestClient().attendance.createActual({
+          eventInstanceId,
+          userId,
+        });
+        createdAttendanceIds.push(result.attendanceId);
+
+        expect(await getStored(result.attendanceId)).toEqual(stored("pax"));
+      });
+
       it("should store a named attendanceType on actual attendance", async () => {
         const { eventInstanceId, userId } = await setUp();
 
@@ -2381,6 +2430,36 @@ describe("Attendance Router", () => {
         expect(await getStored(existing.id)).toEqual(stored("q"));
       });
 
+      it("should throw NOT_FOUND for an attendance id that does not exist", async () => {
+        await setUp();
+
+        await expect(
+          createTestClient().attendance.updateAttendanceTypes({
+            attendanceId: 2147483647,
+            attendanceType: "q",
+          }),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      });
+
+      it("should throw NOT_FOUND, not a server error, when the record is withdrawn mid-request", async () => {
+        const { eventInstanceId, userId } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          userId,
+          [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+
+        const outcome = await withdrawDuring(existing.id, () =>
+          createTestClient().attendance.updateAttendanceTypes({
+            attendanceId: existing.id,
+            attendanceType: "co_q",
+          }),
+        );
+
+        expect(outcome).toMatchObject({ error: { code: "NOT_FOUND" } });
+        expect(await countPlannedRecords(eventInstanceId)).toBe(0);
+      });
+
       // Starts at Co-Q: removing the old link first would pass through pax
       // (co_q → pax → q) and record two updates.
       it("should record one audit-history update for one type change", async () => {
@@ -2406,6 +2485,22 @@ describe("Attendance Router", () => {
 
         expect(await getStored(existing.id)).toEqual(stored("q"));
         expect(await countUpdates()).toBe(before + 1);
+      });
+    });
+
+    describe("deleteActualForEvent", () => {
+      it("should report zero deletions and keep planned attendance when the event has no actual attendance", async () => {
+        const { eventInstanceId, userId } = await setUp();
+        await createPlannedAttendanceWithTypes(eventInstanceId, userId, [
+          ATTENDANCE_TYPE_IDS!.PAX,
+        ]);
+
+        const result = await createTestClient().attendance.deleteActualForEvent(
+          { eventInstanceId },
+        );
+
+        expect(result).toEqual({ success: true, deletedCount: 0 });
+        expect(await countPlannedRecords(eventInstanceId)).toBe(1);
       });
     });
 
@@ -2443,6 +2538,31 @@ describe("Attendance Router", () => {
     });
 
     describe("removeQ", () => {
+      it("should throw NOT_FOUND when the user has no planned attendance", async () => {
+        const { eventInstanceId, userId } = await setUp();
+
+        await expect(
+          createTestClient().attendance.removeQ({ eventInstanceId, userId }),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+        expect(await countPlannedRecords(eventInstanceId)).toBe(0);
+      });
+
+      it("should throw NOT_FOUND, not a server error, when the record is withdrawn mid-request", async () => {
+        const { eventInstanceId, userId } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          userId,
+          [ATTENDANCE_TYPE_IDS!.Q],
+        );
+
+        const outcome = await withdrawDuring(existing.id, () =>
+          createTestClient().attendance.removeQ({ eventInstanceId, userId }),
+        );
+
+        expect(outcome).toMatchObject({ error: { code: "NOT_FOUND" } });
+        expect(await countPlannedRecords(eventInstanceId)).toBe(0);
+      });
+
       it.each([
         { from: ["Q", "PAX"], label: "Q" },
         { from: ["COQ"], label: "Co-Q" },
@@ -2464,6 +2584,29 @@ describe("Attendance Router", () => {
     });
 
     describe("assignQAndCoQs", () => {
+      it("should assign Co-Qs without a Q and demote the prior Q to pax", async () => {
+        const { eventInstanceId, userId: oldQId } = await setUp();
+        const newCoQ = await createTestUser();
+        const oldQAttendance = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          oldQId,
+          [ATTENDANCE_TYPE_IDS!.Q],
+        );
+        const newCoQAttendance = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          newCoQ!.id,
+          [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+
+        await createTestClient().attendance.assignQAndCoQs({
+          eventInstanceId,
+          coQUserIds: [newCoQ!.id],
+        });
+
+        expect(await getStored(oldQAttendance.id)).toEqual(stored("pax"));
+        expect(await getStored(newCoQAttendance.id)).toEqual(stored("co_q"));
+      });
+
       it("should store q and co_q on assignees and demote prior holders to pax", async () => {
         const { eventInstanceId, userId: oldQId } = await setUp();
         const oldCoQ = await createTestUser();
