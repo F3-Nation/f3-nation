@@ -308,6 +308,8 @@ def build_event_preblast_select_form(
             ),
         ]
         if len(event_records) > 4:
+            # Slack allows 100 options in a select; the soonest 100 are offered.
+            menu_records = event_records[:100]
             select_blocks.append(
                 orm.InputBlock(
                     label="All upcoming Qs",
@@ -319,9 +321,9 @@ def build_event_preblast_select_form(
                         options=orm.as_selector_options(
                             names=[
                                 f"{r.start_date} {r.org.name} {' / '.join([t.name for t in r.event_types])}"[:50]
-                                for r in event_records
+                                for r in menu_records
                             ],
-                            values=[str(r.id) for r in event_records],
+                            values=[str(r.id) for r in menu_records],
                         ),
                     ),
                     hint="If not listed above",

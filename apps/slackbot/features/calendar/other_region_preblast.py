@@ -249,11 +249,16 @@ def handle_other_region_preblast_edit(
     def result(title: str, text: str, level: constants.AlertLevel) -> None:
         update_submission_wait_view(client=client, title=title, text=text, level=level, logger=logger, view_id=view_id)
 
-    refusal = _refusal(event_instance_id, user_id, region_record.org_id, logger)
-    if refusal:
-        result("Preblast not saved", refusal, constants.AlertLevel.ERROR)
+    try:
+        refusal = _refusal(event_instance_id, user_id, region_record.org_id, logger)
+        event = None if refusal else _build_event_instance_service().get_by_id(event_instance_id)
+    except Exception:
+        logger.exception(f"Error checking the preblast edit of event instance {event_instance_id} of another region")
+        result("Preblast not saved", "We couldn't check this event. Please try again.", constants.AlertLevel.ERROR)
         return
-    event = _build_event_instance_service().get_by_id(event_instance_id)
+    if refusal or event is None:
+        result("Preblast not saved", refusal or NOT_FOUND_TEXT, constants.AlertLevel.ERROR)
+        return
     form_data: dict[str, Any] = extract_state_values(body)
 
     preblast_rich = None
@@ -338,7 +343,12 @@ def handle_other_region_preblast_remove_q(
     def notice(text: str) -> None:
         client.views_update(view_id=view_id, view=_notice_view("Preblast", [_section(text)]))
 
-    refusal = _refusal(event_instance_id, user_id, region_record.org_id, logger)
+    try:
+        refusal = _refusal(event_instance_id, user_id, region_record.org_id, logger)
+    except Exception:
+        logger.exception(f"Error checking the Q of event instance {event_instance_id} of another region")
+        notice(":warning: We couldn't take you off the Q. Please try again.")
+        return
     if refusal:
         notice(refusal)
         return

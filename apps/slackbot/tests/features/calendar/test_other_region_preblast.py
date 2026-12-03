@@ -771,3 +771,71 @@ def test_a_title_cannot_mention_anyone_in_the_post(monkeypatch):
 
     summary = info.preblast_blocks[0]["text"]["text"]
     assert summary.startswith("*Preblast: &lt;!channel&gt; Coupons*")
+
+
+def _q_lookup_fails(monkeypatch):
+    def fail(*_a):
+        raise RuntimeError("api down")
+
+    monkeypatch.setattr(orp, "_user_is_q", fail)
+
+
+def test_a_save_whose_checks_fail_says_so_and_saves_nothing(saving, monkeypatch):
+    _q_lookup_fails(monkeypatch)
+    logger = MagicMock()
+
+    orp.handle_other_region_preblast_edit(_submit_body(send="Send now"), MagicMock(), logger, {}, HOME_REGION)
+
+    saving.preblast_service.save_event_update.assert_not_called()
+    saving.send_preblast.assert_not_called()
+    assert saving.wait_view.call_args.kwargs["title"] == "Preblast not saved"
+    assert "event instance 7" in logger.exception.call_args.args[0]
+
+
+def test_a_save_of_an_event_deleted_after_its_checks_says_so(saving):
+    saving.event = None
+
+    orp.handle_other_region_preblast_edit(_submit_body(send="Send now"), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    saving.preblast_service.save_event_update.assert_not_called()
+    result = saving.wait_view.call_args.kwargs
+    assert (result["title"], result["text"]) == ("Preblast not saved", orp.NOT_FOUND_TEXT)
+
+
+def test_taking_off_the_q_when_its_checks_fail_says_so_and_changes_nothing(removing, monkeypatch):
+    _q_lookup_fails(monkeypatch)
+    client = MagicMock()
+    logger = MagicMock()
+
+    orp.handle_other_region_preblast_remove_q(_remove_q_body(), client, logger, {}, HOME_REGION)
+
+    removing.preblast_service.remove_q.assert_not_called()
+    removing.update_post.assert_not_called()
+    assert "couldn't take you off" in json.dumps(client.views_update.call_args.kwargs["view"])
+    assert "event instance 7" in logger.exception.call_args.args[0]
+
+
+def test_the_preblast_menu_offers_at_most_slacks_100_options(monkeypatch):
+    import datetime
+
+    from features.calendar import event_preblast
+
+    monkeypatch.setattr(event_preblast, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
+    events = [
+        SimpleNamespace(
+            id=i, start_date=datetime.date(2026, 12, 4), org=SimpleNamespace(name=f"AO {i}"), event_types=[]
+        )
+        for i in range(1, 131)
+    ]
+    monkeypatch.setattr(event_preblast, "upcoming_qs_awaiting_preblast", lambda *_a: events)
+    client = MagicMock()
+
+    event_preblast.build_event_preblast_select_form(
+        {"user": {"id": "U_ACTOR"}, "trigger_id": "T"}, client, MagicMock(), {}, HOME_REGION
+    )
+
+    blocks = client.views_open.call_args.kwargs["view"]["blocks"]
+    select = next(b for b in blocks if b.get("block_id") == actions.EVENT_PREBLAST_SELECT)
+    options = select["element"]["options"]
+    # Soonest first, so the 100 offered are the next ones due.
+    assert [o["value"] for o in options] == [str(i) for i in range(1, 101)]
