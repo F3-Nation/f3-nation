@@ -844,7 +844,7 @@ legacy. Two things are specific to them:
    delivered. It then runs `staging-refresh --snapshot-only`
    itself, with `STAGING_DATABASE_URL` pointing at a listener that counts
    connections: preflight completes, and staging gets no connection.
-6. Tears the container down and restores `packages/env/.env`.
+6. Tears the container down.
 
 CI runs it on every PR (`obfuscate-db-verify` in `.github/workflows/ci.yml`),
 so a migration that adds an unclassified table or column fails on its own PR

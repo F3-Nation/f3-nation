@@ -1903,9 +1903,6 @@ importers:
       '@acme/tsconfig':
         specifier: workspace:*
         version: link:../../tooling/typescript
-      dotenv-cli:
-        specifier: 'catalog:'
-        version: 11.1.0
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)(supports-color@7.2.0)
