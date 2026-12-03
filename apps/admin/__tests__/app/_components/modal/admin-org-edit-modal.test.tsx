@@ -1590,6 +1590,67 @@ it.each(["region", "ao"] as const)(
   },
 );
 
+it.each([null, {}])(
+  "preserves untouched Region metadata %j on a name edit",
+  async (meta) => {
+    mocks.byId.mockResolvedValue({ org: { ...record, meta } });
+    mount("region", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(field("Name"), { target: { value: "Name only" } });
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      name: "Name only",
+      meta,
+    });
+  },
+);
+
+it.each([null, { region_location_short_description: "Original" }])(
+  "merges nested edits with concurrent metadata from %j",
+  async (meta) => {
+    mocks.byId.mockResolvedValue({ org: { ...record, meta } });
+    mount("region", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(field("Short Location Description"), {
+      target: { value: "My description" },
+    });
+    fireEvent.change(field("Name"), { target: { value: "Temporary" } });
+    fireEvent.change(field("Name"), { target: { value: record.name } });
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        meta: {
+          region_location_short_description: "Concurrent description",
+          password_vault_enabled: true,
+          external_setting: "Keep me",
+        },
+      },
+    });
+    await act(async () => {
+      await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+    expect(field("Short Location Description").value).toBe("My description");
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Password vault" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      meta: {
+        region_location_short_description: "My description",
+        password_vault_enabled: true,
+        external_setting: "Keep me",
+      },
+    });
+  },
+);
+
 it.each([true, false])(
   "adopts a concurrent vault change to %s when only the name was edited",
   async (enabled) => {

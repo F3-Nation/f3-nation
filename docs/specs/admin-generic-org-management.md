@@ -332,7 +332,8 @@ shared editor without treating it as a new persisted organization field.
   the logo selection remain unchanged, while untouched fields adopt the latest
   record values. This prevents saving a draft from silently undoing another
   admin's changes, including password vault access settings. Saving submits
-  the combined values, retaining any confirmed vault edit. An untouched editor
+  the combined values, retaining any confirmed vault edit. Metadata merges
+  per key even when the saved record initially has no metadata. An untouched editor
   adopts refreshed record data, including when opened from cache. The first
   successful load supplies the existing record's ID even if editing began
   before it arrived. Opening a different organization initializes a new draft

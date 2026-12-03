@@ -252,16 +252,19 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       facebook: org?.facebook ?? null,
       instagram: org?.instagram ?? null,
       lastAnnualReview: org?.lastAnnualReview ?? null,
-      meta: org?.meta ?? (config.defaultMetaNull ? null : {}),
+      meta:
+        org?.meta ?? (isRegionEditor ? {} : config.defaultMetaNull ? null : {}),
       ...(config.logoPosition ? { badImage: false } : {}),
     },
   });
 
   useEffect(() => {
     if (id != null && id >= 0 && org?.id !== id) return;
+    // Wait for the requested record rather than loading create-form defaults.
     // Keep edited fields while refreshing untouched values so saving a draft
     // does not undo concurrent changes, such as another admin disabling a vault.
-    // Normalize missing metadata to null; nested edits create an object.
+    // Region metadata stays an object so dirty tracking remains per key.
+    // The save payload restores untouched null metadata.
     // badImage is omitted here; logo schemas default it to false on submit.
     form.reset(
       {
@@ -282,11 +285,11 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
         facebook: org?.facebook ?? null,
         instagram: org?.instagram ?? null,
         lastAnnualReview: org?.lastAnnualReview ?? null,
-        meta: org?.meta ?? null,
+        meta: org?.meta ?? (isRegionEditor ? {} : null),
       },
       { keepDirtyValues: true },
     );
-  }, [form, org, config, id]);
+  }, [form, org, config, id, isRegionEditor]);
 
   useEffect(
     () => () => {
@@ -459,6 +462,12 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   try {
                     const payload = {
                       ...data,
+                      ...(isRegionEditor &&
+                      org?.meta == null &&
+                      data.meta &&
+                      Object.keys(data.meta).length === 0
+                        ? { meta: null }
+                        : {}),
                       ...(!hasParent ? { parentId: undefined } : {}),
                       orgType,
                     };
