@@ -26,6 +26,7 @@ import {
   cleanup,
   createAdminSession,
   createMixedOrgTree,
+  createNationAdminSession,
   createTestClient,
   db,
   getOrCreateF3NationOrg,
@@ -67,6 +68,39 @@ describe("API Key Router", () => {
   });
 
   describe("list", () => {
+    it("returns an empty list when no API keys exist", async () => {
+      const session = await createNationAdminSession();
+      await mockAuthWithSession(session);
+      const rollback = new Error("Restore API key fixtures");
+
+      await expect(
+        db.transaction(async (tx) => {
+          const keys = await tx
+            .select({ id: schema.apiKeys.id })
+            .from(schema.apiKeys);
+          await tx.delete(schema.apiKeys).where(
+            inArray(
+              schema.apiKeys.id,
+              keys.map((key) => key.id),
+            ),
+          );
+          if (!globalThis.db)
+            throw new Error("Database fixture was not initialized");
+          const select = vi
+            .spyOn(globalThis.db, "select")
+            .mockImplementation(tx.select.bind(tx));
+          try {
+            expect(await createTestClient().apiKey.list()).toEqual({
+              apiKeys: [],
+            });
+          } finally {
+            select.mockRestore();
+          }
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    });
+
     it("should return a list of API keys", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
