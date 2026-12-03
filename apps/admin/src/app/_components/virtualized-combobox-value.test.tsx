@@ -239,9 +239,11 @@ describe("VirtualizedCombobox value sync", () => {
   });
 
   it("scrolls the active choice into view when navigating to either end", async () => {
+    // CommandGroup contributes 4px of padding above and below the virtual rows.
+    const groupPadding = 4;
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(88);
     vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
-      4400,
+      4400 + groupPadding * 2,
     );
     Element.prototype.scrollTo = vi.fn(function (
       this: HTMLElement,
@@ -266,6 +268,23 @@ describe("VirtualizedCombobox value sync", () => {
     fireEvent.click(screen.getByRole("combobox"));
     const search = screen.getByPlaceholderText("Pick");
     const list = screen.getByRole("listbox");
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    await waitFor(() => {
+      const active = screen.getByRole("option", {
+        name: "Place 2",
+        selected: true,
+      });
+      const contentTop = Number(
+        /translateY\((.+)px\)/.exec(active.style.transform)?.[1],
+      );
+      const visibleBottom =
+        groupPadding + contentTop + active.offsetHeight - list.scrollTop;
+      expect(list.scrollTop).toBeGreaterThan(0);
+      expect(visibleBottom).toBeLessThanOrEqual(
+        list.clientHeight - groupPadding,
+      );
+    });
     fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
     await waitFor(() => {
       const last = screen.getByRole("option", {
@@ -275,7 +294,7 @@ describe("VirtualizedCombobox value sync", () => {
       const contentTop = Number(
         /translateY\((.+)px\)/.exec(last.style.transform)?.[1],
       );
-      const visibleTop = contentTop - list.scrollTop;
+      const visibleTop = groupPadding + contentTop - list.scrollTop;
       expect(list.scrollTop).toBeGreaterThan(0);
       expect(visibleTop).toBeGreaterThanOrEqual(0);
       expect(visibleTop + last.offsetHeight).toBeLessThanOrEqual(

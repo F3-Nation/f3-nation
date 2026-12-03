@@ -100,6 +100,8 @@ const VirtualizedCommand = <T,>({
     count: sortedFilteredOptions.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 44,
+    // Account for CommandGroup's 4px top padding and keep a 4px bottom gap.
+    scrollPaddingEnd: 8,
     getItemKey: (index) => sortedFilteredOptions[index]!.value,
     overscan: 5,
     rangeExtractor: (range) => {
