@@ -96,8 +96,8 @@ hard-deleting or regenerating instances.
   sends tags that differ from the series' (compared as sets, in any order).
   When they are written, every instance dated today or later takes the
   series' new types or tags except a closed one, which keeps its own; that
-  includes an open date that had its own types (provisional, pending Declan's
-  review). An edit that leaves them unchanged (say, only the description)
+  includes an open date that had its own types (decided by Declan,
+  2026-12-02). An edit that leaves them unchanged (say, only the description)
   leaves every date's own types and tags alone. See
   [`should keep a date's own event types when only the series description changes`](../../packages/api/src/router/event.test.ts).
 
