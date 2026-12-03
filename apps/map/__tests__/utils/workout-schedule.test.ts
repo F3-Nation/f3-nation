@@ -1,0 +1,389 @@
+import { describe, expect, it } from "vitest";
+
+import type { GroupableEvent, IcsWorkout } from "~/utils/workout-schedule";
+import {
+  buildWorkoutIcs,
+  durationMinutes,
+  formatScheduleBanner,
+  formatTimeRange,
+  groupLocationWorkouts,
+  safeExternalUrl,
+} from "~/utils/workout-schedule";
+
+const event = (overrides: Partial<GroupableEvent>): GroupableEvent => ({
+  id: 1,
+  name: "The Roost",
+  dayOfWeek: "tuesday",
+  startTime: "0515",
+  endTime: "0600",
+  eventTypes: [{ id: 1, name: "Bootcamp" }],
+  aoName: "The Roost",
+  ...overrides,
+});
+
+describe("formatTimeRange / durationMinutes", () => {
+  it("shares one AM/PM within a period", () => {
+    expect(formatTimeRange("0515", "0600")).toBe("5:15–6:00 AM");
+  });
+  it("keeps both across noon", () => {
+    expect(formatTimeRange("1130", "1230")).toBe("11:30 AM–12:30 PM");
+  });
+  it("falls back to the start time alone", () => {
+    expect(formatTimeRange("0515", null)).toBe("5:15 AM");
+    expect(formatTimeRange(null, "0600")).toBeNull();
+  });
+  it("measures a workout", () => {
+    expect(durationMinutes("0515", "0600")).toBe(45);
+    expect(durationMinutes("0600", "0515")).toBeNull();
+  });
+});
+
+describe("groupLocationWorkouts", () => {
+  it("folds the same workout on several days into one, days in week order", () => {
+    const groups = groupLocationWorkouts([
+      event({ id: 2, dayOfWeek: "thursday" }),
+      event({ id: 1, dayOfWeek: "tuesday" }),
+      event({
+        id: 3,
+        name: "Havoc",
+        aoName: "Havoc",
+        dayOfWeek: "saturday",
+        startTime: "0600",
+        endTime: "0700",
+      }),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toMatchObject({
+      id: 2,
+      days: ["tuesday", "thursday"],
+    });
+    expect(formatScheduleBanner(groups[0]!)).toBe("TUE / THU · 5:15–6:00 AM");
+    expect(groups[1]?.days).toEqual(["saturday"]);
+  });
+
+  it("keeps different start times apart", () => {
+    const groups = groupLocationWorkouts([
+      event({ id: 1 }),
+      event({ id: 2, dayOfWeek: "saturday", startTime: "0630" }),
+    ]);
+    expect(groups).toHaveLength(2);
+  });
+
+  it("keeps series with different end dates or future starts apart", () => {
+    const groups = groupLocationWorkouts(
+      [
+        event({ id: 1, endDate: "2026-12-15" }),
+        event({ id: 2, dayOfWeek: "thursday" }),
+        event({ id: 3, dayOfWeek: "saturday", startDate: "2027-01-02" }),
+        event({ id: 4, dayOfWeek: "friday", endDate: "2026-12-15" }),
+      ],
+      "2026-11-18",
+    );
+    expect(groups.map((g) => g.events.map((e) => e.id))).toEqual([
+      [1, 4],
+      [2],
+      [3],
+    ]);
+    expect(groups[0]).toMatchObject({
+      startDate: null,
+      endDate: "2026-12-15",
+    });
+  });
+
+  it("folds series that started on different past dates", () => {
+    // Every series has a start date: the day it was created.
+    const groups = groupLocationWorkouts(
+      [
+        event({ id: 1, startDate: "2025-01-07" }),
+        event({ id: 2, dayOfWeek: "thursday", startDate: "2026-03-12" }),
+      ],
+      "2026-11-18",
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.days).toEqual(["tuesday", "thursday"]);
+  });
+
+  it("never folds one-off instances", () => {
+    const groups = groupLocationWorkouts([
+      event({ id: -5, dayOfWeek: "friday" }),
+      event({ id: -6, dayOfWeek: "friday" }),
+    ]);
+    expect(groups.map((g) => g.id)).toEqual([-5, -6]);
+  });
+});
+
+describe("buildWorkoutIcs", () => {
+  const workout: IcsWorkout = {
+    id: 12,
+    name: "The Roost, Bootcamp",
+    days: ["tuesday", "thursday"],
+    startTime: "0515",
+    endTime: "0600",
+    startDate: null,
+    endDate: null,
+    oneOff: false,
+    location: "300 Columbia Ave; Chapin, SC",
+    description: "Free and open to all men.",
+    url: "https://map.f3nation.com/?locationId=3&eventId=12",
+  };
+  const lines = (ics: string) => ics.trimEnd().split("\r\n");
+
+  it("repeats weekly on the workout's days from the next occurrence", () => {
+    // 2026-11-18 is a Wednesday, so the next occurrence is Thursday the 19th.
+    const out = lines(buildWorkoutIcs(workout, "2026-11-18"));
+    expect(out).toContain("DTSTART:20261119T051500");
+    expect(out).toContain("DTEND:20261119T060000");
+    expect(out).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU,TH");
+    expect(out).toContain("SUMMARY:The Roost\\, Bootcamp");
+    expect(out).toContain("LOCATION:300 Columbia Ave\\; Chapin\\, SC");
+    expect(out[0]).toBe("BEGIN:VCALENDAR");
+    expect(out.at(-1)).toBe("END:VCALENDAR");
+  });
+
+  it("starts on a series' future start date and stops at its end date", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        { ...workout, startDate: "2026-12-01", endDate: "2027-03-01" },
+        "2026-11-18",
+      ),
+    );
+    expect(out).toContain("DTSTART:20261201T051500");
+    expect(out).toContain(
+      "RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270301T235959",
+    );
+  });
+
+  it("writes a one-off as a single event with an hour when it has no end", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          oneOff: true,
+          days: ["friday"],
+          startDate: "2026-11-27",
+          startTime: "0700",
+          endTime: null,
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out).toContain("DTSTART:20261127T070000");
+    expect(out).toContain("DTEND:20261127T080000");
+    expect(out.some((l) => l.startsWith("RRULE"))).toBe(false);
+  });
+
+  it("writes one weekly event per schedule in a single file", () => {
+    const ics = buildWorkoutIcs(
+      [
+        workout,
+        {
+          ...workout,
+          id: 13,
+          days: ["saturday"],
+          startTime: "0630",
+          endTime: "0730",
+        },
+      ],
+      "2026-11-18",
+    );
+    const out = lines(ics);
+    expect(out.filter((l) => l === "BEGIN:VCALENDAR")).toHaveLength(1);
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(2);
+    expect(out).toContain("UID:f3-workout-12@map.f3nation.com");
+    expect(out).toContain("UID:f3-workout-13@map.f3nation.com");
+    expect(out).toContain("RRULE:FREQ=WEEKLY;BYDAY=SA");
+    expect(out).toContain("DTSTART:20261121T063000");
+  });
+
+  const change = (
+    date: string,
+    overrides: Partial<NonNullable<IcsWorkout["exceptions"]>[number]> = {},
+  ) => ({
+    date,
+    closed: false,
+    startTime: null,
+    endTime: null,
+    location: null,
+    note: null,
+    ...overrides,
+  });
+  /** Each VEVENT block, as its lines. */
+  const events = (out: string[]) =>
+    out
+      .join("\n")
+      .split("BEGIN:VEVENT\n")
+      .slice(1)
+      .map((block) => block.split("\n"));
+
+  it("leaves out known closures at the schedule's start time", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          // Thu Nov 26 and Tue Dec 1 meet on the rule; Wed Nov 25 doesn't.
+          exceptions: [
+            change("2026-11-26", { closed: true }),
+            change("2026-12-01", { closed: true }),
+            change("2026-11-25", { closed: true }),
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.filter((l) => l.startsWith("EXDATE"))).toEqual([
+      "EXDATE:20261126T051500",
+      "EXDATE:20261201T051500",
+    ]);
+    // A closure off the rule has nothing to remove, so adds nothing either.
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(1);
+  });
+
+  it("moves a known time change to its new time", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          exceptions: [change("2026-11-26", { startTime: "0600" })],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(2);
+    expect(
+      out.filter((l) => l === "UID:f3-workout-12@map.f3nation.com"),
+    ).toHaveLength(2);
+    const override = out.slice(out.lastIndexOf("BEGIN:VEVENT"));
+    expect(override).toContain("RECURRENCE-ID:20261126T051500");
+    expect(override).toContain("DTSTART:20261126T060000");
+    // No end given: keeps the schedule's 45 minutes.
+    expect(override).toContain("DTEND:20261126T064500");
+    expect(override.some((l) => l.startsWith("RRULE"))).toBe(false);
+  });
+
+  it("writes a date held elsewhere, or with a note, as that date's own event", () => {
+    const [, away, noted] = events(
+      lines(
+        buildWorkoutIcs(
+          {
+            ...workout,
+            exceptions: [
+              change("2026-11-26", { location: "9 Elm St, Chapin, SC" }),
+              change("2026-12-01", { note: "Bring a ruck" }),
+            ],
+          },
+          "2026-11-18",
+        ),
+      ),
+    );
+    expect(away).toContain("RECURRENCE-ID:20261126T051500");
+    expect(away).toContain("DTSTART:20261126T051500");
+    expect(away).toContain("LOCATION:9 Elm St\\, Chapin\\, SC");
+    expect(noted).toContain("RECURRENCE-ID:20261201T051500");
+    expect(noted).toContain("LOCATION:300 Columbia Ave\\; Chapin\\, SC");
+    expect(noted).toContain(
+      "DESCRIPTION:Bring a ruck\\n\\nFree and open to all men.",
+    );
+  });
+
+  it("adds a moved date off the weekly days as an extra event", () => {
+    const blocks = events(
+      lines(
+        buildWorkoutIcs(
+          {
+            ...workout,
+            // Wednesday: not one of the rule's days.
+            exceptions: [change("2026-11-25", { startTime: "0600" })],
+          },
+          "2026-11-18",
+        ),
+      ),
+    );
+    expect(blocks).toHaveLength(2);
+    const extra = blocks[1]!;
+    expect(extra).toContain("UID:f3-workout-12-20261125@map.f3nation.com");
+    expect(extra).toContain("DTSTART:20261125T060000");
+    expect(extra.some((l) => l.startsWith("RECURRENCE-ID"))).toBe(false);
+  });
+
+  it("ignores changes for a one-off", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          oneOff: true,
+          startDate: "2026-11-26",
+          exceptions: [change("2026-11-26", { closed: true })],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.some((l) => l.startsWith("EXDATE"))).toBe(false);
+  });
+
+  it("writes a one-off as its one event even with a change on its date", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          oneOff: true,
+          startDate: "2026-11-26",
+          exceptions: [
+            change("2026-11-26", { startTime: "0700", note: "Bring a ruck" }),
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out.filter((l) => l === "BEGIN:VEVENT")).toHaveLength(1);
+    expect(out).toContain("DTSTART:20261126T051500");
+    expect(out).toContain("DTEND:20261126T060000");
+  });
+
+  it("keeps an explicit end past midnight, on the next day", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          startTime: "2300",
+          endTime: "0030",
+          exceptions: [
+            change("2026-11-26", { startTime: "2200", endTime: "0100" }),
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    // The schedule: Thu Nov 19, 11:00 PM to 12:30 AM.
+    expect(out).toContain("DTSTART:20261119T230000");
+    expect(out).toContain("DTEND:20261120T003000");
+    // The change: Thu Nov 26, 10:00 PM to 1:00 AM.
+    const override = out.slice(out.lastIndexOf("BEGIN:VEVENT"));
+    expect(override).toContain("DTSTART:20261126T220000");
+    expect(override).toContain("DTEND:20261127T010000");
+  });
+
+  it("ends a late workout on the next day instead of writing hour 24", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        { ...workout, startTime: "2330", endTime: null },
+        "2026-11-18",
+      ),
+    );
+    expect(out).toContain("DTSTART:20261119T233000");
+    expect(out).toContain("DTEND:20261120T003000");
+  });
+});
+
+describe("safeExternalUrl", () => {
+  it.each([
+    ["https://theroost.example", "https://theroost.example/"],
+    ["theroost.example/ao", "https://theroost.example/ao"],
+    ["javascript:alert(1)", null],
+    ["ftp://files.example", null],
+    ["not a url", null],
+    ["", null],
+    [null, null],
+  ])("%s → %s", (input, expected) => {
+    expect(safeExternalUrl(input)).toBe(expected);
+  });
+});

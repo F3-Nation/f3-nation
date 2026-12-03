@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RouterOutputs } from "~/orpc/types";
 import * as modal from "~/utils/store/modal";
+import * as selectedItem from "~/utils/store/selected-item";
 
 type UpcomingInstance =
   RouterOutputs["map"]["location"]["upcomingInstances"][number];
@@ -79,13 +80,8 @@ vi.mock("~/orpc/react", () => {
   };
 });
 
-// The chips and the URL sync are exercised elsewhere; stubbing them keeps this
-// suite on the event-resolution branches.
-vi.mock("~/app/_components/map/event-chip", () => ({
-  EventChip: ({ event }: { event: { id: number; name?: string } }) => (
-    <div data-testid={`chip-${event.id}`}>{event.name}</div>
-  ),
-}));
+// The URL sync is exercised elsewhere; stubbing it keeps this suite on the
+// event-resolution branches.
 vi.mock("~/utils/hooks/use-update-event-search-params", () => ({
   useUpdateEventSearchParams: vi.fn(),
 }));
@@ -177,11 +173,7 @@ const locationWorkout = (
 
 const renderPanel = (providedEventId: number | null) =>
   render(
-    <WorkoutDetailsContent
-      locationId={10}
-      providedEventId={providedEventId}
-      chipSize="small"
-    />,
+    <WorkoutDetailsContent locationId={10} providedEventId={providedEventId} />,
   );
 
 const warning = () => screen.queryByText("Event is unavailable.");
@@ -206,9 +198,20 @@ describe("WorkoutDetailsContent event resolution", () => {
     renderPanel(1);
 
     expect(warning()).toBeNull();
-    expect(screen.getByTestId("chip-1")).toBeTruthy();
-    expect(screen.getByText("Bootcamp")).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Alpha AO" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Monday Bootcamp")).toBeTruthy();
+    expect(screen.getByText("Bootcamp · F3 Metro")).toBeTruthy();
+    expect(screen.getByText("MON · 5:30–6:15 AM")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /get directions/i })
+        .getAttribute("href"),
+    ).toBe("https://www.google.com/maps/search/?api=1&query=35.5,-80.5");
     expect(screen.getByText("Copy Link to Event")).toBeTruthy();
+    // One workout here, so there is no list to choose from.
+    expect(screen.queryByText(/workouts at this location/i)).toBeNull();
   });
 
   // The fallback is a multi-join lookup behind an authenticated endpoint. It
@@ -303,13 +306,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     queryStates.set("eventById", { isError: true, error });
 
     const { rerender } = renderPanel(999);
-    rerender(
-      <WorkoutDetailsContent
-        locationId={10}
-        providedEventId={999}
-        chipSize="small"
-      />,
-    );
+    rerender(<WorkoutDetailsContent locationId={10} providedEventId={999} />);
 
     expect(captureException).toHaveBeenCalledTimes(1);
     expect(captureException).toHaveBeenCalledWith(error, {
@@ -409,7 +406,7 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     renderPanel(-5);
 
     expect(warning()).toBeNull();
-    expect(screen.getByTestId("chip--5")).toBeTruthy();
+    expect(screen.getAllByText("Third F Gathering").length).toBeGreaterThan(0);
     expect(screen.getByText("Copy Link to Event")).toBeTruthy();
   });
 
@@ -479,7 +476,7 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     });
 
     const regionHeading = (region: string) =>
-      screen.queryByText(`About F3 ${region}`);
+      screen.queryByText(`F3 ${region}`);
     const aoContactLink = (ao: string) =>
       document.querySelector(
         `a[href^="https://${ao.toLowerCase().replace(/ /g, "-")}.example"]`,
@@ -500,24 +497,12 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
       expect(screen.getByAltText("Logo for Alpha AO")).toBeTruthy();
       expect(regionHeading("Metro")).toBeTruthy();
 
-      rerender(
-        <WorkoutDetailsContent
-          locationId={10}
-          providedEventId={-6}
-          chipSize="small"
-        />,
-      );
+      rerender(<WorkoutDetailsContent locationId={10} providedEventId={-6} />);
       expect(screen.getByAltText("Logo for Bravo AO")).toBeTruthy();
       expect(regionHeading("Uptown")).toBeTruthy();
       expect(aoContactLink("Bravo AO")).toBeTruthy();
 
-      rerender(
-        <WorkoutDetailsContent
-          locationId={10}
-          providedEventId={-5}
-          chipSize="small"
-        />,
-      );
+      rerender(<WorkoutDetailsContent locationId={10} providedEventId={-5} />);
       expect(screen.getByAltText("Logo for Alpha AO")).toBeTruthy();
       expect(regionHeading("Metro")).toBeTruthy();
       expect(aoContactLink("Alpha AO")).toBeTruthy();
@@ -587,6 +572,8 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     describe("at a location that also has a recurring workout", () => {
       const recurringOrgs = {
         ...orgsFor(1, "Alpha AO", "Metro"),
+        // The location's AO is its recurring workout's (`locationEvent`).
+        parentId: 5,
         parentName: "Alpha AO",
         regionName: "Metro",
         parentLogo: "https://alpha-ao.example/logo.png",
@@ -648,8 +635,8 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
       });
 
       const expectOrgs = (
-        selected: typeof recurringOrgs,
-        other: typeof recurringOrgs,
+        selected: typeof oneOffOrgs,
+        other: typeof oneOffOrgs,
       ) => {
         expect(
           screen
@@ -742,15 +729,14 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
         const { rerender } = renderPanel(-6);
 
         expectOrgs(oneOffOrgs, recurringOrgs);
-        expect(screen.getByTestId("chip-1")).toBeTruthy();
-        expect(screen.getByTestId("chip--6")).toBeTruthy();
+        expect(screen.getByTestId("workout-1")).toBeTruthy();
+        expect(screen.getByTestId("workout--6")).toBeTruthy();
 
         for (const providedEventId of [1, -6]) {
           rerender(
             <WorkoutDetailsContent
               locationId={10}
               providedEventId={providedEventId}
-              chipSize="small"
             />,
           );
           expectOrgs(
@@ -775,7 +761,6 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
               <WorkoutDetailsContent
                 locationId={10}
                 providedEventId={providedEventId}
-                chipSize="small"
               />,
             );
             fireEvent.click(
@@ -854,6 +839,440 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
         },
       );
     });
+  });
+});
+
+describe("WorkoutDetailsContent panel content", () => {
+  beforeEach(() => {
+    queryStates.clear();
+    enabledCalls.length = 0;
+    queryStates.set("upcomingInstances", { data: [] });
+  });
+
+  const roost = (id: number, dayOfWeek: "tuesday" | "thursday" | "saturday") =>
+    locationEvent({
+      id,
+      name: "The Roost",
+      dayOfWeek,
+      startTime: "0515",
+      endTime: "0600",
+      aoName: "The Roost",
+    });
+  const havoc = locationEvent({
+    id: 3,
+    name: "Havoc",
+    dayOfWeek: "saturday",
+    startTime: "0600",
+    endTime: "0700",
+    aoName: "Havoc",
+  });
+
+  it("lists each workout here once, folding days, and marks the one on view", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday"), havoc]),
+    });
+
+    renderPanel(2);
+
+    expect(screen.getByText("2 workouts at this location")).toBeTruthy();
+    const viewing = screen.getByTestId("workout-1");
+    expect(viewing.getAttribute("aria-current")).toBe("true");
+    expect(viewing.textContent).toContain("Tuesday / Thursday · 5:15–6:00 AM");
+    expect(viewing.textContent).toContain("Bootcamp · 45 min");
+    expect(viewing.textContent).toContain("Viewing");
+    expect(
+      screen.getByTestId("workout-3").getAttribute("aria-current"),
+    ).toBeNull();
+    expect(screen.getByText("TUE / THU · 5:15–6:00 AM")).toBeTruthy();
+  });
+
+  const roostDate = (
+    overrides: Partial<UpcomingInstance>,
+  ): UpcomingInstance => ({
+    id: 50,
+    seriesId: 2,
+    locationId: 10,
+    startDate: "2026-11-26",
+    startTime: "0515",
+    endTime: "0600",
+    seriesException: "closed",
+    highlight: false,
+    description: null,
+    name: "The Roost",
+    lat: 35.5,
+    lon: -80.5,
+    aoName: "The Roost",
+    aoLogo: null,
+    locationAddress: "123 Main St",
+    locationAddress2: null,
+    locationCity: "Charlotte",
+    locationState: "NC",
+    locationCountry: "US",
+    fullAddress: "123 Main St, Charlotte, NC",
+    eventTypes: [{ id: 1, name: "Bootcamp" }],
+    ...overrides,
+  });
+
+  it("shows a schedule change on any day folded into the workout on view", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", { data: [roostDate({})] });
+
+    // Tuesday is selected; the closure is Thursday's.
+    renderPanel(1);
+
+    expect(screen.getByText("Closed Thu Nov 26")).toBeTruthy();
+    expect(screen.getByText("1 upcoming change")).toBeTruthy();
+  });
+
+  it("switches the panel to another workout here when it is picked", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), havoc]),
+    });
+    const select = vi
+      .spyOn(selectedItem, "setSelectedItem")
+      .mockImplementation(() => undefined);
+    try {
+      renderPanel(1);
+      fireEvent.click(screen.getByTestId("workout-3"));
+      expect(select).toHaveBeenCalledWith({
+        locationId: 10,
+        eventId: 3,
+        showPanel: true,
+      });
+    } finally {
+      select.mockRestore();
+    }
+  });
+
+  it("links an AO page only when the AO has a website", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([locationEvent()]),
+    });
+    const { unmount } = renderPanel(1);
+    expect(screen.queryByRole("link", { name: /alpha ao page/i })).toBeNull();
+    unmount();
+
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([locationEvent()], [], {
+        parentWebsite: "alpha.example",
+      }),
+    });
+    renderPanel(1);
+    expect(
+      screen.getByRole("link", { name: /alpha ao page/i }).getAttribute("href"),
+    ).toBe("https://alpha.example/");
+  });
+
+  describe("at a location shared by two AOs", () => {
+    // The location's AO fields come from whichever workout the API joined
+    // first: Alpha's here.
+    const shared = (bravoWebsite: string | null) =>
+      locationWorkout(
+        [
+          locationEvent(),
+          locationEvent({
+            id: 2,
+            name: "Bravo Run",
+            dayOfWeek: "wednesday",
+            aoId: 6,
+            aoName: "Bravo AO",
+            aoLogo: "https://img.example/bravo.png",
+            aoWebsite: bravoWebsite,
+          }),
+        ],
+        [],
+        {
+          parentWebsite: "alpha.example",
+          parentEmail: "alpha@example.com",
+          parentLogo: "https://img.example/alpha.png",
+        },
+      );
+
+    it("heads another AO's workout with that AO, not the location's first", () => {
+      queryStates.set("locationWorkout", { data: shared(null) });
+      renderPanel(2);
+      expect(
+        screen.getByRole("heading", { level: 2, name: "Bravo AO" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByAltText("Logo for Bravo AO").getAttribute("src"),
+      ).toContain("bravo.png");
+      // Alpha's website and contacts aren't Bravo's.
+      expect(screen.queryByRole("link", { name: /ao page/i })).toBeNull();
+      expect(screen.queryByText(/^Contact /)).toBeNull();
+    });
+
+    it("links the selected AO's own website", () => {
+      queryStates.set("locationWorkout", { data: shared("bravo.example") });
+      renderPanel(2);
+      expect(
+        screen
+          .getByRole("link", { name: /bravo ao page/i })
+          .getAttribute("href"),
+      ).toBe("https://bravo.example/");
+    });
+
+    it("keeps the location's AO fields for that AO's own workout", () => {
+      queryStates.set("locationWorkout", { data: shared(null) });
+      renderPanel(1);
+      expect(
+        screen.getByRole("heading", { level: 2, name: "Alpha AO" }),
+      ).toBeTruthy();
+      expect(
+        screen
+          .getByRole("link", { name: /alpha ao page/i })
+          .getAttribute("href"),
+      ).toBe("https://alpha.example/");
+      expect(screen.getByText("Contact Alpha AO")).toBeTruthy();
+    });
+  });
+
+  it("points first-timers at f3nation.com's what-to-expect page", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([locationEvent()]),
+    });
+    renderPanel(1);
+    expect(screen.getByText("First time? Just show up.")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /what to expect/i })
+        .getAttribute("href"),
+    ).toBe("https://f3nation.com/what-to-expect");
+  });
+
+  it("downloads a weekly calendar file for the workout", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    const blobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return "blob:ics";
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL, revokeObjectURL }),
+    );
+    const attachedOnClick: boolean[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        attachedOnClick.push(this.isConnected);
+      });
+    try {
+      renderPanel(1);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+
+      expect(click).toHaveBeenCalledOnce();
+      // Safari and Firefox ignore clicks on a detached link.
+      expect(attachedOnClick).toEqual([true]);
+      const ics = await blobs[0]?.text();
+      expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU,TH");
+      expect(ics).toContain("SUMMARY:The Roost");
+      // Revoking right away can cancel the download; it happens later.
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(40_000);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:ics");
+    } finally {
+      vi.useRealTimers();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  /** Clicks Add to calendar on 2026-11-18 and returns the file's lines. */
+  const downloadedIcs = async () => {
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (blob: Blob) => {
+          blobs.push(blob);
+          return "blob:ics";
+        },
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-11-18T12:00:00"));
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+      return ((await blobs[0]?.text()) ?? "").trimEnd().split("\r\n");
+    } finally {
+      vi.useRealTimers();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it("puts every schedule of the workout and its known changes in the file", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        roost(1, "tuesday"),
+        roost(2, "thursday"),
+        { ...roost(3, "saturday"), startTime: "0630", endTime: "0730" },
+      ]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({}),
+        roostDate({
+          id: 51,
+          seriesId: 3,
+          startDate: "2026-11-28",
+          startTime: "0700",
+          endTime: "0800",
+          seriesException: "different-time",
+        }),
+      ],
+    });
+    renderPanel(1);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU,TH");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=SA");
+    // Thursday Nov 26 is closed; Saturday Nov 28 moves to 7:00.
+    expect(ics).toContain("EXDATE:20261126T051500");
+    expect(ics).toContain("RECURRENCE-ID:20261128T063000");
+    expect(ics).toContain("DTSTART:20261128T070000");
+  });
+
+  it("puts dates held elsewhere and dates with a note in the file", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        // Tuesday Nov 24 meets at another location.
+        roostDate({
+          id: 52,
+          seriesId: 1,
+          startDate: "2026-11-24",
+          seriesException: null,
+          locationId: 20,
+          fullAddress: "9 Elm St, Charlotte, NC",
+        }),
+        roostDate({
+          id: 53,
+          startDate: "2026-12-03",
+          seriesException: "miscellaneous",
+          description: "Bring a ruck",
+        }),
+      ],
+    });
+    renderPanel(1);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("RECURRENCE-ID:20261124T051500");
+    expect(ics).toContain("LOCATION:9 Elm St\\, Charlotte\\, NC");
+    expect(ics).toContain("RECURRENCE-ID:20261203T051500");
+    expect(ics.some((l) => l.startsWith("DESCRIPTION:Bring a ruck\\n"))).toBe(
+      true,
+    );
+  });
+
+  const roostThursdaySeries: EventById = {
+    event: {
+      id: 2,
+      name: "The Roost",
+      description: null,
+      isActive: true,
+      isPrivate: false,
+      location: "The Roost",
+      locationId: 10,
+      startDate: null,
+      endDate: null,
+      dayOfWeek: "thursday",
+      startTime: "0515",
+      endTime: "0600",
+      email: null,
+      highlight: false,
+      created: "2026-01-01",
+      meta: null,
+      aos: [{ aoId: 5, aoName: "The Roost" }],
+      regions: [{ regionId: 2, regionName: "Metro" }],
+      eventTypes: [{ eventTypeId: 1, eventTypeName: "Bootcamp" }],
+      eventTagIds: [],
+    },
+  };
+
+  it("downloads a selected date as that one date at its own time", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          startTime: "0600",
+          endTime: "0645",
+          seriesException: "different-time",
+        }),
+      ],
+    });
+    queryStates.set("eventById", { data: roostThursdaySeries });
+    renderPanel(-50);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("DTSTART:20261126T060000");
+    expect(ics).toContain("DTEND:20261126T064500");
+    expect(ics.some((l) => l.startsWith("RRULE"))).toBe(false);
+    // The link opens that date, not its series.
+    expect(ics.find((l) => l.startsWith("URL:"))).toMatch(
+      /\?locationId=10&eventId=-50$/,
+    );
+  });
+
+  it("offers no calendar file for a selected date that is closed", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", { data: [roostDate({})] });
+    queryStates.set("eventById", { data: roostThursdaySeries });
+    renderPanel(-50);
+
+    expect(screen.getByText("Copy Link to Event")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
+  });
+
+  it("copies a link to the selected date, not its series", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),
+    });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          startTime: "0600",
+          endTime: "0645",
+          seriesException: "different-time",
+        }),
+      ],
+    });
+    queryStates.set("eventById", { data: roostThursdaySeries });
+    renderPanel(-50);
+
+    fireEvent.click(screen.getByText("Copy Link to Event"));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+
+    expect(writeText.mock.calls[0]?.[0]).toMatch(
+      /\?locationId=10&eventId=-50$/,
+    );
   });
 });
 
