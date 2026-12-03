@@ -53,10 +53,12 @@
 # The author owes the next move, whatever the threads say, while any of these holds:
 #   - the last local test is ❌ and nothing has been pushed since;
 #   - the last local test has a `**Description mismatch:**` line and no person has edited the
-#     description since (review bots' edits don't count);
+#     description since (review bots' edits don't count; when older edits were cut off and
+#     every edit read is newer than the report, the PR isn't held);
 #   - a codeowner other than the author commented in the conversation, without a skill marker,
-#     after the author's last push and last conversation comment. Any such comment counts,
-#     since its words can't be read; the author's reply or next push answers it.
+#     after the author's last push, conversation comment and thread reply. Any such comment
+#     counts, since its words can't be read; the author's reply in the conversation or a
+#     thread, or any push to the branch, answers it.
 
 # Sourced, every exit below would close the caller's shell and set -e would stay on in it.
 if (return 0 2>/dev/null); then
@@ -445,11 +447,13 @@ classify='
           and all($edits[]; (.editedAt | ts) > $lastLocalAt)) as $editsCutOff
       | ($mismatchReported and $describedAt <= $lastLocalAt and ($editsCutOff | not))
         as $descriptionAwaitingAuthor
-      # A codeowner'"'"'s conversation comment after the author'"'"'s last push and comment asks
-      # something of the author, whatever it says; the author'"'"'s reply or next push answers
-      # it. Skill notes follow their own rules above.
+      # A codeowner'"'"'s conversation comment after the author'"'"'s last push, comment and thread
+      # reply asks something of the author, whatever it says; any of those answers it, since a
+      # comment may point at the threads. Skill notes follow their own rules above.
       | [$pr.comments.nodes[] | select(not_by($author) | not) | .createdAt | ts] as $authorCommentTimes
-      | ($authorCommentTimes + [$pushedAt] | max) as $authorLastAt
+      | [$pr.reviewThreads.nodes[] | .lastComment.nodes[0] // empty | select(not_by($author) | not)
+          | .createdAt | ts] as $authorThreadReplyTimes
+      | ($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt] | max) as $authorLastAt
       | [$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
             and ((.body // "") | test("<!-- pr-[a-z-]+ -->") | not))
           | .createdAt | ts] as $ownerCommentTimes

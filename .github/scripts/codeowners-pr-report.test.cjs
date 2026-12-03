@@ -281,6 +281,50 @@ test("buckets that aren't the codeowners' turn are left out", () => {
   assert.equal(result.counts.listed, 0);
 });
 
+test("a PR only triage says the author owes goes to ✍️, aged from the request", () => {
+  const result = report([
+    pr(1, {
+      bucket: "THREADS",
+      authorOwes: true,
+      owedNote: "a codeowner commented; waiting on the author",
+      owedSince: ago(6),
+      turnSince: ago(1),
+    }),
+    pr(2, {
+      bucket: "THREADS",
+      authorOwes: true,
+      owedNote: "local test asked for description fixes",
+      codeownerAssignees: ["dan"],
+    }),
+  ]);
+  const author = list(result, "✍️");
+  assert.match(
+    author,
+    /^\*✍️ Waiting on the author, who gets no reminder\* · 2/,
+  );
+  assert.match(
+    lineFor(author, 1),
+    /^• 🟡 .* · by @amy · a codeowner commented; waiting on the author · 6d$/,
+  );
+  assert.match(
+    lineFor(author, 2),
+    /· by @amy · local test asked for description fixes · <@U0DAN> · 1d$/,
+  );
+});
+
+test("a PR the author owes is left to the nudge when it has a reason to remind them", () => {
+  const owes = { bucket: "THREADS", authorOwes: true, owedNote: "x" };
+  assert.equal(
+    isListed(pr(1, owes), { tier: "team", reasons: [{ kind: "threads" }] }),
+    false,
+  );
+  assert.equal(isListed(pr(1, owes), teamFacts), true);
+  assert.equal(
+    isListed(pr(1, { ...owes, authorOwes: false }), teamFacts),
+    false,
+  );
+});
+
 test("the light follows the author nudge's DAYS for the author's tier", () => {
   assert.deepEqual(DAYS, {
     team: { nudge: 5, close: 10 },

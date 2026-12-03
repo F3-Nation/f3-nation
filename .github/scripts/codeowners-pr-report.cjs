@@ -13,14 +13,17 @@
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
  *   💬 the author replied in every open thread and waits on a reviewer
+ *   ✍️ the author owes a reply, push or description edit that the nudge
+ *      doesn't remind them of (pr-triage's `authorOwes` with no nudge reason)
  *
  * A PR that is its author's turn under pr-author-nudge.cjs is in no list, so
  * the report and the author reminders never disagree. An exempt PR (ghost or
  * bot author, `keep-open` label) is listed even then: the nudge never
- * reminds anyone about it. The 🟢🟡🔴 light is how
- * long the PR has been the codeowners' turn, against the author nudge's own
- * thresholds: 🟡 from the day an author would be nudged, 🔴 from the day
- * they'd be closed.
+ * reminds anyone about it. For the same reason a PR only pr-triage says is
+ * the author's turn is listed under ✍️, aged from when that was asked. The
+ * 🟢🟡🔴 light is how long the PR has been the codeowners' turn, against the
+ * author nudge's own thresholds: 🟡 from the day an author would be nudged,
+ * 🔴 from the day they'd be closed.
  *
  * `buildReport()` and the formatters are pure; `assembleReport()` reads GitHub
  * and is shared with the Security Advisory Report, so both reports pick
@@ -47,6 +50,7 @@ const LISTS = [
   ["local", "🧪 Needs `/pr-local-test`"],
   ["final", "✅ Needs final review, approval and merge"],
   ["reply", "💬 Reviewer needs to reply"],
+  ["author", "✍️ Waiting on the author, who gets no reminder"],
 ];
 const LIGHTS = ["🟢", "🟡", "🔴"];
 // The next step on an unclaimed PR that is past pr-review-inline.
@@ -132,17 +136,32 @@ function place(pr, facts, codeowners, slackIds) {
   // bot, but a local run can still produce it.
   const bucket =
     pr.bucket === "OWN" ? (pr.approved ? "MERGE" : "MANUAL") : pr.bucket;
+  const claimers = pr.codeownerAssignees ?? [];
+  const claimed = claimers.length > 0;
+  const mentions = (logins) =>
+    logins.map((l) => mention(l, slackIds)).join(" ");
+  const author = mention(pr.author, slackIds);
+
+  // A codeowner's comment, or the fixes or description edit a local test
+  // asked for, is the author's turn to pr-triage but no reason to the nudge,
+  // so nobody else would remind them.
+  if (bucket === "THREADS" && pr.authorOwes && !facts.reasons?.length) {
+    return {
+      list: "author",
+      since: pr.owedSince ?? pr.turnSince,
+      details: [
+        `by ${author}`,
+        ...(pr.owedNote ? [slackEscape(pr.owedNote)] : []),
+        ...(claimed ? [mentions(claimers)] : []),
+      ],
+    };
+  }
   if (!["INLINE", "LOCAL", "MANUAL", "MERGE", "REPLY"].includes(bucket))
     return null;
   // The author's turn hides a PR only when the nudge will remind them; an
   // exempt PR (ghost, bot, keep-open) has nobody else to move it.
   if (facts.reasons?.length && !facts.exempt) return null;
 
-  const claimers = pr.codeownerAssignees ?? [];
-  const claimed = claimers.length > 0;
-  const mentions = (logins) =>
-    logins.map((l) => mention(l, slackIds)).join(" ");
-  const author = mention(pr.author, slackIds);
   // Only the held local-test result from the triage note.
   const held = (pr.note ?? "")
     .split("; ")
@@ -300,7 +319,7 @@ function buildReport(
     const tier = facts.tier;
     const placed = place({ ...pr, tier }, facts, codeowners, slackIds);
     if (!placed) continue;
-    const since = Date.parse(pr.turnSince);
+    const since = Date.parse(placed.since ?? pr.turnSince);
     const ageDays = Number.isNaN(since)
       ? 0
       : Math.max(0, (now - since) / DAY_MS);

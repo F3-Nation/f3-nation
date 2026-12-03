@@ -306,7 +306,26 @@ jq -n '
     (pr(91; "codeowner commented, author answered, codeowner commented again"; "someone")
       | .reviews.nodes = [inline_review]
       | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("someone"; "2026-10-22T06:00:00Z"),
-          said("andy"; "2026-10-22T07:00:00Z")])
+          said("andy"; "2026-10-22T07:00:00Z")]),
+    (pr(92; "codeowner'"'"'s clean-review note after the push"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "No issues found.\n<!-- pr-review-inline -->\n_written by Model_",
+          createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(93; "codeowner'"'"'s local-test note after the push"; "someone") | .reviews.nodes = [inline_review, local_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "Re-ran it.\n<!-- pr-local-test -->\n_written by Model_",
+          createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(94; "codeowner commented, then the author replied in every thread"; "pax")
+      | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T04:00:00Z")]
+      | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z")]),
+    (pr(95; "codeowner commented between a push'"'"'s two check suites"; "someone")
+      | .reviews.nodes = [inline_review] | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]
+      | pushed("2026-10-22T03:00:00Z")
+      | .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: "2026-10-22T06:00:00Z"},
+          {createdAt: "2026-10-22T04:00:00Z"}]}),
+    (pr(96; "passing local test without a mismatch, then a description edit"; "someone")
+      | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
+          "✅ **Recommend approving as-is.**\n| Check | Result |\n<!-- pr-local-test -->\n_written by Model_"; [])]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")])
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -473,6 +492,12 @@ assert_eq "repeated codeowner comments are owed from the first unanswered one" "
 assert_eq "a comment the author already answered doesn't date what's owed" "2026-10-22T07:00:00Z" \
   "$(field_of 91 owedSince)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
+assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
+assert_eq "a codeowner's pr-local-test note doesn't wait on the author" "MANUAL" "$(bucket_of 93)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 93 authorOwes)"
+assert_eq "the author's replies in every thread answer an earlier codeowner comment" "REPLY" "$(bucket_of 94)"
+assert_eq "a push is dated by its earliest check suite" "THREADS" "$(bucket_of 95)"
 turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
 assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
   "$(turn_since_of 74)"
@@ -480,6 +505,8 @@ assert_eq "turnSince counts from a person's description edit after a mismatch re
   "$(turn_since_of 81)"
 assert_eq "turnSince counts from when the push arrived, not the commit's date" "2026-10-22T06:00:00Z" \
   "$(turn_since_of 84)"
+assert_eq "a description edit with no mismatch reported doesn't move turnSince" "2026-10-22T02:00:00Z" \
+  "$(turn_since_of 96)"
 assert_eq "an author's comment that answers no codeowner doesn't move turnSince" "2026-10-22T00:00:00Z" \
   "$(turn_since_of 51)"
 assert_eq "the board has a filter for PRs that are the viewer's responsibility" "1" \
