@@ -159,6 +159,11 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
 
     name = safe_get(form_data, actions.CALENDAR_ADD_AO_NAME)
     description = safe_get(form_data, actions.CALENDAR_ADD_AO_DESCRIPTION)
+    clear_description = (
+        bool(safe_get(metadata, "ao_id"))
+        and actions.CALENDAR_ADD_AO_DESCRIPTION in form_data
+        and description in (None, "")
+    )
     slack_channel_id = safe_get(form_data, actions.CALENDAR_ADD_AO_CHANNEL)
     default_location_id = safe_get(form_data, actions.CALENDAR_ADD_AO_LOCATION)
     parent_id = region_record.org_id
@@ -169,6 +174,7 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
         ao_id = metadata["ao_id"]
         ao_service.update_ao(
             ao_id=ao_id,
+            clear_description=clear_description,
             parent_id=parent_id,
             name=name,
             description=description,
@@ -212,6 +218,7 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
                 slack_channel_id=slack_channel_id,
                 default_location_id=default_location_id,
                 logo_url=logo_url,
+                clear_description=clear_description,
             )
 
     trigger_map_revalidation(logger=logger, action=map_action, map_update_data=MapUpdateData(orgId=org_id))
