@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
-import { and, eq, inArray, ne, schema } from "@acme/db";
+import { and, asc, eq, inArray, ne, schema } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ATTENDANCE_TYPE_IDS } from "@acme/shared/app/constants";
 import { AttendanceType } from "@acme/shared/app/enums";
@@ -98,18 +98,32 @@ type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
  * matching `attendance_x_attendance_types` row, so the sync trigger, which
  * derives the column from the link rows, agrees with it (ADR 0007).
  *
+ * Call it inside a transaction. It first locks the attendance row FOR
+ * UPDATE, the one mode that conflicts with the FOR KEY SHARE lock a link-row
+ * write takes on its parent, so concurrent type writes to one record run one
+ * after another instead of interleaving their link inserts, deletes and
+ * column update. Returns false, writing nothing, when the record no longer
+ * exists.
+ *
  * The new link row goes in before the others are deleted: deleting first
  * would leave no link rows, and the trigger would set the record to `pax`
  * and back again, writing extra audit-history entries. While the trigger
- * exists, it has already set the column from the new link row, so the final
- * UPDATE writes only when the link rows already matched and the column was
- * out of step with them.
+ * exists, it has set the column from the link rows by the time the delete
+ * finishes, so the final UPDATE writes only when the link rows already
+ * matched and the column was out of step with them.
  */
 async function writeAttendanceType(
   db: AttendanceWriter,
   attendanceId: number,
   attendanceType: AttendanceType,
-) {
+): Promise<boolean> {
+  const [locked] = await db
+    .select({ id: schema.attendance.id })
+    .from(schema.attendance)
+    .where(eq(schema.attendance.id, attendanceId))
+    .for("update");
+  if (!locked) return false;
+
   const linkTypeId = LEGACY_ATTENDANCE_TYPES[attendanceType].id;
 
   await db
@@ -135,6 +149,8 @@ async function writeAttendanceType(
         ne(schema.attendance.attendanceType, attendanceType),
       ),
     );
+
+  return true;
 }
 
 /**
@@ -167,8 +183,11 @@ async function upsertAttendance(
       ),
     );
 
-  if (existing) {
-    await writeAttendanceType(db, existing.id, attendanceType);
+  // A record deleted since the lookup gets a new one below.
+  if (
+    existing &&
+    (await writeAttendanceType(db, existing.id, attendanceType))
+  ) {
     return existing.id;
   }
 
@@ -427,6 +446,14 @@ export const attendanceRouter = {
       description:
         "Create an actual attendance record of the given type (for backblast submissions), or change the type of the user's existing one. With no type sent, the record is `pax`.",
     })
+    .output(
+      z.object({
+        success: z.boolean().describe("Always true; a failure throws an error"),
+        attendanceId: z
+          .number()
+          .describe("ID of the created or updated actual attendance record"),
+      }),
+    )
     .handler(async ({ context: ctx, input }) => {
       await assertEditorOnEventOrg({
         ctx,
@@ -466,6 +493,16 @@ export const attendanceRouter = {
       description:
         "Delete all actual attendance records for an event (for backblast re-submission)",
     })
+    .output(
+      z.object({
+        success: z.boolean().describe("Always true; a failure throws an error"),
+        deletedCount: z
+          .number()
+          .describe(
+            "Number of actual attendance records deleted; 0 when the event had none",
+          ),
+      }),
+    )
     .handler(async ({ context: ctx, input }) => {
       await assertEditorOnEventOrg({
         ctx,
@@ -609,9 +646,14 @@ export const attendanceRouter = {
         });
       }
 
-      await ctx.db.transaction((tx) =>
+      const written = await ctx.db.transaction((tx) =>
         writeAttendanceType(tx, attendance.id, attendanceType),
       );
+      if (!written) {
+        throw new ORPCError("NOT_FOUND", {
+          message: "Attendance record not found",
+        });
+      }
 
       return { success: true };
     }),
@@ -717,10 +759,17 @@ export const attendanceRouter = {
         });
       }
 
-      // A Q or Co-Q who steps down stays signed up as PAX.
-      await ctx.db.transaction((tx) =>
+      // A Q or Co-Q who steps down stays signed up as PAX. A record withdrawn
+      // since the lookup is reported as missing, as it would be had the
+      // withdrawal come first.
+      const written = await ctx.db.transaction((tx) =>
         writeAttendanceType(tx, attendance.id, "pax"),
       );
+      if (!written) {
+        throw new ORPCError("NOT_FOUND", {
+          message: "Attendance record not found",
+        });
+      }
 
       return { success: true };
     }),
@@ -761,7 +810,9 @@ export const attendanceRouter = {
       });
 
       return ctx.db.transaction(async (tx) => {
-        // Get all existing planned attendance for this event
+        // Get all existing planned attendance for this event, in id order so
+        // the demotions below lock rows in the same order as any concurrent
+        // call
         const existingAttendance = await tx
           .select({
             id: schema.attendance.id,
@@ -774,7 +825,8 @@ export const attendanceRouter = {
               eq(schema.attendance.eventInstanceId, eventInstanceId),
               eq(schema.attendance.isPlanned, true),
             ),
-          );
+          )
+          .orderBy(asc(schema.attendance.id));
 
         const assignedUserIds = new Set([
           ...(qUserId ? [qUserId] : []),

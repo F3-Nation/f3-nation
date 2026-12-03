@@ -18,7 +18,15 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import { and, eq, inArray, schema, sql } from "@acme/db";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import {
   cleanup,
   createAdminSession,
@@ -73,9 +81,10 @@ describe("Attendance Router", () => {
     });
   });
 
-  afterAll(async () => {
-    // Clean up in reverse order respecting FK constraints
-    for (const attendanceId of createdAttendanceIds.reverse()) {
+  // Deletes every fixture registered so far, in reverse order respecting FK
+  // constraints, and empties the lists
+  const cleanupFixtures = async () => {
+    for (const attendanceId of createdAttendanceIds.splice(0).reverse()) {
       try {
         await db
           .delete(schema.attendanceXAttendanceTypes)
@@ -89,8 +98,12 @@ describe("Attendance Router", () => {
         // Ignore errors during cleanup
       }
     }
-    for (const eventInstanceId of createdEventInstanceIds.reverse()) {
+    for (const eventInstanceId of createdEventInstanceIds.splice(0).reverse()) {
       try {
+        // Attendance the API created without the test registering it
+        await db
+          .delete(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, eventInstanceId));
         await db
           .delete(schema.eventInstances)
           .where(eq(schema.eventInstances.id, eventInstanceId));
@@ -98,21 +111,23 @@ describe("Attendance Router", () => {
         // Ignore errors during cleanup
       }
     }
-    for (const userId of createdUserIds.reverse()) {
+    for (const userId of createdUserIds.splice(0).reverse()) {
       try {
         await cleanup.user(userId);
       } catch {
         // Ignore errors during cleanup
       }
     }
-    for (const orgId of createdOrgIds.reverse()) {
+    for (const orgId of createdOrgIds.splice(0).reverse()) {
       try {
         await cleanup.org(orgId);
       } catch {
         // Ignore errors during cleanup
       }
     }
-  }, 30000); // 30 second timeout for cleanup
+  };
+
+  afterAll(cleanupFixtures, 30000); // 30 second timeout for cleanup
 
   // Helper to create a test AO org with region parent
   const createTestAO = async () => {
@@ -2057,6 +2072,8 @@ describe("Attendance Router", () => {
   // Each write sets attendance.attendance_type and leaves exactly one matching
   // link row, so the sync trigger derives the same type from the links.
   describe("attendance type writes", () => {
+    afterEach(cleanupFixtures, 30000);
+
     const getStored = async (attendanceId: number) => {
       const [row] = await db
         .select({ attendanceType: schema.attendance.attendanceType })
@@ -2194,9 +2211,11 @@ describe("Attendance Router", () => {
       it("should reject Q for a second user on a named attendanceType", async () => {
         const { eventInstanceId, userId } = await setUp();
         const otherQ = await createTestUser();
-        await createPlannedAttendanceWithTypes(eventInstanceId, otherQ!.id, [
-          ATTENDANCE_TYPE_IDS!.Q,
-        ]);
+        const otherQAttendance = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          otherQ!.id,
+          [ATTENDANCE_TYPE_IDS!.Q],
+        );
 
         await expect(
           createTestClient().attendance.createPlanned({
@@ -2206,6 +2225,7 @@ describe("Attendance Router", () => {
           }),
         ).rejects.toMatchObject({ code: "CONFLICT" });
         expect(await countPlannedRecords(eventInstanceId)).toBe(1);
+        expect(await getStored(otherQAttendance.id)).toEqual(stored("q"));
       });
     });
 
@@ -2312,12 +2332,63 @@ describe("Attendance Router", () => {
         expect(await getStored(existing.id)).toEqual(stored("q"));
       });
 
-      it("should record one audit-history update for one type change", async () => {
+      // A link-row write by another writer (the Slack bot, or another API
+      // request) holds FOR KEY SHARE on the record until it commits. Without
+      // the FOR UPDATE lock, the API's link writes would interleave with it.
+      it("should wait for a concurrent link-row writer to commit before writing", async () => {
         const { eventInstanceId, userId } = await setUp();
         const existing = await createPlannedAttendanceWithTypes(
           eventInstanceId,
           userId,
           [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+        let lockHeld!: () => void;
+        const held = new Promise<void>((resolve) => (lockHeld = resolve));
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const holder = db.transaction(async (tx) => {
+          await tx
+            .select({ id: schema.attendance.id })
+            .from(schema.attendance)
+            .where(eq(schema.attendance.id, existing.id))
+            .for("key share");
+          lockHeld();
+          await released;
+        });
+
+        try {
+          await held;
+          let settled = false;
+          const write = createTestClient()
+            .attendance.updateAttendanceTypes({
+              attendanceId: existing.id,
+              attendanceType: "q",
+            })
+            .finally(() => {
+              settled = true;
+            });
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          expect(settled).toBe(false);
+
+          release();
+          await holder;
+          await write;
+        } finally {
+          release();
+          await holder;
+        }
+
+        expect(await getStored(existing.id)).toEqual(stored("q"));
+      });
+
+      // Starts at Co-Q: removing the old link first would pass through pax
+      // (co_q → pax → q) and record two updates.
+      it("should record one audit-history update for one type change", async () => {
+        const { eventInstanceId, userId } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstanceId,
+          userId,
+          [ATTENDANCE_TYPE_IDS!.COQ],
         );
         const countUpdates = async () => {
           const rows = await db.execute<{ count: number }>(
