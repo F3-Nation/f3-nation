@@ -17,8 +17,21 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-import { and, eq, inArray, schema } from "@acme/db";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+vi.mock("../logger", { spy: true });
+
+import { ORPCError } from "@orpc/server";
+import { and, eq, inArray, schema, sql } from "@acme/db";
+import type { AppDb } from "@acme/db/client";
+import { db as appDb } from "@acme/db/client";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
 import {
   cleanup,
   createAdminSession,
@@ -32,6 +45,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
+import { logError } from "../logger";
 
 /**
  * Store attendance type IDs fetched/created during setup
@@ -240,6 +254,20 @@ describe("Attendance Router", () => {
       .where(eq(schema.attendanceXAttendanceTypes.attendanceId, attendanceId));
     return rows.map((row) => row.id).sort((a, b) => a - b);
   };
+
+  // Helper to list why any of a batch of settled calls failed, following
+  // each error's cause chain so a database error shows its own message
+  const rejectionMessages = (results: PromiseSettledResult<unknown>[]) =>
+    results.flatMap((result) => {
+      if (result.status === "fulfilled") return [];
+      const messages: string[] = [];
+      let error: unknown = result.reason;
+      while (error instanceof Error) {
+        messages.push(error.message);
+        error = error.cause;
+      }
+      return [messages.join(" <- ")];
+    });
 
   // Helper to sign in as a plain member
   const signInAs = async (user: {
@@ -613,6 +641,482 @@ describe("Attendance Router", () => {
 
       // Should return same attendance ID
       expect(result2.attendanceId).toBe(result1.attendanceId);
+    });
+
+    // Deletes a user's planned attendance on an event instance (its type
+    // links cascade) when the test ends. Register it before the call that can
+    // create the record, so a failed call or assertion leaves nothing behind.
+    const cleanUpPlannedAttendanceOnFinish = (
+      eventInstanceId: number,
+      userId: number,
+    ) => {
+      onTestFinished(async () => {
+        await db
+          .delete(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, eventInstanceId),
+              eq(schema.attendance.userId, userId),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          );
+      });
+    };
+
+    // Returns a fixture, or fails the test when it wasn't created
+    const required = <T>(value: T | null | undefined, fixture: string): T => {
+      if (value == null) throw new Error(`Test fixture missing: ${fixture}`);
+      return value;
+    };
+
+    it("should keep the record and clear its types when re-sent with none", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      const eventInstance = required(
+        await createTestEventInstance(required(ao, "AO").id),
+        "event instance",
+      );
+      const user = required(await createTestUser(), "user");
+      cleanUpPlannedAttendanceOnFinish(eventInstance.id, user.id);
+      const client = createTestClient();
+
+      const first = await client.attendance.createPlanned({
+        eventInstanceId: eventInstance.id,
+        userId: user.id,
+        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+      });
+
+      const second = await client.attendance.createPlanned({
+        eventInstanceId: eventInstance.id,
+        userId: user.id,
+        attendanceTypeIds: [],
+      });
+
+      expect(second.attendanceId).toBe(first.attendanceId);
+      const links = await db
+        .select()
+        .from(schema.attendanceXAttendanceTypes)
+        .where(
+          eq(
+            schema.attendanceXAttendanceTypes.attendanceId,
+            first.attendanceId,
+          ),
+        );
+      expect(links).toEqual([]);
+    });
+
+    // A double tap or a retry sends the same sign-up twice at once
+    it("should let two concurrent identical sign-ups both succeed with one record", async () => {
+      const { ao } = await createTestAO();
+      const aoId = required(ao, "AO").id;
+      const user = required(await createTestUser(), "user");
+      await signInAs(user);
+
+      const client = createTestClient();
+      const typeIds = [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q];
+
+      // Several event instances, so the race is hit even if one pair of
+      // calls happens not to overlap
+      for (let i = 0; i < 5; i++) {
+        const eventInstance = required(
+          await createTestEventInstance(aoId),
+          "event instance",
+        );
+        cleanUpPlannedAttendanceOnFinish(eventInstance.id, user.id);
+
+        const signUp = () =>
+          client.attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceTypeIds: typeIds,
+          });
+        const results = await Promise.allSettled([signUp(), signUp()]);
+
+        const rows = await db
+          .select({ id: schema.attendance.id })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, eventInstance.id),
+              eq(schema.attendance.userId, user.id),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          );
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(rows).toHaveLength(1);
+        for (const result of results) {
+          if (result.status === "fulfilled") {
+            expect(result.value.attendanceId).toBe(rows[0]!.id);
+          }
+        }
+        expect(await getTypeIds(rows[0]!.id)).toEqual(
+          [...typeIds].sort((a, b) => a - b),
+        );
+      }
+    });
+
+    it("should let two concurrent sign-ups relink an existing record without a conflict", async () => {
+      const { ao } = await createTestAO();
+      const aoId = required(ao, "AO").id;
+      const user = required(await createTestUser(), "user");
+      await signInAs(user);
+
+      const client = createTestClient();
+      const paxOnly = [ATTENDANCE_TYPE_IDS!.PAX];
+      const paxAndQ = [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q].sort(
+        (a, b) => a - b,
+      );
+
+      for (let i = 0; i < 5; i++) {
+        const eventInstance = required(
+          await createTestEventInstance(aoId),
+          "event instance",
+        );
+        cleanUpPlannedAttendanceOnFinish(eventInstance.id, user.id);
+        const existing = await createPlannedAttendanceWithTypes(
+          eventInstance.id,
+          user.id,
+          paxOnly,
+        );
+
+        const results = await Promise.allSettled(
+          [paxAndQ, paxAndQ].map((attendanceTypeIds) =>
+            client.attendance.createPlanned({
+              eventInstanceId: eventInstance.id,
+              userId: user.id,
+              attendanceTypeIds,
+            }),
+          ),
+        );
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(await getTypeIds(existing.id)).toEqual(paxAndQ);
+      }
+    });
+
+    describe("retry", () => {
+      // A Postgres error as the driver surfaces it: the PostgresError, with
+      // its SQLSTATE, wrapped in the query error's cause
+      const pgError = (code: string) =>
+        new Error("Failed query", {
+          cause: Object.assign(new Error("database error"), { code }),
+        });
+
+      // ctx.db is a lazy proxy over the real client; spy on that client
+      const spyOnTransaction = () => {
+        void appDb.transaction;
+        return vi.spyOn(globalThis.db!, "transaction");
+      };
+
+      type Transaction = AppDb["transaction"];
+      type Tx = Parameters<Parameters<Transaction>[0]>[0];
+
+      // Makes the next createPlanned transaction run for real, but calls
+      // `aroundLock` around the query that locks the attendance record:
+      // `before` runs just ahead of it, `after` once it has returned
+      const hookAroundRecordLock = (aroundLock: {
+        before?: () => Promise<void>;
+        after?: () => Promise<void>;
+      }) => {
+        void appDb.transaction;
+        const client = globalThis.db!;
+        const realTransaction = client.transaction.bind(client);
+        const transaction = vi.spyOn(client, "transaction");
+        transaction.mockImplementationOnce((callback, config) =>
+          realTransaction((tx) => {
+            const hookedTx = new Proxy(tx, {
+              get(target, property) {
+                const value: unknown = Reflect.get(target, property, target);
+                if (property !== "select" || typeof value !== "function") {
+                  return typeof value === "function"
+                    ? (value as (...args: unknown[]) => unknown).bind(target)
+                    : value;
+                }
+                // The record lock is the transaction's only select
+                return (...args: Parameters<Tx["select"]>) => {
+                  const builder = target.select(...args);
+                  return new Proxy(builder, {
+                    get(builderTarget, builderProperty) {
+                      if (builderProperty !== "from") {
+                        const builderValue: unknown = Reflect.get(
+                          builderTarget,
+                          builderProperty,
+                        );
+                        return builderValue;
+                      }
+                      return (...fromArgs: Parameters<typeof builder.from>) => {
+                        const query = builderTarget.from(...fromArgs);
+                        const run = query.then.bind(query);
+                        Object.assign(query, {
+                          then: async (
+                            onFulfilled?: (value: unknown) => unknown,
+                            onRejected?: (reason: unknown) => unknown,
+                          ) => {
+                            try {
+                              await aroundLock.before?.();
+                              const rows = await run();
+                              await aroundLock.after?.();
+                              return onFulfilled ? onFulfilled(rows) : rows;
+                            } catch (error) {
+                              if (onRejected) return onRejected(error);
+                              throw error;
+                            }
+                          },
+                        });
+                        return query;
+                      };
+                    },
+                  });
+                };
+              },
+            });
+            return callback(hookedTx);
+          }, config),
+        );
+        return transaction;
+      };
+
+      const setUp = async () => {
+        const { ao } = await createTestAO();
+        const eventInstance = required(
+          await createTestEventInstance(required(ao, "AO").id),
+          "event instance",
+        );
+        const user = required(await createTestUser(), "user");
+        await signInAs(user);
+        cleanUpPlannedAttendanceOnFinish(eventInstance.id, user.id);
+        const input = {
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+        };
+        const plannedRows = () =>
+          db
+            .select({ id: schema.attendance.id })
+            .from(schema.attendance)
+            .where(
+              and(
+                eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+                eq(schema.attendance.userId, input.userId),
+                eq(schema.attendance.isPlanned, true),
+              ),
+            );
+        return { input, plannedRows };
+      };
+
+      it("should retry once after a deadlock", async () => {
+        const { input, plannedRows } = await setUp();
+        const transaction = spyOnTransaction().mockRejectedValueOnce(
+          pgError("40P01"),
+        );
+        try {
+          const result =
+            await createTestClient().attendance.createPlanned(input);
+          const rows = await plannedRows();
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(rows).toEqual([{ id: result.attendanceId }]);
+          expect(await getTypeIds(result.attendanceId)).toEqual(
+            [...input.attendanceTypeIds].sort((a, b) => a - b),
+          );
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should fail with a server error after a second deadlock and not retry other errors", async () => {
+        const { input, plannedRows } = await setUp();
+        const transaction = spyOnTransaction()
+          .mockRejectedValueOnce(pgError("40P01"))
+          .mockRejectedValueOnce(pgError("40P01"));
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toMatchObject({
+            code: "INTERNAL_SERVER_ERROR",
+            cause: { cause: { code: "40P01" } },
+          });
+          expect(transaction).toHaveBeenCalledTimes(2);
+          const deadlockCause: unknown = expect.objectContaining({
+            code: "40P01",
+          });
+          expect(logError).toHaveBeenCalledWith(
+            "api.attendance.create_planned_failed",
+            {
+              eventInstanceId: input.eventInstanceId,
+              userId: input.userId,
+              attempt: 2,
+            },
+            expect.objectContaining({ cause: deadlockCause }),
+          );
+
+          transaction.mockClear();
+          transaction.mockRejectedValueOnce(pgError("XX000"));
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toMatchObject({
+            code: "INTERNAL_SERVER_ERROR",
+            cause: { cause: { code: "XX000" } },
+          });
+          expect(transaction).toHaveBeenCalledTimes(1);
+          expect(await plannedRows()).toEqual([]);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should pass an API error from the transaction through unchanged", async () => {
+        const { input } = await setUp();
+        const apiError = new ORPCError("CONFLICT", { message: "Taken" });
+        const transaction = spyOnTransaction().mockRejectedValueOnce(apiError);
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toBe(apiError);
+          expect(transaction).toHaveBeenCalledTimes(1);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should refuse a type that doesn't exist and leave the record's types as they were", async () => {
+        const { input } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          input.eventInstanceId,
+          input.userId,
+          [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+        const [{ maxTypeId } = { maxTypeId: 0 }] = await db
+          .select({ maxTypeId: sql<number>`max(${schema.attendanceTypes.id})` })
+          .from(schema.attendanceTypes);
+        const transaction = spyOnTransaction();
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned({
+              ...input,
+              attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q, maxTypeId + 1],
+            }),
+          ).rejects.toMatchObject({
+            code: "CONFLICT",
+            cause: { cause: { code: "23503" } },
+          });
+          expect(transaction).toHaveBeenCalledTimes(1);
+          // The delete of the old links rolled back with the failed insert
+          expect(await getTypeIds(existing.id)).toEqual([
+            ATTENDANCE_TYPE_IDS!.PAX,
+          ]);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should start over when the record is deleted before it is locked", async () => {
+        const { input, plannedRows } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          input.eventInstanceId,
+          input.userId,
+          [ATTENDANCE_TYPE_IDS!.PAX],
+        );
+        // The first attempt's insert skips the existing record, then a
+        // concurrent removePlanned deletes it before the lock, so the
+        // attempt finds no record and writes nothing
+        const transaction = hookAroundRecordLock({
+          before: async () => {
+            await db
+              .delete(schema.attendance)
+              .where(eq(schema.attendance.id, existing.id));
+          },
+        });
+        try {
+          const result =
+            await createTestClient().attendance.createPlanned(input);
+          const rows = await plannedRows();
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(rows).toEqual([{ id: result.attendanceId }]);
+          expect(result.attendanceId).not.toBe(existing.id);
+          expect(await getTypeIds(result.attendanceId)).toEqual(
+            [...input.attendanceTypeIds].sort((a, b) => a - b),
+          );
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should back off and retry rather than deadlock another writer of the record's types", async () => {
+        const { input, plannedRows } = await setUp();
+        const existing = await createPlannedAttendanceWithTypes(
+          input.eventInstanceId,
+          input.userId,
+          [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+        );
+        const marker = `other-writer-${uniqueId()}`;
+        let otherWriter: Promise<unknown> | undefined;
+
+        // Once the sign-up holds the record lock, another writer deletes the
+        // record's links in one statement: it locks the PAX link, pauses on
+        // the Q link, and then its trigger waits for the record lock. Only
+        // when it is waiting does the sign-up go on to delete the same links,
+        // so each waits on the other.
+        const transaction = hookAroundRecordLock({
+          after: async () => {
+            // A drizzle query runs each time it is awaited, so start it once
+            otherWriter = Promise.resolve(
+              db.execute(
+                sql.raw(`/* ${marker} */
+                  DELETE FROM attendance_x_attendance_types
+                  WHERE attendance_id = ${existing.id}
+                    AND (attendance_type_id = ${ATTENDANCE_TYPE_IDS!.PAX}
+                      OR (SELECT true FROM pg_sleep(0.1)))`),
+              ),
+            );
+            otherWriter.catch(() => undefined);
+            const deadline = Date.now() + 5000;
+            for (;;) {
+              const waiting = await db.execute(
+                sql`SELECT 1 FROM pg_stat_activity
+                    WHERE wait_event_type = 'Lock'
+                      AND query LIKE ${`%${marker}%`}
+                      AND query NOT LIKE '%pg_stat_activity%'`,
+              );
+              if (waiting.length > 0) return;
+              if (Date.now() > deadline) {
+                throw new Error("The other writer never waited for the lock");
+              }
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+          },
+        });
+        try {
+          const result =
+            await createTestClient().attendance.createPlanned(input);
+          await expect(otherWriter).resolves.toBeDefined();
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(await plannedRows()).toEqual([{ id: existing.id }]);
+          expect(result.attendanceId).toBe(existing.id);
+          expect(await getTypeIds(existing.id)).toEqual(
+            [...input.attendanceTypeIds].sort((a, b) => a - b),
+          );
+        } finally {
+          transaction.mockRestore();
+          await otherWriter?.catch(() => undefined);
+        }
+      });
+
+      it("should fail with a server error when the record keeps disappearing", async () => {
+        const { input, plannedRows } = await setUp();
+        const transaction = spyOnTransaction()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(null);
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+          expect(transaction).toHaveBeenCalledTimes(2);
+          expect(await plannedRows()).toEqual([]);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
     });
 
     it("should throw NOT_FOUND for non-existent event instance", async () => {
