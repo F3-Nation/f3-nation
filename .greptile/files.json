@@ -280,6 +280,11 @@
       "scope": ["packages/api/**"]
     },
     {
+      "path": "docs/specs/slackbot-backblast-weather.md",
+      "description": "Feature spec: Slackbot backblast weather and Gloom Misery Index. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slackbot-nonproduction-profile-privacy.md",
       "description": "Feature spec: Slackbot non-production profile privacy. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
