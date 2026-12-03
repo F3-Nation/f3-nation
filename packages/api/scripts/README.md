@@ -20,7 +20,9 @@ changes of each kind it would make. It only reads. For an active series:
   `series_exception` gets the series' values. Every exception date keeps its
   own (the series' earlier values aren't stored, so there's no telling which
   exception values were deliberate).
-- **Event types:** every date except a closed one gets the series' set.
+- **Event types:** a date without a `series_exception` gets the series' set.
+  Every exception date keeps its own, since an admin may have set them on
+  purpose (and the undo below doesn't put event types back).
 - **New dates:** a series with no future dates (one created through a map
   request) gets four years of them, as series creation does, with the
   series' values, event types and tags.
