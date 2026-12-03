@@ -94,6 +94,7 @@ class ApiAoRepository:
         slack_channel_id: str | None,
         default_location_id: int | None,
         logo_url: str | None = None,
+        clear_description: bool = False,
     ) -> None:
         """Update an existing AO (crupdate POST — all required fields must be sent)."""
         payload: dict = {
@@ -113,7 +114,9 @@ class ApiAoRepository:
             meta = current.meta.copy() if current and current.meta else {}
             meta["slack_channel_id"] = slack_channel_id
             payload["meta"] = meta
-        if description is not None:
+        if clear_description:
+            payload["description"] = None
+        elif description is not None:
             payload["description"] = description
         if default_location_id is not None:
             payload["defaultLocationId"] = default_location_id
