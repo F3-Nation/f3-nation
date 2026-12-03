@@ -74,7 +74,7 @@ def add_custom_field_blocks(
         if safe_get(custom_field, "enabled"):
             output_form.add_block(
                 slack_orm.InputBlock(
-                    element=forms.CUSTOM_FIELD_TYPE_MAP[custom_field["type"]],
+                    element=copy.deepcopy(forms.CUSTOM_FIELD_TYPE_MAP[custom_field["type"]]),
                     action=actions.CUSTOM_FIELD_PREFIX + custom_field["name"],
                     label=custom_field["name"],
                     optional=True,
