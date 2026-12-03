@@ -45,7 +45,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
-import { logError } from "../logger";
+import { logError, logWarn } from "../logger";
 
 /**
  * Store attendance type IDs fetched/created during setup
@@ -825,6 +825,7 @@ describe("Attendance Router", () => {
         const transaction = vi.spyOn(client, "transaction");
         transaction.mockImplementationOnce((callback, config) =>
           realTransaction((tx) => {
+            let selects = 0;
             const hookedTx = new Proxy(tx, {
               get(target, property) {
                 const value: unknown = Reflect.get(target, property, target);
@@ -835,6 +836,12 @@ describe("Attendance Router", () => {
                 }
                 // The record lock is the transaction's only select
                 return (...args: Parameters<Tx["select"]>) => {
+                  selects += 1;
+                  if (selects > 1) {
+                    throw new Error(
+                      "hookAroundRecordLock expects the record lock to be the transaction's only select",
+                    );
+                  }
                   const builder = target.select(...args);
                   return new Proxy(builder, {
                     get(builderTarget, builderProperty) {
@@ -919,6 +926,15 @@ describe("Attendance Router", () => {
           expect(await getTypeIds(result.attendanceId)).toEqual(
             [...input.attendanceTypeIds].sort((a, b) => a - b),
           );
+          expect(logWarn).toHaveBeenCalledWith(
+            "api.attendance.create_planned_retry",
+            {
+              eventInstanceId: input.eventInstanceId,
+              userId: input.userId,
+              attempt: 1,
+              code: "40P01",
+            },
+          );
         } finally {
           transaction.mockRestore();
         }
@@ -991,15 +1007,28 @@ describe("Attendance Router", () => {
           .from(schema.attendanceTypes);
         const transaction = spyOnTransaction();
         try {
-          await expect(
-            createTestClient().attendance.createPlanned({
+          const error: unknown = await createTestClient()
+            .attendance.createPlanned({
               ...input,
               attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q, maxTypeId + 1],
-            }),
-          ).rejects.toMatchObject({
+            })
+            .catch((rejection: unknown) => rejection);
+          expect(error).toMatchObject({
             code: "CONFLICT",
-            cause: { cause: { code: "23503" } },
+            message:
+              "The user, event instance or an attendance type does not exist",
           });
+          // No cause: a client's bad id is not reported as a server fault
+          expect((error as Error).cause).toBeUndefined();
+          expect(logWarn).toHaveBeenCalledWith(
+            "api.attendance.create_planned_missing_reference",
+            {
+              eventInstanceId: input.eventInstanceId,
+              userId: input.userId,
+              constraint:
+                "attendance_x_attendance_types_attendance_type_id_fkey",
+            },
+          );
           expect(transaction).toHaveBeenCalledTimes(1);
           // The delete of the old links rolled back with the failed insert
           expect(await getTypeIds(existing.id)).toEqual([
@@ -1096,6 +1125,10 @@ describe("Attendance Router", () => {
           expect(await getTypeIds(existing.id)).toEqual(
             [...input.attendanceTypeIds].sort((a, b) => a - b),
           );
+          expect(logWarn).toHaveBeenCalledWith(
+            "api.attendance.create_planned_retry",
+            expect.objectContaining({ attempt: 1, code: "55P03" }),
+          );
         } finally {
           transaction.mockRestore();
           await otherWriter?.catch(() => undefined);
@@ -1110,8 +1143,20 @@ describe("Attendance Router", () => {
         try {
           await expect(
             createTestClient().attendance.createPlanned(input),
-          ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+          ).rejects.toMatchObject({
+            code: "INTERNAL_SERVER_ERROR",
+            message:
+              "The attendance record was deleted while it was being saved",
+          });
           expect(transaction).toHaveBeenCalledTimes(2);
+          expect(logError).toHaveBeenCalledWith(
+            "api.attendance.create_planned_record_vanished",
+            {
+              eventInstanceId: input.eventInstanceId,
+              userId: input.userId,
+              attempt: 2,
+            },
+          );
           expect(await plannedRows()).toEqual([]);
         } finally {
           transaction.mockRestore();

@@ -12,7 +12,7 @@ import {
   assertSelfOrEditorOnEventOrg,
 } from "../lib/attendance-auth";
 import { getPgError, isForeignKeyViolationError } from "../lib/user";
-import { logError } from "../logger";
+import { logError, logWarn } from "../logger";
 import { protectedProcedure } from "../shared";
 
 /**
@@ -41,8 +41,8 @@ const RETRIED_SQLSTATES = new Set(["40P01", "55P03"]);
 /**
  * How long createPlanned waits for any one lock. Kept below Postgres's
  * deadlock_timeout (1s by default) so that when a sign-up and another writer
- * wait on each other, the sign-up gives up first and retries, and Postgres
- * never has to abort the other writer.
+ * wait on each other, the sign-up normally gives up first and retries, rather
+ * than Postgres aborting the other writer.
  */
 const PLANNED_ATTENDANCE_LOCK_TIMEOUT = "500ms";
 
@@ -105,8 +105,8 @@ async function assertNoOtherQ(
  * Other link writers (the other attendance endpoints and the Slack bot) go the
  * other way: they change link rows and the trigger then locks the record, so
  * a sign-up and one of them can wait on each other. No single order suits
- * both, so the sign-up is the one that backs off: its lock_timeout expires
- * before Postgres's deadlock check would pick a victim, and it retries once
+ * both, so the sign-up is the one that backs off: its lock_timeout normally
+ * expires before Postgres's deadlock check would pick a victim, and it retries once
  * the other writer has committed. It also retries when the record is deleted
  * between the insert and the lock.
  */
@@ -185,14 +185,27 @@ async function upsertPlannedAttendance(
         !isLastAttempt &&
         RETRIED_SQLSTATES.has(getPgError(error)?.code ?? "")
       ) {
+        logWarn("api.attendance.create_planned_retry", {
+          eventInstanceId: input.eventInstanceId,
+          userId: input.userId,
+          attempt,
+          code: getPgError(error)?.code,
+        });
         continue;
       }
       if (error instanceof ORPCError) throw error;
-      // A type id or user id that doesn't exist
+      // A user, event instance or attendance type id that doesn't exist.
+      // A client error: log the constraint (a schema name, not PII) and leave
+      // out the cause so the handler doesn't report it as a server fault.
       if (isForeignKeyViolationError(error)) {
+        logWarn("api.attendance.create_planned_missing_reference", {
+          eventInstanceId: input.eventInstanceId,
+          userId: input.userId,
+          constraint: getPgError(error)?.constraint_name,
+        });
         throw new ORPCError("CONFLICT", {
-          message: "The user or an attendance type does not exist",
-          cause: error,
+          message:
+            "The user, event instance or an attendance type does not exist",
         });
       }
       logError(
@@ -212,8 +225,13 @@ async function upsertPlannedAttendance(
 
     if (attendanceId !== null) return attendanceId;
     if (isLastAttempt) {
+      logError("api.attendance.create_planned_record_vanished", {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attempt,
+      });
       throw new ORPCError("INTERNAL_SERVER_ERROR", {
-        message: "Failed to create attendance record",
+        message: "The attendance record was deleted while it was being saved",
       });
     }
   }

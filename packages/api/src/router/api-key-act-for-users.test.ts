@@ -10,6 +10,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 
 import type { Session } from "@acme/auth";
 import { and, eq, schema, sql } from "@acme/db";
+import { db as appDb } from "@acme/db/client";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -129,6 +130,81 @@ describe("apiKey.grantActForUsers and apiKey.revokeActForUsers", () => {
         orgId: F3_NATION_ORG_ID,
       }),
     ).resolves.toMatchObject({ removed: false });
+  });
+
+  // Other test files may create the role first, so whether a grant creates
+  // it would otherwise depend on file order. Here the grant runs in a
+  // transaction that first removes the role, then rolls back, so the shared
+  // database keeps its own role row.
+  it("creates the act-for-users role on the first grant when it doesn't exist", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const apiKeyId = await createKey();
+    const roleRows = () =>
+      db
+        .select({ id: schema.roles.id, description: schema.roles.description })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, "act_for_users"));
+    const before = await roleRows();
+
+    const rollback = new Error("roll back the role-creation test");
+    let created: { id: number; description: string | null }[] = [];
+    let grants: { orgId: number }[] = [];
+    void appDb.transaction;
+    const client = globalThis.db!;
+    const realTransaction = client.transaction.bind(client);
+    const transaction = vi.spyOn(client, "transaction");
+    transaction.mockImplementationOnce((callback, config) =>
+      realTransaction(async (tx) => {
+        const existing = await tx
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, "act_for_users"));
+        for (const { id } of existing) {
+          await tx
+            .delete(schema.rolesXApiKeysXOrg)
+            .where(eq(schema.rolesXApiKeysXOrg.roleId, id));
+          await tx.delete(schema.roles).where(eq(schema.roles.id, id));
+        }
+        await callback(tx);
+        created = await tx
+          .select({
+            id: schema.roles.id,
+            description: schema.roles.description,
+          })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, "act_for_users"));
+        grants = await tx
+          .select({ orgId: schema.rolesXApiKeysXOrg.orgId })
+          .from(schema.rolesXApiKeysXOrg)
+          .where(
+            and(
+              eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId),
+              eq(schema.rolesXApiKeysXOrg.roleId, created[0]?.id ?? -1),
+            ),
+          );
+        throw rollback;
+      }, config).catch((error: unknown) => {
+        if (error !== rollback) throw error;
+      }),
+    );
+    try {
+      await expect(
+        createTestClient().apiKey.grantActForUsers({
+          id: apiKeyId,
+          orgId: regionId,
+        }),
+      ).resolves.toEqual({ apiKeyId, orgId: regionId });
+    } finally {
+      transaction.mockRestore();
+    }
+
+    expect(created.map((role) => role.description)).toEqual([
+      "Lets an API key call the API on behalf of an F3 user",
+    ]);
+    expect(before.map((role) => role.id)).not.toContain(created[0]!.id);
+    expect(grants).toEqual([{ orgId: regionId }]);
+    expect(await roleRows()).toEqual(before);
+    expect(await actForGrants(apiKeyId)).toEqual([]);
   });
 
   it("refuses an admin who isn't a nation admin, leaving no grant", async () => {
