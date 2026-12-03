@@ -328,11 +328,15 @@ shared editor without treating it as a new persisted organization field.
   does not require suppressing authentication work already performed there.
 
 - **AC-24** — GIVEN an organization editor with unsaved fields or a selected
-  logo WHEN the same record reloads in the background THEN the draft and logo
-  selection remain unchanged. Saving submits the draft, including any confirmed
-  password vault change. An untouched editor adopts refreshed record data,
-  including when opened from cache. Opening a different organization initializes
-  a new draft from that record and clears the previous logo selection.
+  logo WHEN the same record reloads in the background THEN edited fields and
+  the logo selection remain unchanged, while untouched fields adopt the latest
+  record values. This prevents saving a draft from silently undoing another
+  admin's changes, including password vault access settings. Saving submits
+  the combined values, retaining any confirmed vault edit. An untouched editor
+  adopts refreshed record data, including when opened from cache. The first
+  successful load supplies the existing record's ID even if editing began
+  before it arrived. Opening a different organization initializes a new draft
+  from that record and clears the previous logo selection.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -365,6 +369,10 @@ mutation regressions must verify that persisted data is unchanged.
   write authorization.
 
 ## 7. Critical-path test cases
+
+- Editor refreshes: preserve edited fields and selected logos, adopt concurrent
+  changes to untouched fields, hydrate delayed initial loads, and clear the
+  previous draft when switching records (AC-24).
 
 - Sector and Area: open existing record, validate, rename/save/reopen, preserve
   untouched data, cancel, and retry after unauthorized/general save failure.

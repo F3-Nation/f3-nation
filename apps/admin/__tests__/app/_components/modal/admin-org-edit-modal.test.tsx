@@ -1531,6 +1531,103 @@ describe.each(["nation", "region", "ao"] as const)(
   },
 );
 
+it("rejects an invalid AO parent selection without replacing its saved parent", async () => {
+  mount("ao", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  fireEvent.change(parentSelect(), { target: { value: "" } });
+  expect(mocks.error).toHaveBeenCalledExactlyOnceWith("Invalid orgId");
+  save();
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+  expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+    id: 40,
+    parentId: record.parentId,
+  });
+});
+
+it("keeps an AO draft and supplies fallback feedback for a non-Error save rejection", async () => {
+  mocks.save.mockRejectedValueOnce({ code: "SYNTHETIC_FAILURE" });
+  mount("ao", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  fireEvent.change(field("Name"), { target: { value: "Retry this draft" } });
+  save();
+  await waitFor(() =>
+    expect(mocks.error).toHaveBeenCalledWith("Failed to update ao"),
+  );
+  expect(field("Name").value).toBe("Retry this draft");
+  save();
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+  expect(mocks.save.mock.calls[1]![0]).toMatchObject({
+    id: 40,
+    name: "Retry this draft",
+  });
+});
+
+it.each(["region", "ao"] as const)(
+  "hydrates the existing %s ID after an edit made during its initial request",
+  async (type) => {
+    let resolveRecord!: (value: unknown) => void;
+    mocks.byId.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRecord = resolve;
+      }),
+    );
+    mount(type, record.id);
+    fireEvent.change(field("Name"), {
+      target: { value: "Typed before loading" },
+    });
+    await act(async () => {
+      resolveRecord({ org: record });
+    });
+    await waitFor(() => expect(field("ID").value).toBe("40"));
+    fireEvent.change(field("Name"), { target: { value: "Loaded draft" } });
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      name: "Loaded draft",
+      orgType: type,
+    });
+  },
+);
+
+it.each([true, false])(
+  "adopts a concurrent vault change to %s when only the name was edited",
+  async (enabled) => {
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        meta: { ...record.meta, password_vault_enabled: !enabled },
+      },
+    });
+    mount("region", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(field("Name"), { target: { value: "My name edit" } });
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        meta: { ...record.meta, password_vault_enabled: enabled },
+      },
+    });
+    await act(async () => {
+      await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Password vault" })
+        .getAttribute("aria-checked"),
+    ).toBe(String(enabled));
+    expect(field("Name").value).toBe("My name edit");
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      name: "My name edit",
+      meta: { ...record.meta, password_vault_enabled: enabled },
+    });
+  },
+);
+
 it("refreshes an untouched cached Region before saving its name and vault state", async () => {
   const client = createTestQueryClient();
   const cached = {
@@ -1775,6 +1872,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...record,
       name: "Unsaved name",
+      isActive: false,
       logoUrl: "https://example.com/new-logo.png",
       badImage: false,
       orgType: type,
@@ -1784,7 +1882,33 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
       },
     });
   });
-  it("keeps a logo-only draft when refreshed fields change", async () => {
+  it("hydrates the existing record after a logo is picked during its initial load", async () => {
+    let resolveRecord!: (value: unknown) => void;
+    mocks.byId.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRecord = resolve;
+      }),
+    );
+    const view = mount(type, record.id);
+    const file = new File(["synthetic"], "logo.png", { type: "image/png" });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [file] },
+    });
+    await act(async () => {
+      resolveRecord({ org: record });
+    });
+    await waitFor(() => expect(field("ID").value).toBe("40"));
+    fireEvent.load(screen.getByAltText(`${label} Logo`));
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.upload).toHaveBeenCalledExactlyOnceWith({ file, orgId: 40 });
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      name: record.name,
+      orgType: type,
+    });
+  });
+  it("keeps a picked logo while refreshing untouched fields", async () => {
     const view = mount(type, record.id);
     await waitFor(() => expect(field("Name").value).toBe(record.name));
     const file = new File(["synthetic"], "logo.png", { type: "image/png" });
@@ -1802,7 +1926,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
         screen.queryByRole("button", { name: `Deactivate ${label}` }),
       ).toBeNull(),
     );
-    expect(field("Name").value).toBe(record.name);
+    expect(field("Name").value).toBe("External name");
     expect(screen.getByAltText(`${label} Logo`).getAttribute("src")).toBe(
       "blob:preview",
     );
@@ -1812,9 +1936,9 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     expect(mocks.upload).toHaveBeenCalledExactlyOnceWith({ file, orgId: 40 });
     expect(mocks.save.mock.calls[0]![0]).toMatchObject({
       id: 40,
-      name: record.name,
+      name: "External name",
       logoUrl: "https://example.com/new-logo.png",
-      isActive: true,
+      isActive: false,
     });
   });
   it("loads another record and releases the previous draft's logo", async () => {

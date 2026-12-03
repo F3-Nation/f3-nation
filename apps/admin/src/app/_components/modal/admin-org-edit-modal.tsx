@@ -257,36 +257,36 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     },
   });
 
-  const { isDirty } = form.formState;
-
   useEffect(() => {
-    if (id != null && id >= 0 && !org) return;
-    // Refresh untouched forms from current data, including on cached reopen.
-    // Keep an edited draft or picked logo until its keyed editor unmounts.
-    if (isDirty || selectedLogoFile) return;
+    if (id != null && id >= 0 && org?.id !== id) return;
+    // Keep edited fields while refreshing untouched values so saving a draft
+    // does not undo concurrent changes, such as another admin disabling a vault.
     // Normalize missing metadata to null; nested edits create an object.
     // badImage is omitted here; logo schemas default it to false on submit.
-    form.reset({
-      ...(config.retainLoadedFields ? org : {}),
-      id: org?.id ?? undefined,
-      name: org?.name ?? config.defaultName,
-      ...(config.parentTypes.length > 0
-        ? { parentId: org?.parentId ?? -1 }
-        : {}),
-      defaultLocationId: org?.defaultLocationId ?? null,
-      isActive: org?.isActive ?? true,
-      description: org?.description ?? "",
-      ...(config.retainLogo ? { logoUrl: org?.logoUrl ?? null } : {}),
-      website: org?.website ?? null,
-      email: org?.email ?? null,
-      phone: org?.phone ?? null,
-      twitter: org?.twitter ?? null,
-      facebook: org?.facebook ?? null,
-      instagram: org?.instagram ?? null,
-      lastAnnualReview: org?.lastAnnualReview ?? null,
-      meta: org?.meta ?? null,
-    });
-  }, [form, org, config, id, isDirty, selectedLogoFile]);
+    form.reset(
+      {
+        ...(config.retainLoadedFields ? org : {}),
+        id: org?.id ?? undefined,
+        name: org?.name ?? config.defaultName,
+        ...(config.parentTypes.length > 0
+          ? { parentId: org?.parentId ?? -1 }
+          : {}),
+        defaultLocationId: org?.defaultLocationId ?? null,
+        isActive: org?.isActive ?? true,
+        description: org?.description ?? "",
+        ...(config.retainLogo ? { logoUrl: org?.logoUrl ?? null } : {}),
+        website: org?.website ?? null,
+        email: org?.email ?? null,
+        phone: org?.phone ?? null,
+        twitter: org?.twitter ?? null,
+        facebook: org?.facebook ?? null,
+        instagram: org?.instagram ?? null,
+        lastAnnualReview: org?.lastAnnualReview ?? null,
+        meta: org?.meta ?? null,
+      },
+      { keepDirtyValues: true },
+    );
+  }, [form, org, config, id]);
 
   useEffect(
     () => () => {
