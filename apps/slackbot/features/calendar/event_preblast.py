@@ -1059,7 +1059,9 @@ def send_preblast(
     notes = [note for note in (warning, PREBLAST_IMAGE_NOT_SHOWN_TEXT if photo_not_shown else None) if note]
 
     poster = poster_label or f"<@{slack_user_id or 'app'}>"
-    log_msg = f":mega: Preblast {action_text} for *{event.name}* on *{event.start_date}* by {poster}"
+    log_msg = (
+        f":mega: Preblast {action_text} for *{escape_mrkdwn(event.name or '')}* on *{event.start_date}* by {poster}"
+    )
     user_msg = f"Preblast {action_text}"
     posted = mode in (PostMode.POST_NEW, PostMode.POST_NEW_CHANNEL, PostMode.UPDATE_EXISTING)
     if not same_workspace and posted and outcome == "success":
@@ -1236,7 +1238,7 @@ def build_preblast_info(
     event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
 
     event_details = (
-        f"*Preblast: {event.name}*"
+        f"*Preblast: {escape_mrkdwn(event.name or '')}*"
         f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
         f"\n*Time:* {event.start_time or 'TBD'}"
         f"\n*Where:* {location_display or 'TBD'}"

@@ -114,22 +114,27 @@ region decides whether PAX from other regions may take its Qs this way.
   title, preblast text, photo, a Take myself off Q button, and the choice to
   send it now or a day before (or, once posted, to update or repost it). It
   has no location, event tag, start time, Co-Q or channel inputs. A preblast
-  not yet written starts from the event region's template. When that region is
+  not yet written starts from the event region's template. Mentions and
+  channel links already in the preblast or template show as F3 names (or "a
+  PAX") and plain text, and stay that way once saved. When that region is
   not on Slack or has no channel for the preblast, the form says it will be
   saved but not posted.
 - **AC-13b** — GIVEN the form of AC-13a WHEN submitted THEN the title,
   preblast text and photo are saved and nothing else about the event changes.
   User mentions in the text become the mentioned PAX's F3 name (or "a PAX"), channel
   and group mentions become plain text, and `@here`, `@channel` and
-  `@everyone` become plain text that notifies no one. When it is sent now, or
+  `@everyone` become plain text that notifies no one. The title can't mention
+  anyone either: it shows as typed. When it is sent now, or
   was already posted, it is posted or updated in the event region's channel
   through that workspace's bot, named after the Q's account there or else in
   their own workspace, and that region's bot log names the member as AC-12
   does. The result shows in the member's workspace without a link to the post.
 - **AC-13c** — GIVEN the form of AC-13a WHEN the member is no longer the
-  event's Q or Co-Q, or the event is private, closed or inactive (itself, its
-  AO or its region), at opening or at submit THEN nothing is saved or posted
-  and the member is told why.
+  event's Q or Co-Q, or the event is private, closed, inactive (itself, its
+  AO or its region) or deleted, when it opens from `/preblast` or at submit
+  THEN nothing is saved or posted and the member is told why. From the
+  calendar, AC-16 applies before the form opens. A form Slack can't show says
+  the preblast couldn't load.
 - **AC-13d** — GIVEN the form of AC-13a WHEN the member chooses Take myself
   off Q THEN their Q is removed, the form gives way to a notice, and the
   event's preblast post is updated as in AC-11 and AC-17, never posting a new

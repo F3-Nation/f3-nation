@@ -43,9 +43,10 @@ from utilities.helper_functions import (
 from utilities.slack import actions
 from utilities.slack_tokens.client import slack_client_for_team
 
+NOT_FOUND_TEXT = "This event no longer exists."
 NOT_OTHER_REGION_TEXT = "This event isn't in another region, so edit its preblast from the calendar."
 NOT_OPEN_TEXT = "This event is no longer open to other regions, so its preblast can't be edited here."
-NOT_Q_TEXT = "Only the event's Q can edit its preblast from another region."
+NOT_Q_TEXT = "Only the event's Q or a Co-Q can edit its preblast from another region."
 
 
 _CHANNEL_LINK = re.compile(r"<#[^|>]+(?:\|([^>]*))?>")
@@ -139,7 +140,9 @@ def _refusal(event_instance_id: int, user_id: int, viewer_region_id: int | None,
     calendar or form was drawn.
     """
     event_region_id = get_event_region_id(event_instance_id)
-    if event_region_id is None or event_region_id == viewer_region_id:
+    if event_region_id is None:
+        reason = NOT_FOUND_TEXT
+    elif event_region_id == viewer_region_id:
         reason = NOT_OTHER_REGION_TEXT
     elif not is_event_open_to_other_regions(event_instance_id):
         reason = NOT_OPEN_TEXT
@@ -190,20 +193,40 @@ def open_other_region_preblast_form(
         can_post = target_settings is not None and bool(
             get_preblast_channel(target_settings, PreblastInfo(event, [], [], []))
         )
+        # The stored preblast and the template were written in the event region's workspace, whose IDs don't resolve
+        # in the member's: shown as text, they read as that region wrote them and survive a save from here.
+        team_id = getattr(target_settings, "team_id", None)
+        place = "the event region's Slack"
+        template = getattr(target_settings, "preblast_moleskin_template", None)
+        if event.preblast_rich:
+            event = event.model_copy(
+                update={
+                    "preblast_rich": foreign_references_as_text([event.preblast_rich], team_id, event.org_name, place)[
+                        0
+                    ]
+                }
+            )
+        if template:
+            template = foreign_references_as_text([template], team_id, event.org_name, place)[0]
         form = PreblastViews.build_other_region_preblast_form(
             event,
             region_name=_region_name(event_region_id),
             can_post=can_post,
-            preblast_moleskin_template=getattr(target_settings, "preblast_moleskin_template", None),
+            preblast_moleskin_template=template,
         )
-        form.update_modal(
-            client=client,
-            view_id=view_id,
-            title_text="Edit Event Preblast",
-            submit_button_text="Update",
-            parent_metadata={"event_instance_id": event_instance_id},
-            callback_id=actions.OTHER_REGION_PREBLAST_CALLBACK_ID,
-        )
+        # update_modal logs and swallows Slack's errors, returning None, so a rejected form is caught here.
+        if (
+            form.update_modal(
+                client=client,
+                view_id=view_id,
+                title_text="Edit Event Preblast",
+                submit_button_text="Update",
+                parent_metadata={"event_instance_id": event_instance_id},
+                callback_id=actions.OTHER_REGION_PREBLAST_CALLBACK_ID,
+            )
+            is None
+        ):
+            raise RuntimeError("Slack rejected the form")
     except Exception as e:
         logger.error(f"Error loading the preblast form of event instance {event_instance_id} of another region: {e}")
         client.views_update(
@@ -325,8 +348,12 @@ def handle_other_region_preblast_remove_q(
         logger.error(f"Error taking the Q off event instance {event_instance_id} of another region: {e}")
         notice(":warning: We couldn't take you off the Q. Please try again.")
         return
-    notice("You're off the Q of this event.")
+    # The post is updated first: the Q is already removed, and a failed notice mustn't leave the post showing them.
     event_region_id = get_event_region_id(event_instance_id)
     home.update_other_region_preblast_post(
         logger, context, event_instance_id, event_region_id, slack_user_id, user_id, None
     )
+    try:
+        notice("You're off the Q of this event.")
+    except Exception as e:
+        logger.error(f"Error confirming the Q came off event instance {event_instance_id} of another region: {e}")

@@ -214,6 +214,7 @@ def test_a_region_with_nowhere_to_post_gets_a_form_that_only_saves(brook, settin
         ({"is_q": False}, "Only the event's Q"),
         ({"is_open": False}, "no longer open"),
         ({"region_id": 1}, "isn't in another region"),
+        ({"region_id": None}, "no longer exists"),
     ],
 )
 def test_the_form_is_refused_to_anyone_but_the_q_of_an_open_event_of_another_region(brook, change, says):
@@ -246,7 +247,7 @@ def test_a_form_that_fails_to_load_says_so(brook):
 # ── Posting through the event region's workspace ────────────────────────────
 
 
-def _send_across(*, q_slack_id: str | None, mode=None, preblast_ts=None):
+def _send_across(*, q_slack_id: str | None, mode=None, preblast_ts=None, name="The Grind"):
     from application.preblast import PreblastPostDecision
     from application.preblast.service import PostMode
     from features.calendar import event_preblast
@@ -255,7 +256,7 @@ def _send_across(*, q_slack_id: str | None, mode=None, preblast_ts=None):
     viewer_client, target_client = MagicMock(), MagicMock()
     target_client.chat_postMessage.return_value = {"ts": "1761800000.000100"}
     info = event_preblast.PreblastInfo(
-        event_record=_event(preblast_ts=preblast_ts),
+        event_record=_event(preblast_ts=preblast_ts, name=name),
         attendance_records=[{"user_id": 42, "attendance_type": event_preblast.Attendance_Type.q}],
         preblast_blocks=[{"type": "section", "text": {"type": "mrkdwn", "text": "*Preblast: The Grind*"}}],
         action_blocks=[],
@@ -473,9 +474,13 @@ def test_a_preblast_sent_later_is_saved_without_posting(saving):
 
 
 def test_a_region_not_on_slack_saves_the_preblast_without_posting(saving):
+    # Posted earlier, before the region left Slack: there is no workspace to update it in.
+    saving.event = _event(preblast_ts=1700000000.0001)
     saving.settings = None
 
-    orp.handle_other_region_preblast_edit(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+    orp.handle_other_region_preblast_edit(
+        _submit_body(update_mode="Update preblast"), MagicMock(), MagicMock(), {}, HOME_REGION
+    )
 
     assert _saved(saving)["name"] == "Coupon Carnage"
     saving.send_preblast.assert_not_called()
@@ -661,3 +666,108 @@ def test_the_form_and_its_off_the_q_button_are_routed():
         False,
         False,
     )
+
+
+# ── Review fixes ────────────────────────────────────────────────────────────
+
+
+def test_the_regions_own_mentions_are_shown_as_text_so_a_save_keeps_them_readable(brook):
+    """The stored preblast was written in Brook's workspace; its IDs mean nothing in the viewer's, where saving would
+    otherwise turn every one of them into "a PAX"."""
+    brook.event = _event(
+        org_name="Brook AO",
+        preblast_rich={
+            "type": "rich_text",
+            "elements": [
+                {
+                    "type": "rich_text_section",
+                    "elements": [
+                        {"type": "user", "user_id": "U_BROOK_Q"},
+                        {"type": "channel", "channel_id": "C_BROOK_AO"},
+                    ],
+                }
+            ],
+        },
+    )
+    brook.database.find_join_records2.return_value = [
+        (SimpleNamespace(slack_id="U_BROOK_Q"), SimpleNamespace(f3_name="Pickle"))
+    ]
+    client = _loading_client()
+
+    orp.open_other_region_preblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7)
+
+    blocks = json.dumps(client.views_update.call_args.kwargs["view"]["blocks"])
+    assert '"text": "Pickle"' in blocks
+    assert "U_BROOK_Q" not in blocks and "C_BROOK_AO" not in blocks
+    # Names are looked up among Brook's workspace members.
+    filters = brook.database.find_join_records2.call_args.args[2]
+    assert "T_200" in str(filters[2].compile(compile_kwargs={"literal_binds": True}))
+
+
+def test_brooks_template_is_shown_with_its_mentions_as_text(brook):
+    brook.settings = _brook_settings(
+        preblast_moleskin_template={
+            "type": "rich_text",
+            "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "U_BROOK_SITEQ"}]}],
+        }
+    )
+    client = _loading_client()
+
+    orp.open_other_region_preblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7)
+
+    blocks = json.dumps(client.views_update.call_args.kwargs["view"]["blocks"])
+    assert "U_BROOK_SITEQ" not in blocks
+    assert '"text": "a PAX"' in blocks
+
+
+def test_a_form_slack_rejects_says_it_could_not_load(brook):
+    from slack_sdk.errors import SlackApiError
+
+    client = _loading_client()
+    client.views_update.side_effect = [SlackApiError("rejected", {"error": "invalid_blocks"}), {"ok": True}]
+    logger = MagicMock()
+
+    orp.open_other_region_preblast_form(_open_body(), client, logger, HOME_REGION, 7)
+
+    last = client.views_update.call_args.kwargs
+    assert last["view_id"] == "V_FORM"
+    assert "couldn't load" in json.dumps(last["view"]["blocks"])
+    assert "event instance 7" in logger.error.call_args.args[0]
+
+
+def test_a_title_cannot_mention_anyone_in_the_bot_log():
+    _viewer, _target, calls = _send_across(q_slack_id="U_THERE", name="<!channel> <@U_SOMEONE>")
+
+    log = calls.post_bot_log.call_args.kwargs["text"]
+    assert "<!channel>" not in log and "<@U_SOMEONE>" not in log
+    assert "&lt;!channel&gt;" in log
+
+
+def test_taking_off_the_q_updates_the_post_even_when_the_notice_fails(removing):
+    from slack_sdk.errors import SlackApiError
+
+    client = MagicMock()
+    client.views_update.side_effect = SlackApiError("gone", {"error": "not_found"})
+    logger = MagicMock()
+
+    orp.handle_other_region_preblast_remove_q(_remove_q_body(), client, logger, {}, HOME_REGION)
+
+    removing.preblast_service.remove_q.assert_called_once_with(7, 42)
+    removing.update_post.assert_called_once()
+    assert "event instance 7" in logger.error.call_args.args[0]
+
+
+def test_a_title_cannot_mention_anyone_in_the_post(monkeypatch):
+    from features.calendar import event_preblast
+
+    event_service = MagicMock()
+    event_service.get_by_id.return_value = _event(name="<!channel> Coupons", preblast="Bring one.")
+    attendance_service = MagicMock()
+    attendance_service.get_planned_for_event_instance.return_value = []
+    monkeypatch.setattr(event_preblast, "_build_event_instance_service", lambda: event_service)
+    monkeypatch.setattr(event_preblast, "_build_attendance_service", lambda: attendance_service)
+
+    info = event_preblast.build_preblast_info(None, MagicMock(), MagicMock(), {}, _brook_settings(), 7)
+
+    summary = info.preblast_blocks[0]["text"]["text"]
+    assert summary.startswith("*Preblast: &lt;!channel&gt; Coupons*")
