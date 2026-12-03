@@ -239,7 +239,7 @@ describe("VirtualizedCombobox value sync", () => {
   });
 
   it("scrolls the active choice into view when navigating to either end", async () => {
-    // CommandGroup contributes 4px of padding above and below the virtual rows.
+    // Model wrapper padding so clipped rows fail the visibility assertions.
     const groupPadding = 4;
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(88);
     vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(

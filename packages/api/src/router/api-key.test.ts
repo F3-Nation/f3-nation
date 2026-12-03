@@ -26,6 +26,7 @@ import {
   cleanup,
   createAdminSession,
   createMixedOrgTree,
+  createNationAdminSession,
   createTestClient,
   db,
   getOrCreateF3NationOrg,
@@ -68,7 +69,7 @@ describe("API Key Router", () => {
 
   describe("list", () => {
     it("returns no keys when the key table is empty regardless of other test fixtures", async () => {
-      await mockAuthWithSession(await createAdminSession());
+      await mockAuthWithSession(await createNationAdminSession());
       const before = await db
         .select({ id: schema.apiKeys.id })
         .from(schema.apiKeys)
