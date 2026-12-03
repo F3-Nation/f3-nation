@@ -24,6 +24,7 @@ export default {
         "db-python",
         "env",
         "health",
+        "logger",
         "mail",
         "observability",
         "security-headers",
