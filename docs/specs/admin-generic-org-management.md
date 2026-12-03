@@ -331,6 +331,12 @@ AC-1 through AC-11 form the first review boundary. Completion of #919 requires
 all criteria plus source inspection confirming that one shared table and one
 shared editor replace the five duplicate implementations.
 
+- **AC-24** — GIVEN an organization editor with unsaved fields or a selected
+  logo WHEN the same record reloads in the background THEN the draft and logo
+  selection remain unchanged. Saving submits the draft, including any confirmed
+  password vault change. Opening a different organization initializes a new
+  draft from that record and clears the previous logo selection.
+
 ## 5. Roles & authorization (RBAC)
 
 Keep the existing API procedures and permission checks authoritative. Showing

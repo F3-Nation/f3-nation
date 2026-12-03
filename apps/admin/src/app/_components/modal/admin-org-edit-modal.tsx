@@ -235,14 +235,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
-  // Drop any picked logo whenever org.byId returns a new org object (first
-  // load, or a refetch with changed data), matching the form.reset effect.
-  const [loadedOrg, setLoadedOrg] = useState(org);
-  if (org !== loadedOrg) {
-    setLoadedOrg(org);
-    setSelectedLogoFile(null);
-    setLogoPreviewUrl(null);
-  }
+  const formInitialized = useRef(false);
   const form = useForm({
     schema,
     defaultValues: {
@@ -266,9 +259,13 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   });
 
   useEffect(() => {
-    // Preserve the original editors' reset contract: missing metadata becomes
-    // null, even where the initial default is {}. React Hook Form creates an
-    // object when a nested metadata field is edited. Logo editors omit
+    // The keyed editor owns one draft. Background data must not replace edits
+    // or a picked logo; a different record mounts a fresh editor.
+    if (formInitialized.current || (id != null && id >= 0 && !org)) return;
+    formInitialized.current = true;
+    // Normalize missing metadata to null, even where the initial default is
+    // {}. React Hook Form creates an object when a nested metadata field is
+    // edited. Logo editors omit
     // badImage here; their schema supplies false on submission when absent.
     form.reset({
       ...(config.retainLoadedFields ? org : {}),
@@ -290,7 +287,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       lastAnnualReview: org?.lastAnnualReview ?? null,
       meta: org?.meta ?? null,
     });
-  }, [form, org, config]);
+  }, [form, org, config, id]);
 
   useEffect(
     () => () => {

@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -1531,6 +1531,65 @@ describe.each(["nation", "region", "ao"] as const)(
   },
 );
 
+it("refuses to submit a Region draft against a mismatched reloaded record", async () => {
+  mount("region", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  fireEvent.change(field("Name"), { target: { value: "Unsaved Region" } });
+  mocks.byId.mockResolvedValue({ org: { ...record, id: 41 } });
+  await act(async () => {
+    await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  save();
+  await waitFor(() =>
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Region details are not ready. Reload before saving.",
+    ),
+  );
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(field("ID").value).toBe("40");
+  expect(field("Name").value).toBe("Unsaved Region");
+
+  mocks.byId.mockResolvedValue({ org: record });
+  await act(async () => {
+    await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  save();
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+  expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+    id: 40,
+    name: "Unsaved Region",
+    orgType: "region",
+  });
+});
+
+it.each(["nation", "sector", "territory", "area", "region", "ao"] as const)(
+  "preserves a %s draft across repeated background reloads without a logo change",
+  async (type) => {
+    mount(type, record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(field("Name"), { target: { value: "Unsaved name" } });
+    for (const name of ["First external rename", "Second external rename"]) {
+      mocks.byId.mockResolvedValue({ org: { ...record, name } });
+      await act(async () => {
+        await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+        await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+      });
+      expect(field("Name").value).toBe("Unsaved name");
+    }
+    expect(mocks.byId).toHaveBeenCalledTimes(3);
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: record.id,
+      name: "Unsaved name",
+      orgType: type,
+    });
+    expect(mocks.upload).not.toHaveBeenCalled();
+  },
+);
+
 describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
   const label = type === "region" ? "Region" : "AO";
   const createObjectURL = vi.fn<() => string>();
@@ -1594,9 +1653,14 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     });
     expect(mocks.upload).not.toHaveBeenCalled();
   });
-  it("drops a picked logo when org.byId returns changed data", async () => {
+  it("preserves edits and a picked logo when org.byId returns changed data", async () => {
     const view = mount(type, 40);
     await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(field("Name"), { target: { value: "Unsaved name" } });
+    if (type === "region") {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Password vault" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    }
     const file = new File(["synthetic"], "logo.png", { type: "image/png" });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, {
       target: { files: [file] },
@@ -1605,23 +1669,84 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
       "blob:preview",
     );
 
-    // A background refetch of the same record that comes back changed.
-    const refetched = { ...record, name: "Renamed elsewhere" };
-    mocks.byId.mockResolvedValue({ org: refetched });
+    mocks.byId.mockResolvedValue({
+      org: { ...record, name: "Renamed elsewhere" },
+    });
     await act(async () => {
       await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
     });
-    await waitFor(() => expect(field("Name").value).toBe(refetched.name));
-
+    expect(mocks.byId).toHaveBeenCalledTimes(2);
+    expect(field("Name").value).toBe("Unsaved name");
     expect(screen.getByAltText(`${label} Logo`).getAttribute("src")).toBe(
-      record.logoUrl,
+      "blob:preview",
     );
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+    expect(revokeObjectURL).not.toHaveBeenCalledWith("blob:preview");
+    fireEvent.load(screen.getByAltText(`${label} Logo`));
+    if (type === "region") {
+      expect(
+        screen
+          .getByRole("checkbox", { name: "Password vault" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+    }
     save();
     await waitFor(() =>
       expect(mocks.success).toHaveBeenCalledWith(
         `Successfully updated ${type}`,
       ),
+    );
+    expect(mocks.upload).toHaveBeenCalledExactlyOnceWith({
+      file,
+      orgId: record.id,
+    });
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+      ...record,
+      name: "Unsaved name",
+      logoUrl: "https://example.com/new-logo.png",
+      badImage: false,
+      orgType: type,
+      meta: {
+        ...record.meta,
+        ...(type === "region" ? { password_vault_enabled: true } : {}),
+      },
+    });
+  });
+  it("loads another record and releases the previous draft's logo", async () => {
+    const view = mount(type, record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(field("Name"), {
+      target: { value: "Discard this draft" },
+    });
+    const file = new File(["synthetic"], "logo.png", { type: "image/png" });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [file] },
+    });
+    const other = {
+      ...record,
+      id: 41,
+      name: "Other organization",
+      logoUrl: "https://example.com/other.png",
+    };
+    mocks.byId.mockResolvedValue({ org: other });
+    view.rerender(
+      <QueryClientProvider client={clients.at(-1)!}>
+        <AdminOrgEditModal orgType={type} id={other.id} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(field("Name").value).toBe(other.name));
+    expect(field("ID").value).toBe("41");
+    expect(screen.getByAltText(`${label} Logo`).getAttribute("src")).toBe(
+      other.logoUrl,
+    );
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+    save();
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+        ...other,
+        orgType: type,
+        badImage: false,
+      }),
     );
     expect(mocks.upload).not.toHaveBeenCalled();
   });
