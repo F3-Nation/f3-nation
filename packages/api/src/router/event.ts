@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
-
 import { ORPCError } from "@orpc/server";
 import type { SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -1169,45 +1167,30 @@ export const eventRouter = {
           }
         }
 
+        // The series' event types and tags before this edit, read before the
+        // join tables below are rewritten.
+        const previousEventTypeIds = transactionExistingEvent
+          ? (
+              await transactionDb
+                .select({ eventTypeId: schema.eventsXEventTypes.eventTypeId })
+                .from(schema.eventsXEventTypes)
+                .where(eq(schema.eventsXEventTypes.eventId, result.id))
+            ).map(({ eventTypeId }) => eventTypeId)
+          : [];
+        const previousEventTagIds = transactionExistingEvent
+          ? (
+              await transactionDb
+                .select({ eventTagId: schema.eventTagsXEvents.eventTagId })
+                .from(schema.eventTagsXEvents)
+                .where(eq(schema.eventTagsXEvents.eventId, result.id))
+            ).map(({ eventTagId }) => eventTagId)
+          : [];
+
+        // An update that omits eventTagIds keeps the series' tags.
         const effectiveEventTagIds =
           normalizedEventTagIds === undefined && transactionExistingEvent
-            ? (
-                await transactionDb
-                  .select({ eventTagId: schema.eventTagsXEvents.eventTagId })
-                  .from(schema.eventTagsXEvents)
-                  .where(eq(schema.eventTagsXEvents.eventId, result.id))
-              ).map(({ eventTagId }) => eventTagId)
+            ? previousEventTagIds
             : normalizedEventTagIds;
-
-        let eventTypesChanged = false;
-        if (transactionExistingEvent) {
-          const existingEventTypes = await transactionDb
-            .select({ eventTypeId: schema.eventsXEventTypes.eventTypeId })
-            .from(schema.eventsXEventTypes)
-            .where(eq(schema.eventsXEventTypes.eventId, result.id));
-          const existingIds = existingEventTypes
-            .map(({ eventTypeId }) => eventTypeId)
-            .sort((a, b) => a - b);
-          const updatedIds = [...eventTypeIds].sort((a, b) => a - b);
-          eventTypesChanged =
-            existingIds.length !== updatedIds.length ||
-            existingIds.some((id, index) => id !== updatedIds[index]);
-        }
-
-        let eventTagsChanged = false;
-        if (normalizedEventTagIds !== undefined && transactionExistingEvent) {
-          const existingEventTags = await transactionDb
-            .select({ eventTagId: schema.eventTagsXEvents.eventTagId })
-            .from(schema.eventTagsXEvents)
-            .where(eq(schema.eventTagsXEvents.eventId, result.id));
-          const existingIds = existingEventTags
-            .map(({ eventTagId }) => eventTagId)
-            .sort((a, b) => a - b);
-          const updatedIds = [...normalizedEventTagIds].sort((a, b) => a - b);
-          eventTagsChanged =
-            existingIds.length !== updatedIds.length ||
-            existingIds.some((id, index) => id !== updatedIds[index]);
-        }
 
         // Handle event type in join table
         await transactionDb
@@ -1239,6 +1222,7 @@ export const eventRouter = {
         // null recurrencePattern defaults to weekly in createEventInstancesForSeries.
         if (result.dayOfWeek || transactionExistingEvent?.dayOfWeek) {
           const {
+            changedInstanceFields,
             isStructuralChange,
             createEventInstancesForSeries,
             updateFutureInstances,
@@ -1273,6 +1257,21 @@ export const eventRouter = {
             eventTagIds: effectiveEventTagIds,
           };
 
+          // What this edit changed on the series. A non-structural edit
+          // writes only these to its future dates, so a date keeps its own
+          // value (and its own event types and tags) for everything else.
+          const changedFields = transactionExistingEvent
+            ? changedInstanceFields(
+                {
+                  ...transactionExistingEvent,
+                  eventTypeIds: previousEventTypeIds,
+                  eventTagIds: previousEventTagIds,
+                },
+                // Never undefined for an existing event; `?? []` is for the type.
+                { ...seriesData, eventTagIds: effectiveEventTagIds ?? [] },
+              )
+            : [];
+
           if (isStatusTransition) {
             // Existing-series status transitions never recreate the schedule;
             // converting a one-off to a series creates its first schedule.
@@ -1304,63 +1303,23 @@ export const eventRouter = {
               }
             }
 
-            if (result.dayOfWeek && transactionExistingEvent.dayOfWeek) {
-              const instanceUpdateFields = (
-                [
-                  "locationId",
-                  "startTime",
-                  "endTime",
-                  "isPrivate",
-                  "meta",
-                  "description",
-                  "highlight",
-                  "name",
-                  "orgId",
-                ] as (
-                  | "locationId"
-                  | "startTime"
-                  | "endTime"
-                  | "isPrivate"
-                  | "meta"
-                  | "description"
-                  | "highlight"
-                  | "name"
-                  | "orgId"
-                  | "eventTypeIds"
-                  | "eventTagIds"
-                )[]
-              ).filter((field) => {
-                const key = field as keyof typeof result;
-                return field === "meta"
-                  ? !isDeepStrictEqual(
-                      result.meta,
-                      transactionExistingEvent.meta,
-                    )
-                  : result[key] !== transactionExistingEvent[key];
-              });
-              if (eventTypesChanged) {
-                instanceUpdateFields.push("eventTypeIds");
-              }
-              if (eventTagsChanged) {
-                instanceUpdateFields.push("eventTagIds");
-              }
-              if (instanceUpdateFields.length > 0) {
-                await updateFutureInstances(
-                  transactionDb,
-                  {
-                    ...seriesData,
-                    eventTagIds:
-                      normalizedEventTagIds === undefined
-                        ? undefined
-                        : effectiveEventTagIds,
-                  },
-                  undefined,
-                  {
-                    fields: instanceUpdateFields,
-                    previous: transactionExistingEvent,
-                  },
-                );
-              }
+            if (
+              result.dayOfWeek &&
+              transactionExistingEvent.dayOfWeek &&
+              changedFields.length > 0
+            ) {
+              await updateFutureInstances(
+                transactionDb,
+                {
+                  ...seriesData,
+                  eventTagIds:
+                    normalizedEventTagIds === undefined
+                      ? undefined
+                      : effectiveEventTagIds,
+                },
+                undefined,
+                { fields: changedFields, previous: transactionExistingEvent },
+              );
             }
           } else if (!transactionExistingEvent) {
             // New series: create event instances from series start date
@@ -1395,9 +1354,10 @@ export const eventRouter = {
               await recreateFutureInstances(transactionDb, {
                 ...seriesData,
               });
-            } else {
-              // Non-structural change: update future instances in place,
-              // preserving differing overridable fields on marked exceptions.
+            } else if (changedFields.length > 0) {
+              // Non-structural change: write only the changed fields to
+              // future instances, preserving differing overridable fields on
+              // marked exceptions. Closed dates keep their types and tags.
               await updateFutureInstances(
                 transactionDb,
                 {
@@ -1410,7 +1370,7 @@ export const eventRouter = {
                       : effectiveEventTagIds,
                 },
                 undefined,
-                { previous: transactionExistingEvent },
+                { fields: changedFields, previous: transactionExistingEvent },
               );
             }
           } else {
