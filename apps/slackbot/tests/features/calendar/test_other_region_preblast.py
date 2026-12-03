@@ -839,3 +839,31 @@ def test_the_preblast_menu_offers_at_most_slacks_100_options(monkeypatch):
     options = select["element"]["options"]
     # Soonest first, so the 100 offered are the next ones due.
     assert [o["value"] for o in options] == [str(i) for i in range(1, 101)]
+
+
+def _send_option_values(blocks) -> list[str]:
+    block = next(b for b in blocks if b.get("block_id") == actions.EVENT_PREBLAST_SEND_OPTIONS)
+    return [o["value"] for o in block["element"]["options"]]
+
+
+@pytest.mark.parametrize(
+    ("automated_option", "event_meta", "offered"),
+    [
+        ("all", {}, ["Send now", "Send a day before the event"]),
+        ("q_only", {}, ["Send now", "Send a day before the event"]),
+        ("disable", {}, ["Send now"]),
+        (None, {}, ["Send now"]),
+        ("all", {"do_not_send_auto_preblasts": True}, ["Send now"]),
+    ],
+)
+def test_a_day_before_is_offered_only_when_that_regions_job_will_send_it(brook, automated_option, event_meta, offered):
+    brook.settings = _brook_settings(automated_preblast_option=automated_option)
+    brook.event = _event(meta=event_meta, start_date=date(2099, 7, 1))
+    client = _loading_client()
+
+    orp.open_other_region_preblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7)
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    assert _send_option_values(blocks) == offered
+    initial = next(b for b in blocks if b.get("block_id") == actions.EVENT_PREBLAST_SEND_OPTIONS)
+    assert initial["element"]["initial_option"]["value"] == offered[-1]

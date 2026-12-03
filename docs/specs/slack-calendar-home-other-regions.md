@@ -112,7 +112,9 @@ region decides whether PAX from other regions may take its Qs this way.
   chosen from the member's `/preblast` menu, WHEN the member is its Q or Co-Q
   THEN an editable preblast form opens in the member's workspace with its
   title, preblast text, photo, a Take myself off Q button, and the choice to
-  send it now or a day before (or, once posted, to update or repost it). It
+  send it now or a day before (or, once posted, to update or repost it). A
+  day before is offered only when that region's automatic preblasts are on
+  and the event isn't opted out of them, since that job sends it. It
   has no location, event tag, start time, Co-Q or channel inputs. A preblast
   not yet written starts from the event region's template. Mentions and
   channel links already in the preblast or template show as F3 names (or "a

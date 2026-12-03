@@ -87,9 +87,9 @@ def _image_block() -> InputBlock:
     )
 
 
-def _send_choice_block(event: EventInstanceData, is_posted: bool) -> InputBlock:
-    """Update or repost a posted preblast; otherwise send it now or a day before, defaulting to a day before
-    when the event is more than a day away."""
+def _send_choice_block(event: EventInstanceData, is_posted: bool, can_schedule: bool = True) -> InputBlock:
+    """Update or repost a posted preblast; otherwise send it now or, when ``can_schedule``, a day before, defaulting
+    to a day before when the event is more than a day away."""
     if is_posted:
         return InputBlock(
             label="How would you like to update the preblast?",
@@ -102,11 +102,13 @@ def _send_choice_block(event: EventInstanceData, is_posted: bool) -> InputBlock:
             block_id=actions.EVENT_PREBLAST_UPDATE_MODE,
         )
     schedule_default = "Send now"
-    if event.start_date:
+    if can_schedule and event.start_date:
         today = current_date_cst()
         if event.start_date > today and (event.start_date - today).days > 1:
             schedule_default = "Send a day before the event"
-    send_options = as_selector_options(names=["Send now", "Send a day before the event"])
+    send_options = as_selector_options(
+        names=["Send now", "Send a day before the event"] if can_schedule else ["Send now"]
+    )
     initial_option = next((o for o in send_options if o.value == schedule_default), send_options[0])
     return InputBlock(
         label="When would you like to send the preblast?",
@@ -322,13 +324,15 @@ class PreblastViews:
         *,
         region_name: str,
         can_post: bool,
+        can_schedule: bool = True,
         preblast_moleskin_template: Any | None = None,
     ) -> SdkBlockView:
         """Build the preblast form for a Q editing another region's event from their own workspace.
 
         It leaves out every input whose options come from the event's workspace or the viewer's: the Co-Q and
         channel pickers list the viewer's workspace, and location, event tag and start time stay as that region set
-        them. ``can_post`` is False when the event's region has no channel to post in, or isn't on Slack.
+        them. ``can_post`` is False when the event's region has no channel to post in, or isn't on Slack, and
+        ``can_schedule`` is False when its day-before preblast job won't send this event's preblast.
         """
         blocks: list = [
             _title_block(),
@@ -345,7 +349,7 @@ class PreblastViews:
                     block_id=PREBLAST_CHANNEL_SELECTOR_HINT,
                 )
             )
-            blocks.append(_send_choice_block(event, event.preblast_ts is not None))
+            blocks.append(_send_choice_block(event, event.preblast_ts is not None, can_schedule))
         else:
             blocks.append(
                 SectionBlock(

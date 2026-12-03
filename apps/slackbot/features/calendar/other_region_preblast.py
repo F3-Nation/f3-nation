@@ -15,6 +15,7 @@ from f3_data_models.models import Org, SlackUser, User
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
+from features.calendar.event_instance import META_DO_NOT_SEND_AUTO_PREBLASTS
 from features.calendar.event_preblast import (
     PREBLAST_IMAGE_UPLOAD_FAILED_TEXT,
     PreblastInfo,
@@ -208,10 +209,15 @@ def open_other_region_preblast_form(
             )
         if template:
             template = foreign_references_as_text([template], team_id, event.org_name, place)[0]
+        # The region's day-before job sends a saved preblast only when its automated preblasts are on and the event
+        # isn't opted out; the visiting Q can't see either setting, so the choice is left out when it wouldn't send.
+        automated_option = getattr(target_settings, "automated_preblast_option", None) or "disable"
+        can_schedule = automated_option != "disable" and not (event.meta or {}).get(META_DO_NOT_SEND_AUTO_PREBLASTS)
         form = PreblastViews.build_other_region_preblast_form(
             event,
             region_name=_region_name(event_region_id),
             can_post=can_post,
+            can_schedule=can_schedule,
             preblast_moleskin_template=template,
         )
         # update_modal logs and swallows Slack's errors, returning None, so a rejected form is caught here.
