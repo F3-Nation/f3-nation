@@ -458,7 +458,7 @@ classify='
       | ($awaitingFixes or $descriptionAwaitingAuthor or $commentAwaitingAuthor) as $authorOwes
       # When the oldest of those still-open requests was made.
       | ([if $awaitingFixes or $descriptionAwaitingAuthor then $lastLocalAt else empty end,
-          if $commentAwaitingAuthor then $lastOwnerCommentAt else empty end]
+          if $commentAwaitingAuthor then $ownerCommentTimes[] | select(. > $authorLastAt) else empty end]
         | min) as $owedSince
       | ([if $awaitingFixes then "local test asked for changes; waiting on a push" else empty end,
           if $descriptionAwaitingAuthor then "local test asked for description fixes" else empty end,

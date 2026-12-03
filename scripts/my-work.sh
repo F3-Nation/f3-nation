@@ -146,8 +146,11 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
   [$board.prs[] | {section: section, pr: .} | select(.section != null)
     | .pr as $pr
     # Feedback a codeowner or local test asked for dates from that request; turnSince is when
-    # the PR last became the reviewers'"'"' turn, which can be earlier.
-    | (if .section == "MY_FEEDBACK" and $pr.owedSince != null then $pr.owedSince else $pr.turnSince end)
+    # the PR last became the reviewers'"'"' turn, which can be earlier. Older feedback still open
+    # (a thread or a change request) keeps the card at turnSince.
+    | (if .section == "MY_FEEDBACK" and $pr.owedSince != null
+          and ($pr.unresolvedThreads // 0) == 0 and ($pr.changesRequested | not)
+       then $pr.owedSince else $pr.turnSince end)
       as $since
     | {section, kind: "pr", ref: ($pr.ref // "#\($pr.number)"), number: $pr.number,
        title: $pr.title, url: $pr.url, author: $pr.author, assignee: $pr.assignee,

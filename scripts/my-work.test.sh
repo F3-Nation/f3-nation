@@ -91,7 +91,10 @@ jq -n '
     (pr(25; "someone") | inline | assign(["andy"]) | .reviewThreads.nodes = [thread("viewer"; "someone")]
       | .mergeable = "CONFLICTING" | ci("FAILURE")),
     (pr(26; "viewer") | .comments.nodes = [{author: {login: "andy"}, body: "Please change this.",
-      createdAt: "2026-10-22T05:00:00Z"}])
+      createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(27; "viewer") | inline | .reviewThreads.nodes = [thread("andy"; "andy")]
+      | .comments.nodes = [{author: {login: "andy"}, body: "Please change this.",
+          createdAt: "2026-10-22T05:00:00Z"}])
   ]}}}}' >"$tmp_dir/prs.json"
 
 jq -n '{data: {search: {issueCount: 3, nodes: [
@@ -141,12 +144,15 @@ note() { jq -r --arg r "$1" '.sections[].items[] | select(.ref == $r) | .note' <
 assert_eq "failing checks come first, even with conflicts" "#1" "$(refs MY_CI)"
 assert_eq "merge conflicts on your PR" "#2" "$(refs MY_CONFLICTS)"
 assert_eq "unresolved threads or a codeowner's comment, even before the inline review, and a change request are feedback" \
-  "#4 #17 #22 #26" "$(refs MY_FEEDBACK)"
+  "#4 #17 #22 #26 #27" "$(refs MY_FEEDBACK)"
 assert_eq "a codeowner's comment before the inline review is noted on the card" \
   "needs /pr-review-inline; a codeowner commented; waiting on the author" "$(note "#26")"
 assert_eq "a feedback card dates from the codeowner's comment, not the PR's turnSince" \
   "2026-10-22T05:00:00Z 0" \
   "$(jq -r '.sections[].items[] | select(.ref == "#26") | "\(.since) \(.days)"' <<<"$report")"
+assert_eq "a newer comment doesn't move a card that still has an older open thread" \
+  "2026-10-22T00:00:00Z" \
+  "$(jq -r '.sections[].items[] | select(.ref == "#27") | .since' <<<"$report")"
 assert_eq "your approved PR waits to merge" "#5" "$(refs MY_APPROVED)"
 assert_eq "your draft is listed for reference" "#3" "$(refs MY_DRAFTS)"
 assert_eq "your PRs waiting on reviewers, even if approved early, are listed for reference" \

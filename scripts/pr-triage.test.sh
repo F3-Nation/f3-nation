@@ -300,7 +300,13 @@ jq -n '
     (pr(89; "passing local test mentions the marker only inside a table cell"; "someone")
       | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
           "✅ **Recommend approving as-is.**\n| Check | Result |\n| Description | ✅ no **Description mismatch:** found |\n"
-          + "<!-- pr-local-test -->\n_written by Model_"; [])])
+          + "<!-- pr-local-test -->\n_written by Model_"; [])]),
+    (pr(90; "codeowner commented twice with no answer"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("luis"; "2026-10-22T07:00:00Z")]),
+    (pr(91; "codeowner commented, author answered, codeowner commented again"; "someone")
+      | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("someone"; "2026-10-22T06:00:00Z"),
+          said("andy"; "2026-10-22T07:00:00Z")])
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -462,6 +468,10 @@ assert_eq "...so nothing is owed since any time" "null" "$(field_of 8 owedSince)
 assert_eq "a codeowner's comment is owed from when it was made" "2026-10-22T05:00:00Z" "$(field_of 73 owedSince)"
 assert_eq "a description fix is owed from the report" "2026-10-22T02:00:00Z" "$(field_of 79 owedSince)"
 assert_eq "a ❌ local test's fixes are owed from the report" "2026-10-22T02:00:00Z" "$(field_of 50 owedSince)"
+assert_eq "repeated codeowner comments are owed from the first unanswered one" "2026-10-22T05:00:00Z" \
+  "$(field_of 90 owedSince)"
+assert_eq "a comment the author already answered doesn't date what's owed" "2026-10-22T07:00:00Z" \
+  "$(field_of 91 owedSince)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
 assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
