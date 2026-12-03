@@ -950,20 +950,18 @@ describe("Attendance Router", () => {
             createTestClient().attendance.createPlanned(input),
           ).rejects.toMatchObject({
             code: "INTERNAL_SERVER_ERROR",
-            cause: { cause: { code: "40P01" } },
           });
           expect(transaction).toHaveBeenCalledTimes(2);
-          const deadlockCause: unknown = expect.objectContaining({
-            code: "40P01",
-          });
           expect(logError).toHaveBeenCalledWith(
             "api.attendance.create_planned_failed",
             {
               eventInstanceId: input.eventInstanceId,
               userId: input.userId,
               attempt: 2,
+              code: "40P01",
+              constraint: undefined,
+              errorName: "Error",
             },
-            expect.objectContaining({ cause: deadlockCause }),
           );
 
           transaction.mockClear();
@@ -972,10 +970,82 @@ describe("Attendance Router", () => {
             createTestClient().attendance.createPlanned(input),
           ).rejects.toMatchObject({
             code: "INTERNAL_SERVER_ERROR",
-            cause: { cause: { code: "XX000" } },
           });
           expect(transaction).toHaveBeenCalledTimes(1);
+          expect(logError).toHaveBeenLastCalledWith(
+            "api.attendance.create_planned_failed",
+            expect.objectContaining({ attempt: 1, code: "XX000" }),
+          );
           expect(await plannedRows()).toEqual([]);
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should log a rejection that isn't a database error by its type alone", async () => {
+        const { input } = await setUp();
+        const transaction =
+          spyOnTransaction().mockRejectedValueOnce("connection reset");
+        try {
+          await expect(
+            createTestClient().attendance.createPlanned(input),
+          ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+          expect(logError).toHaveBeenLastCalledWith(
+            "api.attendance.create_planned_failed",
+            {
+              eventInstanceId: input.eventInstanceId,
+              userId: input.userId,
+              attempt: 1,
+              code: undefined,
+              constraint: undefined,
+              errorName: "string",
+            },
+          );
+        } finally {
+          transaction.mockRestore();
+        }
+      });
+
+      it("should keep the query's bind values out of the failure log and the error", async () => {
+        const { input } = await setUp();
+        const marker = "secret-marker@example.com";
+        // Drizzle's query error message lists the bind values
+        const queryError = new Error(
+          `Failed query: insert into "attendance" values ($1) params: ${marker}`,
+          {
+            cause: Object.assign(new Error(`database error near ${marker}`), {
+              code: "XX000",
+            }),
+          },
+        );
+        const transaction =
+          spyOnTransaction().mockRejectedValueOnce(queryError);
+        vi.mocked(logError).mockClear();
+        try {
+          const error: unknown = await createTestClient()
+            .attendance.createPlanned(input)
+            .then(
+              () => undefined,
+              (e: unknown) => e,
+            );
+          expect(error).toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+          // No cause: the handler would report the raw error's message
+          expect((error as Error).cause).toBeUndefined();
+          const calls = vi
+            .mocked(logError)
+            .mock.calls.filter(
+              ([event]) => event === "api.attendance.create_planned_failed",
+            );
+          expect(calls).toHaveLength(1);
+          // Serialize errors with their message, stack and cause chain
+          const serialize = (value: unknown): string =>
+            JSON.stringify(value, (_key, v: unknown) =>
+              v instanceof Error
+                ? { message: v.message, stack: v.stack, cause: v.cause }
+                : v,
+            );
+          expect(serialize(calls)).not.toContain(marker);
+          expect(serialize(error)).not.toContain(marker);
         } finally {
           transaction.mockRestore();
         }

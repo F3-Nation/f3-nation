@@ -208,18 +208,19 @@ async function upsertPlannedAttendance(
             "The user, event instance or an attendance type does not exist",
         });
       }
-      logError(
-        "api.attendance.create_planned_failed",
-        {
-          eventInstanceId: input.eventInstanceId,
-          userId: input.userId,
-          attempt,
-        },
-        error,
-      );
+      // Not the raw error: its message carries the query's bind values.
+      // Only the SQLSTATE and the schema names Postgres reports are logged.
+      const pgError = getPgError(error);
+      logError("api.attendance.create_planned_failed", {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attempt,
+        code: pgError?.code,
+        constraint: pgError?.constraint_name,
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
       throw new ORPCError("INTERNAL_SERVER_ERROR", {
         message: "Failed to create attendance record",
-        cause: error,
       });
     }
 
