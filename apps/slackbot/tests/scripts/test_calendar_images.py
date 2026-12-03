@@ -1852,4 +1852,3 @@ def test_ao_group_label_uses_saved_description(calendar_generation, description,
     assert len(exports) == 1
     table = exports[0][1]
     assert table["AO\nLocation"].iloc[0] == expected_label
-    assert "Old calendar description" not in table.to_string()

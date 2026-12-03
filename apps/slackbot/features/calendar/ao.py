@@ -159,7 +159,11 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
 
     name = safe_get(form_data, actions.CALENDAR_ADD_AO_NAME)
     description = safe_get(form_data, actions.CALENDAR_ADD_AO_DESCRIPTION)
-    clear_description = actions.CALENDAR_ADD_AO_DESCRIPTION in form_data and description in (None, "")
+    clear_description = (
+        bool(safe_get(metadata, "ao_id"))
+        and actions.CALENDAR_ADD_AO_DESCRIPTION in form_data
+        and description in (None, "")
+    )
     slack_channel_id = safe_get(form_data, actions.CALENDAR_ADD_AO_CHANNEL)
     default_location_id = safe_get(form_data, actions.CALENDAR_ADD_AO_LOCATION)
     parent_id = region_record.org_id
