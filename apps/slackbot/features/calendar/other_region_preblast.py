@@ -233,8 +233,8 @@ def open_other_region_preblast_form(
             is None
         ):
             raise RuntimeError("Slack rejected the form")
-    except Exception as e:
-        logger.error(f"Error loading the preblast form of event instance {event_instance_id} of another region: {e}")
+    except Exception:
+        logger.exception(f"Error loading the preblast form of event instance {event_instance_id} of another region")
         client.views_update(
             view_id=view_id, view=_notice_view("Preblast", [_section(":warning: This preblast couldn't load.")])
         )
@@ -294,40 +294,47 @@ def handle_other_region_preblast_edit(
         preblast=preblast_plain,
         meta_updates=meta_updates,
     )
-    svc.save_event_update(command, existing_event=event)
+    try:
+        svc.save_event_update(command, existing_event=event)
+    except Exception:
+        logger.exception(f"Error saving the preblast of event instance {event_instance_id} of another region")
+        result("Preblast not saved", "We couldn't save this preblast. Please try again.", constants.AlertLevel.ERROR)
+        return
     warning = PREBLAST_IMAGE_UPLOAD_FAILED_TEXT if image_upload_failed else None
+    not_posted_text = "Preblast saved, but it couldn't be posted in that region's Slack. Please try again later."
 
     send_now = form_data.get(actions.EVENT_PREBLAST_SEND_OPTIONS) == "Send now" or event.preblast_ts is not None
-    event_region_id = get_event_region_id(event_instance_id)
-    target_settings = get_target_settings(event_region_id)
-    if not send_now or target_settings is None:
-        if warning:
-            result("Photo not saved", f"Preblast saved. {warning}", constants.AlertLevel.ERROR)
-        else:
-            result("Complete!", "Preblast saved successfully!", constants.AlertLevel.SUCCESS)
-        return
-    target_client = slack_client_for_team(target_settings.team_id)
-    if target_client is None:
-        logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not posted")
-        result(
-            "Not posted",
-            "Preblast saved, but it couldn't be posted in that region's Slack. Please try again later.",
-            constants.AlertLevel.ERROR,
+    # The preblast is saved, so a failure from here on is reported as not posted, not as nothing saved.
+    try:
+        event_region_id = get_event_region_id(event_instance_id)
+        target_settings = get_target_settings(event_region_id)
+        if not send_now or target_settings is None:
+            if warning:
+                result("Photo not saved", f"Preblast saved. {warning}", constants.AlertLevel.ERROR)
+            else:
+                result("Complete!", "Preblast saved successfully!", constants.AlertLevel.SUCCESS)
+            return
+        target_client = slack_client_for_team(target_settings.team_id)
+        if target_client is None:
+            logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not posted")
+            result("Not posted", not_posted_text, constants.AlertLevel.ERROR)
+            return
+        send_preblast(
+            body,
+            client,
+            logger,
+            context,
+            region_record,
+            event_instance_id,
+            repost=form_data.get(actions.EVENT_PREBLAST_UPDATE_MODE) == "Repost preblast",
+            warning=warning,
+            post_client=target_client,
+            post_settings=target_settings,
+            poster_label=user_label_in_workspace(user_id, target_settings.team_id),
         )
-        return
-    send_preblast(
-        body,
-        client,
-        logger,
-        context,
-        region_record,
-        event_instance_id,
-        repost=form_data.get(actions.EVENT_PREBLAST_UPDATE_MODE) == "Repost preblast",
-        warning=warning,
-        post_client=target_client,
-        post_settings=target_settings,
-        poster_label=user_label_in_workspace(user_id, target_settings.team_id),
-    )
+    except Exception:
+        logger.exception(f"Error posting the preblast of event instance {event_instance_id} of another region")
+        result("Not posted", not_posted_text, constants.AlertLevel.ERROR)
 
 
 def handle_other_region_preblast_remove_q(
@@ -360,8 +367,8 @@ def handle_other_region_preblast_remove_q(
         return
     try:
         _build_preblast_service().remove_q(event_instance_id, user_id)
-    except Exception as e:
-        logger.error(f"Error taking the Q off event instance {event_instance_id} of another region: {e}")
+    except Exception:
+        logger.exception(f"Error taking the Q off event instance {event_instance_id} of another region")
         notice(":warning: We couldn't take you off the Q. Please try again.")
         return
     # The post is updated first: the Q is already removed, and a failed notice mustn't leave the post showing them.

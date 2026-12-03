@@ -123,12 +123,17 @@ def _send_choice_block(event: EventInstanceData, is_posted: bool, can_schedule: 
 
 
 def _title_and_preblast_values(event: EventInstanceData, preblast_moleskin_template: Any | None) -> dict[str, Any]:
-    """The title, and the written preblast or else the region's template."""
+    """The title, and the written preblast (rich, or plain text saved without it) or else the region's template."""
     values: dict[str, Any] = {}
     if event.name:
         values[actions.EVENT_PREBLAST_TITLE] = event.name
     if event.preblast_rich:
         values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = event.preblast_rich
+    elif event.preblast:
+        values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = {
+            "type": "rich_text",
+            "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": event.preblast}]}],
+        }
     elif preblast_moleskin_template:
         values[actions.EVENT_PREBLAST_MOLESKINE_EDIT] = preblast_moleskin_template
     return values

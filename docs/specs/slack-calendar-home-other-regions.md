@@ -227,8 +227,10 @@ apply only to that region's events.
   inactive event, Take Q the region turned off, or a preblast edit or Take
   myself off Q from someone who is not its Q) logs a warning with the event
   instance id only.
-- A failed preblast update in another workspace logs an error naming the event
-  instance id and region id.
+- A failed preblast update in another workspace after an HC, Un-HC, Take Q or
+  Take myself off Q logs an error naming the event instance id and region id;
+  a failed post or update of a preblast saved from another workspace logs an
+  error naming the event instance id.
 - A missing bot client for the event's workspace logs an error naming the
   region id.
 - A preblast form for another region's event that fails to load, or a failed

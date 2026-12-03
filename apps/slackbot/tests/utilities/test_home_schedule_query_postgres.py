@@ -458,3 +458,28 @@ def test_qs_awaiting_a_preblast_cover_other_regions_open_events(three_regions):
     # 22 is in a private series, 31 is closed, 2 already has its preblast posted and 1's Q is someone else.
     assert [e.id for e in events] == [21, 4]
     assert events[0].org.name == "Brook AO"
+
+
+def test_a_regions_own_event_is_open_to_other_regions_while_the_region_is_active(three_regions):
+    with Session(three_regions) as session:
+        session.add(
+            EventInstance(id=40, org_id=200, name="Region event", start_date=START, is_active=True, highlight=False)
+        )
+        session.flush()
+        session.add(EventType_x_EventInstance(event_instance_id=40, event_type_id=1))
+        session.add(
+            Attendance(id=60, event_instance_id=40, user_id=1, is_planned=True, attendance_type=Attendance_Type.q)
+        )
+        session.flush()
+        session.add(Attendance_x_AttendanceType(attendance_id=60, attendance_type_id=Q))
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(40) is True
+    assert [e.id for e in special_queries.upcoming_qs_awaiting_preblast(1, 100, START)] == [40]
+
+    with Session(three_regions) as session:
+        session.get(Org, 200).is_active = False
+        session.commit()
+
+    assert special_queries.is_event_open_to_other_regions(40) is False
+    assert special_queries.upcoming_qs_awaiting_preblast(1, 100, START) == []

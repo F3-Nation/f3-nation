@@ -2145,3 +2145,16 @@ def test_a_failed_saved_view_write_logs_the_row_id_but_not_the_error_text():
     assert home._write_saved_view(MagicMock(side_effect=DB_ERROR), SLACK_USER_PK, logger, SAVED_VIEW) is False
 
     _assert_logs_only_the_row_id(logger)
+
+
+def test_a_settings_lookup_that_fails_after_an_action_is_logged_not_raised(brook_event, monkeypatch):
+    def fail(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(home, "get_target_settings", fail)
+    logger = MagicMock()
+
+    home.update_other_region_preblast_post(logger, {}, 7, 200, "U_ACTOR", 42, None)
+
+    assert "event instance 7" in logger.error.call_args.args[0]
+    brook_event.target_client.chat_update.assert_not_called()

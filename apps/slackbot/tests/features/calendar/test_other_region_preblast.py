@@ -241,7 +241,7 @@ def test_a_form_that_fails_to_load_says_so(brook):
     update = client.views_update.call_args.kwargs
     assert update["view_id"] == "V_FORM"
     assert "couldn't load" in json.dumps(update["view"]["blocks"])
-    assert "event instance 7" in logger.error.call_args.args[0]
+    assert "event instance 7" in logger.exception.call_args.args[0]
 
 
 # ── Posting through the event region's workspace ────────────────────────────
@@ -595,7 +595,7 @@ def test_a_failed_removal_says_so_and_leaves_the_post_alone(removing):
 
     removing.update_post.assert_not_called()
     assert "couldn't take you off" in json.dumps(client.views_update.call_args.kwargs["view"])
-    assert "event instance 7" in logger.error.call_args.args[0]
+    assert "event instance 7" in logger.exception.call_args.args[0]
 
 
 # ── The /preblast menu ──────────────────────────────────────────────────────
@@ -732,7 +732,7 @@ def test_a_form_slack_rejects_says_it_could_not_load(brook):
     last = client.views_update.call_args.kwargs
     assert last["view_id"] == "V_FORM"
     assert "couldn't load" in json.dumps(last["view"]["blocks"])
-    assert "event instance 7" in logger.error.call_args.args[0]
+    assert "event instance 7" in logger.exception.call_args.args[0]
 
 
 def test_a_title_cannot_mention_anyone_in_the_bot_log():
@@ -867,3 +867,80 @@ def test_a_day_before_is_offered_only_when_that_regions_job_will_send_it(brook, 
     assert _send_option_values(blocks) == offered
     initial = next(b for b in blocks if b.get("block_id") == actions.EVENT_PREBLAST_SEND_OPTIONS)
     assert initial["element"]["initial_option"]["value"] == offered[-1]
+
+
+def test_a_save_that_fails_says_so_and_posts_nothing(saving):
+    saving.preblast_service.save_event_update.side_effect = RuntimeError("api down")
+    logger = MagicMock()
+
+    orp.handle_other_region_preblast_edit(_submit_body(send="Send now"), MagicMock(), logger, {}, HOME_REGION)
+
+    saving.send_preblast.assert_not_called()
+    assert saving.wait_view.call_args.kwargs["title"] == "Preblast not saved"
+    assert "event instance 7" in logger.exception.call_args.args[0]
+
+
+@pytest.mark.parametrize("failing", ["get_target_settings", "send_preblast"])
+def test_a_saved_preblast_whose_post_fails_says_it_was_saved_but_not_posted(saving, monkeypatch, failing):
+    def fail(*_a, **_k):
+        raise RuntimeError("api down")
+
+    monkeypatch.setattr(orp, failing, fail)
+    logger = MagicMock()
+
+    orp.handle_other_region_preblast_edit(_submit_body(send="Send now"), MagicMock(), logger, {}, HOME_REGION)
+
+    assert _saved(saving)["name"] == "Coupon Carnage"
+    result = saving.wait_view.call_args.kwargs
+    assert result["title"] == "Not posted"
+    assert "Preblast saved" in result["text"]
+    assert "event instance 7" in logger.exception.call_args.args[0]
+
+
+def test_a_plain_text_preblast_is_shown_instead_of_the_template(brook):
+    brook.event = _event(preblast="Hill repeats", preblast_rich=None)
+    client = _loading_client()
+
+    orp.open_other_region_preblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7)
+
+    blocks = json.dumps(client.views_update.call_args.kwargs["view"]["blocks"])
+    assert "Hill repeats" in blocks
+    assert "brook template" not in blocks
+
+
+def test_a_post_in_the_submitters_own_workspace_keeps_its_link_whichever_settings_copy_is_passed():
+    from application.preblast import PreblastPostDecision
+    from application.preblast.service import PostMode
+    from features.calendar import event_preblast
+
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"ts": "1761800000.000100"}
+    info = event_preblast.PreblastInfo(
+        event_record=_event(), attendance_records=[], preblast_blocks=[], action_blocks=[], attendance_slack_dict={}
+    )
+    svc = MagicMock()
+    svc.decide_post_mode.return_value = PreblastPostDecision(
+        mode=PostMode.POST_NEW, desired_channel_id="C_HOME", posted_channel_id="C_HOME", existing_preblast_ts=None
+    )
+    wait_view = MagicMock()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(event_preblast, "build_preblast_info", MagicMock(return_value=info))
+        mp.setattr(event_preblast, "_build_preblast_service", lambda: svc)
+        mp.setattr(event_preblast, "get_preblast_channel", lambda *_a: "C_HOME")
+        mp.setattr(event_preblast, "get_user_names", MagicMock(return_value=(["Q"], [None])))
+        mp.setattr(event_preblast, "post_bot_log", MagicMock())
+        mp.setattr(event_preblast, "update_submission_wait_view", wait_view)
+        event_preblast.send_preblast(
+            body={"user": {"id": "U_ACTOR"}, "view": {"id": "V_SUBMIT"}},
+            client=client,
+            logger=MagicMock(),
+            region_record=SimpleNamespace(org_id=1, team_id="T_HOME"),
+            event_instance_id=7,
+            post_client=client,
+            # A second copy of the same workspace's settings, as a cache miss returns.
+            post_settings=SimpleNamespace(org_id=1, team_id="T_HOME"),
+        )
+
+    text = wait_view.call_args.kwargs["text"]
+    assert "successfully!" in text and "slack://channel?team=T_HOME" in text
+    assert "that region's Slack" not in text

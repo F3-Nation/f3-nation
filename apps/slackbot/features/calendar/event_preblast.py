@@ -934,7 +934,8 @@ def send_preblast(
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     post_client = post_client or client
     post_settings = post_settings or region_record
-    same_workspace = post_settings is region_record
+    # By workspace, not object: a cache miss hands back a second copy of the same workspace's settings.
+    same_workspace = post_settings.team_id == region_record.team_id
     # Attendance mentions resolve in the posting workspace; the submitter is looked up only in their own.
     preblast_info = build_preblast_info(
         body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id

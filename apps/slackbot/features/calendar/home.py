@@ -1420,7 +1420,6 @@ def _handle_other_region_event(
     if action == "Edit Preblast":
         open_other_region_preblast_form(body, client, logger, region_record, event_instance_id)
         return
-    target_settings = get_target_settings(event_region_id)
 
     if action == "View Preblast":
         # Shown read-only. Q and HC mentions resolve against the viewer's workspace, where the modal shows; a preblast
@@ -1432,6 +1431,7 @@ def _handle_other_region_event(
         )
         preblast_view_id = safe_get(loading, "view", "id")
         try:
+            target_settings = get_target_settings(event_region_id)
             view_settings = copy.copy(region_record)
             view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
             preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
@@ -1498,10 +1498,10 @@ def update_other_region_preblast_post(
     The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
     the member their action failed.
     """
-    target_settings = get_target_settings(event_region_id)
-    if target_settings is None:
-        return  # The region isn't on Slack, so it has no preblast post to update.
     try:
+        target_settings = get_target_settings(event_region_id)
+        if target_settings is None:
+            return  # The region isn't on Slack, so it has no preblast post to update.
         target_client = slack_client_for_team(target_settings.team_id)
         if target_client is None:
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
