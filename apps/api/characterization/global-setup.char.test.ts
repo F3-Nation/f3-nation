@@ -65,6 +65,15 @@ describe("characterization global setup", () => {
     expect(process.env.SKIP_ENV_VALIDATION).toBeUndefined();
   });
 
+  it("puts back a SKIP_ENV_VALIDATION the shell already set", async () => {
+    process.env.SKIP_ENV_VALIDATION = "true";
+
+    await setup();
+
+    expect(seen.skipEnvValidation).toBe("1");
+    expect(process.env.SKIP_ENV_VALIDATION).toBe("true");
+  });
+
   it("closes the client when the reset fails", async () => {
     resetTestDb.mockRejectedValueOnce(new Error("reset failed"));
 

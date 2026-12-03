@@ -18,8 +18,9 @@ The Python task wrapper and Turbo cache regression run with
 under CI's `lint` check through `pnpm lint`, separately from `pnpm test`.
 
 Use Vitest for unit and integration tests. Name test files `*.test.ts[x]` and
-place them next to the source or under `__tests__`. Reset databases before any
-suite that mutates data (`pnpm reset-test-db`).
+place them next to the source or under `__tests__`. `packages/api`'s suite and
+the characterization suite reset their own test database; run
+`pnpm reset-test-db` before any other suite that mutates data.
 
 ## Writing tests that can fail
 
@@ -170,8 +171,10 @@ With the default `hono` target, the suite's global setup
 `TEST_DATABASE_URL` before any test runs. It reads that address from
 `apps/api/.env`, the same file the tests connect with, so a run from the repo
 root and `pnpm -C apps/api test:characterization` both start from a fresh seed
-of the database they test. A `live` run leaves the database alone, because the
-server it tests reads its own.
+of the database they test. A `live` run leaves the database alone, because
+resetting it would wipe tables under a server that is already connected. When
+that server shares this database (`CHAR_TEST_SHARED_DB=1`, as CI's bundle leg
+does), run `pnpm -C packages/db reset-test-db` before booting it.
 
 CI runs it in the `test-suites` job (part of the `test-coverage` check),
 sequentially after `pnpm test` — both
@@ -217,7 +220,11 @@ The file's header comment lists what it can't cover headlessly (the
 email-OTP sign-in itself, among others). Claim checks read the frozen lists in
 `auth/access-token-contract.ts`, which the in-process fixture test also pins.
 
+Like every `hono` run, it resets and seeds the local test database first, so
+local Postgres must be running:
+
 ```bash
+pnpm docker:up
 CHAR_TEST_AUTH_ISSUER=https://auth2.example.com \
   pnpm -C apps/api test:characterization auth/provider-live
 ```
