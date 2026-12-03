@@ -126,7 +126,7 @@ follow
 - **First-time setup:** `pnpm local:setup` — copies per-directory `.env` files, starts Docker services, runs migrations, and seeds the database. See [docs/LOCAL_DEV_DOCKER.md](docs/LOCAL_DEV_DOCKER.md) for the full guide.
 - **Second checkout or worktree:** if your tool creates and tracks worktrees itself, let it. Otherwise run `git worktree add .claude/worktrees/<name> <branch>` from the main checkout, never into a sibling folder (`..`). A sandboxed agent can only write inside the repo; that folder is gitignored, is excluded from the Docker build context, and is where Claude Code puts its own. A skill whose worktree only lives for one run and is deleted at the end may use `/tmp` instead. Then `pnpm local:setup --slot N` (N = 1–9) gives the worktree its own ports, containers, and database so it can run next to the main one. See [Running several checkouts at once](docs/LOCAL_DEV_DOCKER.md#running-several-checkouts-at-once-git-worktrees).
 - **Docker services:** `pnpm docker:up` to start (Postgres, Adminer, GCS emulator, Mailpit), `pnpm docker:down` to stop.
-- Each app, and each package that runs commands of its own, has its own `.env` file (copied from its `.env.example` by `pnpm local:setup`). Never commit `.env` files.
+- Each app, and each package whose scripts load one through `with-env`, has its own `.env` file (copied from its `.env.example` by `pnpm local:setup`). Never commit `.env` files.
 - Code quality: always run `pnpm lint:fix` (whole repo only; it takes no arguments) and `pnpm format:fix` (whole repo only; do not append `--filter`) to ensure your code passes all lint and formatting checks. Also run `pnpm typecheck` to validate types.
 - `pnpm lint` does **not** cover dead-code detection: CI's `lint` job runs `pnpm lint` and `pnpm lint:unused` (knip) as two separate steps, so run `pnpm lint:unused` as well before pushing.
 - `pnpm ci:local` chains the whole CI sequence (`format` → `lint` → `lint:unused` → `typecheck` → `build` → `test`) and is the closest local predictor of the CI gate.
@@ -286,7 +286,7 @@ These apply to every issue an agent opens, for any reason. The full rule and its
 
 ## Security & Environment
 
-- Store all secrets in per-directory `.env` files (one per app and per package that runs commands of its own). Package scripts load their `.env` through the `with-env` script prefix; app code reads configuration through its validated `env.ts` module. Never commit `.env` files to the repo.
+- Store all secrets in per-directory `.env` files (one per app and per package whose scripts load one through `with-env`). Package scripts load their `.env` through the `with-env` script prefix; app code reads configuration through its validated `env.ts` module. Never commit `.env` files to the repo.
 - Scope PostHog/analytics keys per environment and rotate if leaked. Run production DB changes only through scripts in `packages/db`.
 
 <!-- BEGIN:turborepo-agent-rules -->

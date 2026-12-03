@@ -353,9 +353,16 @@ The slot is saved in the root `.env` (gitignored), which `docker compose`, `pnpm
 
 ## Understanding the .env files
 
-Each app, and each package with commands of its own, has its own `.env` file, copied from a `.env.example` template during `pnpm local:setup`. All template values work out-of-the-box with Docker — you don't need to edit anything to get started.
+Each app, and each package whose scripts load one through `with-env`, has its own `.env` file, copied from a `.env.example` template during `pnpm local:setup`. All template values work out-of-the-box with Docker — you don't need to edit anything to get started.
 
-A command whose `.env` file is missing runs without those settings; the `@acme/api` tests, for example, stop with `DATABASE_URL is not defined`. To create a missing file, copy its template (`cp packages/api/.env.example packages/api/.env`). Re-running `pnpm local:setup` also creates it, but it replaces every `.env` file (it keeps the old ones as `.env.bak.*`).
+A command whose `.env` file is missing runs without those settings; the `@acme/api` tests, for example, stop with `DATABASE_URL is not defined`. To create a missing file, copy its template and give it this checkout's ports (the defaults, or its slot's when it has one):
+
+```bash
+cp packages/api/.env.example packages/api/.env
+bash -c '. scripts/lib/local-ports.sh && load_local_ports && rewrite_env_ports packages/api/.env'
+```
+
+A plain `cp` keeps the default ports, so in a slotted checkout the file would point at the main checkout's Postgres. Re-running `pnpm local:setup` also creates it, but it replaces every `.env` file (it keeps the old ones as `.env.bak.*`).
 
 | Directory            | Purpose                                                                                            |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
