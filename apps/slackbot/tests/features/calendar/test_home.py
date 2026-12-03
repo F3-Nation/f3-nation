@@ -115,6 +115,8 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "get_calendar_home_view", lambda _slack_user_pk: None)
     # Un-HC goes through the F3 API's attendance service.
     monkeypatch.setattr(home, "_build_attendance_service", MagicMock())
+    # Saving a replacement preblast goes through the F3 API too.
+    monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
     monkeypatch.setattr(
         home, "selections_in_scope", lambda _scope, aos, locations, types, *_grouped: (aos, locations, types)
     )
@@ -1557,7 +1559,7 @@ def test_hc_on_another_regions_event_posts_no_copy_when_its_preblast_cant_be_upd
 
 def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(brook_event):
     client = MagicMock()
-    client.chat_update.side_effect = RuntimeError("message_not_found")
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
     client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
     settings = _brook_settings()
 
@@ -1567,6 +1569,72 @@ def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(b
 
     client.chat_postMessage.assert_called_once()
     assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypatch):
+    service = MagicMock()
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    service.persist_posted_preblast.assert_called_once_with(
+        instance_id=7,
+        preblast_ts=1800000000.0001,
+        channel_id="C_NEW",
+    )
+
+
+def test_hc_reply_still_goes_to_the_replacement_post_when_saving_it_fails(brook_event, monkeypatch):
+    service = MagicMock()
+    service.persist_posted_preblast.side_effect = RuntimeError("api down")
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+    logger = MagicMock()
+
+    home._update_preblast_post(
+        client, logger, _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+    assert "event instance 7" in logger.error.call_args_list[-1].args[0]
+    assert "RuntimeError" in logger.error.call_args_list[-1].args[0]
+    notice = client.chat_postEphemeral.call_args.kwargs
+    assert (notice["channel"], notice["user"]) == ("C_NEW", "U_ACTOR")
+    assert "couldn't be linked to the event" in notice["text"]
+
+
+def test_hc_reply_still_goes_out_when_the_not_saved_notice_fails(brook_event, monkeypatch):
+    service = MagicMock()
+    service.persist_posted_preblast.side_effect = RuntimeError("api down")
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+    client.chat_postEphemeral.side_effect = RuntimeError("user_not_in_channel")
+
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_replacement_post_is_not_saved_when_the_update_works(brook_event, monkeypatch):
+    service = MagicMock()
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+
+    home._update_preblast_post(
+        MagicMock(), MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    service.persist_posted_preblast.assert_not_called()
 
 
 def test_take_q_on_this_regions_event_already_taken_by_someone_else_is_refused(brook_event, monkeypatch):
