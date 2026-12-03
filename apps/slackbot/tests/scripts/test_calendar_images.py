@@ -1839,3 +1839,17 @@ def test_failed_stale_image_delete_logs_privately_and_still_clears_settings(monk
     (record,) = log_privacy.error_events(caplog, "slack.calendar_images.stale_image_delete_failed")
     assert record.json_fields["region_id"] == 1
     assert "calendar_image_next" not in settings
+
+
+@pytest.mark.parametrize(
+    "description, expected_label",
+    [(None, "Synthetic AO"), ("", "Synthetic AO"), ("New description", "Synthetic AO\nNew description")],
+)
+def test_ao_group_label_uses_saved_description(calendar_generation, description, expected_label):
+    run, row, _, _ = calendar_generation
+    now = datetime(2026, 9, 30, 10)
+    exports = run([row("Synthetic AO", now, ao_description=description)], now, force=True)
+    assert len(exports) == 1
+    table = exports[0][1]
+    assert table["AO\nLocation"].iloc[0] == expected_label
+    assert "Old calendar description" not in table.to_string()
