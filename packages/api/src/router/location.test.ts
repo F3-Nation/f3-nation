@@ -112,6 +112,83 @@ describe("Location Router", () => {
   };
 
   describe("all", () => {
+    it("preserves IDs and addresses for same-named locations across status filters", async ({
+      onTestFinished,
+    }) => {
+      await mockAuthWithSession(await createAdminSession());
+      const nation = await getOrCreateF3NationOrg();
+      const [region] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Shared location region ${uniqueId()}`,
+          orgType: "region",
+          parentId: nation.id,
+          isActive: true,
+        })
+        .returning();
+      if (!region) throw new Error("Failed to create test region");
+      onTestFinished(async () => {
+        await db
+          .delete(schema.locations)
+          .where(eq(schema.locations.orgId, region.id));
+        await cleanup.org(region.id);
+      });
+      const name = `Shared location ${uniqueId()}`;
+      const locations = await db
+        .insert(schema.locations)
+        .values([
+          {
+            name,
+            orgId: region.id,
+            isActive: true,
+            addressStreet: "100 Demo Park Road",
+            addressStreet2: "North entrance",
+            addressCity: "Charlotte",
+            addressState: "NC",
+            addressZip: "28201",
+            addressCountry: "US",
+          },
+          {
+            name,
+            orgId: region.id,
+            isActive: false,
+            addressStreet: "200 Demo School Road",
+          },
+        ])
+        .returning();
+      const client = createTestClient();
+      for (const statuses of [
+        ["active"],
+        ["inactive"],
+        ["active", "inactive"],
+      ] as const) {
+        const result = await client.location.all({
+          regionIds: [region.id],
+          statuses: [...statuses],
+          sorting: [],
+        });
+        const expected = locations
+          .filter((location) =>
+            statuses.some(
+              (status) => (status === "active") === location.isActive,
+            ),
+          )
+          .map((location) => ({
+            id: location.id,
+            locationName: name,
+            isActive: location.isActive,
+            addressStreet: location.addressStreet,
+            addressStreet2: location.addressStreet2,
+            addressCity: location.addressCity,
+            addressState: location.addressState,
+            addressZip: location.addressZip,
+            addressCountry: location.addressCountry,
+          }));
+        expect(result.totalCount).toBe(expected.length);
+        expect(result.locations).toMatchObject(expected);
+      }
+    });
+
     it("pages tied sort values without repeats or omissions and preserves sort precedence", async () => {
       await mockAuthWithSession(await createAdminSession());
       const region = await createTestRegion();
