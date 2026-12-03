@@ -244,9 +244,12 @@ tmpfs sidecar, never real data. That's the one load-bearing assumption:
   ids) are identical, but runtime writes diverge: a user registered through
   the auth preview's UI exists in whichever DBs the code paths write to, not
   magically in both. E2E should stick to seeded users.
-- **No email delivery.** `EMAIL_SERVER` is fake; any flow that _sends_ an
-  email (new-user MFA send, magic links for arbitrary addresses) fails in
-  previews. Use the fixture code `424242` with the seeded dev users.
+- **No email delivery.** On the auth and map previews `EMAIL_SERVER` is fake;
+  any flow that _sends_ an email there (new-user MFA send, magic links for
+  arbitrary addresses) fails. Use the fixture code `424242` with the seeded
+  dev users. The api preview instead sends to a Mailpit sidecar on
+  `localhost:1025` (#1718), so its request and region-in-a-box emails succeed
+  but go nowhere; Mailpit's UI is not exposed.
 - **`NODE_ENV=production` semantics** in the auth image: session cookie is
   `__session` (Secure, SameSite=Lax), and the `/api/verify-email` rate limit
   (10/min/IP) is active — irrelevant when using the fixture-code recipe.
