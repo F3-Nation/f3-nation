@@ -23,7 +23,7 @@ import { reportQueryError } from "~/utils/report-query-error";
  * afterwards: most likely a computer waking before its network is back
  * (#1720). A tab whose list is days old is still worth hearing about.
  */
-export const STALE_LIST_MS = 24 * 60 * 60 * 1000;
+const STALE_LIST_MS = 24 * 60 * 60 * 1000;
 
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
   const { data, dataUpdatedAt, isError, error } = useQuery(

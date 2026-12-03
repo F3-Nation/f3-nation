@@ -9,7 +9,7 @@
  */
 
 import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface QueryResult {
   data?: unknown;
@@ -48,16 +48,22 @@ vi.mock("~/orpc/react", () => ({
   },
 }));
 
-import {
-  STALE_LIST_MS,
-  useUpcomingInstances,
-} from "~/utils/hooks/use-upcoming-instances";
+import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+
+// The required cutoff, written out here rather than read from the hook
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = new Date("2026-12-01T12:00:00Z").getTime();
 
 describe("useUpcomingInstances", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ now: NOW });
     queryCalls.length = 0;
     queryResult.current = { data: undefined, isError: false, error: null };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("opts out of the app-wide throwOnError", () => {
@@ -137,7 +143,7 @@ describe("useUpcomingInstances", () => {
     const instances = [{ id: 1 }];
     queryResult.current = {
       data: instances,
-      dataUpdatedAt: Date.now() - 60 * 60 * 1000,
+      dataUpdatedAt: NOW - 60 * 60 * 1000,
       isError: true,
       error: new Error("Could not reach the F3 Nation API"),
     };
@@ -155,7 +161,7 @@ describe("useUpcomingInstances", () => {
     const error = new Error("Could not reach the F3 Nation API");
     queryResult.current = {
       data: [{ id: 1 }],
-      dataUpdatedAt: Date.now() - STALE_LIST_MS - 60_000,
+      dataUpdatedAt: NOW - ONE_DAY_MS - 1,
       isError: true,
       error,
     };
@@ -168,10 +174,10 @@ describe("useUpcomingInstances", () => {
     });
   });
 
-  it("still skips a failed refresh of a list just under a day old", () => {
+  it("still skips a failed refresh of a list exactly a day old", () => {
     queryResult.current = {
       data: [{ id: 1 }],
-      dataUpdatedAt: Date.now() - STALE_LIST_MS + 60_000,
+      dataUpdatedAt: NOW - ONE_DAY_MS,
       isError: true,
       error: new Error("refresh"),
     };
@@ -186,7 +192,7 @@ describe("useUpcomingInstances", () => {
     // that the gate reads the current data, not the first render's.
     queryResult.current = {
       data: [{ id: 1 }],
-      dataUpdatedAt: Date.now(),
+      dataUpdatedAt: NOW,
       isError: true,
       error: new Error("refresh"),
     };
