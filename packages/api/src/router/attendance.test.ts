@@ -630,6 +630,39 @@ describe("Attendance Router", () => {
       expect(result2.attendanceId).toBe(result1.attendanceId);
     });
 
+    it("should keep the record and clear its types when re-sent with none", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      const eventInstance = await createTestEventInstance(ao!.id);
+      const user = await createTestUser();
+      const client = createTestClient();
+
+      const first = await client.attendance.createPlanned({
+        eventInstanceId: eventInstance!.id,
+        userId: user!.id,
+        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+      });
+      createdAttendanceIds.push(first.attendanceId);
+
+      const second = await client.attendance.createPlanned({
+        eventInstanceId: eventInstance!.id,
+        userId: user!.id,
+        attendanceTypeIds: [],
+      });
+
+      expect(second.attendanceId).toBe(first.attendanceId);
+      const links = await db
+        .select()
+        .from(schema.attendanceXAttendanceTypes)
+        .where(
+          eq(
+            schema.attendanceXAttendanceTypes.attendanceId,
+            first.attendanceId,
+          ),
+        );
+      expect(links).toEqual([]);
+    });
+
     // #1719: a double tap or a retry sends the same sign-up twice at once
     it("should let two concurrent identical sign-ups both succeed with one record", async () => {
       const { ao } = await createTestAO();
