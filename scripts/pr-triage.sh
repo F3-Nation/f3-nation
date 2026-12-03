@@ -167,11 +167,15 @@ query($owner: String!, $name: String!, $cursor: String) {
           nodes { ... on ReopenedEvent { createdAt } }
         }
         commits(last: 1) {
-          nodes { commit { oid committedDate statusCheckRollup { state } } }
+          # GitHub creates a check suite when a push arrives, so the earliest one dates the
+          # push; committedDate is when the commit was made, which can be much earlier.
+          nodes { commit { oid committedDate statusCheckRollup { state }
+            checkSuites(first: 5) { nodes { createdAt } } } }
         }
         # Newest first. Review bots edit descriptions too, so lastEditedAt alone cannot say
         # whether a person fixed one.
         descriptionEdits: userContentEdits(first: 10) {
+          pageInfo { hasNextPage }
           nodes { editedAt editor { login __typename } }
         }
         # Both ends of each list: a skill marker may be among the oldest or the newest.
@@ -426,21 +430,29 @@ classify='
       | ($localHeld and $localFailed and ($notNeededClears | not)
           and $lastLocal.commit.oid != null and $lastLocal.commit.oid == $head.oid) as $awaitingFixes
       | (($localRan and ($localHeld | not)) or $notNeededClears) as $localTested
+      | (($head.checkSuites.nodes // []) | map(.createdAt | ts)
+          | if length > 0 then min else ($head.committedDate | ts) end) as $pushedAt
       # A report that lists a description mismatch asks for a description edit, which needs no
       # push, whatever its verdict. A person'"'"'s edit after the report, or a later report
       # without one, clears it.
-      | ([$pr.descriptionEdits.nodes[]? | select(.editor.__typename != "Bot") | .editedAt | ts]
-          | max // 0) as $describedAt
-      | (($lastLocalBody | contains("**Description mismatch:**")) and $describedAt <= $lastLocalAt)
+      | ($pr.descriptionEdits.nodes // []) as $edits
+      | ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts] | max // 0) as $describedAt
+      | ($lastLocalBody | contains("**Description mismatch:**")) as $mismatchReported
+      # Edits come newest first. When every edit read postdates the report and older ones were
+      # cut off, a person'"'"'s edit may be among those, so the PR isn'"'"'t held.
+      | (($pr.descriptionEdits.pageInfo.hasNextPage // false) and ($edits | length) > 0
+          and all($edits[]; (.editedAt | ts) > $lastLocalAt)) as $editsCutOff
+      | ($mismatchReported and $describedAt <= $lastLocalAt and ($editsCutOff | not))
         as $descriptionAwaitingAuthor
       # A codeowner'"'"'s conversation comment after the author'"'"'s last push and comment asks
       # something of the author, whatever it says; the author'"'"'s reply or next push answers
       # it. Skill notes follow their own rules above.
-      | ([$pr.comments.nodes[] | select(not_by($author) | not) | .createdAt]
-          + [$head.committedDate] | map(ts) | max) as $authorLastAt
-      | ([$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
+      | [$pr.comments.nodes[] | select(not_by($author) | not) | .createdAt | ts] as $authorCommentTimes
+      | ($authorCommentTimes + [$pushedAt] | max) as $authorLastAt
+      | [$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
             and ((.body // "") | test("<!-- pr-[a-z-]+ -->") | not))
-          | .createdAt | ts] | max // 0) as $lastOwnerCommentAt
+          | .createdAt | ts] as $ownerCommentTimes
+      | ($ownerCommentTimes | max // 0) as $lastOwnerCommentAt
       | ($lastOwnerCommentAt > $authorLastAt) as $commentAwaitingAuthor
       | ($awaitingFixes or $descriptionAwaitingAuthor or $commentAwaitingAuthor) as $authorOwes
       | ([if $awaitingFixes then "local test asked for changes; waiting on a push" else empty end,
@@ -525,21 +537,24 @@ classify='
         as $othersThreads
 
       # When the PR last became the codeowners'"'"' turn: the newest of the PR opening, being
-      # reopened or marked ready, a codeowner'"'"'s skill report, a thread closing, and the
-      # author'"'"'s last push or thread reply. A thread the author opened is their own note,
-      # often a self-check finding, so it counts for neither. Approximate: the push is the head
-      # commit'"'"'s own date (when it was made, not pushed), and GitHub keeps no time for
-      # resolving a thread, so a resolved thread counts from its last comment. Both can make
-      # turnSince early, never late.
-      | ([$pr.createdAt, $readyAt, $pr.reopened.nodes[0].createdAt, $head.committedDate,
+      # reopened or marked ready, a codeowner'"'"'s skill report, a thread closing, the author'"'"'s
+      # last push or thread reply, the author'"'"'s answer to a codeowner'"'"'s comment, and a
+      # person'"'"'s description edit after a reported mismatch. A thread the author opened is
+      # their own note, often a self-check finding, so it counts for neither. GitHub keeps no
+      # time for resolving a thread, so a resolved thread counts from its last comment, which
+      # can make turnSince early, never late.
+      | (([$pr.createdAt, $readyAt, $pr.reopened.nodes[0].createdAt,
           ($localReports[] | .submittedAt),
           ($inlineNotes[] | .createdAt),
           ($pr.reviews.nodes[] | select(any(.comments.nodes[]; reviewer_marker("pr-review-inline"; $author)))
             | .submittedAt),
           ($othersThreads[] | select(.isResolved) | .lastComment.nodes[0].createdAt),
           ($othersThreads[] | .lastComment.nodes[0]
-            | select(.author.login == $author) | .createdAt)]
-        | map(ts) | max) as $turnSince
+            | select(.author.login == $author) | .createdAt)] | map(ts))
+        + [$pushedAt]
+        + [$authorCommentTimes[] | . as $t | select(any($ownerCommentTimes[]; . < $t))]
+        + (if $mismatchReported and $describedAt > $lastLocalAt then [$describedAt] else [] end)
+        | max) as $turnSince
       | {
           bucket: $verdict[0],
           number: $pr.number,
@@ -566,6 +581,10 @@ classify='
             then any($pr.latestOpinionatedReviews.nodes[]?; .state == "CHANGES_REQUESTED")
             else $pr.reviewDecision == "CHANGES_REQUESTED" end),
           awaitingFixes: $awaitingFixes,
+          # Whatever the bucket: INLINE outranks THREADS, so a codeowner'"'"'s early comment
+          # would otherwise stay hidden from the author.
+          authorOwes: $authorOwes,
+          owedNote: $owedNote,
           turnSince: ($turnSince | todate),
           url: $pr.url,
           mine: ($author == $me),

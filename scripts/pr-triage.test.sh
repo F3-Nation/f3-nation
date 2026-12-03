@@ -89,6 +89,8 @@ jq -n '
     "✅ **Recommend approving as-is.**\n| Check | Result |\n**Description mismatch:** the body is stale.\n"
     + "<!-- pr-local-test -->\n_written by Model_"; []);
   def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
+  # GitHub dates the push by the check suites it creates when the push arrives.
+  def suites_at($at): .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: $at}]};
 
   {data: {viewer: {login: "viewer"}, repository: {pullRequests: {pageInfo: {hasNextPage: false}, nodes: [
     (pr(1; "draft"; "someone") | .isDraft = true),
@@ -276,7 +278,25 @@ jq -n '
       | .reviews.nodes = [inline_review, mismatch_review] | pushed("2026-10-22T04:00:00Z")),
     (pr(83; "description edited before the fix was asked"; "someone")
       | .reviews.nodes = [inline_review, mismatch_review]
-      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T01:00:00Z")])
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T01:00:00Z")]),
+    (pr(84; "codeowner commented, then the author pushed an older commit"; "someone")
+      | .reviews.nodes = [inline_review] | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]
+      | pushed("2026-10-22T04:00:00Z") | suites_at("2026-10-22T06:00:00Z")),
+    (pr(85; "codeowner commented after the push of an older commit"; "someone")
+      | .reviews.nodes = [inline_review] | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]
+      | pushed("2026-10-22T03:00:00Z") | suites_at("2026-10-22T04:00:00Z")),
+    (pr(86; "description fix asked, bot edits since, older edits cut off"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+            edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]}),
+    (pr(87; "description fix asked, cut-off edits reach back past the report"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+            edited("coderabbitai"; "Bot"; "2026-10-22T01:00:00Z")]}),
+    (pr(88; "codeowner commented before the inline review"; "someone")
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")])
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -424,6 +444,25 @@ assert_eq "a review bot's description edit doesn't answer it" "THREADS" "$(bucke
 assert_eq "a person's description edit after the report answers it" "MANUAL" "$(bucket_of 81)"
 assert_eq "a push alone doesn't answer a description fix" "THREADS" "$(bucket_of 82)"
 assert_eq "a description edit before the report doesn't answer it" "THREADS" "$(bucket_of 83)"
+assert_eq "a commit made before a codeowner's comment but pushed after it answers the comment" "LOCAL" \
+  "$(bucket_of 84)"
+assert_eq "a codeowner's comment after the push of an older commit waits on the author" "THREADS" \
+  "$(bucket_of 85)"
+assert_eq "bot edits since the report with older edits cut off don't hold the PR" "MANUAL" "$(bucket_of 86)"
+assert_eq "cut-off edits that reach back past the report still hold the PR" "THREADS" "$(bucket_of 87)"
+assert_eq "a codeowner's comment before the inline review keeps INLINE" "INLINE" "$(bucket_of 88)"
+assert_eq "...but marks the PR as owing the author" "true" "$(field_of 88 authorOwes)"
+assert_eq "...with the reason" "a codeowner commented; waiting on the author" "$(field_of 88 owedNote)"
+assert_eq "nothing owed by default" "false" "$(field_of 8 authorOwes)"
+turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
+assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
+  "$(turn_since_of 74)"
+assert_eq "turnSince counts from a person's description edit after a mismatch report" "2026-10-22T04:00:00Z" \
+  "$(turn_since_of 81)"
+assert_eq "turnSince counts from when the push arrived, not the commit's date" "2026-10-22T06:00:00Z" \
+  "$(turn_since_of 84)"
+assert_eq "an author's comment that answers no codeowner doesn't move turnSince" "2026-10-22T00:00:00Z" \
+  "$(turn_since_of 51)"
 assert_eq "the board has a filter for PRs that are the viewer's responsibility" "1" \
   "$(grep -c '\["responsible", "My responsibility", (pr) => pr.viewersTurn\]' "$tmp_dir/board.html")"
 assert_eq "a hostile title can't close the data block" "0" "$hostile_count"

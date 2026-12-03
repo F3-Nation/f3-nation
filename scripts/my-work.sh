@@ -125,6 +125,7 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
         elif .conflicts then "MY_CONFLICTS"
         elif .bucket == "DRAFT" then "MY_DRAFTS"
         elif .bucket == "THREADS" or .changesRequested or (.threadsAwaitingAuthor // 0) > 0
+          or (.authorOwes // false)
           then "MY_FEEDBACK"
         elif .bucket == "OWN" and .approved then "MY_APPROVED"
         else "MY_WAITING" end
@@ -147,7 +148,7 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
     | {section, kind: "pr", ref: ($pr.ref // "#\($pr.number)"), number: $pr.number,
        title: $pr.title, url: $pr.url, author: $pr.author, assignee: $pr.assignee,
        advisory: ($pr.advisory // null), since: $pr.turnSince, days: days_since($pr.turnSince),
-       note: ([($pr | stage), ($pr.note | split("; ")[]), ($pr | checks),
+       note: ([($pr | stage), ($pr.note | split("; ")[]), (($pr.owedNote // "") | split("; ")[]), ($pr | checks),
                (if $pr.changesRequested then "changes requested" else "" end)]
               | reduce .[] as $part ([]; if $part == "" or any(.[]; . == $part) then . else . + [$part] end)
               | join("; "))}] as $prItems
