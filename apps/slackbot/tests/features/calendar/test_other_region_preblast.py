@@ -484,6 +484,17 @@ def test_a_region_not_on_slack_saves_the_preblast_without_posting(saving):
 
     assert _saved(saving)["name"] == "Coupon Carnage"
     saving.send_preblast.assert_not_called()
+    result = saving.wait_view.call_args.kwargs
+    assert result["title"] == "Not posted"
+    assert "isn't on Slack" in result["text"]
+
+
+def test_a_preblast_saved_for_later_in_a_region_not_on_slack_is_simply_saved(saving):
+    saving.settings = None
+
+    orp.handle_other_region_preblast_edit(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert _saved(saving)["name"] == "Coupon Carnage"
     assert saving.wait_view.call_args.kwargs["title"] == "Complete!"
 
 
@@ -944,3 +955,28 @@ def test_a_post_in_the_submitters_own_workspace_keeps_its_link_whichever_setting
     text = wait_view.call_args.kwargs["text"]
     assert "successfully!" in text and "slack://channel?team=T_HOME" in text
     assert "that region's Slack" not in text
+
+
+def test_the_post_goes_to_the_regions_saved_settings_over_this_instances_cache(saving, monkeypatch):
+    stale, saved = _brook_settings(preblast_destination_channel="C_OLD"), _brook_settings()
+    monkeypatch.setattr(orp, "get_target_settings", lambda org_id, stored=False: saved if stored else stale)
+
+    orp.handle_other_region_preblast_edit(_submit_body(send="Send now"), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert saving.send_preblast.call_args.kwargs["post_settings"] is saved
+
+
+def test_taking_off_the_q_confirms_even_when_a_later_region_lookup_fails(removing, monkeypatch):
+    def region_id(_id):
+        if removing.preblast_service.remove_q.called:
+            raise RuntimeError("db down")
+        return 200
+
+    monkeypatch.setattr(orp, "get_event_region_id", region_id)
+    client = MagicMock()
+
+    orp.handle_other_region_preblast_remove_q(_remove_q_body(), client, MagicMock(), {}, HOME_REGION)
+
+    removing.preblast_service.remove_q.assert_called_once_with(7, 42)
+    removing.update_post.assert_called_once()
+    assert "off the Q" in json.dumps(client.views_update.call_args.kwargs["view"])

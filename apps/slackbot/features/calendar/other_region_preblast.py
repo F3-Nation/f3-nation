@@ -306,13 +306,21 @@ def handle_other_region_preblast_edit(
     send_now = form_data.get(actions.EVENT_PREBLAST_SEND_OPTIONS) == "Send now" or event.preblast_ts is not None
     # The preblast is saved, so a failure from here on is reported as not posted, not as nothing saved.
     try:
-        event_region_id = get_event_region_id(event_instance_id)
-        target_settings = get_target_settings(event_region_id)
-        if not send_now or target_settings is None:
+        if not send_now:
             if warning:
                 result("Photo not saved", f"Preblast saved. {warning}", constants.AlertLevel.ERROR)
             else:
                 result("Complete!", "Preblast saved successfully!", constants.AlertLevel.SUCCESS)
+            return
+        event_region_id = get_event_region_id(event_instance_id)
+        # The saved settings, not this instance's cache: the post goes to the channel the region saved.
+        target_settings = get_target_settings(event_region_id, stored=True)
+        if target_settings is None:
+            result(
+                "Not posted",
+                "Preblast saved, but that region isn't on Slack, so it wasn't posted.",
+                constants.AlertLevel.ERROR,
+            )
             return
         target_client = slack_client_for_team(target_settings.team_id)
         if target_client is None:
@@ -358,6 +366,8 @@ def handle_other_region_preblast_remove_q(
 
     try:
         refusal = _refusal(event_instance_id, user_id, region_record.org_id, logger)
+        # Read before the Q comes off, so the post can be updated once it has.
+        event_region_id = get_event_region_id(event_instance_id)
     except Exception:
         logger.exception(f"Error checking the Q of event instance {event_instance_id} of another region")
         notice(":warning: We couldn't take you off the Q. Please try again.")
@@ -372,7 +382,6 @@ def handle_other_region_preblast_remove_q(
         notice(":warning: We couldn't take you off the Q. Please try again.")
         return
     # The post is updated first: the Q is already removed, and a failed notice mustn't leave the post showing them.
-    event_region_id = get_event_region_id(event_instance_id)
     home.update_other_region_preblast_post(
         logger, context, event_instance_id, event_region_id, slack_user_id, user_id, None
     )
