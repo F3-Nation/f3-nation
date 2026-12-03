@@ -112,10 +112,27 @@ describe("Location Router", () => {
   };
 
   describe("all", () => {
-    it("preserves IDs and addresses for same-named locations across status filters", async () => {
+    it("preserves IDs and addresses for same-named locations across status filters", async ({
+      onTestFinished,
+    }) => {
       await mockAuthWithSession(await createAdminSession());
-      const region = await createTestRegion();
+      const nation = await getOrCreateF3NationOrg();
+      const [region] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Shared location region ${uniqueId()}`,
+          orgType: "region",
+          parentId: nation.id,
+          isActive: true,
+        })
+        .returning();
       if (!region) throw new Error("Failed to create test region");
+      onTestFinished(async () => {
+        await db
+          .delete(schema.locations)
+          .where(eq(schema.locations.orgId, region.id));
+        await cleanup.org(region.id);
+      });
       const name = `Shared location ${uniqueId()}`;
       const locations = await db
         .insert(schema.locations)
@@ -139,7 +156,6 @@ describe("Location Router", () => {
           },
         ])
         .returning();
-      createdLocationIds.push(...locations.map((location) => location.id));
       const client = createTestClient();
       for (const statuses of [
         ["active"],

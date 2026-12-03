@@ -2,7 +2,7 @@
 
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { Check, ChevronDownIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { forwardRef, useId, useMemo, useRef, useState } from "react";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
 
@@ -43,6 +43,12 @@ interface VirtualizedCommandProps<T> {
   hideClearButton?: boolean;
 }
 
+const VirtualizedCommandElement = forwardRef<
+  HTMLDivElement,
+  React.ComponentPropsWithoutRef<"div">
+>((props, ref) => <div {...props} ref={ref} />);
+VirtualizedCommandElement.displayName = "VirtualizedCommandElement";
+
 const VirtualizedCommand = <T,>({
   options,
   label,
@@ -57,6 +63,9 @@ const VirtualizedCommand = <T,>({
   const [searchTerm, setSearchTerm] = useState("");
   const [activeValue, setActiveValue] = useState("");
   const parentRef = useRef(null);
+  const optionIdPrefix = useId();
+  const optionId = (value: string) =>
+    `${optionIdPrefix}-${encodeURIComponent(value)}`;
 
   // Compute filtered + sorted options from the latest `options` prop so that
   // data which arrives after mount (e.g. an in-flight query) is reflected
@@ -82,6 +91,9 @@ const VirtualizedCommand = <T,>({
   const activeIndex = sortedFilteredOptions.findIndex(
     (option) => option === activeOption,
   );
+  const activeDescendant = activeOption
+    ? optionId(activeOption.value)
+    : undefined;
 
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual
   const virtualizer = useVirtualizer({
@@ -110,7 +122,8 @@ const VirtualizedCommand = <T,>({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Safari IME events may report only the legacy 229 code.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const backwards = event.key === "ArrowUp" || event.key === "Home";
     if (!backwards && event.key !== "ArrowDown" && event.key !== "End") return;
     event.preventDefault();
@@ -143,8 +156,24 @@ const VirtualizedCommand = <T,>({
       onKeyDown={handleKeyDown}
     >
       {label ? <Label>{label}</Label> : null}
-      <CommandInput onValueChange={handleSearch} placeholder={placeholder} />
+      {/* The virtualized active choice owns its ID, independently of cmdk's mounted-item state. */}
+      <CommandInput
+        onValueChange={handleSearch}
+        placeholder={placeholder}
+        asChild
+      >
+        <input
+          aria-activedescendant={activeDescendant}
+          onKeyDown={(event) => {
+            // Keep text-editing keys out of both list-navigation handlers.
+            if (event.key === "Home" || event.key === "End") {
+              event.stopPropagation();
+            }
+          }}
+        />
+      </CommandInput>
       <CommandList
+        asChild
         ref={parentRef}
         style={{
           height: 300,
@@ -153,71 +182,83 @@ const VirtualizedCommand = <T,>({
           overflow: "auto",
         }}
       >
-        {sortedFilteredOptions.length === 0 ? (
-          <CommandEmpty>No item found.</CommandEmpty>
-        ) : null}
-        <CommandGroup>
-          <div
-            style={{
-              height: `${virtualizer.getTotalSize()}px`,
-              width: "100%",
-              position: "relative",
-            }}
-          >
-            {/* forceMount prevents cmdk from resetting the active choice as virtual rows change. */}
-            {virtualOptions.map((virtualOption) => (
-              <CommandItem
-                forceMount
-                ref={virtualizer.measureElement}
-                data-index={virtualOption.index}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  minHeight: 44,
-                  transform: `translateY(${virtualOption.start}px)`,
-                }}
-                key={sortedFilteredOptions[virtualOption.index]?.value}
-                value={sortedFilteredOptions[virtualOption.index]?.value}
-                disabled={
-                  !!sortedFilteredOptions[virtualOption.index]?.disabled
-                }
-                onSelect={(selectedItem) => {
-                  if (sortedFilteredOptions[virtualOption.index]?.disabled) {
-                    return;
+        <VirtualizedCommandElement aria-activedescendant={activeDescendant}>
+          {sortedFilteredOptions.length === 0 ? (
+            <CommandEmpty>No item found.</CommandEmpty>
+          ) : null}
+          <CommandGroup>
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {/* forceMount prevents cmdk from resetting the active choice as virtual rows change. */}
+              {virtualOptions.map((virtualOption) => (
+                <CommandItem
+                  asChild
+                  forceMount
+                  ref={virtualizer.measureElement}
+                  data-index={virtualOption.index}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    minHeight: 44,
+                    transform: `translateY(${virtualOption.start}px)`,
+                  }}
+                  key={sortedFilteredOptions[virtualOption.index]?.value}
+                  value={sortedFilteredOptions[virtualOption.index]?.value}
+                  disabled={
+                    !!sortedFilteredOptions[virtualOption.index]?.disabled
                   }
-                  const item =
-                    sortedFilteredOptions[virtualOption.index]?.value;
-                  onSelectOption?.(item ?? selectedItem);
-                }}
-                className={cn(
-                  "flex items-center justify-between",
-                  sortedFilteredOptions[virtualOption.index]?.disabled &&
-                    "pointer-events-none cursor-not-allowed opacity-50",
-                )}
-              >
-                <Check
-                  className={cn("mr-2 h-4 w-4 shrink-0 opacity-0", {
-                    "opacity-100": selectedOptions.includes(
-                      sortedFilteredOptions[virtualOption.index]?.value ?? "",
-                    ),
-                  })}
-                />
-                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 leading-4">
-                  <div className="min-w-0 break-words whitespace-normal">
-                    {sortedFilteredOptions[virtualOption.index]
-                      ?.labelComponent ??
-                      sortedFilteredOptions[virtualOption.index]?.label}
-                  </div>
-                  {sortedFilteredOptions[virtualOption.index]?.disabled && (
-                    <span className="text-xs text-gray-500">(Disabled)</span>
+                  onSelect={(selectedItem) => {
+                    if (sortedFilteredOptions[virtualOption.index]?.disabled) {
+                      return;
+                    }
+                    const item =
+                      sortedFilteredOptions[virtualOption.index]?.value;
+                    onSelectOption?.(item ?? selectedItem);
+                  }}
+                  className={cn(
+                    "flex items-center justify-between",
+                    sortedFilteredOptions[virtualOption.index]?.disabled &&
+                      "pointer-events-none cursor-not-allowed opacity-50",
                   )}
-                </div>
-              </CommandItem>
-            ))}
-          </div>
-        </CommandGroup>
+                >
+                  <VirtualizedCommandElement
+                    id={optionId(
+                      sortedFilteredOptions[virtualOption.index]!.value,
+                    )}
+                  >
+                    <Check
+                      className={cn("mr-2 h-4 w-4 shrink-0 opacity-0", {
+                        "opacity-100": selectedOptions.includes(
+                          sortedFilteredOptions[virtualOption.index]?.value ??
+                            "",
+                        ),
+                      })}
+                    />
+                    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 leading-4">
+                      <div className="min-w-0 break-words whitespace-normal">
+                        {sortedFilteredOptions[virtualOption.index]
+                          ?.labelComponent ??
+                          sortedFilteredOptions[virtualOption.index]?.label}
+                      </div>
+                      {sortedFilteredOptions[virtualOption.index]?.disabled && (
+                        <span className="text-xs text-gray-500">
+                          (Disabled)
+                        </span>
+                      )}
+                    </div>
+                  </VirtualizedCommandElement>
+                </CommandItem>
+              ))}
+            </div>
+          </CommandGroup>
+        </VirtualizedCommandElement>
       </CommandList>
       <CommandSeparator />
       {hideClearButton ? null : (
@@ -264,6 +305,7 @@ export function VirtualizedCombobox<T>({
   popoverContentAlign,
 }: VirtualizedComboboxProps<T>) {
   const [open, setOpen] = useState<boolean>(false);
+  const selectionDescriptionId = useId();
   const [selectedOptions, setSelectedOptions] = useState<string[]>(
     typeof value === "string" ? [value] : (value ?? []),
   );
@@ -305,12 +347,18 @@ export function VirtualizedCombobox<T>({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
+      {selectedOptions.length > 1 ? (
+        <span id={selectionDescriptionId} className="sr-only">
+          {selectedOptions.map((value) => valueToLabel[value]).join(", ")}
+        </span>
+      ) : null}
       <PopoverTrigger asChild className="group relative w-full">
         <Button
           variant="outline"
           disabled={disabled}
           role="combobox"
           aria-label={label ?? searchPlaceholder ?? "Select an option"}
+          aria-describedby={selectionDescriptionId}
           className={cn(
             "relative flex w-full items-center rounded-md border px-3 py-1 pr-8 text-left ring-offset-white placeholder:text-slate-500",
             "dark:border-slate-800 dark:bg-slate-950 dark:ring-offset-slate-950 dark:placeholder:text-slate-400 dark:focus-visible:ring-slate-300",
@@ -327,7 +375,10 @@ export function VirtualizedCombobox<T>({
             {label}
             {required ? <span className="text-red-500">*</span> : null}
           </label>
-          <div className={cn("w-full text-left text-sm leading-3 font-normal")}>
+          <div
+            id={selectedOptions.length > 1 ? undefined : selectionDescriptionId}
+            className={cn("w-full text-left text-sm leading-3 font-normal")}
+          >
             {!selectedOptions.length ? (
               searchPlaceholder
             ) : selectedOptions.length === 1 ? (

@@ -40,6 +40,131 @@ const options = [
 ];
 
 describe("VirtualizedCombobox value sync", () => {
+  it("keeps the active descendant aligned with keyboard, pointer, and filtered choices", async () => {
+    render(
+      <VirtualizedCombobox
+        options={Array.from({ length: 100 }, (_, i) => ({
+          value: String(i),
+          label: `Place ${i}`,
+          disabled: i === 98,
+        }))}
+        searchPlaceholder="Pick"
+      />,
+    );
+    fireEvent.click(screen.getByRole("combobox"));
+    const search = screen.getByPlaceholderText("Pick");
+    const list = screen.getByRole("listbox");
+    const activeIs = async (name: string) =>
+      waitFor(() => {
+        const active = screen.getByRole("option", { name, selected: true });
+        expect(active.id).not.toBe("");
+        expect(search.getAttribute("aria-activedescendant")).toBe(active.id);
+        expect(list.getAttribute("aria-activedescendant")).toBe(active.id);
+      });
+    await activeIs("Place 0");
+    fireEvent.keyDown(list, { key: "End" });
+    await activeIs("Place 99");
+    fireEvent.keyDown(list, { key: "Home" });
+    await activeIs("Place 0");
+    fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
+    await activeIs("Place 99");
+    fireEvent.keyDown(search, { key: "ArrowUp" });
+    await activeIs("Place 97");
+    fireEvent.keyDown(search, { key: "ArrowUp", metaKey: true });
+    await activeIs("Place 0");
+    fireEvent.change(search, { target: { value: "Place 1" } });
+    await activeIs("Place 1");
+    fireEvent.pointerMove(screen.getByRole("option", { name: "Place 12" }));
+    await activeIs("Place 12");
+    fireEvent.change(search, { target: { value: "no match" } });
+    await waitFor(() => {
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+      expect(search.getAttribute("aria-activedescendant")).toBeNull();
+      expect(list.getAttribute("aria-activedescendant")).toBeNull();
+    });
+  });
+
+  it("exposes empty, single, multiple, changed, and cleared values to assistive technology", () => {
+    const { rerender } = render(
+      <VirtualizedCombobox
+        options={options}
+        label="Locations"
+        searchPlaceholder="Pick"
+      />,
+    );
+    expect(
+      screen.getByRole("combobox", {
+        name: "Locations",
+        description: "Pick",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "Bravo" }));
+    expect(
+      screen.getByRole("combobox", { name: "Locations", description: "Bravo" }),
+    ).toBeTruthy();
+    rerender(
+      <VirtualizedCombobox
+        options={options}
+        label="Locations"
+        value={["a", "c"]}
+        isMulti
+        searchPlaceholder="Pick"
+      />,
+    );
+    expect(
+      screen.getByRole("combobox", {
+        name: "Locations",
+        description: "Alpha, Charlie",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(
+      screen.getByRole("combobox", {
+        name: "Locations",
+        description: "Pick",
+      }),
+    ).toBeTruthy();
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves composing navigation to the input method: %j",
+    (composition) => {
+      render(
+        <VirtualizedCombobox options={options} searchPlaceholder="Pick" />,
+      );
+      fireEvent.click(screen.getByRole("combobox"));
+      const search = screen.getByPlaceholderText("Pick");
+      const first = screen.getByRole("option", {
+        name: "Alpha",
+        selected: true,
+      });
+      fireEvent.keyDown(search, { key: "ArrowDown", ...composition });
+      expect(
+        screen.getByRole("option", { name: "Alpha", selected: true }),
+      ).toBe(first);
+      fireEvent.keyDown(search, { key: "ArrowDown" });
+      expect(
+        screen.getByRole("option", { name: "Bravo", selected: true }),
+      ).toBeTruthy();
+    },
+  );
+
+  it("preserves native Home and End editing in the search input", () => {
+    render(<VirtualizedCombobox options={options} searchPlaceholder="Pick" />);
+    fireEvent.click(screen.getByRole("combobox"));
+    const search = screen.getByPlaceholderText<HTMLInputElement>("Pick");
+    fireEvent.change(search, { target: { value: "a" } });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    const active = screen.getByRole("option", { selected: true });
+    search.setSelectionRange(1, 1);
+    for (const key of ["Home", "End"]) {
+      expect(fireEvent.keyDown(search, { key })).toBe(true);
+      expect(screen.getByRole("option", { selected: true })).toBe(active);
+    }
+  });
+
   it("positions following choices below a wrapped row and updates them after narrowing", async () => {
     let wrappedHeight = 140;
     let width = 320;
@@ -141,7 +266,7 @@ describe("VirtualizedCombobox value sync", () => {
     fireEvent.click(screen.getByRole("combobox"));
     const search = screen.getByPlaceholderText("Pick");
     const list = screen.getByRole("listbox");
-    fireEvent.keyDown(search, { key: "End" });
+    fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
     await waitFor(() => {
       const last = screen.getByRole("option", {
         name: "Place 99",
@@ -157,13 +282,20 @@ describe("VirtualizedCombobox value sync", () => {
         list.clientHeight,
       );
     });
-    fireEvent.keyDown(search, { key: "Home" });
+    fireEvent.keyDown(search, { key: "ArrowUp", metaKey: true });
     await waitFor(() => {
       expect(
         screen.getByRole("option", { name: "Place 0", selected: true }),
       ).toBeTruthy();
       expect(list.scrollTop).toBe(0);
     });
+    fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
+    await waitFor(() => expect(list.scrollTop).toBeGreaterThan(0));
+    fireEvent.change(search, { target: { value: "Place 1" } });
+    await waitFor(() => expect(list.scrollTop).toBe(0));
+    expect(
+      screen.getByRole("option", { name: "Place 1", selected: true }),
+    ).toBeTruthy();
   });
 
   it("does not select a result while composing text or when nothing matches", () => {
@@ -199,7 +331,7 @@ describe("VirtualizedCombobox value sync", () => {
     );
     fireEvent.click(screen.getByRole("combobox"));
     const search = screen.getByPlaceholderText("Pick");
-    fireEvent.keyDown(search, { key: "End" });
+    fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
     fireEvent.keyDown(search, { key: "Enter" });
     expect(onSelect).toHaveBeenLastCalledWith(["c"]);
     fireEvent.keyDown(search, { key: "ArrowDown" });
@@ -211,7 +343,12 @@ describe("VirtualizedCombobox value sync", () => {
     expect(onSelect).not.toHaveBeenCalled();
     fireEvent.click(clear);
     expect(onSelect).toHaveBeenLastCalledWith([]);
-    expect(screen.getByRole("combobox").textContent).toBe("Pick");
+    expect(
+      screen.getByRole("combobox", {
+        name: "Pick",
+        description: "Pick",
+      }),
+    ).toBeTruthy();
   });
 
   it("skips disabled choices at both ends of the list", async () => {
@@ -228,13 +365,13 @@ describe("VirtualizedCombobox value sync", () => {
     );
     fireEvent.click(screen.getByRole("combobox"));
     const search = screen.getByPlaceholderText("Pick");
-    fireEvent.keyDown(search, { key: "End" });
+    fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
     await waitFor(() =>
       expect(
         screen.getByRole("option", { name: "Charlie", selected: true }),
       ).toBeTruthy(),
     );
-    fireEvent.keyDown(search, { key: "Home" });
+    fireEvent.keyDown(search, { key: "ArrowUp", metaKey: true });
     expect(
       screen.getByRole("option", { name: "Bravo", selected: true }),
     ).toBeTruthy();
@@ -255,7 +392,7 @@ describe("VirtualizedCombobox value sync", () => {
     );
     fireEvent.click(screen.getByRole("combobox"));
     const search = screen.getByPlaceholderText("Pick");
-    fireEvent.keyDown(search, { key: "End" });
+    fireEvent.keyDown(search, { key: "ArrowDown", metaKey: true });
     await waitFor(() =>
       expect(
         screen.getByRole("option", { name: "Place 99", selected: true }),

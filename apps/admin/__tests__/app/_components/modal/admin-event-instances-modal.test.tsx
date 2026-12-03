@@ -701,7 +701,11 @@ describe("AdminEventInstancesModal", () => {
           regionId: 3,
           locationName: "Hornet",
           addressStreet: "100 Park Road",
+          addressStreet2: "North entrance",
           addressCity: "Wichita",
+          addressState: "KS",
+          addressZip: "67202",
+          addressCountry: "US",
         },
         {
           id: 12,
@@ -716,7 +720,7 @@ describe("AdminEventInstancesModal", () => {
 
       expect(
         screen.getByTestId("option-Select a location-11").textContent,
-      ).toBe("Hornet · 100 Park Road, Wichita");
+      ).toBe("Hornet · 100 Park Road, North entrance, Wichita, KS, 67202, US");
       expect(
         screen.getByTestId("option-Select a location-12").textContent,
       ).toBe("Hornet · 200 School Road, Wichita");
