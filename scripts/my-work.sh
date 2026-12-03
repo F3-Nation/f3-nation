@@ -16,7 +16,8 @@
 # one that fits it:
 #
 #   Your PRs        checks failing, merge conflicts, feedback to address (unresolved threads, a
-#                   local test asking for changes, or a change request), approved and waiting to
+#                   local test asking for changes or a description fix, a codeowner's comment
+#                   you haven't answered, or a change request), approved and waiting to
 #                   merge; then, for reference, your drafts and the PRs waiting on someone else
 #   Reviewing       the author replied in a thread that is yours to answer; or, assigned to you,
 #                   a skill to run, a review and approval, or a merge
@@ -42,7 +43,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/open-file.sh
 . "$script_dir/lib/open-file.sh"
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "my-work: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required. $2"; }
 

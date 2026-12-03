@@ -28,7 +28,7 @@
 #   draft                                         -> ignored
 #   Renovate / release-please author              -> skipped
 #   pr-review-inline not run                      -> needs /pr-review-inline
-#   last local test ❌, no push since             -> waiting on unresolved threads (the author's push)
+#   the author owes a push, edit or reply (below)  -> waiting on unresolved threads
 #   every unresolved thread ends with the author  -> waiting on a reviewer's reply
 #   any other unresolved review thread            -> waiting on unresolved threads
 #   pr-local-test not run, or last run ⏸️ or ❌     -> needs /pr-local-test
@@ -49,6 +49,14 @@
 # waiting on /pr-local-test until a later run passes, a codeowner adds the `local test: not
 # needed` label after it, or you `mark` a run after it. A ❌ first waits on the author's push.
 # That label also stands in for a local test that never ran.
+#
+# The author owes the next move, whatever the threads say, while any of these holds:
+#   - the last local test is ❌ and nothing has been pushed since;
+#   - the last local test has a `**Description mismatch:**` line and no person has edited the
+#     description since (review bots' edits don't count);
+#   - a codeowner other than the author commented in the conversation, without a skill marker,
+#     after the author's last push and last conversation comment. Any such comment counts,
+#     since its words can't be read; the author's reply or next push answers it.
 
 # Sourced, every exit below would close the caller's shell and set -e would stay on in it.
 if (return 0 2>/dev/null); then
@@ -160,6 +168,11 @@ query($owner: String!, $name: String!, $cursor: String) {
         }
         commits(last: 1) {
           nodes { commit { oid committedDate statusCheckRollup { state } } }
+        }
+        # Newest first. Review bots edit descriptions too, so lastEditedAt alone cannot say
+        # whether a person fixed one.
+        descriptionEdits: userContentEdits(first: 10) {
+          nodes { editedAt editor { login __typename } }
         }
         # Both ends of each list: a skill marker may be among the oldest or the newest.
         comments(last: 100) { ...comments }
@@ -413,6 +426,27 @@ classify='
       | ($localHeld and $localFailed and ($notNeededClears | not)
           and $lastLocal.commit.oid != null and $lastLocal.commit.oid == $head.oid) as $awaitingFixes
       | (($localRan and ($localHeld | not)) or $notNeededClears) as $localTested
+      # A report that lists a description mismatch asks for a description edit, which needs no
+      # push, whatever its verdict. A person'"'"'s edit after the report, or a later report
+      # without one, clears it.
+      | ([$pr.descriptionEdits.nodes[]? | select(.editor.__typename != "Bot") | .editedAt | ts]
+          | max // 0) as $describedAt
+      | (($lastLocalBody | contains("**Description mismatch:**")) and $describedAt <= $lastLocalAt)
+        as $descriptionAwaitingAuthor
+      # A codeowner'"'"'s conversation comment after the author'"'"'s last push and comment asks
+      # something of the author, whatever it says; the author'"'"'s reply or next push answers
+      # it. Skill notes follow their own rules above.
+      | ([$pr.comments.nodes[] | select(not_by($author) | not) | .createdAt]
+          + [$head.committedDate] | map(ts) | max) as $authorLastAt
+      | ([$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
+            and ((.body // "") | test("<!-- pr-[a-z-]+ -->") | not))
+          | .createdAt | ts] | max // 0) as $lastOwnerCommentAt
+      | ($lastOwnerCommentAt > $authorLastAt) as $commentAwaitingAuthor
+      | ($awaitingFixes or $descriptionAwaitingAuthor or $commentAwaitingAuthor) as $authorOwes
+      | ([if $awaitingFixes then "local test asked for changes; waiting on a push" else empty end,
+          if $descriptionAwaitingAuthor then "local test asked for description fixes" else empty end,
+          if $commentAwaitingAuthor then "a codeowner commented; waiting on the author" else empty end]
+        | join("; ")) as $owedNote
       # A clean inline review leaves only a "no issues" comment, and a local test always follows one.
       | [$pr.comments.nodes[] | select(reviewer_marker("pr-review-inline"; $author))] as $inlineNotes
       | ($localRan
@@ -453,13 +487,13 @@ classify='
            or ($pr.author.__typename == "Bot" and ($author | test("renovate|release-please")))
            then ["SKIP", ""]
          elif ($inlineReviewed | not) then ["INLINE", ""]
-         elif $allReplied and ($awaitingFixes | not) then ["REPLY", "\($open | length) unresolved, author replied (\($openBy))"]
+         elif $allReplied and ($authorOwes | not) then ["REPLY", "\($open | length) unresolved, author replied (\($openBy))"]
          elif ($open | length) > 0 or $moreThreads then ["THREADS",
            (if ($open | length) > 0 then "\($open | length) unresolved (\($openBy))" else "" end)
            + (if $moreThreads then "; over 100 threads, check the rest on GitHub" else "" end)
-           + (if $awaitingFixes then "; local test asked for changes; waiting on a push" else "" end)
+           + (if $owedNote != "" then "; \($owedNote)" else "" end)
            + (if $localTested then "; both skills done" else "" end) | ltrimstr("; ")]
-         elif $awaitingFixes then ["THREADS", "local test asked for changes; waiting on a push"]
+         elif $authorOwes then ["THREADS", $owedNote]
          elif ($localTested | not) then
            ["LOCAL", (if $localHeld and $localFailed then "last local test said don'"'"'t approve yet"
                       elif $localHeld then "last local test could not recommend yet"
@@ -738,7 +772,7 @@ HTML
   const columns = [
     ["INLINE", "Needs /pr-review-inline", "Run the pr-review-inline skill on these.", "--c-inline"],
     ["THREADS", "Waiting on unresolved threads",
-      "The author needs to address or reply to open review threads, or push the fixes a local test asked for.", "--c-threads"],
+      "The author needs to address or reply to open review threads, answer a codeowner's comment, or make the fixes a local test asked for.", "--c-threads"],
     ["REPLY", "Waiting on a reviewer's reply",
       "The author replied in every open thread. Its reviewer answers or resolves it.", "--c-reply"],
     ["LOCAL", "Needs /pr-local-test", "Threads are resolved. Run the pr-local-test skill on these.", "--c-local"],

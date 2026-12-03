@@ -83,6 +83,12 @@ jq -n '
     | .labelEvents.nodes += [{createdAt: $at, actor: {login: $by}, label: {name: $name}}];
   def add_label($name; $at): add_label_by($name; $at; "andy");
   def pushed($at): .commits.nodes[0].commit |= (.oid = "pushed" | .committedDate = $at);
+  def said($by; $at): {author: {login: $by}, body: "Please change this.", createdAt: $at};
+  # A passing report that still asks for a description edit.
+  def mismatch_review: review("andy"; "2026-10-22T02:00:00Z";
+    "✅ **Recommend approving as-is.**\n| Check | Result |\n**Description mismatch:** the body is stale.\n"
+    + "<!-- pr-local-test -->\n_written by Model_"; []);
+  def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
 
   {data: {viewer: {login: "viewer"}, repository: {pullRequests: {pageInfo: {hasNextPage: false}, nodes: [
     (pr(1; "draft"; "someone") | .isDraft = true),
@@ -242,7 +248,35 @@ jq -n '
       | .assignees = {nodes: [{login: "viewer"}]} | .reviewThreads.nodes = [thread(false; "andy")]),
     (pr(72; "author replied in the viewer'"'"'s thread, another codeowner assigned"; "pax")
       | .reviews.nodes = [inline_review] | .assignees = {nodes: [{login: "andy"}]}
-      | .reviewThreads.nodes = [replied("viewer"; "pax"; "2026-10-22T05:00:00Z")])
+      | .reviewThreads.nodes = [replied("viewer"; "pax"; "2026-10-22T05:00:00Z")]),
+    (pr(73; "codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("Andy"; "2026-10-22T05:00:00Z")]),
+    (pr(74; "codeowner commented, then the author replied"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("Someone"; "2026-10-22T06:00:00Z")]),
+    (pr(75; "codeowner commented, then the author pushed"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")] | pushed("2026-10-22T06:00:00Z")),
+    (pr(76; "a non-codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("drive-by"; "2026-10-22T05:00:00Z")]),
+    (pr(77; "codeowner author commented on their own PR"; "Luis") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("luis"; "2026-10-22T05:00:00Z")]),
+    (pr(78; "codeowner commented after the author replied in every thread"; "pax")
+      | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T04:00:00Z")]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]),
+    (pr(79; "passing local test asked for a description fix"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]),
+    (pr(80; "description fix asked, then a review bot edited it"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits.nodes = [edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]),
+    (pr(81; "description fix asked, then the author edited it"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits.nodes = [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+          edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(82; "description fix asked, then the author only pushed"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review] | pushed("2026-10-22T04:00:00Z")),
+    (pr(83; "description edited before the fix was asked"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T01:00:00Z")])
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -373,6 +407,23 @@ assert_eq "an author's reply to a bot falls to the assigned viewer" "true" "$(tu
 assert_eq "an author's reply to another codeowner isn't the assigned viewer's" "false" "$(turn_of 70)"
 assert_eq "an author's reply in the viewer's thread is theirs even when someone else is assigned" "true" \
   "$(turn_of 72)"
+assert_eq "a codeowner's comment after the last push, in any case, waits on the author" "THREADS" "$(bucket_of 73)"
+assert_eq "...and says so" "a codeowner commented; waiting on the author" "$(note_of 73)"
+assert_eq "...and isn't the viewer's turn" "false" "$(turn_of 73)"
+assert_eq "the author's reply, in any case, answers a codeowner's comment" "LOCAL" "$(bucket_of 74)"
+assert_eq "the author's push answers a codeowner's comment" "LOCAL" "$(bucket_of 75)"
+assert_eq "a non-codeowner's comment doesn't hold the PR" "LOCAL" "$(bucket_of 76)"
+assert_eq "a codeowner author's own comment doesn't hold their PR" "LOCAL" "$(bucket_of 77)"
+assert_eq "a codeowner's comment after the author's thread replies keeps it out of REPLY" "THREADS" \
+  "$(bucket_of 78)"
+assert_eq "...and notes both" "1 unresolved (andy 1); a codeowner commented; waiting on the author" "$(note_of 78)"
+assert_eq "a passing local test that lists a description mismatch waits on the author" "THREADS" \
+  "$(bucket_of 79)"
+assert_eq "...and says so" "local test asked for description fixes" "$(note_of 79)"
+assert_eq "a review bot's description edit doesn't answer it" "THREADS" "$(bucket_of 80)"
+assert_eq "a person's description edit after the report answers it" "MANUAL" "$(bucket_of 81)"
+assert_eq "a push alone doesn't answer a description fix" "THREADS" "$(bucket_of 82)"
+assert_eq "a description edit before the report doesn't answer it" "THREADS" "$(bucket_of 83)"
 assert_eq "the board has a filter for PRs that are the viewer's responsibility" "1" \
   "$(grep -c '\["responsible", "My responsibility", (pr) => pr.viewersTurn\]' "$tmp_dir/board.html")"
 assert_eq "a hostile title can't close the data block" "0" "$hostile_count"
