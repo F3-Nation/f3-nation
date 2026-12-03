@@ -4,6 +4,8 @@ import { useEffect } from "react";
 import { orpc, useQuery } from "~/orpc/react";
 import { reportQueryError } from "~/utils/report-query-error";
 
+const STALE_LIST_MS = 24 * 60 * 60 * 1000;
+
 /**
  * The next 30 days of schedule exceptions — closures, time changes, one-off
  * relocations — shared by every surface that flags them.
@@ -16,11 +18,10 @@ import { reportQueryError } from "~/utils/report-query-error";
  *
  * A failed first load is reported. A failed refresh, whatever started it,
  * keeps the earlier list in `instances`, so the map lost little, and is
- * reported only once that list is more than a day old (`STALE_LIST_MS`): a
- * list that old can no longer pass for a recently loaded schedule.
+ * reported only if it fails after that list is more than a day old
+ * (`STALE_LIST_MS`): a list that old can no longer pass for a recently loaded
+ * schedule.
  */
-const STALE_LIST_MS = 24 * 60 * 60 * 1000;
-
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
   const { data, dataUpdatedAt, isError, error } = useQuery(
     orpc.map.location.upcomingInstances.queryOptions({

@@ -1,7 +1,8 @@
 /**
  * The same reporting rule as use-upcoming-instances.test.ts, driven through a
  * real TanStack QueryClient instead of a mocked `useQuery`: a failed refetch
- * keeps the loaded list and is not reported, while a failed first fetch is.
+ * keeps the loaded list and is reported only once that list is more than a
+ * day old, while a failed first fetch is always reported.
  */
 
 import type { ReactNode } from "react";
