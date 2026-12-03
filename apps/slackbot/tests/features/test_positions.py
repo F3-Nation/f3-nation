@@ -10,6 +10,7 @@ from application.position.service import PositionService
 from features.positions import (
     PositionViews,
     _build_position_service,
+    _user_id_to_slack_id_map,
     build_config_slt_form,
     build_position_list_form,
     handle_config_slt_post,
@@ -449,3 +450,25 @@ class BuildPositionServiceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UserIdToSlackIdMapTest(unittest.TestCase):
+    def test_survives_slack_users_changing_during_iteration(self):
+        users: dict = {}
+
+        class MutatingUser:
+            def __init__(self, user_id, slack_id):
+                self.user_id = user_id
+                self.slack_id = slack_id
+
+            @property
+            def slack_team_id(self):
+                users.setdefault("U_NEW", MagicMock(user_id=99, slack_id="U_NEW", slack_team_id="T_OTHER"))
+                return "T123"
+
+        users["U1"] = MutatingUser(1, "U1")
+        with (
+            patch("features.positions.SLACK_USERS", users),
+            patch("utilities.helper_functions.ensure_slack_users_loaded"),
+        ):
+            self.assertEqual(_user_id_to_slack_id_map("T123"), {1: "U1"})

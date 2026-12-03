@@ -48,8 +48,9 @@ class AoService:
         slack_channel_id: str | None,
         default_location_id: int | str | None,
         logo_url: str | None = None,
+        clear_description: bool = False,
     ) -> None:
-        """Update an existing AO."""
+        """Update an AO; None preserves description unless clear_description is set."""
         self._repository.update(
             ao_id=ao_id,
             parent_id=int(parent_id),
@@ -58,6 +59,7 @@ class AoService:
             slack_channel_id=slack_channel_id,
             default_location_id=int(default_location_id) if default_location_id is not None else None,
             logo_url=logo_url,
+            clear_description=clear_description,
         )
 
     def delete_ao(self, ao_id: int) -> None:

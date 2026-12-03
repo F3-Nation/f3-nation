@@ -191,6 +191,10 @@ class ApiAoRepositoryTest(unittest.TestCase):
             },
         )
 
+    def test_explicit_clear_takes_precedence_over_description(self):
+        self.repo.update(7, 10, "Synthetic AO", "Old description", None, None, clear_description=True)
+        self.assertIsNone(self.client.post.call_args.kwargs["json"]["description"])
+
     def test_update_without_logo_omits_logo_url(self):
         self.repo.update(
             ao_id=7,
@@ -201,6 +205,7 @@ class ApiAoRepositoryTest(unittest.TestCase):
             default_location_id=None,
         )
         call_kwargs = self.client.post.call_args[1]["json"]
+        self.assertNotIn("description", call_kwargs)
         self.assertNotIn("logoUrl", call_kwargs)
         self.assertNotIn("meta", call_kwargs)
         self.client.get.assert_not_called()

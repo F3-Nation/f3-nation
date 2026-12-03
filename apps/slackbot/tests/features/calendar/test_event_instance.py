@@ -570,6 +570,15 @@ class ApiEventInstanceRepositoryTest(unittest.TestCase):
         self.assertEqual(result.id, 11)
         self.assertEqual(self.client.get.call_count, 1)
 
+    def test_persist_posted_preblast_keeps_every_event_type(self):
+        existing = _make_instance(id=11, event_type_ids=[5, 8])
+        self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
+        self.repo.persist_posted_preblast(
+            11, preblast_ts=222, preblast_post_channel_id="CPOST", existing_instance=existing
+        )
+        _, kwargs = self.client.post.call_args
+        self.assertEqual(kwargs["json"]["eventTypeIds"], [5, 8])
+
     def test_persist_posted_preblast_can_reuse_existing_instance(self):
         existing = _make_instance(id=11, meta={"keep": "yes"})
         self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
@@ -764,6 +773,48 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         r = MagicMock()
         r.org_id = 10
         return r
+
+    @patch("features.calendar.event_instance._build_event_tag_service")
+    @patch("features.calendar.event_instance._build_event_type_service")
+    @patch("features.calendar.event_instance._build_location_service")
+    @patch("features.calendar.event_instance._build_ao_service")
+    def test_unscheduled_preblast_orders_ao_and_location_options(
+        self, mock_build_ao, mock_build_location, mock_build_event_type, mock_build_event_tag
+    ):
+        mock_build_ao.return_value.get_region_aos.return_value = [
+            SimpleNamespace(id=1, name="Zulu"),
+            SimpleNamespace(id=2, name="alpha"),
+        ]
+        mock_build_location.return_value.get_org_locations.return_value = [
+            SimpleNamespace(id=3, name="Zebra park"),
+            SimpleNamespace(id=4, name="", description="middle Park", address_street=None),
+            SimpleNamespace(id=5, name="alpha park"),
+        ]
+        mock_build_event_type.return_value.get_all_event_types_for_org.return_value = []
+        mock_build_event_tag.return_value.get_all_tags_for_org.return_value = []
+        client = MagicMock()
+
+        build_event_instance_add_form(
+            {"trigger_id": "T1"}, client, MagicMock(), {}, self._region_record(), new_preblast=True
+        )
+
+        view = client.views_push.call_args.kwargs["view"]
+        for action, expected in (
+            (CALENDAR_ADD_EVENT_INSTANCE_AO, [("2", "alpha"), ("1", "Zulu")]),
+            (
+                CALENDAR_ADD_EVENT_INSTANCE_LOCATION,
+                [
+                    (CLEAR_LOCATION_OPTION_VALUE, "Clear selection"),
+                    ("5", "alpha park"),
+                    ("4", "middle Park"),
+                    ("3", "Zebra park"),
+                ],
+            ),
+        ):
+            block = next(block for block in view["blocks"] if block.get("block_id") == action)
+            self.assertEqual(
+                [(option["value"], option["text"]["text"]) for option in block["element"]["options"]], expected
+            )
 
     @patch("features.calendar.event_instance._build_event_tag_service")
     @patch("features.calendar.event_instance._build_event_type_service")
@@ -981,7 +1032,9 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         self.assertLessEqual(len(groups), 100)
         self.assertTrue(all(0 < len(group["options"]) <= 100 for group in groups))
         values = [option["value"] for group in groups for option in group["options"]]
-        self.assertEqual(values, [CLEAR_LOCATION_OPTION_VALUE] + [str(i) for i in range(1, 101)])
+        self.assertEqual(
+            values, [CLEAR_LOCATION_OPTION_VALUE] + [str(i) for i in sorted(range(1, 101), key=lambda i: f"Park {i}")]
+        )
         self.assertEqual(location["initial_option"]["value"], "100")
 
     @patch("features.calendar.event_instance.event_preblast.send_preblast")
