@@ -440,6 +440,17 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
+            label="Add weather to backblasts?",
+            action=actions.CONFIG_BACKBLAST_WEATHER,
+            optional=False,
+            element=orm.RadioButtonsElement(
+                initial_value="yes",
+                options=orm.as_selector_options(names=["Yes", "No"], values=["yes", "no"]),
+            ),
+            hint="Adds the temperature, conditions and precipitation at the workout's start time, plus the Gloom Misery Index (GMI) below freezing. Weather is recorded either way.",  # noqa: E501
+        ),
+        orm.DividerBlock(),
+        orm.InputBlock(
             label="Default Slack channel desination for preblasts",
             action=actions.CONFIG_DEFAULT_PREBLAST_DESTINATION,
             optional=False,
