@@ -15,7 +15,55 @@ const CHAR_BASE = "http://api.characterization.test";
 
 let server: Server | undefined;
 
+/**
+ * Resets and seeds the database at TEST_DATABASE_URL, read from the same
+ * environment the tests connect with, so the suite can never seed one
+ * database and test against another.
+ */
+async function resetTestDatabase(): Promise<void> {
+  // Load-bearing ordering: getDbUrl() reads isTest
+  // (packages/shared/src/common/constants.ts), which evaluates
+  // process.env.NODE_ENV === "test" at module load. The test config's
+  // NODE_ENV=test reaches only the workers; this process keeps whatever
+  // NODE_ENV the shell exported (Vitest fills it in only when unset). The
+  // dynamic import below defers that evaluation until NODE_ENV is set here,
+  // so the reset targets TEST_DATABASE_URL and never DATABASE_URL.
+  //
+  // Object.assign, not direct assignment: `next`'s peer-dependency types
+  // declare NODE_ENV readonly on NodeJS.ProcessEnv.
+  Object.assign(process.env, { NODE_ENV: "test" });
+
+  // Scoped to the reset, so @acme/env still validates for the tests.
+  const prevSkipEnvValidation = process.env.SKIP_ENV_VALIDATION;
+  Object.assign(process.env, { SKIP_ENV_VALIDATION: "1" });
+
+  const { resetTestDb, createDbClient } = await import("@acme/db/testing");
+  const { db, close } = createDbClient();
+  try {
+    await resetTestDb({ db, shouldReset: true, shouldSeed: true });
+  } finally {
+    await close();
+    if (prevSkipEnvValidation === undefined) {
+      delete process.env.SKIP_ENV_VALIDATION;
+    } else {
+      Object.assign(process.env, {
+        SKIP_ENV_VALIDATION: prevSkipEnvValidation,
+      });
+    }
+  }
+}
+
 export async function setup(): Promise<void> {
+  const kind = process.env.CHAR_TEST_TARGET ?? "hono";
+
+  // Only the in-process target is sure to use this database. A live target
+  // tests a server that reads its own database, which a run sharing this one
+  // must reset before booting the server; resetting here would wipe tables
+  // under a server that is already connected.
+  if (kind === "hono") {
+    await resetTestDatabase();
+  }
+
   // Generated per run; nothing is ever written to disk or committed.
   const { publicKey, privateKey } = await generateKeyPair("RS256", {
     extractable: true,
@@ -63,7 +111,6 @@ export async function setup(): Promise<void> {
 
   // Make a reduced (e.g. live) run visible so a stray CHAR_TEST_TARGET in .env
   // can't be mistaken for a full run.
-  const kind = process.env.CHAR_TEST_TARGET ?? "hono";
   // Origin only — a configured base URL can carry credentials or a query token.
   const base = URL.parse(process.env.CHAR_TEST_BASE_URL ?? CHAR_BASE)?.origin;
   // The auth-provider live target (targets/auth-live.ts) is configured

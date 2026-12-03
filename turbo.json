@@ -126,7 +126,7 @@
       "outputs": ["coverage/**"]
     },
     "test:characterization": {
-      "dependsOn": ["^topo", "reset-test-db", "^reset-test-db", "test"],
+      "dependsOn": ["^topo", "test"],
       "env": [
         "CHAR_TEST_AUTH_ISSUER",
         "CHAR_TEST_AUTH_PROVIDER_URL",

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { migrate as migrator } from "drizzle-orm/postgres-js/migrator";
 
 import type { AppDb } from "../client";
@@ -55,7 +56,9 @@ export const resetTestDb = async (params?: {
   const { databaseUrl, databaseName } = getDbUrl();
   const config = {
     migrationsTable: `__drizzle_migrations_${databaseName}`,
-    migrationsFolder: "../db/drizzle",
+    // Located from this file, not the working directory, so the reset works
+    // from whichever workspace calls it.
+    migrationsFolder: path.resolve(__dirname, "../../drizzle"),
   };
 
   const shouldReset = params?.shouldReset === true;

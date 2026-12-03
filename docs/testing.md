@@ -165,9 +165,13 @@ pnpm docker:up
 pnpm test:characterization
 ```
 
-Run it from the repo root. `turbo.json` declares the task with
-`dependsOn: [… "reset-test-db" …]`; `pnpm -C apps/api test:characterization`
-skips that and reuses whatever the last suite left in the database.
+With the default `hono` target, the suite's global setup
+(`characterization/global-setup.ts`) resets and seeds the database at
+`TEST_DATABASE_URL` before any test runs. It reads that address from
+`apps/api/.env`, the same file the tests connect with, so a run from the repo
+root and `pnpm -C apps/api test:characterization` both start from a fresh seed
+of the database they test. A `live` run leaves the database alone, because the
+server it tests reads its own.
 
 CI runs it in the `test-suites` job (part of the `test-coverage` check),
 sequentially after `pnpm test` — both
