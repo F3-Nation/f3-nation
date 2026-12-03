@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // load-snapshot.ts imports @acme/env, and its own --url flag is the snapshot's
-// address. Loading @acme/env must not read that flag as the database address
-// (#1962), or the local-database guard connects to the snapshot's host.
+// address. Loading @acme/env must not read that flag as the database address,
+// or the local-database guard connects to the snapshot's host.
 describe("@acme/env and the --url flag", () => {
   const argv = process.argv;
   const databaseUrl = process.env.DATABASE_URL;
