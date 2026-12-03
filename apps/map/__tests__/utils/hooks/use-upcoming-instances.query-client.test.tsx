@@ -40,10 +40,11 @@ vi.mock("~/orpc/react", async () => {
   };
 });
 
-import {
-  STALE_LIST_MS,
-  useUpcomingInstances,
-} from "~/utils/hooks/use-upcoming-instances";
+import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+
+// The required cutoff, written out here rather than read from the hook
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const LOADED_AT = new Date("2026-12-01T12:00:00Z").getTime();
 
 let queryClient: QueryClient;
 
@@ -80,24 +81,36 @@ describe("useUpcomingInstances with a real QueryClient", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("reports a failed refetch once the loaded list is more than a day old", async () => {
+  it("reports a failed refetch only once the loaded list is more than a day old", async () => {
+    // The clock stands still, so the list's load time is exactly LOADED_AT
+    const now = vi.spyOn(Date, "now").mockReturnValue(LOADED_AT);
     const instances = [{ id: 1 }];
     fetchInstances.mockResolvedValueOnce(instances);
     const { result } = renderHook(() => useUpcomingInstances(), { wrapper });
     await waitFor(() => expect(result.current.instances).toEqual(instances));
+    expect(
+      queryClient.getQueryState(["map", "location", "upcomingInstances"]),
+    ).toMatchObject({ dataUpdatedAt: LOADED_AT });
 
-    // The tab sat open for a day and a bit before this refetch.
-    const loadedAt = Date.now();
-    vi.spyOn(Date, "now").mockReturnValue(loadedAt + STALE_LIST_MS + 60_000);
+    // Exactly a day later: still recent enough to skip
+    now.mockReturnValue(LOADED_AT + ONE_DAY_MS);
+    fetchInstances.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+    await waitFor(() => expect(result.current.isUnavailable).toBe(true));
+    expect(captureException).not.toHaveBeenCalled();
+
+    // A millisecond past a day: reported
+    now.mockReturnValue(LOADED_AT + ONE_DAY_MS + 1);
     const error = new Error("Failed to fetch");
     fetchInstances.mockRejectedValueOnce(error);
     await act(async () => {
       await queryClient.refetchQueries();
     });
 
-    await waitFor(() => expect(result.current.isUnavailable).toBe(true));
+    await waitFor(() => expect(captureException).toHaveBeenCalledTimes(1));
     expect(result.current.instances).toEqual(instances);
-    expect(captureException).toHaveBeenCalledTimes(1);
     expect(captureException).toHaveBeenCalledWith(error, {
       event: "map.upcoming_instances.fetch_failed",
     });
