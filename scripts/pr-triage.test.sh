@@ -296,7 +296,11 @@ jq -n '
           nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
             edited("coderabbitai"; "Bot"; "2026-10-22T01:00:00Z")]}),
     (pr(88; "codeowner commented before the inline review"; "someone")
-      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")])
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]),
+    (pr(89; "passing local test mentions the marker only inside a table cell"; "someone")
+      | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
+          "✅ **Recommend approving as-is.**\n| Check | Result |\n| Description | ✅ no **Description mismatch:** found |\n"
+          + "<!-- pr-local-test -->\n_written by Model_"; [])])
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -454,6 +458,7 @@ assert_eq "a codeowner's comment before the inline review keeps INLINE" "INLINE"
 assert_eq "...but marks the PR as owing the author" "true" "$(field_of 88 authorOwes)"
 assert_eq "...with the reason" "a codeowner commented; waiting on the author" "$(field_of 88 owedNote)"
 assert_eq "nothing owed by default" "false" "$(field_of 8 authorOwes)"
+assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
 assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
   "$(turn_since_of 74)"

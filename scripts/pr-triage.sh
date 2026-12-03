@@ -437,7 +437,8 @@ classify='
       # without one, clears it.
       | ($pr.descriptionEdits.nodes // []) as $edits
       | ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts] | max // 0) as $describedAt
-      | ($lastLocalBody | contains("**Description mismatch:**")) as $mismatchReported
+      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
+      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
       # Edits come newest first. When every edit read postdates the report and older ones were
       # cut off, a person'"'"'s edit may be among those, so the PR isn'"'"'t held.
       | (($pr.descriptionEdits.pageInfo.hasNextPage // false) and ($edits | length) > 0
