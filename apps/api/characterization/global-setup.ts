@@ -37,12 +37,15 @@ async function resetTestDatabase(): Promise<void> {
   const prevSkipEnvValidation = process.env.SKIP_ENV_VALIDATION;
   Object.assign(process.env, { SKIP_ENV_VALIDATION: "1" });
 
-  const { resetTestDb, createDbClient } = await import("@acme/db/testing");
-  const { db, close } = createDbClient();
   try {
-    await resetTestDb({ db, shouldReset: true, shouldSeed: true });
+    const { resetTestDb, createDbClient } = await import("@acme/db/testing");
+    const { db, close } = createDbClient();
+    try {
+      await resetTestDb({ db, shouldReset: true, shouldSeed: true });
+    } finally {
+      await close();
+    }
   } finally {
-    await close();
     if (prevSkipEnvValidation === undefined) {
       delete process.env.SKIP_ENV_VALIDATION;
     } else {

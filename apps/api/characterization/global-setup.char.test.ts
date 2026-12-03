@@ -83,6 +83,17 @@ describe("characterization global setup", () => {
     expect(process.env.SKIP_ENV_VALIDATION).toBeUndefined();
   });
 
+  it("puts SKIP_ENV_VALIDATION back when the client cannot be created", async () => {
+    createDbClient.mockImplementationOnce(() => {
+      throw new Error("no client");
+    });
+
+    await expect(setup()).rejects.toThrow("no client");
+
+    expect(resetTestDb).not.toHaveBeenCalled();
+    expect(process.env.SKIP_ENV_VALIDATION).toBeUndefined();
+  });
+
   it("leaves the database alone for the live target", async () => {
     process.env.CHAR_TEST_TARGET = "live";
     process.env.CHAR_TEST_BASE_URL = "http://127.0.0.1:3399";

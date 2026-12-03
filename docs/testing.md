@@ -174,7 +174,13 @@ root and `pnpm -C apps/api test:characterization` both start from a fresh seed
 of the database they test. A `live` run leaves the database alone, because
 resetting it would wipe tables under a server that is already connected. When
 that server shares this database (`CHAR_TEST_SHARED_DB=1`, as CI's bundle leg
-does), run `pnpm -C packages/db reset-test-db` before booting it.
+does), reset it before booting the server. `pnpm -C packages/db reset-test-db`
+reads `packages/db/.env`, so export the server's address first; an exported
+variable wins over the file:
+
+```bash
+TEST_DATABASE_URL=<the server's test database URL> pnpm -C packages/db reset-test-db
+```
 
 CI runs it in the `test-suites` job (part of the `test-coverage` check),
 sequentially after `pnpm test` — both
