@@ -13,9 +13,16 @@ import { reportQueryError } from "~/utils/report-query-error";
  * consequences: a failed fetch looks just like "nothing has changed", so
  * callers must surface `isUnavailable`; and since skipping the throw also
  * skips `global-error.tsx`, the exception capture happens here.
+ *
+ * A failed first load is reported. A failed refresh, whatever started it,
+ * keeps the earlier list in `instances`, so the map lost little, and is
+ * reported only once that list is more than a day old (`STALE_LIST_MS`): a
+ * list that old can no longer pass for a recently loaded schedule.
  */
+const STALE_LIST_MS = 24 * 60 * 60 * 1000;
+
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
-  const { data, isError, error } = useQuery(
+  const { data, dataUpdatedAt, isError, error } = useQuery(
     orpc.map.location.upcomingInstances.queryOptions({
       input: undefined,
       throwOnError: false,
@@ -23,9 +30,13 @@ export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
     }),
   );
 
+  // An empty list is data too: it was loaded, and is still on screen.
+  const hasData = data !== undefined;
   useEffect(() => {
+    // Checked when the error arrives: each failed fetch is a new `error`.
+    if (hasData && Date.now() - dataUpdatedAt <= STALE_LIST_MS) return;
     reportQueryError(error, "map.upcoming_instances.fetch_failed");
-  }, [error]);
+  }, [error, hasData, dataUpdatedAt]);
 
   return { instances: data, isUnavailable: isError };
 }
