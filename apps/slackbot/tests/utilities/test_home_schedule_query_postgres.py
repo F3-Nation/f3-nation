@@ -426,3 +426,35 @@ def test_selections_the_filter_no_longer_offers_are_dropped(three_regions):
     assert special_queries.selections_in_scope([100, 200], [20, 21], [50], []) == ([20], [], [])
     # Brook lists locations: its AO 20 goes, and so does inactive location 52.
     assert special_queries.selections_in_scope([100, 200], [10, 20], [50, 52], [], [200]) == ([10], [50], [])
+
+
+def test_qs_awaiting_a_preblast_cover_other_regions_open_events(three_regions):
+    with Session(three_regions) as session:
+        session.add(Event(id=1, org_id=20, name="Private series", start_date=START, is_private=True))
+        session.flush()
+        session.get(EventInstance, 4).is_private = True  # the home region's own private event stays listed
+        session.get(EventInstance, 22).series_id = 1
+        session.get(EventInstance, 31).series_exception = Series_Exception.closed
+        session.get(EventInstance, 2).preblast_ts = 1700000000.0001
+        # The viewer's HC on 31 becomes a Q.
+        session.get(Attendance, 31).attendance_type = Attendance_Type.q
+        session.add(Attendance_x_AttendanceType(attendance_id=31, attendance_type_id=Q))
+        for attendance_id, event_id, user_id in [(51, 4, 1), (52, 21, 1), (53, 22, 1), (55, 2, 1), (56, 1, 2)]:
+            session.add(
+                Attendance(
+                    id=attendance_id,
+                    event_instance_id=event_id,
+                    user_id=user_id,
+                    is_planned=True,
+                    attendance_type=Attendance_Type.q,
+                )
+            )
+            session.flush()
+            session.add(Attendance_x_AttendanceType(attendance_id=attendance_id, attendance_type_id=Q))
+        session.commit()
+
+    events = special_queries.upcoming_qs_awaiting_preblast(1, 100, START)
+
+    # 22 is in a private series, 31 is closed, 2 already has its preblast posted and 1's Q is someone else.
+    assert [e.id for e in events] == [21, 4]
+    assert events[0].org.name == "Brook AO"

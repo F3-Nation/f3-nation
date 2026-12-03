@@ -3,7 +3,7 @@ import json
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
@@ -11,7 +11,7 @@ import pytest
 from f3_data_models.models import Attendance_Type, EventType, Location, Org, Org_Type, Series_Exception
 from slack_sdk.errors import SlackApiError
 
-from features.calendar import home
+from features.calendar import home, other_region_preblast
 from features.calendar.home import (
     HOME_PAGE_SIZE,
     SLACK_MODAL_BLOCK_LIMIT,
@@ -1391,6 +1391,7 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
     monkeypatch.setattr(home, "build_home_form", MagicMock())
     monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
@@ -1406,6 +1407,8 @@ def brook_event(monkeypatch):
     state.database.get.return_value = SimpleNamespace(f3_name="Pickle <!here>")
     state.database.find_records.return_value = []
     monkeypatch.setattr(home, "DbManager", state.database)
+    # Naming PAX across workspaces reads the same database.
+    monkeypatch.setattr(other_region_preblast, "DbManager", state.database)
     return state
 
 
@@ -1659,8 +1662,21 @@ def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
     home.post_hc_thread_reply.assert_not_called()
 
 
-@pytest.mark.parametrize("action", ["View Preblast", "Edit Preblast"])
-def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event, action):
+def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event):
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Preblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    brook_event.database.create_record.assert_not_called()
+
+
+def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event):
+    action = "View Preblast"
     client = MagicMock()
     client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", preblast_moleskin_template={"home": "template"})
@@ -1680,8 +1696,7 @@ def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(broo
     assert update["view_id"] == "V_PREBLAST"
     view = update["view"]
     assert view["blocks"][0] == PREBLAST_SUMMARY
-    note = json.dumps(view["blocks"][-1])
-    assert ("edit" in note) is (action == "Edit Preblast")
+    assert "another region" in json.dumps(view["blocks"][-1])
     assert "submit" not in view
     brook_event.database.create_record.assert_not_called()
 
