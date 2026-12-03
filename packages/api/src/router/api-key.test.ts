@@ -26,6 +26,7 @@ import {
   cleanup,
   createAdminSession,
   createMixedOrgTree,
+  createNationAdminSession,
   createTestClient,
   db,
   getOrCreateF3NationOrg,
@@ -68,7 +69,7 @@ describe("API Key Router", () => {
 
   describe("list", () => {
     it("returns an empty list when no API keys exist", async () => {
-      const session = await createAdminSession();
+      const session = await createNationAdminSession();
       await mockAuthWithSession(session);
       const rollback = new Error("Restore API key fixtures");
 
