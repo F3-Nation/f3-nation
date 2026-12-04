@@ -54,8 +54,7 @@ RUN npm install -g corepack@${COREPACK_VERSION} && corepack enable
 # Install dependencies from pruned lockfile
 COPY --from=builder /app/out/json/ .
 COPY --from=builder /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
-RUN pnpm install --frozen-lockfile --ignore-scripts && \
-    pnpm rebuild @posthog/cli
+RUN pnpm install --frozen-lockfile --ignore-scripts
 
 # Copy source and build
 COPY --from=builder /app/out/full/ .

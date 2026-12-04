@@ -173,7 +173,6 @@ packageExtensions:
       zod:
         optional: true
 allowBuilds:
-  "@posthog/cli": true
   "@sentry/cli": true
   core-js: true
   core-js-pure: true
