@@ -21,9 +21,10 @@ Terms used below:
 
 ## 2. Context & links
 
-- Apps affected: api, admin.
+- Apps affected: api, admin, me, slackbot.
 - Key code: [`packages/api/src/lib/user.ts`](../../packages/api/src/lib/user.ts),
   [`packages/api/src/router/user.ts`](../../packages/api/src/router/user.ts),
+  [`packages/api/src/router/me/index.ts`](../../packages/api/src/router/me/index.ts),
   [`apps/admin/src/app/_components/modal/user-editor-config.ts`](../../apps/admin/src/app/_components/modal/user-editor-config.ts).
 
 ## 3. User stories
@@ -66,26 +67,37 @@ Terms used below:
   the admin may grant stay editable.
 - **AC-9** — GIVEN the admin app's "my users" table WHEN a row's `piiVisible` is
   `false` THEN its email and phone cells read "Hidden".
+- **AC-10** — GIVEN an API key whose act-for-users grant is on F3 Nation WHEN it
+  calls `me.updateProfile` on behalf of a member THEN only that member's own
+  row changes and audit history records the member as `changed_by`. GIVEN a
+  key with no act-for-users grant calling on behalf of a member, THEN the call
+  fails with `ACTING_USER_NOT_ALLOWED`; GIVEN a key calling as itself or one
+  whose act-for-users grant is on a region, THEN the call fails with
+  `UNAUTHORIZED`. In all refused cases nothing is written.
 
 ## 5. Roles & authorization (RBAC)
 
-Every procedure here is an `editorProcedure` or `adminProcedure`, which proves
-only a role on some org. The per-user checks are below.
+Every procedure here except `me.updateProfile` is an `editorProcedure` or
+`adminProcedure`, which proves only a role on some org; the per-user checks are
+below. `me.updateProfile` is a personal endpoint that only ever changes the
+caller's own row (AC-10).
 
-| Action                                                               | Allowed                                                                                                                                                                                                                                        | Explicitly denied                                                                                                                       |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Edit another user's profile (`user.crupdate`)                        | Profile editors of that user                                                                                                                                                                                                                   | Editors and admins of any other org, including one the user holds a role on                                                             |
-| Change an existing user's email                                      | Nation admins, their own email included                                                                                                                                                                                                        | Everyone else, including profile editors and the user                                                                                   |
-| Edit your own profile, PII excluded (`user.crupdate`)                | The signed-in user                                                                                                                                                                                                                             | An API key, which never counts as its owner                                                                                             |
-| Set a user's home region                                             | A profile editor who is also an editor or admin of the new region; an admin of the user's current home region or an org above it, for any active region with active ancestors ([home-region corrections](admin-user-home-region.md)); the user | A profile editor with no role over the new region who is not an admin of the current one                                                |
-| Read a user's PII (`user.byId`, `user.byEmail`, `crupdate` response) | Profile editors of that user                                                                                                                                                                                                                   | Everyone else, including admins of an org the user holds a role on                                                                      |
-| Read PII in `user.byOrgs`                                            | An admin of every requested org, for users homed in those orgs or below them, and for every matched user when the nation is requested                                                                                                          | Editors; an admin of only some of the requested orgs; any caller, for users matched only through a role, unless the nation is requested |
-| Read PII in `user.all`                                               | Nation admins                                                                                                                                                                                                                                  | Everyone else                                                                                                                           |
-| Grant or remove a user's role on an org                              | Admins of that org or an org above it, whatever the user's home region                                                                                                                                                                         | Editors; admins of orgs that are neither that org nor above it                                                                          |
+| Action                                                                                                           | Allowed                                                                                                                                                                                                                                        | Explicitly denied                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Edit another user's profile (`user.crupdate`)                                                                    | Profile editors of that user                                                                                                                                                                                                                   | Editors and admins of any other org, including one the user holds a role on                                                             |
+| Change an existing user's email                                                                                  | Nation admins, their own email included                                                                                                                                                                                                        | Everyone else, including profile editors and the user                                                                                   |
+| Edit your own profile, PII excluded (`user.crupdate`)                                                            | The signed-in user                                                                                                                                                                                                                             | An API key, which never counts as its owner                                                                                             |
+| Edit your own profile (`me.updateProfile`); a changed home region must be an active region with active ancestors | The signed-in user; an API key acting for that user whose act-for-users grant is on F3 Nation                                                                                                                                                  | Any other API key, including one whose act-for-users grant is on a region                                                               |
+| Set a user's home region                                                                                         | A profile editor who is also an editor or admin of the new region; an admin of the user's current home region or an org above it, for any active region with active ancestors ([home-region corrections](admin-user-home-region.md)); the user | A profile editor with no role over the new region who is not an admin of the current one                                                |
+| Read a user's PII (`user.byId`, `user.byEmail`, `crupdate` response)                                             | Profile editors of that user                                                                                                                                                                                                                   | Everyone else, including admins of an org the user holds a role on                                                                      |
+| Read PII in `user.byOrgs`                                                                                        | An admin of every requested org, for users homed in those orgs or below them, and for every matched user when the nation is requested                                                                                                          | Editors; an admin of only some of the requested orgs; any caller, for users matched only through a role, unless the nation is requested |
+| Read PII in `user.all`                                                                                           | Nation admins                                                                                                                                                                                                                                  | Everyone else                                                                                                                           |
+| Grant or remove a user's role on an org                                                                          | Admins of that org or an org above it, whatever the user's home region                                                                                                                                                                         | Editors; admins of orgs that are neither that org nor above it                                                                          |
 
 ## 6. Out of scope / non-goals
 
-- A user reading or changing their own PII, which the `me` endpoints serve.
+- A user reading their own PII (`me.profile`) or removing their own roles and
+  positions (`me.deleteRole`, `me.deletePosition`).
 - Assigning a home region to users who have none. Nation editors and admins
   handle them.
 
