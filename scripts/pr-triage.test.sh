@@ -257,7 +257,8 @@ jq -n '
       | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("Someone"; "2026-10-22T06:00:00Z"),
           said("Someone"; "2026-10-22T08:00:00Z")]),
     (pr(75; "codeowner commented, then the author pushed"; "someone") | .reviews.nodes = [inline_review]
-      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")] | pushed("2026-10-22T06:00:00Z")),
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("someone"; "2026-10-22T08:00:00Z")]
+      | pushed("2026-10-22T06:00:00Z")),
     (pr(76; "a non-codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
       | .comments.nodes += [said("drive-by"; "2026-10-22T05:00:00Z")]),
     (pr(77; "codeowner author commented on their own PR"; "Luis") | .reviews.nodes = [inline_review]
@@ -274,8 +275,9 @@ jq -n '
     (pr(81; "description fix asked, then the author edited it"; "someone")
       | .reviews.nodes = [inline_review, mismatch_review]
       | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T08:00:00Z"),
-          edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
-          edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+          edited("someone"; "User"; "2026-10-22T04:00:00Z"),
+          edited("coderabbitai"; "Bot"; "2026-10-22T03:00:00Z"),
+          edited("someone"; "User"; "2026-10-22T01:00:00Z")]),
     (pr(82; "description fix asked, then the author only pushed"; "someone")
       | .reviews.nodes = [inline_review, mismatch_review] | pushed("2026-10-22T04:00:00Z")),
     (pr(83; "description edited before the fix was asked"; "someone")
@@ -297,6 +299,11 @@ jq -n '
       | .descriptionEdits = {pageInfo: {hasNextPage: true},
           nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
             edited("coderabbitai"; "Bot"; "2026-10-22T01:00:00Z")]}),
+    (pr(98; "description fix asked, people edited since, older edits cut off"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("someone"; "User"; "2026-10-22T05:00:00Z"),
+            edited("someone"; "User"; "2026-10-22T04:00:00Z")]}),
     (pr(88; "codeowner commented before the inline review"; "someone")
       | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]),
     (pr(89; "passing local test mentions the marker only inside a table cell"; "someone")
@@ -517,6 +524,12 @@ assert_eq "a description edit with no mismatch reported doesn't move turnSince" 
   "$(turn_since_of 96)"
 assert_eq "an author's comment that answers no codeowner doesn't move turnSince" "2026-10-22T00:00:00Z" \
   "$(turn_since_of 51)"
+assert_eq "a push is the first answer, so a later comment doesn't move turnSince" "2026-10-22T06:00:00Z" \
+  "$(turn_since_of 75)"
+assert_eq "an author's thread reply answers a codeowner's comment" "2026-10-22T05:00:00Z" \
+  "$(turn_since_of 97)"
+assert_eq "cut-off edits since a mismatch report never date turnSince late" "2026-10-22T02:00:00Z" \
+  "$(turn_since_of 98)"
 assert_eq "a codeowner author's own comments don't move turnSince" "2026-10-22T00:00:00Z" \
   "$(turn_since_of 77)"
 assert_eq "the board has a filter for PRs that are the viewer's responsibility" "1" \

@@ -151,9 +151,18 @@ function place(pr, facts, codeowners, slackIds) {
   if (bucket === "THREADS" && !nudged && (pr.authorOwes || facts.exempt)) {
     // Triage's note already includes owedNote, beside any open threads.
     const note = pr.note || pr.owedNote;
+    // The nudge's threads reason dates the oldest comment the author hasn't
+    // answered, in epoch ms; buildReport() parses an ISO string.
+    const threadsSince = facts.reasons?.find(
+      (r) => r.kind === "threads",
+    )?.since;
     return {
       list: "author",
-      since: (pr.authorOwes && pr.owedSince) || pr.turnSince,
+      since:
+        (pr.authorOwes && pr.owedSince) ||
+        (threadsSince != null
+          ? new Date(threadsSince).toISOString()
+          : pr.turnSince),
       details: [
         `by ${author}`,
         ...(note ? [slackEscape(note)] : []),

@@ -554,9 +554,10 @@ classify='
       # reopened or marked ready, a codeowner'"'"'s skill report, a thread closing, the author'"'"'s
       # last push or thread reply, the author'"'"'s answer to a codeowner'"'"'s comment, and a
       # person'"'"'s description edit after a reported mismatch. A thread the author opened is
-      # their own note, often a self-check finding, so it counts for neither. GitHub keeps no
-      # time for resolving a thread, so a resolved thread counts from its last comment, which
-      # can make turnSince early, never late.
+      # their own note, often a self-check finding, so it neither closes a turn nor counts as
+      # a thread reply, though the author'"'"'s comment in it still answers a codeowner'"'"'s
+      # comment. GitHub keeps no time for resolving a thread, so a resolved thread counts from
+      # its last comment, which can make turnSince early, never late.
       | (([$pr.createdAt, $readyAt, $pr.reopened.nodes[0].createdAt,
           ($localReports[] | .submittedAt),
           ($inlineNotes[] | .createdAt),
@@ -571,7 +572,7 @@ classify='
             | [($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt])[] | select(. > $c)]
             | min // empty]
         + ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts | select(. > $lastLocalAt)]
-            | if $mismatchReported and length > 0 then [min] else [] end)
+            | if $mismatchReported and ($editsCutOff | not) and length > 0 then [min] else [] end)
         | max) as $turnSince
       | {
           bucket: $verdict[0],

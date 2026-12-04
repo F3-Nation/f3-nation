@@ -345,6 +345,25 @@ test("a PR the author owes in another bucket stays in that bucket's list", () =>
   assert.match(lineFor(list(result, "🙋"), 1), /· by @amy · .*1d$/);
 });
 
+test("an exempt PR waiting only on its threads is aged from the oldest unanswered thread comment", () => {
+  const exempt = {
+    tier: "team",
+    reasons: [{ kind: "threads", since: Date.parse(ago(9)), count: 1 }],
+    exempt: true,
+  };
+  const result = report(
+    [
+      pr(1, {
+        bucket: "THREADS",
+        note: "1 unresolved (dan 1)",
+        turnSince: ago(1),
+      }),
+    ],
+    { facts: { 1: exempt } },
+  );
+  assert.match(lineFor(list(result, "✍️"), 1), /· 9d$/);
+});
+
 test("an exempt PR waiting only on its threads goes to ✍️, aged from turnSince", () => {
   const exempt = { tier: "team", reasons: [{ kind: "threads" }], exempt: true };
   const threads = {
