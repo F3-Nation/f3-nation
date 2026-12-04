@@ -1886,9 +1886,14 @@ it.each([true, false])(
   },
 );
 
-it.each([true, false])(
-  "releases a vault draft when returning to saved state %s",
-  async (saved) => {
+it.each([
+  { saved: true, refreshed: true },
+  { saved: true, refreshed: false },
+  { saved: false, refreshed: false },
+  { saved: false, refreshed: true },
+])(
+  "releases a vault draft after undo to $saved and refresh to $refreshed",
+  async ({ saved, refreshed }) => {
     mocks.byId.mockResolvedValue({
       org: {
         ...record,
@@ -1917,7 +1922,7 @@ it.each([true, false])(
       org: {
         ...record,
         email: "reverted@example.invalid",
-        meta: { ...record.meta, password_vault_enabled: !saved },
+        meta: { ...record.meta, password_vault_enabled: refreshed },
       },
     });
     await act(async () => {
@@ -1927,13 +1932,13 @@ it.each([true, false])(
     await waitFor(() =>
       expect(field("Email").value).toBe("reverted@example.invalid"),
     );
-    expect(box().getAttribute("aria-checked")).toBe(String(!saved));
+    expect(box().getAttribute("aria-checked")).toBe(String(refreshed));
     save();
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
     expect(mocks.save.mock.calls[0]![0]).toMatchObject({
       id: 40,
       description: "Keep draft description",
-      meta: { ...record.meta, password_vault_enabled: !saved },
+      meta: { ...record.meta, password_vault_enabled: refreshed },
     });
   },
 );

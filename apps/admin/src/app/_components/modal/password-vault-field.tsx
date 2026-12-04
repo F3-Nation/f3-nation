@@ -42,6 +42,7 @@ export function PasswordVaultField({
   checked: boolean;
   /** Whether the vault is enabled in the saved region. */
   savedEnabled: boolean;
+  /** Distinguishes dialog confirmation from a direct return to the saved value. */
   onChange: (enabled: boolean, confirmed: boolean) => void;
 }) {
   // `enable` outlives `open`, so the dialog keeps its wording while it fades

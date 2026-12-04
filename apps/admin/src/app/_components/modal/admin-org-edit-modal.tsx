@@ -232,7 +232,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     | "saved"
     | null
   >(null);
-  // A matching reload must not release a confirmed vault choice before save.
+  // Matching reloads can mark the field pristine; retain confirmed intent
+  // independently of RHF dirtyFields.
   const vaultDraft = useRef<boolean | undefined>(undefined);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
