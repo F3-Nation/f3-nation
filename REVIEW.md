@@ -26,7 +26,11 @@ not style.
 5. **Tests that cannot fail.** A test must fail if the line it guards is
    deleted.
 6. **Comment and doc truth.** Claims in comments, docs and PR text match the
-   code.
+   code. Every comment and doc line the diff adds or changes also follows
+   [`durable-docs`](.agents/skills/durable-docs/SKILL.md): it says what the
+   code does and the standing reason why, with no change history, issue or PR
+   references, one-time instructions, or references to other code that go
+   stale silently. Each such finding carries a rewrite the author can paste.
 
 ## Critical checks
 
@@ -230,8 +234,13 @@ Repo decisions that review bots have repeatedly flagged by mistake.
   `CHANGELOG.md` files.
 - Wording, tone, grammar, formatting or structure preferences in docs,
   Markdown and comments. Flag text only when it is wrong: a claim the code
-  contradicts, a broken link, or a command, path, env var or check name that
-  no longer exists.
+  contradicts, a broken link, a command, path, env var or check name that no
+  longer exists, or a break of the
+  [`durable-docs`](.agents/skills/durable-docs/SKILL.md) rules.
+- Change history, issue or PR links and one-time steps in a PR body, issue or
+  commit message, which is where that content belongs.
+- A phrase quoted inside the rule that bans it, or a `#<n>` placeholder in an
+  example: these illustrate the rule rather than break it.
 - A missing `docs/specs/` update when no spec covers the feature. The docs
   table asks for an existing spec to be updated, not for a new one to be
   written.

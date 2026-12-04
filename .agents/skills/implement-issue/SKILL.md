@@ -255,8 +255,9 @@ While building:
 - Run the single test file and the affected workspace's typecheck after each slice, not the
   whole repo.
 - Match the code around you. Follow [Coding Style](../../../AGENTS.md#coding-style--naming-conventions)
-  and [Logging](../../../AGENTS.md#logging); comments follow
-  [`durable-docs`](../durable-docs/SKILL.md).
+  and [Logging](../../../AGENTS.md#logging). Write every comment and markdown change
+  (specs, READMEs, `AGENTS.md`, skills) to [`durable-docs`](../durable-docs/SKILL.md) as you
+  go, not as a pass at the end.
 - Tests follow [Writing tests that can fail](../../../docs/testing.md#writing-tests-that-can-fail).
   Where `tdd` disagrees, that page wins: asserting persisted database state, and that a
   rejected call left it unchanged, is required here, not a side channel.
@@ -279,8 +280,10 @@ While building:
    `scope-enum` in [`commitlint.config.mjs`](../../../commitlint.config.mjs).
 4. Check the diff (`git diff origin/main...HEAD`) against the issue, line by line: every
    requirement and acceptance criterion is met, and nothing is in the diff that the issue
-   didn't ask for. Fix any gap, re-run the checks the fix touches and commit again before
-   going on.
+   didn't ask for. Then hold every comment and markdown line the diff adds or changes to
+   `durable-docs`' writing mode: cut what fails its test, and move any history or one-time
+   step into the PR body. Fix any gap, re-run the checks the fix touches and commit again
+   before going on.
 
 ## Step 7: Draft pull request
 
