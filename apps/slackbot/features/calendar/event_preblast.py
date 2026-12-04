@@ -217,9 +217,12 @@ def post_hc_thread_reply(
         logger.error(f"Error posting HC thread reply for event in channel {preblast_channel}: {e}")
 
 
+# Two routes, because each misses someone: the Home tab offers an admin Edit Backblast instead on the event's
+# day, and this post's ⋯ menu lets in only admins, AOQs and the Qs saved on the post, which Assign Q doesn't update.
 Q_UN_HC_TEXT = (
     "You're leading this event, so you stay on its HC list. "
-    "To step down, open this event on the bot's Home tab, choose *Edit Preblast*, then tap *Take myself off Q*."
+    "To step down, choose *Edit Preblast* for this event on the bot's Home tab or in this post's ⋯ menu, "
+    "then tap *Take myself off Q*."
 )
 
 
