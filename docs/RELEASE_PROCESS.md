@@ -138,6 +138,22 @@ release's digest (another release deployed it since). Deploying a job doesn't
 run it; see
 [Release cleanup operator](ANALYTICS_GCP_PROVISIONING.md#release-cleanup-operator).
 
+The [Map deploy workflow](../.github/workflows/deploy-map.yml) uploads the
+map's client and server source maps to PostHog while it builds the image, so
+production stack traces resolve to source. It reads the `POSTHOG_PROJECT_ID`
+variable and the `POSTHOG_PERSONAL_API_KEY` secret (a personal key scoped to
+error-tracking writes). Set the project ID as a repository or organization
+variable: `deploy-map.yml` evaluates it as a workflow input before the build
+job enters `map-staging`, so a variable set only on that environment arrives
+empty. The key can be a repository secret or a `map-staging` environment
+secret: the build job runs in that environment, and an environment secret of
+the same name takes precedence over the repository one.
+The key reaches `docker build` only as a BuildKit secret: it is never a build
+arg, an image layer or a Cloud Run setting. With both unset the build skips
+the upload. With only one set, or when PostHog rejects the upload, the build
+fails and nothing deploys. See
+[Map source maps](../apps/map/README.md#source-maps).
+
 The [API deploy workflow](../.github/workflows/deploy-api.yml) configures an
 HTTP liveness probe on `/live`, independently of the TCP startup probe.
 Its [database recovery contract](specs/api-database-recovery.md) distinguishes
