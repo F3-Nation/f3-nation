@@ -9,10 +9,11 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pytest
-from f3_data_models.models import EventInstance, EventType_x_EventInstance, Org
+from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_EventInstance, Location, Org
 
 from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
 from utilities.slack import actions, forms
+from utilities.slack import orm as slack_orm
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +40,7 @@ def region_record():
         default_backblast_destination="",
         backblast_destination_channel=None,
         strava_enabled=False,
+        backblast_weather_enabled=None,
     )
 
 
@@ -228,6 +230,40 @@ def test_new_unscheduled_backblast_offers_only_active_event_types(region_record,
         (option["value"], option["text"]["text"]) for option in event_type_block["element"]["options"]
     ] == expected_options
     assert org_record.event_types == original_event_types
+
+
+def test_new_unscheduled_backblast_orders_ao_and_location_options(region_record):
+    client = MagicMock()
+    body = {
+        "user": {"id": "U_TEST"},
+        "trigger_id": "T_TRIGGER",
+        "actions": [{"action_id": actions.BACKBLAST_NEW_BLANK_BUTTON}],
+    }
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.return_value = SimpleNamespace(
+            id=10, event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True)]
+        )
+        db_manager.find_records.return_value = [
+            SimpleNamespace(id=1, name="Zulu"),
+            SimpleNamespace(id=2, name="alpha"),
+        ]
+        db_manager.find_join_records2.return_value = [
+            (SimpleNamespace(id=3, name="zebra park"),),
+            (SimpleNamespace(id=4, name="Alpha Park"),),
+            (SimpleNamespace(id=3, name="zebra park"),),
+        ]
+        build_backblast_form(body, client, MagicMock(), {}, region_record)
+
+    view = client.views_open.call_args.kwargs["view"]
+    for action, expected in (
+        (actions.BACKBLAST_AO, [("2", "alpha"), ("1", "Zulu")]),
+        (actions.BACKBLAST_LOCATION, [("4", "Alpha Park"), ("3", "zebra park")]),
+    ):
+        block = next(block for block in view["blocks"] if block.get("block_id") == action)
+        assert [(option["value"], option["text"]["text"]) for option in block["element"]["options"]] == expected
 
 
 @pytest.mark.parametrize("update_view_id", [None, "V_BACKBLAST"])
@@ -491,16 +527,15 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
     assert event_record.event_types == original_event_types
 
 
-def test_downrange_cross_post_continues_after_a_client_lookup_error(
-    region_record, submission_body, posting_context, monkeypatch
-):
+def _post_downrange_backblast(submission_body, posting_context, region_record, monkeypatch, client_for_team, meta):
+    """Edit a backblast whose two PAX come from home regions (100, 200) that both accept cross-posts."""
     event_record = SimpleNamespace(
         id=42,
         start_date=datetime.date(2026, 9, 30),
         org=posting_context.ao_record,
         event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
         location_id=None,
-        meta={},
+        meta=meta,
     )
     submission_body["view"]["callback_id"] = actions.BACKBLAST_EDIT_CALLBACK_ID
     submission_body["view"]["private_metadata"] = json.dumps(
@@ -509,7 +544,6 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
         del submission_body["view"]["state"]["values"][action]
 
-    # Two PAX whose home regions (100, 200) both accept downrange cross-posts.
     spaces = {
         1: SimpleNamespace(
             id=1,
@@ -544,6 +578,15 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
     db_manager.find_records.side_effect = find_records
     db_manager.find_first_record.side_effect = lambda *args, **kwargs: next(links)
 
+    monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
+    monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+
+def test_downrange_cross_post_continues_after_a_client_lookup_error(
+    region_record, submission_body, posting_context, monkeypatch
+):
     second_client = MagicMock()
     second_client.chat_postMessage.return_value = {"channel": "C_DR2", "ts": "999.000"}
 
@@ -552,10 +595,376 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
             raise RuntimeError("lookup failed")
         return second_client
 
-    monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
-    monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
-
-    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+    _post_downrange_backblast(submission_body, posting_context, region_record, monkeypatch, client_for_team, meta={})
 
     second_client.chat_postMessage.assert_called_once()
     assert second_client.chat_postMessage.call_args.kwargs["channel"] == "C_DR2"
+
+
+def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submission_body, posting_context, monkeypatch):
+    downrange_client = MagicMock()
+    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team_id: downrange_client,
+        meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 6},
+    )
+
+    assert downrange_client.chat_postMessage.call_count == 2
+    for call in downrange_client.chat_postMessage.call_args_list:
+        text = json.dumps(call.kwargs["blocks"])
+        assert "weather" not in text.lower()
+        assert "gloom_misery_index" not in text and "GMI" not in text
+
+
+def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={},
+        backblast_ts=None,
+        pax_count=None,
+        backblast_rich=None,
+        backblast=None,
+    )
+
+    def attendance(slack_id, attendance_type):
+        return MagicMock(
+            attendance_type=attendance_type,
+            slack_users=[SimpleNamespace(slack_id=slack_id, slack_team_id=region_record.team_id)],
+        )
+
+    client = MagicMock()
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = lambda model, *_a, **_k: (
+            event_record if model is EventInstance else SimpleNamespace(id=10, event_types=[])
+        )
+        db_manager.find_records.return_value = [
+            attendance("U_PAX", Attendance_Type.pax),
+            attendance("U_COQ", Attendance_Type.co_q),
+            attendance("U_Q", Attendance_Type.q),
+        ]
+
+        build_backblast_form(
+            body={"user": {"id": "U_PAX"}, "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}]},
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = (client.views_update.call_args or client.views_open.call_args).kwargs["view"]
+    elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
+    assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
+    assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]
+
+
+CAPTURED_WEATHER = {
+    "status": "captured",
+    "source": "nws",
+    "station_id": "KCLT",
+    "observed_at": "2026-10-05T10:51:00Z",
+    "temperature_f": 28.0,
+    "description": "Light Snow",
+    "precipitation_last_hour_in": 0.02,
+}
+
+
+def _post_scheduled_backblast(
+    submission_body,
+    posting_context,
+    region_record,
+    *,
+    meta=None,
+    edit=False,
+    send="Send now",
+    location=None,
+    start_time="0530",
+    logger=None,
+):
+    """Submit a backblast for a scheduled event with one Slack PAX, and return the meta and text saved."""
+    event_record = SimpleNamespace(
+        id=42,
+        start_date=datetime.date(2026, 10, 5),
+        start_time=start_time,
+        org=posting_context.ao_record,
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        location_id=7,
+        meta=meta if meta is not None else {},
+    )
+    location = location or SimpleNamespace(id=7, latitude=35.2271, longitude=-80.8431)
+    submission_body["view"]["callback_id"] = (
+        actions.BACKBLAST_EDIT_CALLBACK_ID if edit else actions.BACKBLAST_CALLBACK_ID
+    )
+    submission_body["view"]["private_metadata"] = json.dumps(
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456"}
+    )
+    values = submission_body["view"]["state"]["values"]
+    for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
+        del values[action]
+    values[actions.BACKBLAST_SEND_OPTIONS][actions.BACKBLAST_SEND_OPTIONS]["selected_option"] = {"value": send}
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        if model is Location:
+            assert record_id == 7
+            if isinstance(location, Exception):
+                raise location
+            return location
+        return SimpleNamespace(id=10, name="Test Region")
+
+    posting_context.db_manager.get.side_effect = get_record
+    posting_context.client.chat_postMessage.return_value = {
+        "channel": "C_TEST",
+        "ts": "999.000",
+        "message": {"blocks": [{}, {}]},
+    }
+    handle_backblast_post(submission_body, posting_context.client, logger or MagicMock(), {}, region_record)
+
+    fields = posting_context.db_manager.update_record.call_args.kwargs["fields"]
+    return fields[EventInstance.meta], fields[EventInstance.backblast]
+
+
+def _posted_text(posting_context):
+    call = posting_context.client.chat_update.call_args or posting_context.client.chat_postMessage.call_args
+    return call.kwargs["blocks"][0]["text"]["text"]
+
+
+def test_first_backblast_captures_weather_into_meta_and_text(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)) as capture:
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    capture.assert_called_once_with(
+        35.2271,
+        -80.8431,
+        datetime.date(2026, 10, 5),
+        "0530",
+        log_context={"event_instance_id": 42, "location_id": 7},
+    )
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert meta["gloom_misery_index"] == 5
+    posted = _posted_text(posting_context)
+    assert (
+        '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GMI*: 🥶 5 (feels like 4° below freezing + 1 PAX)'
+        in posted
+    )
+    assert (
+        'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGMI: 🥶 5 (feels like 4° below freezing + 1 PAX)\n'
+        in plain_text
+    )
+
+
+def test_save_and_send_later_captures_weather(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
+        meta, plain_text = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, send="Save and send later"
+        )
+
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert meta["gloom_misery_index"] == 5
+    assert "WEATHER: 🌨️ 28°F" in plain_text
+
+
+def test_edit_keeps_stored_weather_without_fetching_again(submission_body, posting_context, region_record):
+    stored = {"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 9, "Custom Removed": "old"}
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_COUNT] = {
+        actions.BACKBLAST_COUNT: {"type": "number_input", "value": "6"}
+    }
+    with patch("features.backblast.capture_weather") as capture:
+        meta, _ = _post_scheduled_backblast(submission_body, posting_context, region_record, meta=stored, edit=True)
+
+    capture.assert_not_called()
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert meta["gloom_misery_index"] == 10
+    assert "Custom Removed" not in meta
+    assert "*GMI*: 🥶 10 (feels like 4° below freezing + 6 PAX)" in _posted_text(posting_context)
+
+
+def test_unavailable_weather_is_stored(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather", return_value={"status": "unavailable"}):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert meta["weather"] == {"status": "unavailable"}
+    assert "gloom_misery_index" not in meta
+    assert "WEATHER" not in plain_text
+    assert "WEATHER" not in _posted_text(posting_context)
+
+
+def test_edit_keeps_stored_unavailable_without_fetching_again(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather") as capture:
+        meta, plain_text = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, meta={"weather": {"status": "unavailable"}}, edit=True
+        )
+
+    capture.assert_not_called()
+    assert meta["weather"] == {"status": "unavailable"}
+    assert "WEATHER" not in plain_text
+
+
+def test_backblast_before_start_stores_no_weather(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather", return_value=None):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert "weather" not in meta
+    assert "WEATHER" not in plain_text
+
+
+def test_weather_setting_off_captures_but_hides_lines(submission_body, posting_context, region_record):
+    region_record.backblast_weather_enabled = False
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert meta["gloom_misery_index"] == 5
+    assert "WEATHER" not in plain_text and "GMI" not in plain_text
+    posted = _posted_text(posting_context)
+    assert "WEATHER" not in posted and "GMI" not in posted
+
+
+@pytest.mark.parametrize(
+    ("start_time", "location"),
+    [
+        (None, None),
+        ("0530", SimpleNamespace(id=7, latitude=None, longitude=None)),
+    ],
+    ids=["no_start_time", "no_coordinates"],
+)
+def test_weather_is_skipped_without_start_time_or_coordinates(
+    submission_body, posting_context, region_record, start_time, location
+):
+    with patch("features.backblast.capture_weather") as capture:
+        meta, _ = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, start_time=start_time, location=location
+        )
+
+    capture.assert_not_called()
+    assert "weather" not in meta
+
+
+def test_a_failed_location_read_posts_without_weather(submission_body, posting_context, region_record):
+    logger = MagicMock()
+    with patch("features.backblast.capture_weather") as capture:
+        meta, plain_text = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, location=TimeoutError("pool exhausted"), logger=logger
+        )
+
+    capture.assert_not_called()
+    logger.warning.assert_called_once_with(
+        "slack.backblast.weather_location_read_failed", extra={"json_fields": {"location_id": 7}}, exc_info=True
+    )
+    assert "weather" not in meta
+    assert "COUNT: 1" in plain_text
+    posting_context.client.chat_postMessage.assert_called_once()
+
+
+def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
+    submission_body, posting_context, region_record, monkeypatch
+):
+    # A limit the header alone fits under but the weather lines would push it past.
+    monkeypatch.setattr("features.backblast.SLACK_SECTION_TEXT_LIMIT", 150)
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    posted = _posted_text(posting_context)
+    assert "WEATHER" not in posted and "GMI" not in posted
+    assert "*COUNT*: 1" in posted
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert "WEATHER: 🌨️ 28°F" in plain_text
+
+
+def _with_custom_field(name, value):
+    """Make the backblast form also return a region custom field, as if the Q filled it in."""
+    original = slack_orm.BlockView.get_selected_values
+
+    def get_selected_values(self, body):
+        return {**original(self, body), actions.CUSTOM_FIELD_PREFIX + name: value}
+
+    return patch.object(slack_orm.BlockView, "get_selected_values", get_selected_values)
+
+
+@pytest.mark.parametrize("field_name", ["weather", "gloom_misery_index"])
+def test_custom_field_cannot_write_the_weather_keys(submission_body, posting_context, region_record, field_name):
+    with patch("features.backblast.capture_weather", return_value=None), _with_custom_field(field_name, "Rainy"):
+        meta, _ = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert field_name not in meta
+
+
+def test_a_non_record_in_meta_weather_is_not_treated_as_a_capture(submission_body, posting_context, region_record):
+    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)) as capture:
+        meta, _ = _post_scheduled_backblast(
+            submission_body, posting_context, region_record, meta={"weather": "Rainy"}, edit=True
+        )
+
+    capture.assert_called_once()
+    assert meta["weather"] == CAPTURED_WEATHER
+
+
+def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+    breezy = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
+    with patch("features.backblast.capture_weather", return_value=breezy):
+        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert meta["gloom_misery_index"] == 8
+    assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in plain_text
+
+
+def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(region_record):
+    region_record.custom_fields = {"weather": {"name": "weather", "type": "Text", "enabled": True}}
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 5},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    fields = {
+        block["block_id"]: block["element"].get("initial_value")
+        for block in view["blocks"]
+        if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
+    }
+    assert fields == {actions.CUSTOM_FIELD_PREFIX + "weather": ""}

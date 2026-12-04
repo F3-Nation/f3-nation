@@ -20,6 +20,7 @@
   "dependencyDashboardAutoclose": true,
   "minimumReleaseAge": "7 days",
   "labels": ["dependencies"],
+  "prBodyNotes": ["### 🚀 Release steps\n\nNone"],
   "rangeStrategy": "bump",
   "pinDigests": true,
   "prConcurrentLimit": 10,
@@ -95,18 +96,6 @@
       "matchDatasources": ["npm"],
       "matchPackageNames": ["@vis.gl/react-google-maps"],
       "allowedVersions": "<1.9.0"
-    },
-    {
-      "description": "Hold the brace-expansion@<1.1.16 override at <3.0.0: minimatch@3.1.5 (pulled in by eslint-plugin-react, eslint-plugin-jsx-a11y, and commitizen's glob@7.2.3) does `require('brace-expansion')` and calls the result directly. 1.x/2.x still export a callable default (`module.exports = expandTop`); 3.0.0 switched to ESM-only, and 4.x/5.x ship a dual build whose CJS side exports only a named `expand` — either way minimatch@3.1.5 throws `TypeError: expand is not a function` the first time a brace-containing glob reaches it. See pnpm-workspace.yaml's matching override comment. Does not affect the separate `brace-expansion@>=3.0.0 <5.0.9` override, which feeds modern minimatch@10.x and is fine at 5.x. Remove this rule only once minimatch@3.1.5 is gone from the dependency tree (i.e. those three packages upgrade past it).",
-      "matchDatasources": ["npm"],
-      "matchDepNames": ["brace-expansion@<1.1.16"],
-      "allowedVersions": "<3.0.0"
-    },
-    {
-      "description": "Hold the fast-uri@<3.1.5 override at <4.0.0: its sole consumer, ajv@8.20.0, declares `fast-uri: ^3.0.1` and has never adopted fast-uri 4.x. Forcing the override past ajv's own declared range risks the same class of break as the brace-expansion@<1.1.16 rule above (an unverified major-version jump on a transitive dep the direct dependent never opted into). See pnpm-workspace.yaml's matching override comment. Remove this rule only once ajv (or whatever supersedes it here) adopts fast-uri 4.x.",
-      "matchDatasources": ["npm"],
-      "matchDepNames": ["fast-uri@<3.1.5"],
-      "allowedVersions": "<4.0.0"
     }
   ]
 }

@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from logging import Logger
@@ -10,6 +11,7 @@ from typing import Dict, List
 import pytz
 from f3_data_models.models import (
     Attendance,
+    Attendance_Type,
     Attendance_x_AttendanceType,
     EventInstance,
     Org,
@@ -27,6 +29,7 @@ from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
     current_date_cst,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
 )
@@ -280,11 +283,18 @@ def send_q_lineup_message(
                         DbManager.update_record(Org, org.id, {Org.meta: org.meta})
                 break  # successfully sent, break out of retry loop
             except Exception as e:
+                context = {"team_id": slack_settings.team_id, "org_id": org.id}
                 if channel_id and attempt == 0:
-                    print(f"Error sending message to channel {channel_id}, trying to join channel and resend: {e}")
+                    log_error_event(
+                        logging.getLogger(__name__),
+                        "slack.q_lineups.send_failed_retrying",
+                        e,
+                        level=logging.WARNING,
+                        **context,
+                    )
                     slack_client.conversations_join(channel=channel_id)
                 else:
-                    print(f"Error sending Q lineup message for org {org.name} ({org.id}): {e}")
+                    log_error_event(logging.getLogger(__name__), "slack.q_lineups.send_failed", e, **context)
                     break  # ran out of tries, break out of retry loop
 
 
@@ -314,7 +324,6 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
     attendance_record = DbManager.find_records(
         Attendance,
         filters=[Attendance.event_instance_id == event_instance_id, Attendance.user_id == user_id],
-        joinedloads=[Attendance.attendance_x_attendance_types],
     )
     if event_info.q_name:
         client.chat_postEphemeral(
@@ -324,7 +333,7 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
         )
     else:
         if attendance_record:
-            if 2 not in attendance_record[0].attendance_x_attendance_types:
+            if attendance_record[0].attendance_type != Attendance_Type.q:
                 DbManager.create_record(
                     Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
                 )

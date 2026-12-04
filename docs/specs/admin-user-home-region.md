@@ -14,6 +14,8 @@ the correction event records who made the change.
 
 - Apps affected: API, Admin, and Auth region selection.
 - Server mutation: [user router](../../packages/api/src/router/user.ts).
+- A member's own save, from the Me site or the Slack profile form, applies
+  the AC-4 destination rule too: [me router](../../packages/api/src/router/me/index.ts).
 - Permission checks: [organization roles](../../packages/api/src/check-has-role-on-org.ts).
 - User interface: [Admin Users modal](../../apps/admin/src/app/_components/modal/admin-users-modal.tsx).
 - Regression coverage: [user scope tests](../../packages/api/src/router/user-crupdate-scope.test.ts).
@@ -46,7 +48,7 @@ the correction event records who made the change.
 - **AC-3c** — GIVEN an API key without its own qualifying permissions, WHEN
   its owner administers A, THEN the owner's roles do not authorize the key's
   move; the request receives `UNAUTHORIZED` and persists nothing.
-- **AC-4** — GIVEN any `user.crupdate` request assigning a changed, non-null
+- **AC-4** — GIVEN any `user.crupdate` or `me.updateProfile` request assigning a changed, non-null
   home region, including self-edit, editor-of-both, administrator-exception
   and initial placement paths, WHEN the destination is missing, THEN return
   `NOT_FOUND`; WHEN it is not a region or it or an ancestor is inactive, THEN

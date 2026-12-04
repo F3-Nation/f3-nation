@@ -65,13 +65,19 @@ function safeAuditError<T>(error: T): T | Error {
  * error-level logs that carry no `Error` object (e.g. config/validation
  * failures) just like `console.error` did.
  */
-let errorReporter:
-  ((event: string, ctx: LogContext, err?: unknown) => void) | undefined;
+type ErrorReporter = (event: string, ctx: LogContext, err?: unknown) => void;
 
-export function setErrorReporter(
-  fn: (event: string, ctx: LogContext, err?: unknown) => void,
-) {
-  errorReporter = fn;
+// Store on globalThis via Symbol.for so separately bundled Next.js server
+// chunks (e.g. instrumentation vs App Router routes) share the same sink.
+const ERROR_REPORTER_KEY = Symbol.for("@acme/logger.errorReporter");
+
+function getErrorReporter(): ErrorReporter | undefined {
+  return (globalThis as Record<symbol, unknown>)[ERROR_REPORTER_KEY] as
+    ErrorReporter | undefined;
+}
+
+export function setErrorReporter(fn: ErrorReporter) {
+  (globalThis as Record<symbol, unknown>)[ERROR_REPORTER_KEY] = fn;
 }
 
 export interface AppLogger {
@@ -149,6 +155,7 @@ export function createLogger(
       // Never let a failing reporter (e.g. the PostHog bridge) throw out of a
       // log call and break request flow. Report the failure via raw pino so we
       // don't re-enter the reporter.
+      const errorReporter = getErrorReporter();
       if (errorReporter) {
         try {
           errorReporter(event, ctx, err);

@@ -29,6 +29,7 @@ from features.calendar import (
     home,
     location,
     nearby_events,
+    other_region_preblast,
     series,
 )
 from features.calendar import config as calendar_config
@@ -78,6 +79,7 @@ VIEW_MAPPER = {
     actions.ADD_AO_CALLBACK_ID: (ao.handle_ao_add, False, False),
     actions.ADD_SERIES_CALLBACK_ID: (series.handle_series_add, False, False),
     actions.EVENT_PREBLAST_CALLBACK_ID: (event_preblast.handle_event_preblast_edit, False, True),
+    actions.OTHER_REGION_PREBLAST_CALLBACK_ID: (other_region_preblast.handle_other_region_preblast_edit, False, True),
     event_type.CALENDAR_ADD_EVENT_TYPE_CALLBACK_ID: (event_type.handle_event_type_add, False, False),
     actions.REGION_CALLBACK_ID: (region.handle_region_edit, False, False),
     actions.SPECIAL_EVENTS_CALLBACK_ID: (special_events.handle_special_settings_edit, False, False),
@@ -143,10 +145,22 @@ ACTION_MAPPER = {
     actions.CALENDAR_HOME_Q_FILTER: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_DATE_FILTER: (home.build_home_form, False, False),
     actions.CALENDAR_HOME_EVENT_TYPE_FILTER: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_SHOW_MORE: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_SHOW_FIRST: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_FILTERS: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_NEARBY_REGIONS: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_REGION_SEARCH: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_SAVE_VIEW: (home.build_home_form, False, False),
+    actions.CALENDAR_HOME_RESET_VIEW: (home.build_home_form, False, False),
     actions.EVENT_PREBLAST_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_UN_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_TAKE_Q: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_REMOVE_Q: (event_preblast.handle_event_preblast_action, False, False),
+    actions.OTHER_REGION_PREBLAST_REMOVE_Q: (
+        other_region_preblast.handle_other_region_preblast_remove_q,
+        False,
+        False,
+    ),
     actions.EVENT_PREBLAST_HC_UN_HC: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_EDIT: (event_preblast.handle_event_preblast_action, False, False),
     actions.EVENT_PREBLAST_SELECT: (event_preblast.handle_event_preblast_select, False, False),
@@ -269,6 +283,7 @@ OPTIONS_MAPPER = {
     connect.SELECT_REGION: (options.handle_request, False, False),
     actions.EMERGENCY_DR_USER_SELECT: (options.handle_request, False, False),
     actions.DOWNRANGE_REGION_SELECT: (options.handle_request, False, False),
+    actions.CALENDAR_HOME_REGION_SEARCH: (options.handle_request, False, False),
 }
 
 SHORTCUT_MAPPER = {

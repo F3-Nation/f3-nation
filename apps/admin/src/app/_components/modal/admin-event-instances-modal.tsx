@@ -159,11 +159,9 @@ function seriesExceptionLabel(value: string): string {
 export const EventInstanceFormSchema = z
   .object({
     regionId: z.number().optional(),
-    orgId: z
-      .number()
-      .refine((n) => n > 0, { message: "Select an organization" }),
+    orgId: z.number().refine((n) => n > 0, { error: "Select an organization" }),
     locationId: z.number().nullable().optional(),
-    startDate: z.string().min(1, { message: "Start date is required" }),
+    startDate: z.string().min(1, { error: "Start date is required" }),
     endDate: z.string().nullable().optional(),
     name: z.string().optional(),
     description: z.string().nullish(),

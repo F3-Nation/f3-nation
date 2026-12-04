@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { UserRole } from "@acme/shared/app/enums";
 
 import {
+  PERSON_ROLES_IN_DISPLAY_ORDER,
   ROLES_IN_DISPLAY_ORDER,
   assignableRoles,
   badgeClassFor,
@@ -20,9 +21,22 @@ describe("ROLES_IN_DISPLAY_ORDER", () => {
       "editor",
       "password_manager",
       "password_reader",
+      "act_for_users",
       "user",
     ]);
     expect([...ROLES_IN_DISPLAY_ORDER].sort()).toEqual([...UserRole].sort());
+  });
+});
+
+describe("PERSON_ROLES_IN_DISPLAY_ORDER", () => {
+  it("lists every role a person can hold, leaving out the API-key-only role", () => {
+    expect(PERSON_ROLES_IN_DISPLAY_ORDER).toEqual([
+      "admin",
+      "editor",
+      "password_manager",
+      "password_reader",
+      "user",
+    ]);
   });
 });
 

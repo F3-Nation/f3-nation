@@ -354,3 +354,164 @@ def test_a_list_filled_in_a_loop_counts_the_rows_added_to_it(tmp_path):
     )
 
     assert _tables(result) == ["attendance", "event_instances", "users"]
+
+
+def test_indexed_multi_model_query_row_resolves_to_its_table(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def sync(session):
+            records = (
+                session.query(Org, Org_x_SlackSpace, SlackSpace)
+                .select_from(Org)
+                .join(Org_x_SlackSpace)
+                .join(SlackSpace)
+                .all()
+            )
+            for record in records:
+                session.add(record[2])
+                session.add(record[0])
+        """,
+    )
+
+    assert _tables(result) == ["orgs"]
+
+
+def test_unresolvable_indexed_query_row_variants_are_counted(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def bad_indices(session, idx):
+            records = session.query(Org, Org_x_SlackSpace, SlackSpace).all()
+            session.add(records[2])
+            for record in records:
+                session.add(record[idx])
+                session.add(record[3])
+                session.add(record[-1])
+                session.add(record[True])
+
+        def unknown_iterable(session, unknown_records):
+            for record in unknown_records:
+                session.add(record[2])
+
+        def partly_known_iterable(session, flag):
+            mixed = session.query(Org, SlackSpace).all()
+            if flag:
+                mixed = load_rows()
+            for record in mixed:
+                session.add(record[1])
+
+        def reshaped_query(session):
+            reshaped = session.query(Org, SlackSpace).with_entities(User).all()
+            for record in reshaped:
+                session.add(record[0])
+
+        def non_model_column(session):
+            column_rows = session.query(Org.id, SlackSpace).all()
+            for record in column_rows:
+                session.add(record[1])
+                session.add(record[0])
+
+        def starred_entities(session, entities):
+            rows = session.query(*entities, SlackSpace).all()
+            for record in rows:
+                session.add(record[1])
+
+        def non_session_query(session, client):
+            rows = client.query(SlackSpace).all()
+            for record in rows:
+                session.add(record[0])
+        """,
+    )
+
+    assert _tables(result) == [UNRESOLVED] * 11
+
+
+def test_a_locally_rebound_model_name_resolves_through_its_binding(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def rebound(session):
+            SlackSpace = Org
+            rows = session.query(SlackSpace, Org).all()
+            for record in rows:
+                session.add(record[0])
+
+        def shadowed_parameter(session, SlackSpace):
+            session.add(SlackSpace)
+
+        def shadowed_constructor(session, flag):
+            SlackSpace = User if flag else Org
+            session.add(SlackSpace(name="x"))
+
+        def unshadowed(session):
+            rows = session.query(SlackSpace, Org).all()
+            for record in rows:
+                session.add(record[0])
+        """,
+    )
+
+    assert _tables(result) == ["orgs", UNRESOLVED, UNRESOLVED]
+
+
+def test_model_names_follow_python_scopes(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        def inner_binding_stays_inner(session):
+            def inner():
+                User = SlackSpace
+            rows = session.query(User, Org).all()
+            for row in rows:
+                session.add(row[0])
+
+        def closure(session):
+            SlackSpace = Org
+            def inner():
+                session.add(SlackSpace())
+
+        def inner_row_stays_inner(session):
+            def inner():
+                row = SlackSpace()
+            session.add(row)
+
+        def nested_bot_owned_write(session):
+            def inner():
+                session.add(SlackSpace())
+
+        class Holder:
+            SlackSpace = Org
+
+            def save(self, session):
+                session.add(SlackSpace())
+        """,
+    )
+
+    assert _tables(result) == ["users", UNRESOLVED, UNRESOLVED]
+
+
+def test_module_and_global_rebinding_shadow_model_names(tmp_path):
+    result = _scan_source(
+        tmp_path,
+        """
+        SlackSpace = Org
+
+        def save(session):
+            session.add(SlackSpace())
+        """,
+    )
+    rebound = _scan_source(
+        tmp_path,
+        """
+        def rebind():
+            global SlackSpace
+            SlackSpace = Org
+
+        def save(session):
+            session.add(SlackSpace())
+        """,
+        name="features/other.py",
+    )
+
+    assert _tables(result) == [UNRESOLVED]
+    assert _tables(rebound, "features/other.py") == [UNRESOLVED]

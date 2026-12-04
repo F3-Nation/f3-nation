@@ -1,6 +1,6 @@
 {
   "name": "@acme/api",
-  "version": "0.18.0",
+  "version": "0.19.1",
   "private": true,
   "type": "module",
   "exports": {
@@ -17,7 +17,7 @@
     "format": "prettier --check . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",
     "lint": "eslint .",
     "test": "pnpm with-env vitest --run --coverage",
-    "test:org-hierarchy": "pnpm with-env tsx src/scripts/test-org-hierarchy.ts",
+    "repair:series-drift": "pnpm with-env tsx scripts/repair-series-drift.ts",
     "test:watch": "pnpm with-env vitest -w",
     "typecheck": "tsc --noEmit",
     "with-env": "dotenv -e ../env/.env --"

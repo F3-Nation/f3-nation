@@ -134,11 +134,11 @@ class PositionViews:
 
 
 def _user_id_to_slack_id_map(team_id: str) -> dict:
-    if not SLACK_USERS:
-        from utilities.helper_functions import update_local_slack_users
+    from utilities.helper_functions import ensure_slack_users_loaded
 
-        update_local_slack_users()
-    return {su.user_id: su.slack_id for su in SLACK_USERS.values() if su.slack_team_id == team_id}
+    ensure_slack_users_loaded()
+    # list() copies the view in one step; listener threads add and remove SLACK_USERS entries concurrently
+    return {su.user_id: su.slack_id for su in list(SLACK_USERS.values()) if su.slack_team_id == team_id}
 
 
 # ---------------------------------------------------------------------------

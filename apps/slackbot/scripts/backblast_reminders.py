@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from datetime import datetime, timedelta
@@ -13,7 +14,7 @@ from typing import List
 
 from f3_data_models.models import (
     Attendance,
-    Attendance_x_AttendanceType,
+    Attendance_Type,
     EventInstance,
     EventType,
     EventType_x_EventInstance,
@@ -30,7 +31,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import current_date_cst, safe_get
+from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
 
@@ -65,8 +66,7 @@ class BackblastList:
                 .label("rn"),
             )
             .select_from(Attendance)
-            .join(Attendance_x_AttendanceType, Attendance.id == Attendance_x_AttendanceType.attendance_id)
-            .filter(Attendance_x_AttendanceType.attendance_type_id == 2)
+            .filter(Attendance.attendance_type == Attendance_Type.q)
             .alias()
         )
 
@@ -190,7 +190,13 @@ def send_backblast_reminders(force=False):
                     try:
                         slack_client.chat_postMessage(channel=backblast.slack_user_id, text=msg, blocks=blocks)
                     except Exception as e:
-                        print(f"Error sending backblast reminder to {backblast.slack_user_id}: {e}")
+                        log_error_event(
+                            logging.getLogger(__name__),
+                            "slack.backblast_reminders.dm_failed",
+                            e,
+                            team_id=backblast.slack_settings.team_id,
+                            event_id=backblast.event.id,
+                        )
                         continue
 
     if failed_team_ids:
@@ -208,7 +214,7 @@ def handle_backblast_reminder_dismiss(
     try:
         event_instance = DbManager.get(EventInstance, event_id)
     except Exception as e:
-        logger.error(f"Error fetching event with ID {event_id}: {e}")
+        log_error_event(logger, "slack.backblast_reminders.event_lookup_failed", e, event_id=event_id)
         return
 
     meta = event_instance.meta or {}
@@ -226,13 +232,13 @@ def handle_backblast_reminder_dismiss(
                     label="Backblast reminder dismissed. To avoid confusion in the future, select your Q from the backblast dropdown vs. using the 'unscheduled event' option."  # noqa
                 ).as_form_field(),
                 orm.ImageBlock(
-                    image_url="https://storage.googleapis.com/backblast-images/BackblastSelectExample.png",
+                    image_url="https://storage.googleapis.com/f3-public-images/slackbot/BackblastSelectExample.png",
                     alt_text="Select Q Example",
                 ).as_form_field(),
             ],
         )
     except Exception as e:
-        logger.error(f"Error updating message for event ID {event_id}: {e}")
+        log_error_event(logger, "slack.backblast_reminders.dismiss_update_failed", e, event_id=event_id)
         return
 
 

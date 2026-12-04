@@ -26,6 +26,7 @@ def mount_root(tmp_path, monkeypatch):
 @pytest.fixture
 def emulator(monkeypatch):
     monkeypatch.setenv("GCS_EMULATOR_HOST", "localhost:9023")
+    monkeypatch.setenv("SLACKBOT_ENV", "local")
     monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", "f3-public-images-staging")
     calls = []
 
@@ -52,25 +53,71 @@ def test_public_url_without_emulator_points_at_gcs(monkeypatch):
     assert storage.public_url("user-avatars", "U1.png") == (
         "https://storage.googleapis.com/f3-public-images/user-avatars/U1.png"
     )
-    assert storage.public_url(storage.CALENDAR_IMAGES, "1-current.png") == (
-        "https://storage.googleapis.com/f3nation-calendar-images/1-current.png"
-    )
+
+
+@pytest.mark.parametrize(
+    "deployment,bucket_prefix,expected",
+    [
+        (
+            "production",
+            "f3-public-images",
+            "https://storage.googleapis.com/f3nation-calendar-images/1-current.png",
+        ),
+        (
+            "staging",
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+        (
+            "local",
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+        (
+            "test",
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+        (
+            None,
+            "f3-public-images-staging",
+            "https://storage.googleapis.com/f3-public-images-staging/calendar-images/1-current.png",
+        ),
+    ],
+)
+def test_public_url_keeps_calendar_images_where_the_deployment_stores_them(
+    monkeypatch, deployment, bucket_prefix, expected
+):
+    if deployment is None:
+        monkeypatch.delenv("SLACKBOT_ENV", raising=False)
+    else:
+        monkeypatch.setenv("SLACKBOT_ENV", deployment)
+    monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", bucket_prefix)
+
+    assert storage.public_url(storage.CALENDAR_IMAGES, "1-current.png") == expected
+
+
+def test_calendar_image_location_rejects_unknown_deployment(monkeypatch):
+    monkeypatch.setenv("SLACKBOT_ENV", "prod")
+    with pytest.raises(ValueError, match="SLACKBOT_ENV"):
+        storage.public_url(storage.CALENDAR_IMAGES, "1-current.png")
 
 
 @pytest.mark.parametrize("host", ["localhost:9023", "http://localhost:9023", "http://localhost:9023/"])
 def test_public_url_with_emulator_points_at_emulator(monkeypatch, host):
     monkeypatch.setenv("GCS_EMULATOR_HOST", host)
+    monkeypatch.setenv("SLACKBOT_ENV", "local")
     monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", "f3-public-images-staging")
     assert storage.public_url("org-logos", "7.png") == f"{EMULATOR}/f3-public-images-staging/org-logos/7.png"
     assert storage.public_url(storage.CALENDAR_IMAGES, "1-next.png") == (
-        f"{EMULATOR}/f3nation-calendar-images/1-next.png"
+        f"{EMULATOR}/f3-public-images-staging/calendar-images/1-next.png"
     )
 
 
 def test_public_url_encodes_object_name_but_keeps_folders(monkeypatch):
     monkeypatch.setattr(constants, "FILE_BUCKET_PREFIX", "f3-public-images")
-    assert storage.public_url("backblast-images", "photo#1?.png") == (
-        "https://storage.googleapis.com/f3-public-images/backblast-images/photo%231%3F.png"
+    assert storage.public_url("event_instance_images", "photo#1?.png") == (
+        "https://storage.googleapis.com/f3-public-images/event_instance_images/photo%231%3F.png"
     )
 
 
@@ -112,8 +159,8 @@ def test_writable_path_with_emulator_uploads_file_on_exit(emulator):
         assert emulator.calls == []
 
     [(_, request_url, kwargs)] = emulator.calls
-    assert request_url == f"{EMULATOR}/upload/storage/v1/b/f3nation-calendar-images/o"
-    assert kwargs["params"]["name"] == "1-current.png"
+    assert request_url == f"{EMULATOR}/upload/storage/v1/b/f3-public-images-staging/o"
+    assert kwargs["params"]["name"] == "calendar-images/1-current.png"
     assert kwargs["data"] == b"calendar"
 
 
@@ -163,7 +210,10 @@ def test_delete_without_emulator_removes_mounted_file(mount_root):
 def test_delete_with_emulator_deletes_object(emulator):
     storage.delete(storage.CALENDAR_IMAGES, "old.png")
 
-    assert emulator.calls[0][:2] == ("DELETE", f"{EMULATOR}/storage/v1/b/f3nation-calendar-images/o/old.png")
+    assert emulator.calls[0][:2] == (
+        "DELETE",
+        f"{EMULATOR}/storage/v1/b/f3-public-images-staging/o/calendar-images%2Fold.png",
+    )
 
 
 @pytest.mark.parametrize("status,error", [(404, FileNotFoundError), (500, requests.HTTPError)])
@@ -206,7 +256,7 @@ def test_orm_image_or_link_block_embeds_public_image():
 
 def test_orm_image_or_link_block_links_unreachable_image(monkeypatch):
     monkeypatch.setenv("GCS_EMULATOR_HOST", "localhost:9023")
-    url = f"{EMULATOR}/f3-public-images-staging/backblast-images/F1_low_res.png"
+    url = f"{EMULATOR}/f3-public-images-staging/event_instance_images/F1_low_res.png"
     block = orm.image_or_link_block(image_url=url, alt_text="Beatdown <!channel>").as_form_field()
     assert block == {"type": "section", "text": {"type": "mrkdwn", "text": f"<{url}|Beatdown &lt;!channel&gt;>"}}
 
@@ -255,6 +305,19 @@ def slack_downloads(monkeypatch):
     return downloads
 
 
+def test_upload_files_to_storage_requires_a_folder(slack_downloads):
+    slack_downloads["https://files.slack.com/F9"] = b"full"
+    file = {
+        "id": "F9",
+        "filetype": "jpg",
+        "mimetype": "image/jpeg",
+        "url_private_download": "https://files.slack.com/F9",
+    }
+
+    with pytest.raises(TypeError, match="bucket_name"):
+        helper_functions.upload_files_to_storage([file], SimpleNamespace(token="xoxb"), MagicMock())
+
+
 def test_upload_files_to_storage_without_emulator_writes_mount_and_returns_gcs_urls(mount_root, slack_downloads):
     slack_downloads["https://files.slack.com/F1"] = b"full"
     slack_downloads["https://files.slack.com/F1/thumb_480"] = b"thumb"
@@ -265,19 +328,19 @@ def test_upload_files_to_storage_without_emulator_writes_mount_and_returns_gcs_u
         "url_private_download": "https://files.slack.com/F1",
         "thumb_480": "https://files.slack.com/F1/thumb_480",
     }
-    (mount_root / "backblast-images").mkdir()
+    (mount_root / "event_instance_images").mkdir()
 
     file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
-        [file], SimpleNamespace(token="xoxb"), MagicMock()
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
     )
 
-    base = "https://storage.googleapis.com/f3-public-images/backblast-images"
+    base = "https://storage.googleapis.com/f3-public-images/event_instance_images"
     assert file_list == [f"{base}/F1.jpg"]
     assert low_res == [f"{base}/F1_low_res.png"]
     assert file_ids == ["F1"]
     assert send_list == [{"content": b"full", "meta": {"filename": "F1.jpg", "maintype": "image", "subtype": "jpeg"}}]
-    assert (mount_root / "backblast-images" / "F1.jpg").read_bytes() == b"full"
-    assert (mount_root / "backblast-images" / "F1_low_res.png").read_bytes() == b"thumb"
+    assert (mount_root / "event_instance_images" / "F1.jpg").read_bytes() == b"full"
+    assert (mount_root / "event_instance_images" / "F1_low_res.png").read_bytes() == b"thumb"
 
 
 def test_upload_files_to_storage_stores_full_size_file_when_thumbnail_download_fails(mount_root, slack_downloads):
@@ -291,16 +354,16 @@ def test_upload_files_to_storage_stores_full_size_file_when_thumbnail_download_f
         "url_private_download": "https://files.slack.com/F7",
         "thumb_480": "https://files.slack.com/F7/thumb_480",
     }
-    (mount_root / "backblast-images").mkdir()
+    (mount_root / "event_instance_images").mkdir()
 
     file_list, send_list, _, low_res = helper_functions.upload_files_to_storage(
-        [file], SimpleNamespace(token="xoxb"), logger
+        [file], SimpleNamespace(token="xoxb"), logger, bucket_name="event_instance_images"
     )
 
-    assert file_list == ["https://storage.googleapis.com/f3-public-images/backblast-images/F7.jpg"]
+    assert file_list == ["https://storage.googleapis.com/f3-public-images/event_instance_images/F7.jpg"]
     assert low_res == []
     assert send_list[0]["content"] == b"full"
-    assert [p.name for p in (mount_root / "backblast-images").iterdir()] == ["F7.jpg"]
+    assert [p.name for p in (mount_root / "event_instance_images").iterdir()] == ["F7.jpg"]
     logger.error.assert_called_once()
 
 
@@ -365,7 +428,7 @@ def test_upload_files_to_storage_leaves_failed_upload_out_of_results(emulator, s
     }
 
     file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
-        [file], SimpleNamespace(token="xoxb"), logger
+        [file], SimpleNamespace(token="xoxb"), logger, bucket_name="event_instance_images"
     )
 
     assert (file_list, send_list, low_res) == ([], [], [])
@@ -395,13 +458,13 @@ def test_upload_files_to_storage_deletes_stored_copy_when_a_later_write_fails(mo
     }
 
     file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
-        [file], SimpleNamespace(token="xoxb"), MagicMock()
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
     )
 
     assert (file_list, send_list, low_res) == ([], [], [])
     assert file_ids == ["F5"]
-    assert written == [("backblast-images", "F5.jpg")]
-    assert deleted == [("backblast-images", "F5.jpg")]
+    assert written == [("event_instance_images", "F5.jpg")]
+    assert deleted == [("event_instance_images", "F5.jpg")]
 
 
 def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(monkeypatch, slack_downloads):

@@ -1,10 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { ORPCError } from "@orpc/client";
 
 // Mock auth server module
 vi.mock("@/lib/auth/server", () => ({
   requireAuth: vi.fn(),
 }));
+
+const logError = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/logging", () => ({ logError }));
 
 // Mock API client
 vi.mock("@/lib/api/client", () => ({
@@ -698,6 +702,70 @@ describe("Profile API route", () => {
       const response = await PATCH(req);
 
       expect(response.status).toBe(400);
+    });
+
+    it.each([
+      [
+        "BAD_REQUEST",
+        400,
+        "Home region must be an active region with active ancestors",
+      ],
+      ["NOT_FOUND", 404, "Org not found"],
+      [
+        "CONFLICT",
+        409,
+        "The profile or home region changed concurrently. Reload and try again.",
+      ],
+    ])(
+      "returns the API's %s refusal to the member without logging it",
+      async (code, status, message) => {
+        vi.mocked(requireAuth).mockResolvedValue(mockSession);
+        vi.mocked(updateMyProfile).mockRejectedValue(
+          new ORPCError(code, { status, message }),
+        );
+        logError.mockClear();
+
+        const { PATCH } = await import("@/app/api/profile/route");
+        const req = new NextRequest("http://localhost/api/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ homeRegionId: 5 }),
+        });
+        const response = await PATCH(req);
+
+        expect(response.status).toBe(status);
+        expect(await response.json()).toEqual({ error: message });
+        expect(logError).not.toHaveBeenCalled();
+      },
+    );
+
+    it("logs and returns 500 when the API fails with a server error", async () => {
+      vi.mocked(requireAuth).mockResolvedValue(mockSession);
+      vi.mocked(updateMyProfile).mockRejectedValue(
+        new ORPCError("INTERNAL_SERVER_ERROR", {
+          status: 500,
+          message: "Unable to save profile",
+        }),
+      );
+      logError.mockClear();
+
+      const { PATCH } = await import("@/app/api/profile/route");
+      const req = new NextRequest("http://localhost/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ f3Name: "Test" }),
+      });
+      const response = await PATCH(req);
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        error: "Failed to update profile",
+      });
+      expect(logError).toHaveBeenCalledWith(
+        "me.profile_api.update_failed",
+        expect.objectContaining({ sessionUserId: 42 }),
+        expect.any(ORPCError),
+      );
     });
 
     it("returns 500 when updateMyProfile throws", async () => {
