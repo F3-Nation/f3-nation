@@ -169,17 +169,22 @@ pnpm test:characterization
 With the default `hono` target, the suite's global setup
 (`characterization/global-setup.ts`) resets and seeds the database at
 `TEST_DATABASE_URL` before any test runs. It reads that address from
-`apps/api/.env`, the same file the tests connect with, so a run from the repo
+`apps/api/.env`, the same file the tests connect with, unless
+`TEST_DATABASE_URL` is exported in the shell, which wins over the file for both
+the reset and the tests. Either way a run from the repo
 root and `pnpm -C apps/api test:characterization` both start from a fresh seed
 of the database they test. A `live` run leaves the database alone, because
 resetting it would wipe tables under a server that is already connected. When
 that server shares this database (`CHAR_TEST_SHARED_DB=1`, as CI's bundle leg
 does), reset it before booting the server. `pnpm -C packages/db reset-test-db`
-reads `packages/db/.env`, so export the server's address first; an exported
-variable wins over the file:
+reads `packages/db/.env` and the server reads its own `.env`, so export one
+`TEST_DATABASE_URL` for both steps; an exported variable wins over every
+`.env` file:
 
 ```bash
-TEST_DATABASE_URL=<the server's test database URL> pnpm -C packages/db reset-test-db
+export TEST_DATABASE_URL=<the shared test database URL>
+pnpm -C packages/db reset-test-db
+# then boot the server and run the live suite from this same shell
 ```
 
 CI runs it in the `test-suites` job (part of the `test-coverage` check),
