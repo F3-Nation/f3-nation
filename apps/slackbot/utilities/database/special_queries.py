@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, List
 
 from f3_data_models.models import (
@@ -229,30 +230,59 @@ def get_event_region_id(event_instance_id: int) -> int | None:
     return row[0] if row[1] == Org_Type.region else row[2]
 
 
-def is_event_open_to_other_regions(event_instance_id: int) -> bool:
-    """Whether members of other regions may act on an event: it, its org and its org's parent (when there is one) are
-    active, it is not closed, and neither it nor its series is private."""
+def _open_to_other_regions():
+    """The event, its org and its org's parent (when there is one) are active, it is not closed, and neither it nor
+    its series is private."""
+    org = aliased(Org)
     parent = aliased(Org)
+    return and_(
+        EventInstance.is_active.is_(True),
+        or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
+        _public_event(),
+        exists()
+        .where(
+            org.id == EventInstance.org_id,
+            org.is_active.is_(True),
+            or_(
+                org.parent_id.is_(None),
+                exists().where(parent.id == org.parent_id, parent.is_active.is_(True)),
+            ),
+        )
+        .correlate(EventInstance),
+    )
+
+
+def is_event_open_to_other_regions(event_instance_id: int) -> bool:
+    """Whether members of other regions may act on an event: see `_open_to_other_regions`."""
     with get_session() as session:
         return (
             session.scalar(
-                select(EventInstance.id)
-                .join(Org, Org.id == EventInstance.org_id)
-                .outerjoin(parent, parent.id == Org.parent_id)
-                .where(
-                    EventInstance.id == event_instance_id,
-                    EventInstance.is_active.is_(True),
-                    Org.is_active.is_(True),
-                    or_(Org.parent_id.is_(None), parent.is_active.is_(True)),
-                    or_(
-                        EventInstance.series_exception.is_(None),
-                        EventInstance.series_exception != Series_Exception.closed,
-                    ),
-                    _public_event(),
-                )
+                select(EventInstance.id).where(EventInstance.id == event_instance_id, _open_to_other_regions())
             )
             is not None
         )
+
+
+def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: date) -> List[EventInstance]:
+    """The active events from `from_date` on that the user is planned to Q or Co-Q and whose preblast isn't posted,
+    soonest first: those of the home region and its AOs, and other regions' events open to other regions."""
+    return event_attendance_query(
+        attendance_filter=[
+            Attendance.user_id == user_id,
+            Attendance.is_planned,
+            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+        ],
+        event_filter=[
+            EventInstance.start_date >= from_date,
+            EventInstance.preblast_ts.is_(None),
+            EventInstance.is_active,
+            or_(
+                EventInstance.org_id == home_region_id,
+                EventInstance.org.has(Org.parent_id == home_region_id),
+                _open_to_other_regions(),
+            ),
+        ],
+    )
 
 
 def has_other_planned_q(event_instance_id: int, user_id: int) -> bool:

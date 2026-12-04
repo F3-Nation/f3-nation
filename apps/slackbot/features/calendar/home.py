@@ -2,7 +2,6 @@ import copy
 import datetime
 import hashlib
 import json
-import re
 import time
 from dataclasses import dataclass
 from logging import Logger
@@ -20,8 +19,6 @@ from f3_data_models.models import (
     Org,
     Org_Type,
     Series_Exception,
-    SlackUser,
-    User,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
@@ -42,6 +39,11 @@ from features.calendar.event_preblast import (
     post_hc_thread_reply,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
+from features.calendar.other_region_preblast import (
+    foreign_references_as_text,
+    open_other_region_preblast_form,
+    user_label_in_workspace,
+)
 from utilities import constants, storage
 from utilities.constants import (
     LEADER_ATTENDANCE_TYPES,
@@ -1371,18 +1373,6 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
         )
 
 
-def _user_label_in_workspace(user_id: int, team_id: str) -> str:
-    """How to name a user in another workspace's thread: a mention of their account there if they have one,
-    otherwise their F3 name, since the viewer's own Slack ID doesn't resolve in that workspace."""
-    slack_user = DbManager.find_first_record(
-        SlackUser, [SlackUser.user_id == user_id, SlackUser.slack_team_id == team_id]
-    )
-    if slack_user:
-        return f"<@{slack_user.slack_id}>"
-    user = DbManager.get(User, user_id)
-    return escape_mrkdwn(user.f3_name) if user and user.f3_name else "A PAX from another region"
-
-
 def _notice_view(title: str, blocks: list[dict]) -> dict:
     return {
         "type": "modal",
@@ -1394,58 +1384,6 @@ def _notice_view(title: str, blocks: list[dict]) -> dict:
 
 def _push_notice(client: WebClient, body: dict, title: str, blocks: list[dict]) -> None:
     client.views_push(trigger_id=safe_get(body, "trigger_id"), view=_notice_view(title, blocks))
-
-
-_CHANNEL_LINK = re.compile(r"<#[^|>]+(?:\|([^>]*))?>")
-_FOREIGN_CHANNEL_TEXT = "a channel in that region's Slack"
-
-
-def _foreign_references_as_text(blocks: list[dict], team_id: str | None, ao_name: str | None) -> list[dict]:
-    """A copy of another workspace's preblast blocks fit to show in this one: its user mentions become F3 names and
-    its channel links plain text, since their IDs don't resolve outside the workspace they came from."""
-    user_ids: set[str] = set()
-
-    def collect(node):
-        if isinstance(node, dict):
-            if node.get("type") == "user" and node.get("user_id"):
-                user_ids.add(node["user_id"])
-            for value in node.values():
-                collect(value)
-        elif isinstance(node, list):
-            for value in node:
-                collect(value)
-
-    collect(blocks)
-    names: dict[str, str] = {}
-    if user_ids and team_id:
-        for slack_user, user in DbManager.find_join_records2(
-            SlackUser,
-            User,
-            [SlackUser.user_id == User.id, SlackUser.slack_id.in_(user_ids), SlackUser.slack_team_id == team_id],
-        ):
-            if user.f3_name:
-                names[slack_user.slack_id] = user.f3_name
-
-    def convert(node):
-        if isinstance(node, list):
-            return [convert(value) for value in node]
-        if not isinstance(node, dict):
-            return node
-        kind = node.get("type")
-        if kind == "user":
-            return {"type": "text", "text": names.get(node.get("user_id"), "a PAX")}
-        if kind == "channel":
-            return {"type": "text", "text": _FOREIGN_CHANNEL_TEXT}
-        if kind == "usergroup":
-            return {"type": "text", "text": "a group in that region's Slack"}
-        if kind == "mrkdwn" and isinstance(node.get("text"), str):
-            text = _CHANNEL_LINK.sub(
-                lambda m: escape_mrkdwn(m.group(1) or ao_name or _FOREIGN_CHANNEL_TEXT), node["text"]
-            )
-            return {**node, "text": text}
-        return {key: convert(value) for key, value in node.items()}
-
-    return convert(blocks)
 
 
 def _refuse_taken_q(
@@ -1467,7 +1405,8 @@ def _handle_other_region_event(
     action: str,
     event_region_id: int,
 ):
-    """HC, Un-HC, Take Q or read the preblast of another region's event, updating its post in that region's Slack."""
+    """HC, Un-HC, Take Q, or read or edit the preblast of another region's event, updating its post in that region's
+    Slack."""
     if action == "Event Closed":
         return  # The menu item a closed event shows; it does nothing.
     if action not in OTHER_REGION_ACTIONS:
@@ -1478,12 +1417,13 @@ def _handle_other_region_event(
         # Redraw so the stale row disappears.
         build_home_form(body, client, logger, context, region_record, update_view_id=safe_get(body, "view", "id"))
         return
-    target_settings = get_target_settings(event_region_id)
+    if action == "Edit Preblast":
+        open_other_region_preblast_form(body, client, logger, region_record, event_instance_id)
+        return
 
-    if action in ("View Preblast", "Edit Preblast"):
-        # Shown read-only: the preblast form and its posting belong to the event's own workspace. Q and HC mentions
-        # resolve against the viewer's workspace, where the modal shows; a preblast not yet written falls back to the
-        # event region's template, not the viewer's.
+    if action == "View Preblast":
+        # Shown read-only. Q and HC mentions resolve against the viewer's workspace, where the modal shows; a preblast
+        # not yet written falls back to the event region's template, not the viewer's.
         # Slack's trigger expires within seconds, so the modal opens before the preblast is fetched.
         loading = client.views_push(
             trigger_id=safe_get(body, "trigger_id"),
@@ -1491,18 +1431,19 @@ def _handle_other_region_event(
         )
         preblast_view_id = safe_get(loading, "view", "id")
         try:
+            target_settings = get_target_settings(event_region_id)
             view_settings = copy.copy(region_record)
             view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
             preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
-            preblast_blocks = _foreign_references_as_text(
+            preblast_blocks = foreign_references_as_text(
                 preblast_info.preblast_blocks,
                 getattr(target_settings, "team_id", None),
                 getattr(preblast_info.event_record, "org_name", None),
             )
-            note = "This event is in another region."
-            if action == "Edit Preblast":
-                note += " To edit its preblast, open it in that region's Slack."
-            note_block = {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}
+            note_block = {
+                "type": "context",
+                "elements": [{"type": "mrkdwn", "text": "This event is in another region."}],
+            }
             client.views_update(view_id=preblast_view_id, view=_notice_view("Preblast", [*preblast_blocks, note_block]))
         except Exception as e:
             # Covers Slack rejecting the preblast view too, so the modal never stays on "Loading...".
@@ -1537,12 +1478,30 @@ def _handle_other_region_event(
         _un_hc(event_instance_id, user_id)
         hc_action = False
     build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+    update_other_region_preblast_post(
+        logger, context, event_instance_id, event_region_id, slack_user_id, user_id, hc_action
+    )
 
-    if target_settings is None:
-        return  # The region isn't on Slack, so it has no preblast post to update.
-    # The attendance is saved and the calendar redrawn, so a failure in the other workspace is logged, not raised:
-    # raising would tell the member their action failed.
+
+def update_other_region_preblast_post(
+    logger: Logger,
+    context: dict,
+    event_instance_id: int,
+    event_region_id: int,
+    slack_user_id: str,
+    user_id: int,
+    hc_action: bool | None,
+) -> None:
+    """Redraw the preblast post of another region's event after a member's attendance changed, through that
+    region's workspace bot, announcing an HC or Un-HC in its thread. It never posts a new copy there.
+
+    The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
+    the member their action failed.
+    """
     try:
+        target_settings = get_target_settings(event_region_id)
+        if target_settings is None:
+            return  # The region isn't on Slack, so it has no preblast post to update.
         target_client = slack_client_for_team(target_settings.team_id)
         if target_client is None:
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
@@ -1556,7 +1515,7 @@ def _handle_other_region_event(
             event_instance_id,
             slack_user_id,
             hc_action,
-            user_label=_user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
+            user_label=user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
             repost=False,
         )
     except Exception as e:

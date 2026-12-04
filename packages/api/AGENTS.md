@@ -5,10 +5,10 @@
 `pnpm --filter @acme/api test`, `pnpm -C packages/api test`, and `turbo run
 test` — all of which load `.env` via `with-env` — so no external reset step is
 needed. A bare `vitest` invocation or most editor test runners bypass
-`with-env`; without `TEST_DATABASE_URL` set, the reset silently no-ops instead
-of running. `apps/api`'s characterization suite resets its database the same
-way, from `apps/api/characterization/global-setup.ts`, with its default `hono`
-target; a `live` run skips the reset (see
+`with-env`; without `TEST_DATABASE_URL` set, the suite stops with
+`DATABASE_URL is not defined`. `apps/api`'s characterization suite resets its
+database the same way, from `apps/api/characterization/global-setup.ts`, with
+its default `hono` target; a `live` run skips the reset (see
 [`docs/testing.md`](../../docs/testing.md) for resetting a database the live
 server shares).
 

@@ -2938,7 +2938,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a new planned attendance record with specified attendance types",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -2950,7 +2950,17 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader). Wins over `attendanceTypeIds` when both are sent.",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
+                  },
                   "attendanceTypeIds": {
+                    "description": "Deprecated: send `attendanceType` instead. Numeric type ids (1 = `pax`, 2 = `q`, 3 = `co_q`), collapsed to one type by the precedence `q`, `co_q`, `pax`; an empty list means `pax`.",
                     "items": {
                       "type": "number"
                     },
@@ -2965,8 +2975,7 @@
                 },
                 "required": [
                   "eventInstanceId",
-                  "userId",
-                  "attendanceTypeIds"
+                  "userId"
                 ],
                 "type": "object"
               }
@@ -3008,7 +3017,7 @@
     },
     "/v1/attendance/actual": {
       "post": {
-        "description": "Create a new actual attendance record (for backblast submissions)",
+        "description": "Create an actual attendance record of the given type (for backblast submissions), or change the type of the user's existing one. With no type sent, the record is `pax`.",
         "operationId": "attendance.createActual",
         "parameters": [
           {
@@ -3020,7 +3029,17 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader). Wins over `attendanceTypeIds` when both are sent.",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
+                  },
                   "attendanceTypeIds": {
+                    "description": "Deprecated: send `attendanceType` instead. Numeric type ids (1 = `pax`, 2 = `q`, 3 = `co_q`), collapsed to one type by the precedence `q`, `co_q`, `pax`; an empty list means `pax`.",
                     "items": {
                       "type": "number"
                     },
@@ -3035,8 +3054,7 @@
                 },
                 "required": [
                   "eventInstanceId",
-                  "userId",
-                  "attendanceTypeIds"
+                  "userId"
                 ],
                 "type": "object"
               }
@@ -3049,12 +3067,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the created or updated actual attendance record",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3349,12 +3376,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "deletedCount": {
+                      "description": "Number of actual attendance records deleted; 0 when the event had none",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "deletedCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3538,7 +3574,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Update the attendance types for an existing attendance record",
+        "description": "Set the type of an existing attendance record. Send `attendanceType` or `attendanceTypeIds`; a request with neither is rejected.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {
@@ -3558,21 +3594,28 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader). Wins over `attendanceTypeIds` when both are sent.",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
+                  },
                   "attendanceTypeIds": {
+                    "description": "Deprecated: send `attendanceType` instead. Numeric type ids (1 = `pax`, 2 = `q`, 3 = `co_q`), collapsed to one type by the precedence `q`, `co_q`, `pax`; an empty list means `pax`.",
                     "items": {
                       "type": "number"
                     },
                     "type": "array"
                   }
                 },
-                "required": [
-                  "attendanceTypeIds"
-                ],
                 "type": "object"
               }
             }
           },
-          "required": true
+          "required": false
         },
         "responses": {
           "200": {
@@ -3595,7 +3638,7 @@
             "description": "OK"
           }
         },
-        "summary": "Update attendance types",
+        "summary": "Update attendance type",
         "tags": [
           "attendance"
         ]
@@ -12327,7 +12370,7 @@
         ]
       },
       "patch": {
-        "description": "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile.",
+        "description": "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile. A changed, non-null homeRegionId must be an active region whose ancestors are all active: a missing org returns NOT_FOUND, any other org returns BAD_REQUEST, and a hierarchy change during the save returns CONFLICT; the whole update is then rejected. An unchanged homeRegionId is not re-checked. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
         "operationId": "me.updateProfile",
         "parameters": [
           {

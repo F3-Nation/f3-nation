@@ -12,6 +12,7 @@ import { vi } from "vitest";
 
 // Use vi.hoisted to ensure mockLimit is available when vi.mock runs (mocks are hoisted)
 const mockLimit = vi.hoisted(() => vi.fn());
+const logError = vi.hoisted(() => vi.fn());
 
 vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   MemoryRatelimiter: vi.fn(function () {
@@ -19,12 +20,25 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
+vi.mock("../../logger", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  logError,
+}));
+
 import type { Session } from "@acme/auth";
-import { and, eq, schema } from "@acme/db";
+import { and, eq, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import { Client, Header } from "@acme/shared/common/enums";
 import { createRouterClient } from "@orpc/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { mockAuthWithSession } from "../../__tests__/test-utils";
 import { router } from "../../index";
 import { MAX_USERS_RESULTS } from "./index";
@@ -61,6 +75,29 @@ const createDirectClient = () => {
       }),
   });
 };
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Waits for a checkpoint inside a paused request, failing fast if the request
+// settles first so an early error can't leave the test waiting for a timeout.
+function untilCheckpoint<T>(
+  checkpoint: Promise<T>,
+  request: Promise<unknown>,
+  label: string,
+) {
+  return Promise.race([
+    checkpoint,
+    request.then(() => {
+      throw new Error(`${label} save finished before its checkpoint`);
+    }),
+  ]);
+}
 
 const uniqueEmail = () =>
   `me-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
@@ -222,6 +259,283 @@ describe("Me Router", () => {
   // -----------------------------------------------------------------------
   // updateProfile (PATCH)
   // -----------------------------------------------------------------------
+  describe("updateProfile home region", () => {
+    const orgIds: number[] = [];
+    let activeRegionId: number;
+    let inactiveRegionId: number;
+    let regionUnderInactiveId: number;
+    let aoId: number;
+
+    const createOrg = async (
+      orgType: "nation" | "region" | "ao",
+      isActive: boolean,
+      parentId: number | null = null,
+    ) => {
+      const [org] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Me home region ${orgType} ${uniqueEmail()}`,
+          orgType,
+          isActive,
+          parentId,
+        })
+        .returning({ id: schema.orgs.id });
+      orgIds.unshift(org!.id);
+      return org!.id;
+    };
+
+    const storedProfile = async () => {
+      const [row] = await db
+        .select({
+          f3Name: schema.users.f3Name,
+          homeRegionId: schema.users.homeRegionId,
+        })
+        .from(schema.users)
+        .where(eq(schema.users.id, testUserId));
+      return row;
+    };
+
+    beforeAll(async () => {
+      activeRegionId = await createOrg("region", true);
+      inactiveRegionId = await createOrg("region", false);
+      regionUnderInactiveId = await createOrg(
+        "region",
+        true,
+        await createOrg("nation", false),
+      );
+      aoId = await createOrg("ao", true, activeRegionId);
+    });
+
+    afterEach(async () => {
+      await db
+        .update(schema.users)
+        .set({ f3Name: "TestPax", homeRegionId: regionOrgId })
+        .where(eq(schema.users.id, testUserId));
+    });
+
+    afterAll(async () => {
+      for (const id of orgIds) {
+        await db.delete(schema.orgs).where(eq(schema.orgs.id, id));
+      }
+    });
+
+    it("moves the member to an active region", async () => {
+      const result = await createDirectClient().me.updateProfile({
+        homeRegionId: activeRegionId,
+      });
+      expect(result.user.homeRegionId).toBe(activeRegionId);
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: activeRegionId,
+      });
+    });
+
+    it("refuses a region that doesn't exist and saves nothing", async () => {
+      await expect(
+        createDirectClient().me.updateProfile({
+          f3Name: "Not Saved",
+          homeRegionId: 2_147_483_000,
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: regionOrgId,
+      });
+    });
+
+    it.each([
+      ["an AO", () => aoId],
+      ["an inactive region", () => inactiveRegionId],
+      ["a region under an inactive org", () => regionUnderInactiveId],
+    ])("refuses %s and saves nothing", async (_label, destination) => {
+      await expect(
+        createDirectClient().me.updateProfile({
+          f3Name: "Not Saved",
+          homeRegionId: destination(),
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: regionOrgId,
+      });
+    });
+
+    it.each(["40P01", "55P03"])(
+      "maps database concurrency error %s to a retryable conflict and saves nothing",
+      async (code) => {
+        for (const stage of ["execute", "update"] as const) {
+          if (!globalThis.db)
+            throw new Error("Database fixture was not initialized");
+          const transaction = db.transaction.bind(db);
+          const spy = vi
+            .spyOn(globalThis.db, "transaction")
+            .mockImplementationOnce((callback, config) =>
+              transaction(async (tx) => {
+                const failing = vi
+                  .spyOn(tx, stage)
+                  .mockImplementationOnce(() => {
+                    throw new Error("Synthetic driver wrapper", {
+                      cause: Object.assign(
+                        new Error("Synthetic concurrency fault"),
+                        { code },
+                      ),
+                    });
+                  });
+                try {
+                  return await callback(tx);
+                } finally {
+                  failing.mockRestore();
+                }
+              }, config),
+            );
+          try {
+            await expect(
+              createDirectClient().me.updateProfile({
+                f3Name: "Not Saved",
+                homeRegionId: activeRegionId,
+              }),
+            ).rejects.toMatchObject({ code: "CONFLICT" });
+          } finally {
+            spy.mockRestore();
+          }
+          expect(await storedProfile()).toEqual({
+            f3Name: "TestPax",
+            homeRegionId: regionOrgId,
+          });
+        }
+      },
+    );
+
+    it("wraps an unexpected database failure as INTERNAL_SERVER_ERROR", async () => {
+      if (!globalThis.db)
+        throw new Error("Database fixture was not initialized");
+      logError.mockClear();
+      const spy = vi.spyOn(globalThis.db, "transaction").mockRejectedValueOnce(
+        new Error("Failed query: params: 555-0100", {
+          cause: Object.assign(new Error("Synthetic pool failure"), {
+            code: "08006",
+          }),
+        }),
+      );
+      try {
+        await expect(
+          createDirectClient().me.updateProfile({ f3Name: "Not Saved" }),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Unable to save profile",
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logError).toHaveBeenCalledWith("api.me.update_profile_tx_failed", {
+        userId: testUserId,
+        code: "08006",
+      });
+      expect(JSON.stringify(logError.mock.calls)).not.toContain("555-0100");
+      expect(await storedProfile()).toEqual({
+        f3Name: "TestPax",
+        homeRegionId: regionOrgId,
+      });
+    });
+
+    it("saves the rest of the profile for a member whose region is now inactive", async () => {
+      await db
+        .update(schema.users)
+        .set({ homeRegionId: inactiveRegionId })
+        .where(eq(schema.users.id, testUserId));
+
+      await createDirectClient().me.updateProfile({
+        f3Name: "Still Editable",
+        homeRegionId: inactiveRegionId,
+      });
+
+      expect(await storedProfile()).toEqual({
+        f3Name: "Still Editable",
+        homeRegionId: inactiveRegionId,
+      });
+    });
+
+    it("keeps an overlapping move off an unchanged inactive region", async () => {
+      await db
+        .update(schema.users)
+        .set({ homeRegionId: inactiveRegionId })
+        .where(eq(schema.users.id, testUserId));
+      if (!globalThis.db)
+        throw new Error("Database fixture was not initialized");
+      const firstRead = deferred<void>();
+      const release = deferred<void>();
+      const secondPid = deferred<number>();
+      const transaction = db.transaction.bind(db);
+      const spy = vi
+        .spyOn(globalThis.db, "transaction")
+        // Pause the first save after its member read, before its UPDATE runs.
+        .mockImplementationOnce((callback, config) =>
+          transaction((tx) => {
+            const update = tx.update.bind(tx);
+            vi.spyOn(tx, "update").mockImplementationOnce(((
+              table: Parameters<typeof update>[0],
+            ) => {
+              const builder = update(table);
+              return {
+                set: (values: Parameters<typeof builder.set>[0]) => ({
+                  where: (
+                    condition: Parameters<
+                      ReturnType<typeof builder.set>["where"]
+                    >[0],
+                  ) => {
+                    firstRead.resolve();
+                    return release.promise.then(() =>
+                      builder.set(values).where(condition),
+                    );
+                  },
+                }),
+              };
+            }) as unknown as typeof tx.update);
+            return callback(tx);
+          }, config),
+        )
+        .mockImplementationOnce((callback, config) =>
+          transaction(async (tx) => {
+            const [row] = await tx.execute<{ pid: number }>(
+              sql`SELECT pg_backend_pid() AS pid`,
+            );
+            if (!row) throw new Error("Missing second save's backend");
+            secondPid.resolve(row.pid);
+            return callback(tx);
+          }, config),
+        );
+      const first = createDirectClient().me.updateProfile({
+        f3Name: "Kept",
+        homeRegionId: inactiveRegionId,
+      });
+      let second: Promise<unknown> | undefined;
+      try {
+        await untilCheckpoint(firstRead.promise, first, "First");
+        second = createDirectClient().me.updateProfile({
+          homeRegionId: activeRegionId,
+        });
+        const pid = await untilCheckpoint(secondPid.promise, second, "Second");
+        await vi.waitFor(async () => {
+          const [row] = await db.execute<{ blocked: boolean }>(
+            sql`SELECT cardinality(pg_blocking_pids(${pid})) > 0 AS blocked`,
+          );
+          expect(row?.blocked).toBe(true);
+        });
+        release.resolve();
+        await first;
+        await second;
+        expect(await storedProfile()).toEqual({
+          f3Name: "Kept",
+          homeRegionId: activeRegionId,
+        });
+      } finally {
+        release.resolve();
+        await Promise.allSettled([first, ...(second ? [second] : [])]);
+        spy.mockRestore();
+      }
+    });
+  });
+
   describe("updateProfile", () => {
     it("should update basic string fields", async () => {
       const client = createDirectClient();
