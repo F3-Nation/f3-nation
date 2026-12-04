@@ -39,6 +39,14 @@ async function resetTestDatabase(): Promise<void> {
 
   try {
     const { resetTestDb, createDbClient } = await import("@acme/db/testing");
+    // isTest is fixed when @acme/shared first loads; if anything loaded it
+    // before NODE_ENV was set above, getDbUrl() would return DATABASE_URL.
+    const { isTest } = await import("@acme/shared/common/constants");
+    if (!isTest) {
+      throw new Error(
+        "characterization reset: @acme/shared loaded before NODE_ENV=test; refusing to reset",
+      );
+    }
     const { db, close } = createDbClient();
     try {
       await resetTestDb({ db, shouldReset: true, shouldSeed: true });

@@ -4,23 +4,33 @@ import { setup, teardown } from "./global-setup";
 
 // The reset itself is @acme/db's; this pins that the suite runs it, and runs
 // it with the environment the tests then use.
-const { resetTestDb, createDbClient, close, db, seen } = vi.hoisted(() => {
-  const seen: { nodeEnv?: string; skipEnvValidation?: string } = {};
-  const db = {};
-  const close = vi.fn(() => Promise.resolve());
-  return {
-    seen,
-    db,
-    close,
-    createDbClient: vi.fn(() => ({ db, close })),
-    resetTestDb: vi.fn(() => {
-      seen.nodeEnv = process.env.NODE_ENV;
-      seen.skipEnvValidation = process.env.SKIP_ENV_VALIDATION;
-      return Promise.resolve();
-    }),
-  };
-});
+const { resetTestDb, createDbClient, close, db, seen, constants } = vi.hoisted(
+  () => {
+    const seen: { nodeEnv?: string; skipEnvValidation?: string } = {};
+    const db = {};
+    const close = vi.fn(() => Promise.resolve());
+    return {
+      constants: { isTest: true },
+      seen,
+      db,
+      close,
+      createDbClient: vi.fn(() => ({ db, close })),
+      resetTestDb: vi.fn(() => {
+        seen.nodeEnv = process.env.NODE_ENV;
+        seen.skipEnvValidation = process.env.SKIP_ENV_VALIDATION;
+        return Promise.resolve();
+      }),
+    };
+  },
+);
 vi.mock("@acme/db/testing", () => ({ resetTestDb, createDbClient }));
+// A getter, so a test can flip isTest after the module has been imported.
+vi.mock("@acme/shared/common/constants", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  get isTest() {
+    return constants.isTest;
+  },
+}));
 
 // setup() writes process.env directly (it hands values to the test workers),
 // so put back exactly what was there.
@@ -28,6 +38,7 @@ let savedEnv: NodeJS.ProcessEnv;
 
 beforeEach(() => {
   savedEnv = { ...process.env };
+  constants.isTest = true;
   delete seen.nodeEnv;
   delete seen.skipEnvValidation;
   // vitest.characterization.config.ts pins NODE_ENV=test; start from something else
@@ -90,6 +101,16 @@ describe("characterization global setup", () => {
 
     await expect(setup()).rejects.toThrow("no client");
 
+    expect(resetTestDb).not.toHaveBeenCalled();
+    expect(process.env.SKIP_ENV_VALIDATION).toBeUndefined();
+  });
+
+  it("refuses to reset when @acme/shared loaded before NODE_ENV=test", async () => {
+    constants.isTest = false;
+
+    await expect(setup()).rejects.toThrow(/refusing to reset/);
+
+    expect(createDbClient).not.toHaveBeenCalled();
     expect(resetTestDb).not.toHaveBeenCalled();
     expect(process.env.SKIP_ENV_VALIDATION).toBeUndefined();
   });

@@ -18,9 +18,9 @@ The Python task wrapper and Turbo cache regression run with
 under CI's `lint` check through `pnpm lint`, separately from `pnpm test`.
 
 Use Vitest for unit and integration tests. Name test files `*.test.ts[x]` and
-place them next to the source or under `__tests__`. `packages/api`'s suite and
-the characterization suite reset their own test database; run
-`pnpm reset-test-db` before any other suite that mutates data.
+place them next to the source or under `__tests__`. `packages/api`'s suite, and
+the characterization suite with its default target, reset their own test
+database; run `pnpm reset-test-db` before any other suite that mutates data.
 
 ## Writing tests that can fail
 

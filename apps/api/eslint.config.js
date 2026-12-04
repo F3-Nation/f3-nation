@@ -3,7 +3,7 @@ import drizzleConfig from "@acme/eslint-config/drizzle";
 import vitestConfig from "@acme/vitest-config/eslint";
 
 const dynamicDbImportMessage =
-  'Keep this a dynamic `await import("@acme/db/testing")` inside setup() — a static import resolves before NODE_ENV is set. See the load-bearing ordering comment in this file.';
+  'Keep this a dynamic `await import("@acme/db/testing")` inside resetTestDatabase(): a static import resolves before NODE_ENV is set. See the load-bearing ordering comment in characterization/global-setup.ts.';
 
 export default [
   ...baseConfig,
