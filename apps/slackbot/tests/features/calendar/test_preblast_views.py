@@ -752,7 +752,7 @@ def test_hc_un_hc_button_tells_a_q_how_to_step_down_and_changes_nothing(leader_t
         channel="C_PREBLAST",
         user="U_ACTOR",
         text="You're leading this event, so you stay on its HC list. "
-        "To step down, open the ⋯ menu on this post, choose :pencil: *Edit Preblast*, then tap *Take myself off Q*.",
+        "To step down, open this event on the bot's Home tab, choose *Edit Preblast*, then tap *Take myself off Q*.",
     )
 
 

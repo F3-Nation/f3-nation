@@ -269,6 +269,9 @@ def test_home_take_q_by_the_q_changes_nothing(db, region_record, home_refresh):
         (CO_Q_USER, [], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
         (PAX_USER, [], {PAX_USER: Attendance_Type.q}),
         (CO_Q_USER, [PAX_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.co_q}),
+        # A user picked as both Q and Co-Q is the Q, whether or not they already had a record.
+        (PAX_USER, [PAX_USER], {PAX_USER: Attendance_Type.q}),
+        (CO_Q_USER, [CO_Q_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
     ],
 )
 def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected):

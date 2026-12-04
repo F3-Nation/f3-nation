@@ -219,7 +219,7 @@ def post_hc_thread_reply(
 
 Q_UN_HC_TEXT = (
     "You're leading this event, so you stay on its HC list. "
-    "To step down, open the ⋯ menu on this post, choose :pencil: *Edit Preblast*, then tap *Take myself off Q*."
+    "To step down, open this event on the bot's Home tab, choose *Edit Preblast*, then tap *Take myself off Q*."
 )
 
 

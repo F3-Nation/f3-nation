@@ -1188,9 +1188,8 @@ class Attendance(Base):
         user_id (Optional[int]): The ID of the associated user.
         is_planned (bool): Whether this is planned attendance (True) vs actual attendance (False).
         attendance_type (Attendance_Type): The record's single type. While the attendance types link table
-            exists, a database trigger derives it from the link rows and overwrites it whenever they change.
-            A writer that also writes link rows (the F3 API) keeps exactly one, matching this column; the
-            Slack bot writes only this column.
+            exists, a database trigger derives it from the link rows and overwrites it whenever they change,
+            so a writer that changes a record's link rows must leave them agreeing with this column.
         meta (Optional[Dict[str, Any]]): Additional metadata for the attendance.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.

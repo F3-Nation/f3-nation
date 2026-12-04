@@ -1042,6 +1042,8 @@ def handle_assign_q_form(
     q_user_id = get_user(q_slack_user_id, region_record, client, logger).user_id if q_slack_user_id else None
     co_qs_slack_ids = safe_get(form_data, actions.CALENDAR_HOME_ASSIGN_Q_CO_QS) or []
     co_qs_user_ids = [get_user(co_q, region_record, client, logger).user_id for co_q in co_qs_slack_ids]
+    # Both pickers accept the same user; one picked in both is the Q, not also a Co-Q.
+    co_qs_user_ids = [co_q_user_id for co_q_user_id in co_qs_user_ids if co_q_user_id != q_user_id]
 
     # Existing attendance records
     existing_attendance_records = DbManager.find_records(
