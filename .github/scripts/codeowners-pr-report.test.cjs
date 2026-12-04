@@ -320,6 +320,14 @@ test("a PR the author owes is left to the nudge when it has a reason to remind t
   );
   assert.equal(isListed(pr(1, owes), teamFacts), true);
   assert.equal(
+    isListed(pr(1, owes), {
+      tier: "team",
+      reasons: [{ kind: "checks" }],
+      exempt: true,
+    }),
+    true,
+  );
+  assert.equal(
     isListed(pr(1, { ...owes, authorOwes: false }), teamFacts),
     false,
   );

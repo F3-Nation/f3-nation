@@ -451,8 +451,11 @@ classify='
       # reply asks something of the author, whatever it says; any of those answers it, since a
       # comment may point at the threads. Skill notes follow their own rules above.
       | [$pr.comments.nodes[] | select(not_by($author) | not) | .createdAt | ts] as $authorCommentTimes
-      | [$pr.reviewThreads.nodes[] | .lastComment.nodes[0] // empty | select(not_by($author) | not)
-          | .createdAt | ts] as $authorThreadReplyTimes
+      # Each thread reply is posted as a review, which a later reply in the thread cannot hide.
+      | [($pr.reviews.nodes[] | select(not_by($author) | not) | .submittedAt // empty),
+          ($pr.reviewThreads.nodes[] | .lastComment.nodes[0] // empty | select(not_by($author) | not)
+            | .createdAt)
+          | ts] as $authorThreadReplyTimes
       | ($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt] | max) as $authorLastAt
       | [$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
             and ((.body // "") | test("<!-- pr-[a-z-]+ -->") | not))

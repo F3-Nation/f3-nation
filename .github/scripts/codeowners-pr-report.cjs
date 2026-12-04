@@ -20,10 +20,10 @@
  * the report and the author reminders never disagree. An exempt PR (ghost or
  * bot author, `keep-open` label) is listed even then: the nudge never
  * reminds anyone about it. For the same reason a PR only pr-triage says is
- * the author's turn is listed under ✍️, aged from when that was asked. The
- * 🟢🟡🔴 light is how long the PR has been the codeowners' turn, against the
- * author nudge's own thresholds: 🟡 from the day an author would be nudged,
- * 🔴 from the day they'd be closed.
+ * the author's turn is listed under ✍️. The 🟢🟡🔴 light is how long the PR
+ * has been the codeowners' turn, or under ✍️ how long the author's request
+ * has gone unanswered, against the author nudge's own thresholds: 🟡 from the
+ * day an author would be nudged, 🔴 from the day they'd be closed.
  *
  * `buildReport()` and the formatters are pure; `assembleReport()` reads GitHub
  * and is shared with the Security Advisory Report, so both reports pick
@@ -144,8 +144,12 @@ function place(pr, facts, codeowners, slackIds) {
 
   // A codeowner's comment, or the fixes or description edit a local test
   // asked for, is the author's turn to pr-triage but no reason to the nudge,
-  // so nobody else would remind them.
-  if (bucket === "THREADS" && pr.authorOwes && !facts.reasons?.length) {
+  // so nobody else would remind them; nor does the nudge for an exempt PR.
+  if (
+    bucket === "THREADS" &&
+    pr.authorOwes &&
+    (!facts.reasons?.length || facts.exempt)
+  ) {
     return {
       list: "author",
       since: pr.owedSince ?? pr.turnSince,

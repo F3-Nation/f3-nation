@@ -322,6 +322,10 @@ jq -n '
       | pushed("2026-10-22T03:00:00Z")
       | .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: "2026-10-22T06:00:00Z"},
           {createdAt: "2026-10-22T04:00:00Z"}]}),
+    (pr(97; "codeowner commented, the author replied in a thread, then a bot replied"; "pax")
+      | .reviews.nodes = [inline_review, review("pax"; "2026-10-22T05:00:00Z"; ""; ["Done."])]
+      | .comments.nodes += [said("andy"; "2026-10-22T04:00:00Z")]
+      | .reviewThreads.nodes = [replied("andy"; "coderabbitai"; "2026-10-22T06:00:00Z")]),
     (pr(96; "passing local test without a mismatch, then a description edit"; "someone")
       | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
           "✅ **Recommend approving as-is.**\n| Check | Result |\n<!-- pr-local-test -->\n_written by Model_"; [])]
@@ -498,6 +502,8 @@ assert_eq "a codeowner's pr-local-test note doesn't wait on the author" "MANUAL"
 assert_eq "...and owes the author nothing" "false" "$(field_of 93 authorOwes)"
 assert_eq "the author's replies in every thread answer an earlier codeowner comment" "REPLY" "$(bucket_of 94)"
 assert_eq "a push is dated by its earliest check suite" "THREADS" "$(bucket_of 95)"
+assert_eq "the author's thread reply answers a codeowner comment though a bot replied after it" \
+  "false" "$(field_of 97 authorOwes)"
 turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
 assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
   "$(turn_since_of 74)"
