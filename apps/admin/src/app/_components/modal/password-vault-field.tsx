@@ -42,7 +42,7 @@ export function PasswordVaultField({
   checked: boolean;
   /** Whether the vault is enabled in the saved region. */
   savedEnabled: boolean;
-  onChange: (enabled: boolean) => void;
+  onChange: (enabled: boolean, confirmed: boolean) => void;
 }) {
   // `enable` outlives `open`, so the dialog keeps its wording while it fades
   // out after a choice.
@@ -58,7 +58,7 @@ export function PasswordVaultField({
           onCheckedChange={(state) => {
             const next = state === true;
             // Going back to the saved value needs no warning.
-            if (next === savedEnabled) onChange(next);
+            if (next === savedEnabled) onChange(next, false);
             else setDialog({ open: true, enable: next });
           }}
         />
@@ -117,7 +117,7 @@ export function PasswordVaultField({
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                onChange(dialog.enable);
+                onChange(dialog.enable, true);
                 close();
               }}
             >

@@ -335,7 +335,9 @@ shared editor without treating it as a new persisted organization field.
   the logo selection remain unchanged, while untouched fields adopt the latest
   record values. This prevents saving a draft from silently undoing another
   admin's changes, including password vault access settings. Saving submits
-  the combined values, retaining any confirmed vault edit. Submitted drafts
+  the combined values, retaining any confirmed vault edit. Matching reloads
+  and reverting unrelated fields do not release a pending vault choice;
+  explicitly returning the box to the current saved value cancels that choice. Submitted drafts
   revalidate after a reload so errors reflect the merged field values. Region metadata merges
   per key even when the saved Region initially has no metadata. An untouched
   editor adopts refreshed record data, including when opened from cache. The first

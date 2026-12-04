@@ -209,7 +209,20 @@ vi.mock("@acme/ui/select", () => ({
   ),
 }));
 vi.mock("@acme/ui/dialog", () => ({
-  Dialog: ({ children }: { children: ReactNode }) => <>{children}</>,
+  Dialog: ({
+    children,
+    onOpenChange,
+  }: {
+    children: ReactNode;
+    onOpenChange: (open: boolean) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onOpenChange(false)}>
+        Close editor
+      </button>
+      {children}
+    </>
+  ),
   DialogContent: ({ children }: { children: ReactNode }) => (
     <div role="dialog">{children}</div>
   ),
@@ -1790,6 +1803,203 @@ it("refuses to submit a Region draft against a mismatched reloaded record", asyn
     orgType: "region",
   });
 });
+
+it("closes an unsaved vault draft without saving and reopens the saved values", async () => {
+  const view = mount("region", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Password vault" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+  fireEvent.change(field("Name"), { target: { value: "Discard this name" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(mocks.close).toHaveBeenCalledExactlyOnceWith();
+  expect(mocks.save).not.toHaveBeenCalled();
+  view.unmount();
+  mount("region", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  expect(
+    screen
+      .getByRole("checkbox", { name: "Password vault" })
+      .getAttribute("aria-checked"),
+  ).toBe("false");
+});
+
+it.each([true, false])(
+  "retains vault confirmation %s when a reload matches it before confirmation",
+  async (enabled) => {
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        meta: { ...record.meta, password_vault_enabled: !enabled },
+      },
+    });
+    mount("region", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Password vault" }));
+    await screen.findByRole("alertdialog");
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        email: "during-confirm@example.invalid",
+        meta: { ...record.meta, password_vault_enabled: enabled },
+      },
+    });
+    await act(async () => {
+      await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+    await waitFor(() =>
+      expect(field("Email").value).toBe("during-confirm@example.invalid"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: enabled ? "Turn on" : "Turn off",
+      }),
+    );
+    fireEvent.change(field("Description"), {
+      target: { value: "Still editing" },
+    });
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        email: "after-confirm@example.invalid",
+        meta: { ...record.meta, password_vault_enabled: !enabled },
+      },
+    });
+    await act(async () => {
+      await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+    await waitFor(() =>
+      expect(field("Email").value).toBe("after-confirm@example.invalid"),
+    );
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Password vault" })
+        .getAttribute("aria-checked"),
+    ).toBe(String(enabled));
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      meta: { ...record.meta, password_vault_enabled: enabled },
+    });
+  },
+);
+
+it.each([true, false])(
+  "releases a vault draft when returning to saved state %s",
+  async (saved) => {
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        meta: {
+          ...record.meta,
+          ...(saved ? { password_vault_enabled: true } : {}),
+        },
+      },
+    });
+    mount("region", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    const box = () => screen.getByRole("checkbox", { name: "Password vault" });
+    fireEvent.click(box());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: saved ? "Turn off" : "Turn on",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    fireEvent.click(box());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.change(field("Description"), {
+      target: { value: "Keep draft description" },
+    });
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        email: "reverted@example.invalid",
+        meta: { ...record.meta, password_vault_enabled: !saved },
+      },
+    });
+    await act(async () => {
+      await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+    await waitFor(() =>
+      expect(field("Email").value).toBe("reverted@example.invalid"),
+    );
+    expect(box().getAttribute("aria-checked")).toBe(String(!saved));
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      description: "Keep draft description",
+      meta: { ...record.meta, password_vault_enabled: !saved },
+    });
+  },
+);
+
+it.each([true, false])(
+  "keeps the confirmed vault choice %s after matching refresh and unrelated revert",
+  async (enabled) => {
+    mocks.byId.mockResolvedValue({
+      org: {
+        ...record,
+        meta: { ...record.meta, password_vault_enabled: !enabled },
+      },
+    });
+    mount("region", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Password vault" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: enabled ? "Turn on" : "Turn off",
+      }),
+    );
+    fireEvent.change(field("Description"), {
+      target: { value: "Keep this description" },
+    });
+    fireEvent.change(field("Name"), { target: { value: "Temporary name" } });
+    for (const [index, vault] of [enabled, !enabled].entries()) {
+      mocks.byId.mockResolvedValue({
+        org: {
+          ...record,
+          email: `refresh${index}@example.invalid`,
+          meta: {
+            ...record.meta,
+            password_vault_enabled: vault,
+            concurrent_setting: "Keep fresh metadata",
+          },
+        },
+      });
+      await act(async () => {
+        await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+        await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+      });
+      await waitFor(() =>
+        expect(field("Email").value).toBe(`refresh${index}@example.invalid`),
+      );
+      if (index === 0)
+        fireEvent.change(field("Name"), { target: { value: record.name } });
+    }
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Password vault" })
+        .getAttribute("aria-checked"),
+    ).toBe(String(enabled));
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      name: record.name,
+      description: "Keep this description",
+      meta: {
+        ...record.meta,
+        password_vault_enabled: enabled,
+        concurrent_setting: "Keep fresh metadata",
+      },
+    });
+  },
+);
 
 it("does not validate an invalid draft before its first submission on reload", async () => {
   mocks.byId.mockResolvedValue({ org: { ...record, email: "invalid-email" } });

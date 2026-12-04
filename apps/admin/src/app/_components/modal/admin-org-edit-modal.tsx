@@ -232,6 +232,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     | "saved"
     | null
   >(null);
+  // A matching reload must not release a confirmed vault choice before save.
+  const vaultDraft = useRef<boolean | undefined>(undefined);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
@@ -290,6 +292,11 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       },
       { keepDirtyValues: true, keepIsSubmitted: true },
     );
+    if (vaultDraft.current !== undefined) {
+      form.setValue("meta.password_vault_enabled", vaultDraft.current, {
+        shouldDirty: true,
+      });
+    }
     if (wasSubmitted) void form.trigger();
   }, [form, org, config, id, isRegionEditor]);
 
@@ -864,7 +871,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           savedEnabled={
                             org?.meta?.password_vault_enabled === true
                           }
-                          onChange={field.onChange}
+                          onChange={(value, confirmed) => {
+                            vaultDraft.current = confirmed ? value : undefined;
+                            field.onChange(value);
+                            if (!confirmed) {
+                              form.resetField("meta.password_vault_enabled", {
+                                defaultValue: value,
+                              });
+                            }
+                          }}
                         />
                         <FormMessage />
                       </FormItem>
