@@ -6,8 +6,11 @@
 test` — all of which load `.env` via `with-env` — so no external reset step is
 needed. A bare `vitest` invocation or most editor test runners bypass
 `with-env`; without `TEST_DATABASE_URL` set, the suite stops with
-`DATABASE_URL is not defined`. `apps/api`'s characterization suite is unaffected; it still resets
-through Turbo's `reset-test-db` task.
+`DATABASE_URL is not defined`. `apps/api`'s characterization suite resets and
+seeds its own database from `apps/api/characterization/global-setup.ts` with its
+default `hono` target; a `live` run skips the reset (see
+[`docs/testing.md`](../../docs/testing.md) for resetting a database the live
+server shares).
 
 Session resolution (`src/shared.ts`) follows
 [`apps/auth/AGENTS.md` § Security rules](../../apps/auth/AGENTS.md#security-rules).
