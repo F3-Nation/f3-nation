@@ -92,7 +92,11 @@ describe("attendance_type sync from attendance_x_attendance_types", () => {
     return must(instance).id;
   };
 
-  const newAttendance = async (instanceId = eventInstanceId) => {
+  // Each record gets its own event instance unless one is given: the
+  // attendance_planned_q_event_instance_id_key index allows one planned Q per
+  // event instance, and these tests give several records Q.
+  const newAttendance = async (instanceId?: number) => {
+    instanceId ??= await newEventInstance();
     const [user] = await db
       .insert(schema.users)
       .values({

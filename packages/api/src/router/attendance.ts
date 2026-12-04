@@ -11,6 +11,8 @@ import {
   assertEditorOnEventOrg,
   assertSelfOrEditorOnEventOrg,
 } from "../lib/attendance-auth";
+import { getPgError } from "../lib/user";
+import { logError } from "../logger";
 import { protectedProcedure } from "../shared";
 
 /**
@@ -242,11 +244,40 @@ async function assertNoOtherQ(
 
   if (existingQ.some((q) => q.userId === userId)) return;
   if (existingQ.length > 0) {
-    throw new ORPCError("CONFLICT", {
-      message: "Event already has a Q assigned",
-    });
+    throw qTakenError();
   }
 }
+
+const qTakenError = () =>
+  new ORPCError("CONFLICT", { message: "Event already has a Q assigned" });
+
+// The unique index allowing one planned Q per event instance.
+const PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key";
+
+/**
+ * Error handler for a write that may give someone planned Q, for its
+ * `.catch()`. `assertNoOtherQ` can't see a Q another request has not
+ * committed yet, so two requests can both pass it; the index then refuses
+ * the later write, which this reports as the same CONFLICT the pre-check
+ * gives. Any other database failure is logged and reported as
+ * INTERNAL_SERVER_ERROR.
+ */
+const refuseSecondPlannedQ =
+  (eventInstanceId: number) =>
+  (error: unknown): never => {
+    if (error instanceof ORPCError) throw error;
+    const pgError = getPgError(error);
+    if (
+      pgError?.code === "23505" &&
+      pgError.constraint_name === PLANNED_Q_INDEX
+    ) {
+      throw qTakenError();
+    }
+    logError("api.attendance.write_failed", { eventInstanceId }, error);
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "Failed to save attendance",
+    });
+  };
 
 /**
  * Attendance Router
@@ -414,14 +445,16 @@ export const attendanceRouter = {
         });
       }
 
-      const attendanceId = await ctx.db.transaction((tx) =>
-        upsertAttendance(tx, {
-          eventInstanceId: input.eventInstanceId,
-          userId: input.userId,
-          isPlanned: true,
-          attendanceType,
-        }),
-      );
+      const attendanceId = await ctx.db
+        .transaction((tx) =>
+          upsertAttendance(tx, {
+            eventInstanceId: input.eventInstanceId,
+            userId: input.userId,
+            isPlanned: true,
+            attendanceType,
+          }),
+        )
+        .catch(refuseSecondPlannedQ(input.eventInstanceId));
 
       return { success: true, attendanceId };
     }),
@@ -646,9 +679,11 @@ export const attendanceRouter = {
         });
       }
 
-      const written = await ctx.db.transaction((tx) =>
-        writeAttendanceType(tx, attendance.id, attendanceType),
-      );
+      const written = await ctx.db
+        .transaction((tx) =>
+          writeAttendanceType(tx, attendance.id, attendanceType),
+        )
+        .catch(refuseSecondPlannedQ(attendance.eventInstanceId));
       if (!written) {
         throw new ORPCError("NOT_FOUND", {
           message: "Attendance record not found",
@@ -698,14 +733,16 @@ export const attendanceRouter = {
         isPlanned: true,
       });
 
-      const attendanceId = await ctx.db.transaction((tx) =>
-        upsertAttendance(tx, {
-          eventInstanceId: input.eventInstanceId,
-          userId: input.userId,
-          isPlanned: true,
-          attendanceType: "q",
-        }),
-      );
+      const attendanceId = await ctx.db
+        .transaction((tx) =>
+          upsertAttendance(tx, {
+            eventInstanceId: input.eventInstanceId,
+            userId: input.userId,
+            isPlanned: true,
+            attendanceType: "q",
+          }),
+        )
+        .catch(refuseSecondPlannedQ(input.eventInstanceId));
 
       return { success: true, attendanceId };
     }),
@@ -809,7 +846,7 @@ export const attendanceRouter = {
         message: "You are not authorized to assign Q and Co-Qs",
       });
 
-      return ctx.db.transaction(async (tx) => {
+      const assigned = ctx.db.transaction(async (tx) => {
         // Lock every existing planned record for this event up front, in id
         // order, so a concurrent call for the same event waits here instead
         // of locking the same rows in another order and deadlocking
@@ -873,5 +910,7 @@ export const attendanceRouter = {
 
         return { success: true };
       });
+
+      return assigned.catch(refuseSecondPlannedQ(eventInstanceId));
     }),
 };
