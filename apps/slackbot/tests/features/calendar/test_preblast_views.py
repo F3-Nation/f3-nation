@@ -83,7 +83,7 @@ def test_preblast_selector_emits_unscheduled_event_confirmation(view_source):
 
     with (
         patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=1)),
-        patch("features.calendar.event_preblast.event_attendance_query", return_value=[event]),
+        patch("features.calendar.event_preblast.upcoming_qs_awaiting_preblast", return_value=[event]),
     ):
         build_event_preblast_select_form(body, client, MagicMock(), {}, region)
 
@@ -161,6 +161,21 @@ class PreblastViewsTest(unittest.TestCase):
         result = self._build_form(event)
         self.assertIsInstance(result, SdkBlockView)
         self.assertGreater(len(result.blocks), 0)
+
+    def test_build_preblast_form_orders_locations_and_preserves_initial_selection(self):
+        result = PreblastViews.build_preblast_form(
+            _event(location_id=1),
+            locations=iter([{"id": 1, "name": "Zebra park"}, {"id": 2, "name": "alpha Park"}]),
+            event_tags=[],
+            event_types=[],
+            preblast_service=self.service,
+        )
+        element = result.get_block(actions.EVENT_PREBLAST_LOCATION).element
+        self.assertEqual(
+            [(option.value, option.text) for option in element.options],
+            [("2", "alpha Park"), ("1", "Zebra park")],
+        )
+        self.assertEqual(element.initial_option.value, "1")
 
     def test_build_preblast_form_sets_initial_title_and_time(self):
         event = _event(name="Beatdown Blast", start_time="0530")

@@ -160,8 +160,11 @@ def build_event_instance_add_form(
     event_type_service = _build_event_type_service()
     event_tag_service = _build_event_tag_service()
 
-    aos = ao_service.get_region_aos(region_record.org_id)
-    locations = location_service.get_org_locations(region_record.org_id)
+    aos = sorted(ao_service.get_region_aos(region_record.org_id), key=lambda ao: (ao.name or "").casefold())
+    locations = sorted(
+        location_service.get_org_locations(region_record.org_id),
+        key=lambda loc: get_location_display_name(loc).casefold(),
+    )
     event_types = event_type_service.get_all_event_types_for_org(region_record.org_id)
     event_tags = event_tag_service.get_all_tags_for_org(region_record.org_id)
 

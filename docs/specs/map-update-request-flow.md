@@ -22,6 +22,7 @@ accurate while regions retain control over their own data.
 - Key code: `packages/api/src/router/request.ts`,
   `packages/api/src/lib/check-update-permissions.ts`,
   `packages/api/src/lib/update-request-handlers.ts`,
+  `packages/api/src/lib/cascade-service.ts`,
   `packages/validators/src/request-schemas.ts`,
   `apps/map/src/utils/open-request-modal.ts`,
   `apps/map/src/app/_components/modal/update/`,
@@ -119,6 +120,9 @@ accurate while regions retain control over their own data.
 - **AC-16** — GIVEN an approved `delete_ao` or `delete_event` request THEN the
   AO/event (and, for `delete_ao`, its events) are deactivated
   (`is_active = false`), never hard-deleted, and no longer render on the map.
+  Their dates from today on are deactivated too, and for `delete_ao` so is
+  every date at the AO from today on, including one of another AO's series
+  that was moved there. Past dates are unchanged.
 - **AC-17** — GIVEN an editor clicks Approve on a request that touches an org
   they cannot edit WHEN the approval is processed THEN nothing is applied and
   the approve fails with UNAUTHORIZED — the UI surfaces the error, telling the
@@ -132,6 +136,24 @@ accurate while regions retain control over their own data.
   changed: every request and review names a person, and a key carries no
   email. A key with neither role counts as no credential and gets the
   anonymous UNAUTHORIZED.
+- **AC-19** — GIVEN an applied `edit_event`, `move_event_to_different_ao`,
+  `move_event_to_new_ao`, `move_event_to_new_location`,
+  `move_ao_to_new_location` or `move_ao_to_different_location` request on an
+  active series THEN its dates from today on follow the change: a changed day
+  of week, recurrence or start/end date regenerates those dates, as in
+  `event.crupdate`. Any other change rewrites only the fields the request
+  changed, so a date that drifted in another field keeps that value (unlike an
+  in-place `event.crupdate` edit, which rewrites every detail field). A date
+  marked with a series exception keeps its own location, time, name or
+  description where it differs from the series' previous value, and always
+  follows a changed AO, privacy, highlight or meta, by the same rule as
+  `event.crupdate`. A closed date keeps its event types and tags. An
+  `edit_event` that gives a one-off a day of week gives it dates from today or
+  its start date, whichever is later. Past dates are unchanged.
+- **AC-20** — GIVEN an applied `create_event` or
+  `create_ao_and_location_and_event` request THEN the new series gets its
+  dates, with its event types, from today or its start date, whichever is
+  later.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -187,6 +209,11 @@ Tiers from `packages/api/src/shared.ts`; per-org scoping via
    root of the hierarchy with nobody eligible sends no email (AC-10).
 9. An API key cannot submit or reject a request, even with an editor role
    (AC-18).
+10. An applied event edit or move updates the series' future dates, keeps a
+    date marked different-time on its own time, and leaves past dates alone
+    (AC-19).
+11. An applied create request gives the new series its dates (AC-20), and an
+    applied delete deactivates only today's and later dates (AC-16).
 
 ## 9. Observability
 

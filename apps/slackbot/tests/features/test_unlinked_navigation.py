@@ -15,7 +15,7 @@ from utilities.database.orm import SlackSettings
 
 @pytest.fixture
 def unlinked_identity(monkeypatch):
-    identity = SimpleNamespace(user_id=None, user_name="Test member", email="u_hidden")
+    identity = SimpleNamespace(id=5, user_id=None, user_name="Test member", email="u_hidden")
     monkeypatch.setattr(helper_functions, "_resolve_user", lambda *_a, **_k: identity)
     return identity
 
@@ -23,6 +23,7 @@ def unlinked_identity(monkeypatch):
 def test_unlinked_member_can_open_calendar(monkeypatch, unlinked_identity):
     monkeypatch.setattr(home, "get_admin_users", lambda *_a: [])
     monkeypatch.setattr(home, "get_aoq_users", lambda *_a: [])
+    monkeypatch.setattr(home, "get_calendar_home_view", lambda _slack_user_pk: None)
     database = MagicMock()
     database.find_records.return_value = []
     database.find_join_records2.return_value = []

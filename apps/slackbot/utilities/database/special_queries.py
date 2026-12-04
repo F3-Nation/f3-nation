@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, List
 
 from f3_data_models.models import (
@@ -23,7 +24,8 @@ from f3_data_models.models import (
     User,
 )
 from f3_data_models.utils import _joinedloads, get_session
-from sqlalchemy import and_, case, exists, func, nulls_last, or_, select
+from sqlalchemy import and_, case, cast, exists, func, literal, nulls_last, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased, joinedload
 
 from utilities.constants import ALL_PERMISSIONS, LEADER_ATTENDANCE_TYPES, PERMISSIONS
@@ -228,30 +230,59 @@ def get_event_region_id(event_instance_id: int) -> int | None:
     return row[0] if row[1] == Org_Type.region else row[2]
 
 
-def is_event_open_to_other_regions(event_instance_id: int) -> bool:
-    """Whether members of other regions may act on an event: it, its org and its org's parent (when there is one) are
-    active, it is not closed, and neither it nor its series is private."""
+def _open_to_other_regions():
+    """The event, its org and its org's parent (when there is one) are active, it is not closed, and neither it nor
+    its series is private."""
+    org = aliased(Org)
     parent = aliased(Org)
+    return and_(
+        EventInstance.is_active.is_(True),
+        or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
+        _public_event(),
+        exists()
+        .where(
+            org.id == EventInstance.org_id,
+            org.is_active.is_(True),
+            or_(
+                org.parent_id.is_(None),
+                exists().where(parent.id == org.parent_id, parent.is_active.is_(True)),
+            ),
+        )
+        .correlate(EventInstance),
+    )
+
+
+def is_event_open_to_other_regions(event_instance_id: int) -> bool:
+    """Whether members of other regions may act on an event: see `_open_to_other_regions`."""
     with get_session() as session:
         return (
             session.scalar(
-                select(EventInstance.id)
-                .join(Org, Org.id == EventInstance.org_id)
-                .outerjoin(parent, parent.id == Org.parent_id)
-                .where(
-                    EventInstance.id == event_instance_id,
-                    EventInstance.is_active.is_(True),
-                    Org.is_active.is_(True),
-                    or_(Org.parent_id.is_(None), parent.is_active.is_(True)),
-                    or_(
-                        EventInstance.series_exception.is_(None),
-                        EventInstance.series_exception != Series_Exception.closed,
-                    ),
-                    _public_event(),
-                )
+                select(EventInstance.id).where(EventInstance.id == event_instance_id, _open_to_other_regions())
             )
             is not None
         )
+
+
+def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: date) -> List[EventInstance]:
+    """The active events from `from_date` on that the user is planned to Q or Co-Q and whose preblast isn't posted,
+    soonest first: those of the home region and its AOs, and other regions' events open to other regions."""
+    return event_attendance_query(
+        attendance_filter=[
+            Attendance.user_id == user_id,
+            Attendance.is_planned,
+            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+        ],
+        event_filter=[
+            EventInstance.start_date >= from_date,
+            EventInstance.preblast_ts.is_(None),
+            EventInstance.is_active,
+            or_(
+                EventInstance.org_id == home_region_id,
+                EventInstance.org.has(Org.parent_id == home_region_id),
+                _open_to_other_regions(),
+            ),
+        ],
+    )
 
 
 def has_other_planned_q(event_instance_id: int, user_id: int) -> bool:
@@ -340,6 +371,38 @@ def get_active_regions(org_ids: list[int]) -> list[Org]:
                 select(Org).where(Org.id.in_(org_ids), Org.org_type == Org_Type.region, Org.is_active)
             ).all()
         )
+
+
+# Key in `slack_users.meta` holding a member's saved Calendar Home filters, per Slack workspace.
+CALENDAR_HOME_VIEW_META_KEY = "calendar_home_view"
+
+
+def get_calendar_home_view(slack_user_pk: int) -> dict | None:
+    """The Calendar Home filters this Slack user saved, read from the database rather than the Slack user cache."""
+    with get_session() as session:
+        view = session.scalar(select(SlackUser.meta[CALENDAR_HOME_VIEW_META_KEY]).where(SlackUser.id == slack_user_pk))
+    return view if isinstance(view, dict) else None
+
+
+def _update_slack_user_meta(slack_user_pk: int, meta) -> bool:
+    with get_session() as session:
+        result = session.execute(update(SlackUser).where(SlackUser.id == slack_user_pk).values(meta=meta))
+        if result.rowcount != 1:
+            session.rollback()
+            return False
+        session.commit()
+        return True
+
+
+def save_calendar_home_view(slack_user_pk: int, view: dict) -> bool:
+    """Store `view` as this Slack user's Calendar Home default, changing no other `meta` key. False if no row."""
+    meta = func.coalesce(func.nullif(SlackUser.meta, cast(literal("null"), JSONB)), cast({}, JSONB))
+    return _update_slack_user_meta(slack_user_pk, meta.op("||")(cast({CALENDAR_HOME_VIEW_META_KEY: view}, JSONB)))
+
+
+def clear_calendar_home_view(slack_user_pk: int) -> bool:
+    """Remove this Slack user's saved Calendar Home view, changing no other `meta` key. False if no row."""
+    return _update_slack_user_meta(slack_user_pk, SlackUser.meta.op("-")(CALENDAR_HOME_VIEW_META_KEY))
 
 
 @dataclass

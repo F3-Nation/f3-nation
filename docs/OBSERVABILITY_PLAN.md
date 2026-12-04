@@ -341,6 +341,7 @@ original recommendation is preserved below for the reasoning trail only:
   `locationWorkout` latency threshold. Prod projects only.
 - Error-tracker alert rules per app (new-issue + regression) — **in
   PostHog** (originally written for Sentry) — routed to the team's Slack.
+  What is configured and how to tune it: [`ALERTING.md`](ALERTING.md).
 - Bring `admin` up to baseline: `instrumentation.ts`, **PostHog** (not
   Sentry — Owner Decision), OTel wiring (reusing the phase 1 module).
 - Tune sampling based on observed phase 1–2 volume (see §5).

@@ -3,6 +3,8 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 from application.ao import AoData
@@ -16,6 +18,7 @@ from features.calendar.ao import (
     handle_ao_edit_delete,
     manage_aos,
 )
+from infrastructure.api_client.ao_repository import ApiAoRepository
 from utilities.slack import actions
 
 
@@ -108,6 +111,7 @@ class AoServiceTest(unittest.TestCase):
             slack_channel_id="C999",
             default_location_id=3,
             logo_url="http://x.com/logo.png",
+            clear_description=False,
         )
 
     def test_delete_ao(self):
@@ -391,3 +395,113 @@ class CompositionRootTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("description, expected", [(None, None), ("", None), ("New description", "New description")])
+@pytest.mark.parametrize("with_logo", [False, True])
+def test_edit_description_reaches_api_through_raw_submission(description, expected, with_logo):
+    client = MagicMock()
+    body = {
+        "user": {"id": "U_SYNTHETIC"},
+        "view": {
+            "private_metadata": '{"ao_id": 7}',
+            "state": {
+                "values": {
+                    actions.CALENDAR_ADD_AO_NAME: {
+                        actions.CALENDAR_ADD_AO_NAME: {"type": "plain_text_input", "value": "Synthetic AO"}
+                    },
+                    actions.CALENDAR_ADD_AO_DESCRIPTION: {
+                        actions.CALENDAR_ADD_AO_DESCRIPTION: {"type": "plain_text_input", "value": description}
+                    },
+                }
+            },
+        },
+    }
+    if with_logo:
+        body["view"]["state"]["values"][actions.CALENDAR_ADD_AO_LOGO] = {
+            actions.CALENDAR_ADD_AO_LOGO: {"type": "file_input", "files": [{"id": "F_SYNTHETIC"}]}
+        }
+    service = AoService(ApiAoRepository(client))
+    with (
+        patch("features.calendar.ao._build_ao_service", return_value=service),
+        patch(
+            "features.calendar.ao.upload_files_to_storage",
+            return_value=(["https://example.com/logo.png"], None, None, None),
+        ),
+        patch("features.calendar.ao.trigger_map_revalidation"),
+        patch("features.calendar.ao.post_bot_log"),
+    ):
+        handle_ao_add(body, MagicMock(), MagicMock(), {}, MagicMock(org_id=10))
+
+    assert client.post.call_count == (2 if with_logo else 1)
+    payload = client.post.call_args.kwargs["json"]
+    assert client.post.call_args.args == ("/v1/org",)
+    assert "description" in payload
+    assert payload["description"] == expected
+    assert payload["id"] == 7
+    if with_logo:
+        assert payload["logoUrl"] == "https://example.com/logo.png"
+    else:
+        assert "logoUrl" not in payload
+    assert "defaultLocationId" not in payload
+    assert "meta" not in payload
+
+
+def test_edit_without_description_input_preserves_description():
+    client = MagicMock()
+    body = {
+        "view": {
+            "private_metadata": '{"ao_id": 7}',
+            "state": {
+                "values": {
+                    actions.CALENDAR_ADD_AO_NAME: {
+                        actions.CALENDAR_ADD_AO_NAME: {"type": "plain_text_input", "value": "Synthetic AO"}
+                    },
+                }
+            },
+        }
+    }
+    with (
+        patch("features.calendar.ao._build_ao_service", return_value=AoService(ApiAoRepository(client))),
+        patch("features.calendar.ao.trigger_map_revalidation"),
+        patch("features.calendar.ao.post_bot_log"),
+    ):
+        handle_ao_add(body, MagicMock(), MagicMock(), {}, MagicMock(org_id=10))
+    assert "description" not in client.post.call_args.kwargs["json"]
+
+
+@pytest.mark.parametrize("with_logo", [False, True])
+def test_create_empty_description_preserves_create_payload(with_logo):
+    client = MagicMock()
+    client.post.return_value = {"org": {"id": 7, "name": "Synthetic AO"}}
+    values = {
+        actions.CALENDAR_ADD_AO_NAME: {
+            actions.CALENDAR_ADD_AO_NAME: {"type": "plain_text_input", "value": "Synthetic AO"}
+        },
+        actions.CALENDAR_ADD_AO_DESCRIPTION: {
+            actions.CALENDAR_ADD_AO_DESCRIPTION: {"type": "plain_text_input", "value": ""}
+        },
+    }
+    if with_logo:
+        values[actions.CALENDAR_ADD_AO_LOGO] = {
+            actions.CALENDAR_ADD_AO_LOGO: {"type": "file_input", "files": [{"id": "F_SYNTHETIC"}]}
+        }
+    body = {"view": {"private_metadata": "{}", "state": {"values": values}}}
+    with (
+        patch("features.calendar.ao._build_ao_service", return_value=AoService(ApiAoRepository(client))),
+        patch(
+            "features.calendar.ao.upload_files_to_storage",
+            return_value=(["https://example.com/logo.png"], None, None, None),
+        ),
+        patch("features.calendar.ao.trigger_map_revalidation"),
+        patch("features.calendar.ao.post_bot_log"),
+    ):
+        handle_ao_add(body, MagicMock(), MagicMock(), {}, MagicMock(org_id=10))
+    assert client.post.call_count == (2 if with_logo else 1)
+    for call in client.post.call_args_list:
+        assert call.args == ("/v1/org",)
+        assert call.kwargs["json"]["description"] == ""
+    assert "id" not in client.post.call_args_list[0].kwargs["json"]
+    if with_logo:
+        assert client.post.call_args.kwargs["json"]["id"] == 7
+        assert client.post.call_args.kwargs["json"]["logoUrl"] == "https://example.com/logo.png"
