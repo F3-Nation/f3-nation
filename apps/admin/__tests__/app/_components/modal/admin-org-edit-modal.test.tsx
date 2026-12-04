@@ -1791,6 +1791,32 @@ it("refuses to submit a Region draft against a mismatched reloaded record", asyn
   });
 });
 
+it("does not validate an invalid draft before its first submission on reload", async () => {
+  mocks.byId.mockResolvedValue({ org: { ...record, email: "invalid-email" } });
+  mount("region", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  fireEvent.change(field("Name"), { target: { value: "" } });
+  mocks.byId.mockResolvedValue({
+    org: {
+      ...record,
+      email: "invalid-email",
+      description: "Fresh unsubmitted description",
+    },
+  });
+  await act(async () => {
+    await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  await waitFor(() =>
+    expect(field("Description").value).toBe("Fresh unsubmitted description"),
+  );
+  expect(field("Name").value).toBe("");
+  expect(field("Name").getAttribute("aria-invalid")).toBe("false");
+  expect(field("Email").getAttribute("aria-invalid")).toBe("false");
+  expect(screen.queryByText("Name is required")).toBeNull();
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
 it("clears stale validation errors when an untouched field refreshes to a valid value", async () => {
   mocks.byId.mockResolvedValue({ org: { ...record, email: "invalid-email" } });
   mount("region", record.id);
@@ -1824,7 +1850,11 @@ it("retains validation feedback across reloads and validates subsequent edits", 
   save();
   await screen.findByText("Name is required");
   mocks.byId.mockResolvedValue({
-    org: { ...record, description: "Fresh description" },
+    org: {
+      ...record,
+      description: "Fresh description",
+      email: "new-invalid-email",
+    },
   });
   await act(async () => {
     await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
@@ -1834,6 +1864,9 @@ it("retains validation feedback across reloads and validates subsequent edits", 
     expect(field("Description").value).toBe("Fresh description"),
   );
   await screen.findByText("Name is required");
+  await waitFor(() =>
+    expect(field("Email").getAttribute("aria-invalid")).toBe("true"),
+  );
   expect(mocks.save).not.toHaveBeenCalled();
   fireEvent.change(field("Name"), { target: { value: "Valid name" } });
   await waitFor(() =>
@@ -1855,8 +1888,8 @@ it.each(["nation", "sector", "territory", "area", "region", "ao"] as const)(
         await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
         await new Promise<void>((resolve) => notifyManager.schedule(resolve));
       });
-      expect(field("Name").value).toBe("Unsaved name");
       await waitFor(() => expect(field("Description").value).toBe(name));
+      expect(field("Name").value).toBe("Unsaved name");
     }
     expect(mocks.byId).toHaveBeenCalledTimes(3);
     save();

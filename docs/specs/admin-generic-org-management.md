@@ -376,7 +376,8 @@ mutation regressions must verify that persisted data is unchanged.
 ## 7. Critical-path test cases
 
 - Editor refreshes: preserve edited fields and selected logos, adopt concurrent
-  changes to untouched fields, hydrate delayed initial loads, and clear the
+  changes to untouched fields, revalidate submitted drafts, hydrate delayed
+  initial loads, and clear the
   previous draft when switching records (AC-24).
 
 - Sector and Area: open existing record, validate, rename/save/reopen, preserve

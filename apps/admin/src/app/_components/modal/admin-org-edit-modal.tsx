@@ -264,9 +264,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     // Keep edited fields while refreshing untouched values so saving a draft
     // does not undo concurrent changes, such as another admin disabling a vault.
     // Region metadata stays an object so dirty tracking remains per key.
-    // Empty metadata is sent as null when the Region has no saved metadata,
-    // including on create.
     // badImage is omitted here; logo schemas default it to false on submit.
+    // Reset clears errors; revalidate submitted drafts against merged values.
     const wasSubmitted = form.formState.isSubmitted;
     form.reset(
       {
@@ -465,6 +464,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   try {
                     const payload = {
                       ...data,
+                      // Empty metadata is sent as null without saved Region metadata,
+                      // including on create.
                       ...(isRegionEditor &&
                       org?.meta == null &&
                       data.meta &&
