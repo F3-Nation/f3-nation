@@ -49,10 +49,10 @@ it("keeps each event's earliest planned Q and turns the other planned Qs into PA
           isActive: true,
         })
         .returning({ id: schema.orgs.id });
-      const [duplicated, single] = await tx
+      const [duplicated, single, soleLinkOnly, keptLinkOnly] = await tx
         .insert(schema.eventInstances)
         .values(
-          [1, 2].map((n) => ({
+          [1, 2, 3, 4].map((n) => ({
             name: `Planned Q Migration Event ${n} ${uniqueId()}`,
             orgId: org!.id,
             startDate: "2030-01-01",
@@ -64,7 +64,7 @@ it("keeps each event's earliest planned Q and turns the other planned Qs into PA
       const users = await tx
         .insert(schema.users)
         .values(
-          Array.from({ length: 5 }, () => ({
+          Array.from({ length: 7 }, () => ({
             email: `planned-q-migration-${uniqueId()}@example.invalid`,
           })),
         )
@@ -110,6 +110,23 @@ it("keeps each event's earliest planned Q and turns the other planned Qs into PA
         await record(duplicated!.id, 1, false, ["Q"]),
       ];
       const otherEventQ = await record(single!.id, 4, true, ["Q"]);
+      // An event whose only Q the column doesn't show yet.
+      const soleLinkOnlyQ = await record(
+        soleLinkOnly!.id,
+        5,
+        true,
+        ["Q"],
+        "pax",
+      );
+      // An event whose earliest Q the column doesn't show, with a later one it does.
+      const keptLinkOnlyQ = await record(
+        keptLinkOnly!.id,
+        5,
+        true,
+        ["Q"],
+        "pax",
+      );
+      const laterColumnQ = await record(keptLinkOnly!.id, 6, true, ["Q"]);
 
       await tx.execute(sql.raw(migration));
 
@@ -141,14 +158,21 @@ it("keeps each event's earliest planned Q and turns the other planned Qs into PA
         attendanceType: "q",
         links: ["Q"],
       });
-      for (const demoted of [qAndCoQ, columnOnlyQ, linkOnlyQ]) {
+      for (const demoted of [qAndCoQ, columnOnlyQ, linkOnlyQ, laterColumnQ]) {
         expect(await stored(demoted)).toEqual({
           attendanceType: "pax",
           links: ["PAX"],
         });
       }
-      for (const untouched of [...actualQs, otherEventQ]) {
-        expect(await stored(untouched)).toEqual({
+      // The untouched Qs, and the kept link-only Qs, which the column now
+      // shows so that the index sees them.
+      for (const q of [
+        ...actualQs,
+        otherEventQ,
+        soleLinkOnlyQ,
+        keptLinkOnlyQ,
+      ]) {
+        expect(await stored(q)).toEqual({
           attendanceType: "q",
           links: ["Q"],
         });
@@ -162,14 +186,35 @@ it("keeps each event's earliest planned Q and turns the other planned Qs into PA
             inArray(schema.attendance.eventInstanceId, [
               duplicated!.id,
               single!.id,
+              soleLinkOnly!.id,
+              keptLinkOnly!.id,
             ]),
             eq(schema.attendance.isPlanned, true),
             eq(schema.attendance.attendanceType, "q"),
           ),
         );
       expect(plannedQs.map((row) => row.id).sort((a, b) => a - b)).toEqual(
-        [earliestQ, otherEventQ].sort((a, b) => a - b),
+        [earliestQ, otherEventQ, soleLinkOnlyQ, keptLinkOnlyQ].sort(
+          (a, b) => a - b,
+        ),
       );
+
+      // A second planned Q on an event whose Q was link-only is refused.
+      await expect(
+        tx.transaction((savepoint) =>
+          savepoint.insert(schema.attendance).values({
+            eventInstanceId: soleLinkOnly!.id,
+            userId: users[6]!.id,
+            isPlanned: true,
+            attendanceType: "q",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        cause: {
+          code: "23505",
+          constraint_name: "attendance_planned_q_event_instance_id_key",
+        },
+      });
 
       const [index] = await tx.execute<{ indexdef: string }>(sql`
         SELECT indexdef FROM pg_indexes

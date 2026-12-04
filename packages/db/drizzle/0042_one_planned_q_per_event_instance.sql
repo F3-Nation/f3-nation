@@ -12,8 +12,12 @@ SET LOCAL lock_timeout = '3s';--> statement-breakpoint
 --
 -- Each demoted record is left with exactly one link row, PAX. Changing its
 -- link rows makes the sync_attendance_type trigger set its column; the
--- closing UPDATE sets the column of a record whose link rows didn't change
--- (it already had only a PAX link row), which the trigger never saw.
+-- UPDATE after the deletes sets the column of a record whose link rows didn't
+-- change (it already had only a PAX link row), which the trigger never saw.
+--
+-- The Q each event keeps then has its column set to q when only its link
+-- rows said so. The index and the API's and Slack bot's Q checks read the
+-- column, so without this they would miss that Q and let someone else take it.
 --
 -- Locking attendance first keeps new Qs from arriving between the clean-up
 -- and the index build. Reads go on; attendance writes wait until the
@@ -58,5 +62,16 @@ SET attendance_type = 'pax'::public.attendance_type
 FROM extra_planned_q e
 WHERE a.id = e.id
   AND a.attendance_type <> 'pax'::public.attendance_type;--> statement-breakpoint
+
+UPDATE public.attendance a
+SET attendance_type = 'q'::public.attendance_type
+WHERE a.is_planned
+  AND a.attendance_type <> 'q'::public.attendance_type
+  AND EXISTS (
+    SELECT 1
+    FROM public.attendance_x_attendance_types x
+    JOIN public.attendance_types t ON t.id = x.attendance_type_id
+    WHERE x.attendance_id = a.id AND t.type = 'Q'
+  );--> statement-breakpoint
 
 CREATE UNIQUE INDEX "attendance_planned_q_event_instance_id_key" ON "attendance" USING btree ("event_instance_id") WHERE is_planned AND attendance_type = 'q'::attendance_type;
