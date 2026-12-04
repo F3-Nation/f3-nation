@@ -179,12 +179,16 @@ that server shares this database (`CHAR_TEST_SHARED_DB=1`, as CI's bundle leg
 does), reset it before booting the server. `pnpm -C packages/db reset-test-db`
 reads `packages/db/.env` and the server reads its own `.env`, so export one
 `TEST_DATABASE_URL` for both steps; an exported variable wins over every
-`.env` file:
+`.env` file. Run the live suite with `pnpm -C apps/api test:characterization`:
+the repo-root `pnpm test:characterization` first runs every workspace's `test`
+task, and `@acme/api`'s resets the database under the booted server.
 
 ```bash
 export TEST_DATABASE_URL=<the shared test database URL>
 pnpm -C packages/db reset-test-db
-# then boot the server and run the live suite from this same shell
+# then boot the server, and from this same shell:
+CHAR_TEST_TARGET=live CHAR_TEST_SHARED_DB=1 CHAR_TEST_BASE_URL=<the server's URL> \
+  pnpm -C apps/api test:characterization
 ```
 
 CI runs it in the `test-suites` job (part of the `test-coverage` check),
