@@ -89,7 +89,18 @@ jq -n '
     (pr(23; "someone") | both | assign(["viewer"]) | .mergeable = "CONFLICTING"),
     (pr(24; "someone") | both | assign(["viewer"]) | ci("FAILURE")),
     (pr(25; "someone") | inline | assign(["andy"]) | .reviewThreads.nodes = [thread("viewer"; "someone")]
-      | .mergeable = "CONFLICTING" | ci("FAILURE"))
+      | .mergeable = "CONFLICTING" | ci("FAILURE")),
+    (pr(26; "viewer") | .comments.nodes = [{author: {login: "andy"}, body: "Please change this.",
+      createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(27; "viewer") | inline | .reviewThreads.nodes = [thread("andy"; "andy")]
+      | .comments.nodes = [{author: {login: "andy"}, body: "Please change this.",
+          createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(28; "viewer") | both | .reviewDecision = "CHANGES_REQUESTED"
+      | .comments.nodes = [{author: {login: "andy"}, body: "Please change this.",
+          createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(29; "viewer") | both | ci("FAILURE")
+      | .comments.nodes = [{author: {login: "andy"}, body: "Please change this.",
+          createdAt: "2026-10-22T05:00:00Z"}])
   ]}}}}' >"$tmp_dir/prs.json"
 
 jq -n '{data: {search: {issueCount: 3, nodes: [
@@ -136,10 +147,24 @@ assert_eq "--json exits 0" "0" "$?"
 refs() { jq -r --arg k "$1" '.sections[] | select(.key == $k) | [.items[].ref] | join(" ")' <<<"$report"; }
 note() { jq -r --arg r "$1" '.sections[].items[] | select(.ref == $r) | .note' <<<"$report"; }
 
-assert_eq "failing checks come first, even with conflicts" "#1" "$(refs MY_CI)"
+assert_eq "failing checks come first, even with conflicts or a codeowner's comment" "#1 #29" "$(refs MY_CI)"
 assert_eq "merge conflicts on your PR" "#2" "$(refs MY_CONFLICTS)"
-assert_eq "unresolved threads, even before the inline review, and a change request are feedback" \
-  "#4 #17 #22" "$(refs MY_FEEDBACK)"
+assert_eq "unresolved threads or a codeowner's comment, even before the inline review, and a change request are feedback" \
+  "#4 #17 #22 #26 #27 #28" "$(refs MY_FEEDBACK)"
+assert_eq "a codeowner's comment before the inline review is noted on the card" \
+  "needs /pr-review-inline; a codeowner commented; waiting on the author" "$(note "#26")"
+assert_eq "a feedback card dates from the codeowner's comment, not the PR's turnSince" \
+  "2026-10-22T05:00:00Z 0" \
+  "$(jq -r '.sections[].items[] | select(.ref == "#26") | "\(.since) \(.days)"' <<<"$report")"
+assert_eq "a newer comment doesn't move a card that still has an older open thread" \
+  "2026-10-22T00:00:00Z" \
+  "$(jq -r '.sections[].items[] | select(.ref == "#27") | .since' <<<"$report")"
+assert_eq "a newer comment doesn't move a card that still has an older change request" \
+  "2026-10-22T00:00:00Z" \
+  "$(jq -r '.sections[].items[] | select(.ref == "#28") | .since' <<<"$report")"
+assert_eq "a failing-checks card dates from turnSince, not a codeowner's comment" \
+  "2026-10-22T00:00:00Z" \
+  "$(jq -r '.sections[].items[] | select(.ref == "#29") | .since' <<<"$report")"
 assert_eq "your approved PR waits to merge" "#5" "$(refs MY_APPROVED)"
 assert_eq "your draft is listed for reference" "#3" "$(refs MY_DRAFTS)"
 assert_eq "your PRs waiting on reviewers, even if approved early, are listed for reference" \
@@ -170,8 +195,8 @@ assert_eq "more issues than were read is noted" \
 non_owner=$(OWNERS="$tmp_dir/CODEOWNERS-without-viewer" run --json)
 assert_eq "a non-codeowner gets no unassigned PRs" "" \
   "$(jq -r '[.sections[] | select(.group == "Unassigned PRs") | .items[].ref] | join(" ")' <<<"$non_owner")"
-assert_eq "a non-codeowner still gets their own PRs" "#1" \
-  "$(jq -r '.sections[] | select(.key == "MY_CI") | .items[].ref' <<<"$non_owner")"
+assert_eq "a non-codeowner still gets their own PRs" "#1 #29" \
+  "$(jq -r '.sections[] | select(.key == "MY_CI") | [.items[].ref] | join(" ")' <<<"$non_owner")"
 
 text=$(run)
 assert_eq "text output exits 0" "0" "$?"
@@ -242,7 +267,7 @@ forks=$(ADVISORIES="$tmp_dir/fork-advisories.json" run --json)
 assert_eq "--json with advisory forks exits 0" "0" "$?"
 fork_refs() { jq -r --arg k "$1" '.sections[] | select(.key == $k) | [.items[].ref] | join(" ")' <<<"$forks"; }
 assert_eq "fork: your fix PR with failing checks comes before the repo's own PRs" \
-  "GHSA-dddd-eeee-ffff #1 #1" "$(fork_refs MY_CI)"
+  "GHSA-dddd-eeee-ffff #1 #1 #29" "$(fork_refs MY_CI)"
 assert_eq "fork: its card carries the advisory's ID and severity" "GHSA-dddd-eeee-ffff high" \
   "$(jq -r '.sections[].items[] | select(.ref == "GHSA-dddd-eeee-ffff #1") | "\(.advisory.ghsa) \(.advisory.severity)"' <<<"$forks")"
 assert_eq "fork: its card links to the PR in the fork" \
