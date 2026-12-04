@@ -360,7 +360,7 @@ When the user's 🙋 results arrive, work out the verdict again and show it agai
   (mandatory, every time: the same rows and wording as the Results report, including the Notes
   column and the legend, never condensed or dropped) and any description mismatches, under a
   line that starts exactly `**Description mismatch:**` (pr-triage reads that line to hold the
-  PR until a person edits the description). Omit the
+  PR until a person edits the description; leave the line out when there are none). Omit the
   table only if the user says so in that run. Don't mention older bugs in it. **Its very first
   line, above the table, is a one-line plain-language recommendation for the PR author**, from
   the same verdict as the results report: `✅ **Recommend approving as-is.**`,

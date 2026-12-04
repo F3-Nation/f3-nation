@@ -183,7 +183,7 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
       sections: [
         ["MY_CI", "Your PRs", "Checks failing", "A check on the latest commit failed."],
         ["MY_CONFLICTS", "Your PRs", "Merge conflicts", "Merge main into the branch and resolve the conflicts."],
-        ["MY_FEEDBACK", "Your PRs", "Feedback to address", "Unresolved review threads, a local test that asked for changes, or a change request."],
+        ["MY_FEEDBACK", "Your PRs", "Feedback to address", "Unresolved review threads, a local test that asked for changes or a description fix, a codeowner comment you have not answered, or a change request."],
         ["MY_APPROVED", "Your PRs", "Approved: waiting to merge", "Anyone with write access can add these to the merge queue."],
         ["REPLY", "Reviewing", "The author replied: your turn in the threads", "Answer the threads the author replied to; the PR author resolves them."],
         ["ASSIGNED_SKILL", "Reviewing", "Assigned to you: run a review skill", "Run the skill named on each card."],

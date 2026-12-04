@@ -5,16 +5,17 @@
  *
  * Turns the board from `scripts/pr-triage.sh --json` and the author's-turn
  * facts from pr-author-nudge.cjs's `collectFacts()` into the Codeowners PR
- * Report, a Slack Block Kit message. It lists only PRs a codeowner can act on
- * today:
+ * Report, a Slack Block Kit message. It lists the PRs a codeowner can act on
+ * today, and those waiting on an author nobody else will remind:
  *
  *   🙋 nobody has claimed it (no codeowner assigned besides its author), or
  *      it is claimed but pr-review-inline hasn't run yet
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
  *   💬 the author replied in every open thread and waits on a reviewer
- *   ✍️ the author owes a reply, push or description edit that the nudge
- *      doesn't remind them of (pr-triage's `authorOwes` with no nudge reason)
+ *   ✍️ the author owes a reply, push or description edit that nobody else
+ *      reminds them of (a THREADS PR with pr-triage's `authorOwes` and no
+ *      nudge reason, or an exempt one)
  *
  * A PR that is its author's turn under pr-author-nudge.cjs is in no list, so
  * the report and the author reminders never disagree. An exempt PR (ghost or
@@ -50,7 +51,7 @@ const LISTS = [
   ["local", "🧪 Needs `/pr-local-test`"],
   ["final", "✅ Needs final review, approval and merge"],
   ["reply", "💬 Reviewer needs to reply"],
-  ["author", "✍️ Waiting on the author, who gets no reminder"],
+  ["author", "✍️ Waiting on the author: a reply, push or description edit"],
 ];
 const LIGHTS = ["🟢", "🟡", "🔴"];
 // The next step on an unclaimed PR that is past pr-review-inline.
@@ -144,18 +145,17 @@ function place(pr, facts, codeowners, slackIds) {
 
   // A codeowner's comment, or the fixes or description edit a local test
   // asked for, is the author's turn to pr-triage but no reason to the nudge,
-  // so nobody else would remind them; nor does the nudge for an exempt PR.
-  if (
-    bucket === "THREADS" &&
-    pr.authorOwes &&
-    (!facts.reasons?.length || facts.exempt)
-  ) {
+  // so nobody else would remind them; nor does the nudge for an exempt PR,
+  // even one waiting only on its open threads.
+  const nudged = facts.reasons?.length && !facts.exempt;
+  if (bucket === "THREADS" && !nudged && (pr.authorOwes || facts.exempt)) {
+    const note = pr.authorOwes ? pr.owedNote : pr.note;
     return {
       list: "author",
-      since: pr.owedSince ?? pr.turnSince,
+      since: (pr.authorOwes && pr.owedSince) || pr.turnSince,
       details: [
         `by ${author}`,
-        ...(pr.owedNote ? [slackEscape(pr.owedNote)] : []),
+        ...(note ? [slackEscape(note)] : []),
         ...(claimed ? [mentions(claimers)] : []),
       ],
     };

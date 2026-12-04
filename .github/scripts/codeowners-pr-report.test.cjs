@@ -300,7 +300,7 @@ test("a PR only triage says the author owes goes to ✍️, aged from the reques
   const author = list(result, "✍️");
   assert.match(
     author,
-    /^\*✍️ Waiting on the author, who gets no reminder\* · 2/,
+    /^\*✍️ Waiting on the author: a reply, push or description edit\* · 2/,
   );
   assert.match(
     lineFor(author, 1),
@@ -330,6 +330,34 @@ test("a PR the author owes is left to the nudge when it has a reason to remind t
   assert.equal(
     isListed(pr(1, { ...owes, authorOwes: false }), teamFacts),
     false,
+  );
+});
+
+test("a PR the author owes in another bucket stays in that bucket's list", () => {
+  const result = report([
+    pr(1, {
+      authorOwes: true,
+      owedNote: "a codeowner commented; waiting on the author",
+      owedSince: ago(15),
+    }),
+  ]);
+  assert.equal(list(result, "✍️"), undefined);
+  assert.match(lineFor(list(result, "🙋"), 1), /· by @amy · .*1d$/);
+});
+
+test("an exempt PR waiting only on its threads goes to ✍️, aged from turnSince", () => {
+  const exempt = { tier: "team", reasons: [{ kind: "threads" }], exempt: true };
+  const threads = {
+    bucket: "THREADS",
+    note: "1 unresolved (dan 1)",
+    owedSince: ago(9),
+  };
+  assert.equal(isListed(pr(1, threads), exempt), true);
+  assert.equal(isListed(pr(1, threads), teamFacts), false);
+  const result = report([pr(1, threads)], { facts: { 1: exempt } });
+  assert.match(
+    lineFor(list(result, "✍️"), 1),
+    /· by @amy · 1 unresolved \(dan 1\) · 1d$/,
   );
 });
 

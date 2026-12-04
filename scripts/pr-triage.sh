@@ -170,7 +170,9 @@ query($owner: String!, $name: String!, $cursor: String) {
         }
         commits(last: 1) {
           # GitHub creates a check suite when a push arrives, so the earliest one dates the
-          # push; committedDate is when the commit was made, which can be much earlier.
+          # push; committedDate is when the commit was made, which can be much earlier. A push
+          # that starts no checks (such as [skip ci]) has no suite and is dated by its commit,
+          # which can hold an author who already pushed. pr-author-nudge.cjs reads more sources.
           nodes { commit { oid committedDate statusCheckRollup { state }
             checkSuites(first: 5) { nodes { createdAt } } } }
         }
@@ -564,8 +566,12 @@ classify='
           ($othersThreads[] | .lastComment.nodes[0]
             | select(.author.login == $author) | .createdAt)] | map(ts))
         + [$pushedAt]
-        + [$authorCommentTimes[] | . as $t | select(any($ownerCommentTimes[]; . < $t))]
-        + (if $mismatchReported and $describedAt > $lastLocalAt then [$describedAt] else [] end)
+        # Only the first answer to each request: a later ping or edit asks nothing new.
+        + [$ownerCommentTimes[] as $c
+            | [($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt])[] | select(. > $c)]
+            | min // empty]
+        + ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts | select(. > $lastLocalAt)]
+            | if $mismatchReported and length > 0 then [min] else [] end)
         | max) as $turnSince
       | {
           bucket: $verdict[0],

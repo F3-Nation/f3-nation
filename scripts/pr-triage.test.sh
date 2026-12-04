@@ -254,13 +254,14 @@ jq -n '
     (pr(73; "codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
       | .comments.nodes += [said("Andy"; "2026-10-22T05:00:00Z")]),
     (pr(74; "codeowner commented, then the author replied"; "someone") | .reviews.nodes = [inline_review]
-      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("Someone"; "2026-10-22T06:00:00Z")]),
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("Someone"; "2026-10-22T06:00:00Z"),
+          said("Someone"; "2026-10-22T08:00:00Z")]),
     (pr(75; "codeowner commented, then the author pushed"; "someone") | .reviews.nodes = [inline_review]
       | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")] | pushed("2026-10-22T06:00:00Z")),
     (pr(76; "a non-codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
       | .comments.nodes += [said("drive-by"; "2026-10-22T05:00:00Z")]),
     (pr(77; "codeowner author commented on their own PR"; "Luis") | .reviews.nodes = [inline_review]
-      | .comments.nodes += [said("luis"; "2026-10-22T05:00:00Z")]),
+      | .comments.nodes += [said("luis"; "2026-10-22T05:00:00Z"), said("luis"; "2026-10-22T07:00:00Z")]),
     (pr(78; "codeowner commented after the author replied in every thread"; "pax")
       | .reviews.nodes = [inline_review]
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T04:00:00Z")]
@@ -272,7 +273,8 @@ jq -n '
       | .descriptionEdits.nodes = [edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]),
     (pr(81; "description fix asked, then the author edited it"; "someone")
       | .reviews.nodes = [inline_review, mismatch_review]
-      | .descriptionEdits.nodes = [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T08:00:00Z"),
+          edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
           edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
     (pr(82; "description fix asked, then the author only pushed"; "someone")
       | .reviews.nodes = [inline_review, mismatch_review] | pushed("2026-10-22T04:00:00Z")),
@@ -515,6 +517,8 @@ assert_eq "a description edit with no mismatch reported doesn't move turnSince" 
   "$(turn_since_of 96)"
 assert_eq "an author's comment that answers no codeowner doesn't move turnSince" "2026-10-22T00:00:00Z" \
   "$(turn_since_of 51)"
+assert_eq "a codeowner author's own comments don't move turnSince" "2026-10-22T00:00:00Z" \
+  "$(turn_since_of 77)"
 assert_eq "the board has a filter for PRs that are the viewer's responsibility" "1" \
   "$(grep -c '\["responsible", "My responsibility", (pr) => pr.viewersTurn\]' "$tmp_dir/board.html")"
 assert_eq "a hostile title can't close the data block" "0" "$hostile_count"

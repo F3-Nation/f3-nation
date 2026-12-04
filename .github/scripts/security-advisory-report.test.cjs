@@ -673,7 +673,10 @@ test("a fix PR only triage says the author owes is listed for codeowners, not as
     }),
   );
   assert.equal(result.report.counts.listed, 1);
-  assert.match(text(result), /✍️ Waiting on the author, who gets no reminder/);
+  assert.match(
+    text(result),
+    /✍️ Waiting on the author: a reply, push or description edit/,
+  );
   assert.doesNotMatch(text(result), /Fix PR waiting on its author/);
 });
 
