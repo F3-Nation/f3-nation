@@ -194,8 +194,8 @@ stored values. Verify payloads as well as persisted values.
 Include metadata in defaults/reset verification: Nation/Sector/Area
 use `{}` as the missing-metadata default and `null` on reset; AO uses `null`
 in both. Region keeps an object in both defaults and reset values so nested
-edits merge per key; its request sends `null` when the loaded record has no
-metadata and the form metadata is empty. Verify the resulting create/edit
+edits merge per key; its request sends `null` when the form metadata is empty
+and the Region has no saved metadata, including on create. Verify the resulting create/edit
 payloads after form initialization and record loading, rather than assuming
 default values are submitted as-is.
 AO currently resets from a spread of its loaded record; preserve observable
@@ -335,7 +335,8 @@ shared editor without treating it as a new persisted organization field.
   the logo selection remain unchanged, while untouched fields adopt the latest
   record values. This prevents saving a draft from silently undoing another
   admin's changes, including password vault access settings. Saving submits
-  the combined values, retaining any confirmed vault edit. Region metadata merges
+  the combined values, retaining any confirmed vault edit. Submitted drafts
+  revalidate after a reload so errors reflect the merged field values. Region metadata merges
   per key even when the saved Region initially has no metadata. An untouched
   editor adopts refreshed record data, including when opened from cache. The first
   successful load supplies the existing record's ID even if editing began

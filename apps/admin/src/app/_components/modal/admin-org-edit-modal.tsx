@@ -264,8 +264,10 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     // Keep edited fields while refreshing untouched values so saving a draft
     // does not undo concurrent changes, such as another admin disabling a vault.
     // Region metadata stays an object so dirty tracking remains per key.
-    // Empty metadata is sent as null when the loaded Region has no metadata.
+    // Empty metadata is sent as null when the Region has no saved metadata,
+    // including on create.
     // badImage is omitted here; logo schemas default it to false on submit.
+    const wasSubmitted = form.formState.isSubmitted;
     form.reset(
       {
         ...(config.retainLoadedFields ? org : {}),
@@ -287,8 +289,9 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
         lastAnnualReview: org?.lastAnnualReview ?? null,
         meta: org?.meta ?? (isRegionEditor ? {} : null),
       },
-      { keepDirtyValues: true },
+      { keepDirtyValues: true, keepIsSubmitted: true },
     );
+    if (wasSubmitted) void form.trigger();
   }, [form, org, config, id, isRegionEditor]);
 
   useEffect(

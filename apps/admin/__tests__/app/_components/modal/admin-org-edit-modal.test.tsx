@@ -1016,12 +1016,14 @@ describe("Region Area or Territory parent selection", () => {
         name: "New Region",
         orgType: "region",
         parentId,
+        meta: null,
       });
       expect(mocks.save.mock.calls[1]![0]).toMatchObject({
         id: 55,
         name: "New Region",
         orgType: "region",
         parentId,
+        meta: null,
       });
       expect(mocks.upload).not.toHaveBeenCalled();
     },
@@ -1789,6 +1791,56 @@ it("refuses to submit a Region draft against a mismatched reloaded record", asyn
   });
 });
 
+it("clears stale validation errors when an untouched field refreshes to a valid value", async () => {
+  mocks.byId.mockResolvedValue({ org: { ...record, email: "invalid-email" } });
+  mount("region", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  save();
+  await waitFor(() =>
+    expect(field("Email").getAttribute("aria-invalid")).toBe("true"),
+  );
+  fireEvent.change(field("Name"), { target: { value: "Keep this draft" } });
+  mocks.byId.mockResolvedValue({
+    org: { ...record, email: "valid@example.invalid" },
+  });
+  await act(async () => {
+    await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  await waitFor(() =>
+    expect(field("Email").value).toBe("valid@example.invalid"),
+  );
+  await waitFor(() =>
+    expect(field("Email").getAttribute("aria-invalid")).toBe("false"),
+  );
+  expect(field("Name").value).toBe("Keep this draft");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("retains validation feedback across reloads and validates subsequent edits", async () => {
+  mount("region", record.id);
+  await waitFor(() => expect(field("Name").value).toBe(record.name));
+  fireEvent.change(field("Name"), { target: { value: "" } });
+  save();
+  await screen.findByText("Name is required");
+  mocks.byId.mockResolvedValue({
+    org: { ...record, description: "Fresh description" },
+  });
+  await act(async () => {
+    await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  await waitFor(() =>
+    expect(field("Description").value).toBe("Fresh description"),
+  );
+  await screen.findByText("Name is required");
+  expect(mocks.save).not.toHaveBeenCalled();
+  fireEvent.change(field("Name"), { target: { value: "Valid name" } });
+  await waitFor(() =>
+    expect(screen.queryByText("Name is required")).toBeNull(),
+  );
+});
+
 it.each(["nation", "sector", "territory", "area", "region", "ao"] as const)(
   "preserves a %s draft across repeated background reloads without a logo change",
   async (type) => {
@@ -1796,12 +1848,15 @@ it.each(["nation", "sector", "territory", "area", "region", "ao"] as const)(
     await waitFor(() => expect(field("Name").value).toBe(record.name));
     fireEvent.change(field("Name"), { target: { value: "Unsaved name" } });
     for (const name of ["First external rename", "Second external rename"]) {
-      mocks.byId.mockResolvedValue({ org: { ...record, name } });
+      mocks.byId.mockResolvedValue({
+        org: { ...record, name, description: name },
+      });
       await act(async () => {
         await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
         await new Promise<void>((resolve) => notifyManager.schedule(resolve));
       });
       expect(field("Name").value).toBe("Unsaved name");
+      await waitFor(() => expect(field("Description").value).toBe(name));
     }
     expect(mocks.byId).toHaveBeenCalledTimes(3);
     save();
@@ -1809,6 +1864,7 @@ it.each(["nation", "sector", "territory", "area", "region", "ao"] as const)(
     expect(mocks.save.mock.calls[0]![0]).toMatchObject({
       id: record.id,
       name: "Unsaved name",
+      description: "Second external rename",
       orgType: type,
     });
     expect(mocks.upload).not.toHaveBeenCalled();
