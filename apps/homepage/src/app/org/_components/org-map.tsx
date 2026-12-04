@@ -48,6 +48,8 @@ import {
   writeUrlState,
   writeViewportToUrl,
 } from "../_lib/url-state";
+import type { PointerXY } from "../_lib/pin-hover";
+import { isPinHoverArmed } from "../_lib/pin-hover";
 import type { ViewportRestore } from "../_lib/viewport-restore";
 import { viewportAction } from "../_lib/viewport-restore";
 import type { NearestAdminOrg } from "./org-info-panel";
@@ -250,6 +252,10 @@ export default function OrgMap({
   );
   // True while location pins are displayed; suppresses polygon hover updates
   const pinsActiveRef = useRef(false);
+  // Container point of the click that dropped the pins. Pin hover is ignored
+  // until the pointer moves away, so a pin that lands under the cursor cannot
+  // replace the region's leadership with AOQs (AC-17).
+  const pinHoverOriginRef = useRef<PointerXY | null>(null);
   // True from a fitBounds call until its moveend; a pin pan requested meanwhile
   // waits for it (pendingPinPanRef) so it measures the settled view.
   const fitInFlightRef = useRef(false);
@@ -646,10 +652,21 @@ export default function OrgMap({
           // (Leaflet's marker default, made explicit since the sheet relies on it.)
           const marker = L.marker(latlng, { icon, bubblingMouseEvents: false });
 
-          marker.on("mouseover", () => {
+          const maybeLoadPinHover = (point: PointerXY) => {
+            if (!isPinHoverArmed(pinHoverOriginRef.current, point)) return;
+            pinHoverOriginRef.current = null;
             void loadLocationInfo(loc.locationId);
+          };
+          marker.on("mouseover", (event: L.LeafletMouseEvent) => {
+            maybeLoadPinHover(event.containerPoint);
+          });
+          // The opening mouseover is ignored when the pin appeared under the
+          // click; a later move on the same pin has to load it too.
+          marker.on("mousemove", (event: L.LeafletMouseEvent) => {
+            maybeLoadPinHover(event.containerPoint);
           });
           marker.on("click", () => {
+            pinHoverOriginRef.current = null;
             void loadLocationInfo(loc.locationId);
             // Phones have no hover: a tapped pin's details are the point.
             setSheetExpanded(true);
@@ -748,6 +765,7 @@ export default function OrgMap({
     (level: OrgType) => {
       setSheetExpanded(false);
       pinsActiveRef.current = false;
+      pinHoverOriginRef.current = null;
       pinnedOrgRef.current = null;
       infoGuardRef.current.clearPins();
       pinLayerGroupRef.current?.clearLayers();
@@ -766,6 +784,7 @@ export default function OrgMap({
     (depth: number) => {
       setSheetExpanded(false);
       pinsActiveRef.current = false;
+      pinHoverOriginRef.current = null;
       pinnedOrgRef.current = null;
       infoGuardRef.current.clearPins();
       pinLayerGroupRef.current?.clearLayers();
@@ -814,6 +833,7 @@ export default function OrgMap({
     layerGroup.clearLayers();
     // Clear pins whenever the polygon layer re-renders (level/path changed)
     pinsActiveRef.current = false;
+    pinHoverOriginRef.current = null;
     pinnedOrgRef.current = null;
     infoGuardRef.current.clearPins();
     pinLayerGroupRef.current?.clearLayers();
@@ -867,10 +887,13 @@ export default function OrgMap({
         }
       });
 
-      polygon.on("click", () => {
+      polygon.on("click", (event: L.LeafletMouseEvent) => {
         if (org.orgType === LAYER_TYPES[0]) {
           // Leaf layer: show location pins for this org. Load its info too —
           // on touch there is no hover to have loaded it already.
+          // Remember the click point so a pin that appears under the cursor
+          // cannot immediately swap the panel to AOQs.
+          pinHoverOriginRef.current = event.containerPoint;
           selectInUrl(currentLevel, org.id);
           void loadOrgInfo(org);
           showPinsForOrg(org);
