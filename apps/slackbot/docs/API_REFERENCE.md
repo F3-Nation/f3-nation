@@ -43,7 +43,10 @@ request, and reads its configuration from the environment:
   it. Only endpoints that opt in accept an acting user; the API refuses the
   header elsewhere with `ACTING_USER_NOT_ALLOWED`. The acting user is always the F3 user linked to the Slack user Slack
   authenticated on the request, never an id typed or read from view
-  metadata.
+  metadata. Personal endpoints such as `/v1/me/profile`, which the profile form
+  saves through, refuse the bot's key on its own: they work only with this on
+  and the key's act-for-users grant on F3 Nation. Lookups such as
+  `/v1/me/regions` accept the bot's key without an acting user.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
