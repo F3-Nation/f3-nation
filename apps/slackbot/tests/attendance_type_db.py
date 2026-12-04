@@ -44,8 +44,8 @@ SYNC_MIGRATION = Path(__file__).parents[3] / "packages/db/drizzle/0039_attendanc
 def create_schema(engine) -> None:
     """The full schema, the three attendance types, and the trigger that derives the column from link rows.
 
-    The trigger comes from its migration, so writers that still add link rows (Take Q, Assign Q) update
-    the column here as they do in production.
+    The trigger comes from its migration, so seeded link rows (`with_links=True`, as on a backfilled record)
+    set the column here as they do in production.
     """
     with engine.begin() as connection:
         connection.execute(text("CREATE EXTENSION citext"))

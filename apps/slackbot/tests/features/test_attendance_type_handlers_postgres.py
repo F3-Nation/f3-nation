@@ -212,6 +212,21 @@ def _api_attendance_service(engine):
     return api, AttendanceService(ApiAttendanceRepository(api))
 
 
+def test_home_un_hc_by_a_pax_removes_their_record_and_announces_it(db, region_record, home_refresh):
+    seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
+    api, service = _api_attendance_service(db)
+
+    with (
+        patch.object(home, "_build_attendance_service", return_value=service),
+        patch.object(home, "_update_preblast_post") as update_post,
+    ):
+        home.handle_home_event(_home_action(PAX_USER, "Un-HC"), MagicMock(), MagicMock(), {}, region_record)
+
+    api.delete.assert_called_once_with(f"/v1/attendance/event-instance/100/user/{PAX_USER}")
+    update_post.assert_called_once()
+    assert update_post.call_args.args[6] is False
+
+
 @pytest.mark.parametrize("user_id", [Q_USER, CO_Q_USER])
 def test_home_un_hc_by_a_leader_keeps_their_record_and_announces_nothing(db, region_record, home_refresh, user_id):
     seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
@@ -234,7 +249,7 @@ def test_home_un_hc_by_a_leader_keeps_their_record_and_announces_nothing(db, reg
 
 
 def test_home_take_q_by_the_q_changes_nothing(db, region_record, home_refresh):
-    # With link rows present, adding the Q link again would violate the link table's primary key.
+    # A record seeded with link rows, as backfilled records have, must come through unchanged.
     seed_event(db, start_date=date.today() + timedelta(days=1), with_links=True)
 
     home.handle_home_event(_home_action(Q_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)

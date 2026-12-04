@@ -219,7 +219,7 @@ def post_hc_thread_reply(
 
 Q_UN_HC_TEXT = (
     "You're leading this event, so you stay on its HC list. "
-    "To step down, tap :pencil: *Edit Preblast* on this post, then *Take myself off Q*."
+    "To step down, open the ⋯ menu on this post, choose :pencil: *Edit Preblast*, then tap *Take myself off Q*."
 )
 
 
@@ -239,13 +239,13 @@ def post_hc_ephemeral(
         or safe_get(metadata, "preblast_channel_id")
     )
     if not channel_id:
-        logger.warning("Could not post HC failure ephemeral: no Slack channel available")
+        logger.warning("Could not post HC ephemeral: no Slack channel available")
         return
 
     try:
         client.chat_postEphemeral(channel=channel_id, user=slack_user_id, text=text)
     except Exception as e:
-        logger.error(f"Error posting HC failure ephemeral in channel {channel_id}: {e}")
+        logger.error(f"Error posting HC ephemeral in channel {channel_id}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -1494,7 +1494,7 @@ def handle_event_preblast_action(
             already_hcd = user_id in (safe_get(metadata, "attendees") or [])
             if already_hcd:
                 try:
-                    svc.remove_hc(event_instance_id, user_id)
+                    kept = svc.remove_hc(event_instance_id, user_id)
                 except Exception as e:
                     logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
                     post_hc_ephemeral(
@@ -1505,6 +1505,10 @@ def handle_event_preblast_action(
                         slack_user_id,
                         "Sorry, we couldn't update your HC — please try again.",
                     )
+                    return
+                # A user who became the Q or a Co-Q since the check above keeps their record.
+                if kept is not None:
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
                     return
             else:
                 try:

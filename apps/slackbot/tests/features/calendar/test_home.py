@@ -828,7 +828,7 @@ def test_event_menu_hc_and_un_hc(option, expected):
         assert attendance.attendance_x_attendance_types == []
         database.delete_records.assert_not_called()
     else:
-        # The API removes only the HC role, keeping a Q or Co-Q on the same attendance.
+        # The API client deletes a PAX's record; a Q or Co-Q keeps theirs.
         home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
         database.delete_records.assert_not_called()
         database.create_record.assert_not_called()

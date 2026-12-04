@@ -752,7 +752,7 @@ def test_hc_un_hc_button_tells_a_q_how_to_step_down_and_changes_nothing(leader_t
         channel="C_PREBLAST",
         user="U_ACTOR",
         text="You're leading this event, so you stay on its HC list. "
-        "To step down, tap :pencil: *Edit Preblast* on this post, then *Take myself off Q*.",
+        "To step down, open the ⋯ menu on this post, choose :pencil: *Edit Preblast*, then tap *Take myself off Q*.",
     )
 
 
@@ -808,6 +808,7 @@ def test_hc_un_hc_button_is_a_no_op_for_q_missing_from_message_qs():
 
 def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
     preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = None  # the API client deleted a PAX record
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
         AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type=Attendance_Type.pax),
@@ -833,8 +834,33 @@ def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
     assert thread_reply.call_args.kwargs["is_hc"] is False
 
 
+def test_hc_un_hc_button_announces_nothing_when_the_user_became_q_after_the_check():
+    # The user became a Q between the Q check and the Un-HC, so the API client kept their record.
+    preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = AttendanceData(
+        id=2, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.q
+    )
+    body = _hc_un_hc_body()
+    body["message"]["metadata"]["event_payload"]["attendees"] = [7, 8]
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast._user_is_q", return_value=False),
+        patch("features.calendar.event_preblast.post_hc_thread_reply") as thread_reply,
+    ):
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+
+    preblast_service.remove_hc.assert_called_once_with(42, 8)
+    thread_reply.assert_not_called()
+    client.chat_update.assert_not_called()
+    assert client.chat_postEphemeral.call_args.kwargs["text"] == event_preblast.Q_UN_HC_TEXT
+
+
 def test_hc_un_hc_button_still_un_hcs_a_non_q_attendee():
     preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = None  # the API client deleted a PAX record
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
         AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type=Attendance_Type.q),

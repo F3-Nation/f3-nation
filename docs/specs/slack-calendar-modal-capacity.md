@@ -77,8 +77,10 @@ must not leave the user indefinitely on a loading view.
   the filter inputs stay shown and the first page of results is shown.
 - **AC-11** — GIVEN an open event of the workspace's region WHEN its row
   renders THEN its overflow menu lists Take Q first when the Q slot is open,
-  then HC (or Un-HC when the user has already HC'd), then every other action
-  the user may take. A closed event's menu holds only Reopen Event for admins,
+  then HC (or Un-HC when the user has already HC'd as a PAX), then every other
+  action the user may take. A Q or Co-Q gets neither HC nor Un-HC: they step
+  down with Take myself off Q in the preblast, and an Un-HC they send from a
+  menu drawn before they led the event changes and announces nothing. A closed event's menu holds only Reopen Event for admins,
   or Event Closed for everyone else. Other regions' events follow AC-10 of
   [`slack-calendar-home-other-regions.md`](slack-calendar-home-other-regions.md).
 - **AC-12** — GIVEN an event with more than one event type WHEN the schedule is

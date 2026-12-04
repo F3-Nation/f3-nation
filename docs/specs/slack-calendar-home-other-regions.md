@@ -91,8 +91,10 @@ region decides whether PAX from other regions may take its Qs this way.
 - **AC-10** — GIVEN an event belongs to another region WHEN its row renders
   THEN its detail line starts with that region's name, and its menu offers
   only: Take Q (when the Q is open and that region allows it, see AC-14), HC
-  or Un-HC, and Edit Preblast when the member is its Q or View Preblast
-  otherwise. A closed event in another region offers only Event Closed.
+  or Un-HC (neither when the member is its Q or a Co-Q, see AC-11 of
+  [`slack-calendar-modal-capacity.md`](slack-calendar-modal-capacity.md)),
+  and Edit Preblast when the member is its Q or View Preblast otherwise. A
+  closed event in another region offers only Event Closed.
 - **AC-11** — GIVEN the member HCs, Un-HCs or takes the Q of another region's
   event WHEN the action completes THEN the attendance is recorded, the
   calendar redraws, and when that region is on Slack and the event has a
