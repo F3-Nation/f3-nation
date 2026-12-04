@@ -82,8 +82,11 @@ class F3ApiClient:
     def put(self, path: str, json: dict[str, Any] | None = None) -> Any:
         return self._request("put", path, json=json)
 
-    def patch(self, path: str, json: dict[str, Any] | None = None) -> Any:
-        return self._request("patch", path, json=json)
+    def patch(self, path: str, json: dict[str, Any] | None = None, acting_user_id: int | None = None) -> Any:
+        """``acting_user_id`` is the F3 id the bot links to the Slack user Slack
+        authenticated on the request being handled; never an id a user typed
+        or one read back from view metadata."""
+        return self._request("patch", path, acting_user_id=acting_user_id, json=json)
 
     def delete(self, path: str, json: dict[str, Any] | None = None) -> Any:
         return self._request("delete", path, json=json)

@@ -237,6 +237,84 @@ describe("a delegated call to attendance.createPlanned", () => {
   });
 });
 
+describe("a delegated call to me.updateProfile", () => {
+  it("saves the member's own profile, merges meta and records them as the actor", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+    await db
+      .update(schema.users)
+      .set({ meta: { kept_key: "kept", my_f3_why: "old why" } })
+      .where(eq(schema.users.id, member));
+
+    await clientWith(delegatedHeaders(key, member)).me.updateProfile({
+      f3Name: "Delegated Pax",
+      homeRegionId: regionId,
+      emergencyContact: "Contact",
+      emergencyPhone: "555-0101",
+      emergencyNotes: null,
+      avatarUrl: "https://storage.example.com/user-avatars/1.png",
+      meta: { my_f3_why: "new why", brought_by: null },
+    });
+
+    const [saved] = await db
+      .select({
+        f3Name: schema.users.f3Name,
+        homeRegionId: schema.users.homeRegionId,
+        emergencyContact: schema.users.emergencyContact,
+        emergencyPhone: schema.users.emergencyPhone,
+        emergencyNotes: schema.users.emergencyNotes,
+        avatarUrl: schema.users.avatarUrl,
+        meta: schema.users.meta,
+      })
+      .from(schema.users)
+      .where(eq(schema.users.id, member));
+    expect(saved).toEqual({
+      f3Name: "Delegated Pax",
+      homeRegionId: regionId,
+      emergencyContact: "Contact",
+      emergencyPhone: "555-0101",
+      emergencyNotes: null,
+      avatarUrl: "https://storage.example.com/user-avatars/1.png",
+      meta: { kept_key: "kept", my_f3_why: "new why", brought_by: null },
+    });
+    const history = await db.execute<{
+      changed_by: number | null;
+      changed_via: string | null;
+    }>(sql`
+      SELECT changed_by, changed_via FROM public_history.users
+      WHERE row_id = ${String(member)} AND op = 'U'
+      ORDER BY id DESC LIMIT 1`);
+    expect([...history]).toEqual([{ changed_by: member, changed_via: null }]);
+  });
+
+  it("changes only the acting member's row and refuses naming another member", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+    const other = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
+
+    await expect(
+      // @ts-expect-error — `id` is not an accepted field
+      client.me.updateProfile({ id: other, f3Name: "Hijacked" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await client.me.updateProfile({ f3Name: "Only Me" });
+
+    const rows = await db
+      .select({ id: schema.users.id, f3Name: schema.users.f3Name })
+      .from(schema.users)
+      .where(sql`${schema.users.id} IN (${member}, ${other})`)
+      .orderBy(schema.users.id);
+    expect(rows).toEqual([
+      { id: member, f3Name: "Only Me" },
+      { id: other, f3Name: null },
+    ]);
+  });
+});
+
 const hc = (
   headers: Record<string, string>,
   eventInstanceId: number,
