@@ -5,10 +5,15 @@ SET LOCAL lock_timeout = '3s';--> statement-breakpoint
 --
 -- The index can't be built while an event instance has more than one planned
 -- Q, so those events are resolved first: the Q with the lowest attendance id
--- keeps the Q, and every other planned Q there becomes PAX. Each demoted
--- record keeps exactly one link row, PAX, and the sync_attendance_type
--- trigger derives its column from it; the closing UPDATE sets the column for
--- a record with no Q link row for the trigger to act on.
+-- keeps the Q, and every other planned Q there becomes PAX. A record counts
+-- as a Q when its attendance_type column or one of its link rows says so, so
+-- a database where backfill_attendance_type() has not run yet is resolved
+-- too, and the backfill can't later make two planned Qs on one event.
+--
+-- Each demoted record is left with exactly one link row, PAX. Changing its
+-- link rows makes the sync_attendance_type trigger set its column; the
+-- closing UPDATE sets the column of a record whose link rows didn't change
+-- (it already had only a PAX link row), which the trigger never saw.
 --
 -- Locking attendance first keeps new Qs from arriving between the clean-up
 -- and the index build. Reads go on; attendance writes wait until the
@@ -19,10 +24,19 @@ CREATE TEMPORARY TABLE extra_planned_q ON COMMIT DROP AS
 SELECT id
 FROM (
   SELECT
-    id,
-    row_number() OVER (PARTITION BY event_instance_id ORDER BY id) AS q_rank
-  FROM public.attendance
-  WHERE is_planned AND attendance_type = 'q'::public.attendance_type
+    a.id,
+    row_number() OVER (PARTITION BY a.event_instance_id ORDER BY a.id) AS q_rank
+  FROM public.attendance a
+  WHERE a.is_planned
+    AND (
+      a.attendance_type = 'q'::public.attendance_type
+      OR EXISTS (
+        SELECT 1
+        FROM public.attendance_x_attendance_types x
+        JOIN public.attendance_types t ON t.id = x.attendance_type_id
+        WHERE x.attendance_id = a.id AND t.type = 'Q'
+      )
+    )
 ) ranked
 WHERE q_rank > 1;--> statement-breakpoint
 
