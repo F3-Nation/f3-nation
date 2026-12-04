@@ -149,7 +149,8 @@ function place(pr, facts, codeowners, slackIds) {
   // even one waiting only on its open threads.
   const nudged = facts.reasons?.length && !facts.exempt;
   if (bucket === "THREADS" && !nudged && (pr.authorOwes || facts.exempt)) {
-    const note = pr.authorOwes ? pr.owedNote : pr.note;
+    // Triage's note already includes owedNote, beside any open threads.
+    const note = pr.note || pr.owedNote;
     return {
       list: "author",
       since: (pr.authorOwes && pr.owedSince) || pr.turnSince,

@@ -354,10 +354,23 @@ test("an exempt PR waiting only on its threads goes to ✍️, aged from turnSin
   };
   assert.equal(isListed(pr(1, threads), exempt), true);
   assert.equal(isListed(pr(1, threads), teamFacts), false);
-  const result = report([pr(1, threads)], { facts: { 1: exempt } });
+  const result = report(
+    [
+      pr(1, threads),
+      pr(2, {
+        bucket: "THREADS",
+        authorOwes: true,
+        owedNote: "a codeowner commented; waiting on the author",
+        note: "1 unresolved (dan 1); a codeowner commented; waiting on the author",
+      }),
+    ],
+    { facts: { 1: exempt, 2: exempt } },
+  );
+  const author = list(result, "✍️");
+  assert.match(lineFor(author, 1), /· by @amy · 1 unresolved \(dan 1\) · 1d$/);
   assert.match(
-    lineFor(list(result, "✍️"), 1),
-    /· by @amy · 1 unresolved \(dan 1\) · 1d$/,
+    lineFor(author, 2),
+    /· by @amy · 1 unresolved \(dan 1\); a codeowner commented; waiting on the author · 1d$/,
   );
 });
 
