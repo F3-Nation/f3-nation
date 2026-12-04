@@ -285,7 +285,9 @@ resolved, and this skill never resolves threads itself
 ```
 
 `Fixed in <sha>` is the reply's last sentence, just above the signature, and only when the
-comment gets a code change. The commit doesn't exist until the fixes are committed, so the plan keeps the
+comment gets a code change. A comment that proposes specific code gets one of the terse replies
+in [Writing to GitHub](../../../AGENTS.md#writing-to-github), which says up front whether the
+code was used as is, in part or not at all. The commit doesn't exist until the fixes are committed, so the plan keeps the
 placeholder.
 
 Approving the plan also approves running the PR's own code: dependency install scripts and the
