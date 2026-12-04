@@ -276,14 +276,15 @@ While building:
    the evidence (response body, screenshot) for the PR. In a slotted worktree, use the ports in
    its root `.env` (`F3_API_PORT`, `F3_MAP_PORT` and the rest) in place of the default ports
    `verify` names.
-3. Commit in Conventional Commits form, `type(scope): subject`, with a scope from
-   `scope-enum` in [`commitlint.config.mjs`](../../../commitlint.config.mjs).
+3. Before each commit, here and in item 4, hold every comment and markdown line the commit
+   adds or changes to `durable-docs`' writing mode: cut what fails its test, and move any
+   history or one-time step into the PR body. Then commit in Conventional Commits form,
+   `type(scope): subject`, with a scope from `scope-enum` in
+   [`commitlint.config.mjs`](../../../commitlint.config.mjs).
 4. Check the diff (`git diff origin/main...HEAD`) against the issue, line by line: every
    requirement and acceptance criterion is met, and nothing is in the diff that the issue
-   didn't ask for. Then hold every comment and markdown line the diff adds or changes to
-   `durable-docs`' writing mode: cut what fails its test, and move any history or one-time
-   step into the PR body. Fix any gap, re-run the checks the fix touches and commit again
-   before going on.
+   didn't ask for. Fix any gap, re-run the checks the fix touches and commit again before
+   going on.
 
 ## Step 7: Draft pull request
 
