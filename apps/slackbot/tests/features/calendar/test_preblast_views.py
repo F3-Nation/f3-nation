@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from application.attendance import AttendanceData
 from application.event_instance import EventInstanceData
 from application.preblast.service import PreblastService
-from features.calendar import get_preblast_action_blocks
+from features.calendar import event_preblast, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     PreblastInfo,
     _format_attendance_user,
@@ -725,7 +725,7 @@ def _hc_un_hc_body(user_slack_id: str = "U_ACTOR") -> dict:
 
 
 @pytest.mark.parametrize("leader_type", [Attendance_Type.q, Attendance_Type.co_q])
-def test_hc_un_hc_button_is_a_no_op_for_q(leader_type):
+def test_hc_un_hc_button_tells_a_q_how_to_step_down_and_changes_nothing(leader_type):
     preblast_service = MagicMock()
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
@@ -748,7 +748,12 @@ def test_hc_un_hc_button_is_a_no_op_for_q(leader_type):
     thread_reply.assert_not_called()
     client.chat_update.assert_not_called()
     client.chat_postMessage.assert_not_called()
-    client.chat_postEphemeral.assert_not_called()
+    client.chat_postEphemeral.assert_called_once_with(
+        channel="C_PREBLAST",
+        user="U_ACTOR",
+        text="You're leading this event, so you stay on its HC list. "
+        "To step down, tap :pencil: *Edit Preblast* on this post, then *Take myself off Q*.",
+    )
 
 
 def test_hc_un_hc_button_changes_nothing_when_q_status_lookup_fails():
@@ -798,7 +803,7 @@ def test_hc_un_hc_button_is_a_no_op_for_q_missing_from_message_qs():
     preblast_service.add_hc.assert_not_called()
     thread_reply.assert_not_called()
     client.chat_update.assert_not_called()
-    client.chat_postEphemeral.assert_not_called()
+    assert client.chat_postEphemeral.call_args.kwargs["text"] == event_preblast.Q_UN_HC_TEXT
 
 
 def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
@@ -905,6 +910,37 @@ def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():
         handle_event_preblast_action(body, MagicMock(), MagicMock(), {}, MagicMock())
 
     preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
+
+
+@pytest.mark.parametrize(
+    ("kept", "announced"),
+    [(AttendanceData(id=1, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.q), False), (None, True)],
+)
+def test_in_modal_un_hc_announces_only_a_removed_hc(kept, announced):
+    # A modal opened before the user became a Q can still show Un-HC; the API client then keeps their record.
+    preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = kept
+    body = _hc_un_hc_body()
+    body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42,"preblast_ts":"1.0"}'}
+    body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_UN_HC
+    info = SimpleNamespace(attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}))
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast.build_preblast_info", return_value=info),
+        patch("features.calendar.event_preblast.get_user_names", return_value=([], [])),
+        patch("features.calendar.event_preblast.get_preblast_channel", return_value="C_PREBLAST"),
+        patch("features.calendar.event_preblast.post_hc_thread_reply") as thread_reply,
+        patch("features.calendar.event_preblast.build_event_preblast_form") as rebuild_form,
+    ):
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+
+    preblast_service.remove_hc.assert_called_once_with(42, 8)
+    assert thread_reply.called is announced
+    assert client.chat_update.called is announced
+    rebuild_form.assert_called_once()
 
 
 @pytest.mark.parametrize("in_modal", [False, True])

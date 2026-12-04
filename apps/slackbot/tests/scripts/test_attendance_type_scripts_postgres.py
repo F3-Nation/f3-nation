@@ -23,6 +23,7 @@ from tests.attendance_type_db import (
     SLACK_IDS,
     TEAM_ID,
     create_schema,
+    link_row_count,
     planned_attendance,
     seed_event,
 )
@@ -111,9 +112,16 @@ def test_kotter_counts_q_and_co_q_records_as_qs(db):
     }
 
 
-def test_lineup_signup_makes_a_pax_the_q(db, monkeypatch):
+@pytest.mark.parametrize(
+    ("user_id", "expected"),
+    [
+        (PAX_USER, {PAX_USER: Attendance_Type.q}),
+        (Q_USER, {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}),
+    ],
+)
+def test_lineup_signup_makes_the_user_the_q(db, monkeypatch, user_id, expected):
     seed_event(db, start_date=TODAY + timedelta(days=1), leaders=False)
-    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=PAX_USER))
+    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=user_id))
     client = MagicMock()
     body = {
         "actions": [{"value": "100"}],
@@ -124,7 +132,8 @@ def test_lineup_signup_makes_a_pax_the_q(db, monkeypatch):
 
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
-    assert planned_attendance(db) == {PAX_USER: Attendance_Type.q}
+    assert planned_attendance(db) == expected
+    assert link_row_count(db) == 0
     client.chat_postEphemeral.assert_not_called()
 
 

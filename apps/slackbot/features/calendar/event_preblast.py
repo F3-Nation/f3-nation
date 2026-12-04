@@ -217,7 +217,13 @@ def post_hc_thread_reply(
         logger.error(f"Error posting HC thread reply for event in channel {preblast_channel}: {e}")
 
 
-def post_hc_failure_ephemeral(
+Q_UN_HC_TEXT = (
+    "You're leading this event, so you stay on its HC list. "
+    "To step down, tap :pencil: *Edit Preblast* on this post, then *Take myself off Q*."
+)
+
+
+def post_hc_ephemeral(
     body: dict,
     client: WebClient,
     logger: Logger,
@@ -225,7 +231,7 @@ def post_hc_failure_ephemeral(
     slack_user_id: str,
     text: str,
 ) -> None:
-    """Notify the acting user that their HC mutation failed, when a channel is available."""
+    """Send the acting user a private note about their HC tap, such as why it failed, when a channel is available."""
     channel_id = (
         safe_get(body, "channel", "id")
         or safe_get(body, "container", "channel_id")
@@ -1359,7 +1365,7 @@ def handle_event_preblast_action(
             except Exception as e:
                 # The API's error body says why, e.g. ACTING_USER_NOT_ALLOWED.
                 logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
@@ -1370,16 +1376,28 @@ def handle_event_preblast_action(
                 return
         elif action_id == actions.EVENT_PREBLAST_UN_HC:
             try:
-                svc.remove_hc(event_instance_id, user_id)
+                kept = svc.remove_hc(event_instance_id, user_id)
             except Exception as e:
                 logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
                     metadata,
                     slack_user_id,
                     "Sorry, we couldn't update your HC — please try again.",
+                )
+                return
+            if kept is not None:
+                # A Q or Co-Q keeps their record, so there is no Un-HC to post or announce.
+                build_event_preblast_form(
+                    body,
+                    client,
+                    logger,
+                    context,
+                    region_record,
+                    event_instance_id=event_instance_id,
+                    update_view_id=view_id,
                 )
                 return
         elif action_id == actions.EVENT_PREBLAST_TAKE_Q:
@@ -1455,15 +1473,16 @@ def handle_event_preblast_action(
     else:
         # Message-embedded actions (outside modal)
         if action_id == actions.EVENT_PREBLAST_HC_UN_HC:
-            # A Q or Co-Q can't Un-HC their own event, so a click from one is
-            # ignored rather than stripping their HC and announcing it.
+            # A Q or Co-Q can't Un-HC their own event, so a click from one changes
+            # nothing and tells them how to step down instead.
             try:
                 if _user_is_q(event_instance_id, user_id):
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
                     return
             except Exception as e:
                 # Without confirmed Q status, an HC change could strip a Q's HC.
                 logger.warning(f"Error checking Q status for event {event_instance_id}: {e}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
@@ -1478,7 +1497,7 @@ def handle_event_preblast_action(
                     svc.remove_hc(event_instance_id, user_id)
                 except Exception as e:
                     logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
-                    post_hc_failure_ephemeral(
+                    post_hc_ephemeral(
                         body,
                         client,
                         logger,
@@ -1492,7 +1511,7 @@ def handle_event_preblast_action(
                     svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
                     logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
-                    post_hc_failure_ephemeral(
+                    post_hc_ephemeral(
                         body,
                         client,
                         logger,

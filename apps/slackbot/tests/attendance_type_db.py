@@ -25,7 +25,7 @@ from f3_data_models.models import (
     SlackUser,
     User,
 )
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 TEAM_ID = "T1"
@@ -144,3 +144,9 @@ def planned_attendance(engine, event_id: int = 100) -> dict[int, Attendance_Type
             )
         ).all()
     return dict(rows)
+
+
+def link_row_count(engine) -> int:
+    """How many attendance type link rows exist, so a test can show a writer added none."""
+    with Session(engine) as session:
+        return session.scalar(select(func.count()).select_from(Attendance_x_AttendanceType))

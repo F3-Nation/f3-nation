@@ -14,8 +14,10 @@ import pytest
 from f3_data_models import utils as data_model_utils
 from f3_data_models.models import Attendance_Type
 
+from application.attendance.service import AttendanceService
 from features import backblast
 from features.calendar import event_preblast, home, nearby_events
+from infrastructure.api_client.attendance_repository import ApiAttendanceRepository
 from tests import postgres_fixture
 from tests.attendance_type_db import (
     CO_Q_USER,
@@ -25,6 +27,7 @@ from tests.attendance_type_db import (
     SLACK_IDS,
     TEAM_ID,
     create_schema,
+    link_row_count,
     planned_attendance,
     seed_event,
 )
@@ -78,6 +81,31 @@ def test_fill_backblast_button_opens_the_form_only_for_a_leader(db, region_recor
         backblast.backblast_middleware(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert build_form.called is allowed
+
+
+def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, region_record):
+    seed_event(db, start_date=date.today() - timedelta(days=1), leaders=False)
+    body = {
+        "user": {"id": SLACK_IDS[Q_USER]},
+        "actions": [{"action_id": actions.BACKBLAST_NOQ_SELECT, "selected_option": {"value": "100"}}],
+    }
+
+    form_settings = SimpleNamespace(
+        **vars(region_record),
+        backblast_moleskin_template=None,
+        custom_fields={},
+        email_enabled=0,
+        email_option_show=0,
+        default_backblast_destination="",
+        backblast_destination_channel=None,
+        strava_enabled=False,
+        backblast_weather_enabled=None,
+    )
+
+    backblast.build_backblast_form(body, MagicMock(), MagicMock(), {}, form_settings)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
+    assert link_row_count(db) == 0
 
 
 @pytest.mark.parametrize(("user_id", "listed"), [(Q_USER, True), (CO_Q_USER, True), (PAX_USER, False)])
@@ -147,6 +175,62 @@ def test_home_take_q_makes_a_pax_the_q(db, region_record, home_refresh):
     home.handle_home_event(_home_action(PAX_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.q}
+    assert link_row_count(db) == 0
+
+
+def test_home_take_q_without_a_record_signs_the_user_up_as_q(db, region_record, home_refresh):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
+
+    home.handle_home_event(_home_action(Q_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
+    assert link_row_count(db) == 0
+
+
+def test_home_hc_signs_the_user_up_as_pax(db, region_record, home_refresh):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
+
+    home.handle_home_event(_home_action(Q_USER, "HC"), MagicMock(), MagicMock(), {}, region_record)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
+    assert link_row_count(db) == 0
+
+
+def _api_attendance_service(engine):
+    """The real attendance service on an API client that reads the database and records any write it is asked for."""
+    api = MagicMock()
+
+    def get(path, params=None):
+        return {
+            "attendance": [
+                {"id": user_id, "eventInstanceId": 100, "userId": user_id, "attendanceType": attendance_type.name}
+                for user_id, attendance_type in planned_attendance(engine).items()
+            ]
+        }
+
+    api.get.side_effect = get
+    return api, AttendanceService(ApiAttendanceRepository(api))
+
+
+@pytest.mark.parametrize("user_id", [Q_USER, CO_Q_USER])
+def test_home_un_hc_by_a_leader_keeps_their_record_and_announces_nothing(db, region_record, home_refresh, user_id):
+    seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
+    api, service = _api_attendance_service(db)
+
+    with (
+        patch.object(home, "_build_attendance_service", return_value=service),
+        patch.object(home, "_update_preblast_post") as update_post,
+    ):
+        home.handle_home_event(_home_action(user_id, "Un-HC"), MagicMock(), MagicMock(), {}, region_record)
+
+    assert planned_attendance(db) == {
+        Q_USER: Attendance_Type.q,
+        CO_Q_USER: Attendance_Type.co_q,
+        PAX_USER: Attendance_Type.pax,
+    }
+    api.delete.assert_not_called()
+    api.patch.assert_not_called()
+    update_post.assert_not_called()
 
 
 def test_home_take_q_by_the_q_changes_nothing(db, region_record, home_refresh):
@@ -201,6 +285,28 @@ def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_
     home.handle_assign_q_form(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == expected
+    assert link_row_count(db) == 0
+
+
+def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+    action_value = json.dumps({"event_instance_id": 100, "region_org_id": REGION_ID})
+    body = {
+        "user": {"id": SLACK_IDS[Q_USER]},
+        "actions": [{"action_id": actions.NEARBY_EVENTS_HC, "value": action_value}],
+    }
+
+    with (
+        patch.object(nearby_events, "build_nearby_events_modal"),
+        patch.object(nearby_events, "get_target_settings", return_value=SimpleNamespace(team_id=TEAM_ID)),
+        patch.object(nearby_events, "slack_client_for_team", return_value=MagicMock()),
+        patch.object(nearby_events, "_get_event_preblast_channel", return_value="C1"),
+        patch.object(event_preblast, "post_hc_thread_reply"),
+    ):
+        nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
+    assert link_row_count(db) == 0
 
 
 @pytest.mark.parametrize("user_id", [PAX_USER, Q_USER])
