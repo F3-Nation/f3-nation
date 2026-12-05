@@ -12,7 +12,6 @@ import requests
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     EventType,
     Location,
@@ -407,6 +406,14 @@ def _event_title(event: CalendarHomeQuery) -> str:
     return f"{start_time} *{ao_name}* — {_event_types(event)}"
 
 
+def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
+    """HC for a user not signed up, Un-HC for a PAX, and neither for a Q or Co-Q, who steps down with Take myself
+    off Q in the preblast instead."""
+    if event.user_q:
+        return []
+    return ["Un-HC" if event.user_attending else "HC"]
+
+
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
     region's event never offers admin actions, and offers Take Q only when that region allows it."""
@@ -414,12 +421,12 @@ def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting:
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
-        option_names.append("Un-HC" if event.user_attending else "HC")
+        option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
         return option_names
     if not event.planned_qs:
         option_names.append("Take Q")
-    option_names.append("Un-HC" if event.user_attending else "HC")
+    option_names.extend(_hc_option_names(event))
     if not user_is_admin:
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
     if user_is_admin:
@@ -1035,6 +1042,8 @@ def handle_assign_q_form(
     q_user_id = get_user(q_slack_user_id, region_record, client, logger).user_id if q_slack_user_id else None
     co_qs_slack_ids = safe_get(form_data, actions.CALENDAR_HOME_ASSIGN_Q_CO_QS) or []
     co_qs_user_ids = [get_user(co_q, region_record, client, logger).user_id for co_q in co_qs_slack_ids]
+    # Both pickers accept the same user; one picked in both is the Q, not also a Co-Q.
+    co_qs_user_ids = [co_q_user_id for co_q_user_id in co_qs_user_ids if co_q_user_id != q_user_id]
 
     # Existing attendance records
     existing_attendance_records = DbManager.find_records(
@@ -1047,10 +1056,6 @@ def handle_assign_q_form(
     for ea in existing_attendance_records:
         if ea.attendance_type in LEADER_ATTENDANCE_TYPES:
             q_changed = True
-            DbManager.delete_records(
-                cls=Attendance_x_AttendanceType,
-                filters=[Attendance_x_AttendanceType.attendance_id == ea.id],
-            )
             DbManager.delete_records(
                 cls=Attendance,
                 filters=[Attendance.id == ea.id],
@@ -1072,8 +1077,8 @@ def handle_assign_q_form(
         if q_user_id in [ea.user_id for ea in existing_attendance_records]:
             attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == q_user_id), None)
             if attendance_record and attendance_record.attendance_type != Attendance_Type.q:
-                DbManager.create_record(
-                    Attendance_x_AttendanceType(attendance_id=attendance_record.id, attendance_type_id=2)
+                DbManager.update_record(
+                    Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.q}
                 )
         else:
             DbManager.create_record(
@@ -1081,9 +1086,7 @@ def handle_assign_q_form(
                     event_instance_id=event_instance_id,
                     user_id=q_user_id,
                     is_planned=True,
-                    attendance_x_attendance_types=[
-                        Attendance_x_AttendanceType(attendance_type_id=2)  # Q
-                    ],
+                    attendance_type=Attendance_Type.q,
                 )
             )
 
@@ -1092,8 +1095,8 @@ def handle_assign_q_form(
             if co_q_user_id in [ea.user_id for ea in existing_attendance_records]:
                 attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == co_q_user_id), None)
                 if attendance_record and attendance_record.attendance_type != Attendance_Type.co_q:
-                    DbManager.create_record(
-                        Attendance_x_AttendanceType(attendance_id=attendance_record.id, attendance_type_id=3)
+                    DbManager.update_record(
+                        Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.co_q}
                     )
             else:
                 DbManager.create_record(
@@ -1101,9 +1104,7 @@ def handle_assign_q_form(
                         event_instance_id=event_instance_id,
                         user_id=co_q_user_id,
                         is_planned=True,
-                        attendance_x_attendance_types=[
-                            Attendance_x_AttendanceType(attendance_type_id=3)  # Co-Q
-                        ],
+                        attendance_type=Attendance_Type.co_q,
                     )
                 )
 
@@ -1158,15 +1159,15 @@ def _take_q(event_instance_id: int, user_id: int) -> None:
     )
     if attendance_record:
         if attendance_record[0].attendance_type != Attendance_Type.q:
-            DbManager.create_record(
-                Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
+            DbManager.update_record(
+                Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
             )
     else:
         DbManager.create_record(
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
+                attendance_type=Attendance_Type.q,
                 is_planned=True,
             )
         )
@@ -1179,7 +1180,7 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=1)],
+                attendance_type=Attendance_Type.pax,
                 is_planned=True,
             )
         )
@@ -1191,9 +1192,9 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
         return False
 
 
-def _un_hc(event_instance_id: int, user_id: int) -> None:
-    """Remove the user's HC. A planned attendance that also makes them Q or Co-Q keeps those roles."""
-    _build_attendance_service().remove_hc(event_instance_id, user_id)
+def _un_hc(event_instance_id: int, user_id: int) -> bool:
+    """Remove a PAX's HC; False, changing nothing, when the user is the Q or a Co-Q, who keeps their record."""
+    return _build_attendance_service().remove_hc(event_instance_id, user_id) is None
 
 
 def _update_preblast_post(
@@ -1341,9 +1342,10 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
             hc_action = True
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Un-HC":
-        _un_hc(event_instance_id, user_id)
-        update_post = True
-        hc_action = False
+        # A menu drawn before the user became a Q can still offer Un-HC; it then changes and announces nothing.
+        if _un_hc(event_instance_id, user_id):
+            update_post = True
+            hc_action = False
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Assign Q":
         build_assign_q_form(
@@ -1474,8 +1476,10 @@ def _handle_other_region_event(
         if not _hc(event_instance_id, user_id, logger):
             return
         hc_action = True
+    elif not _un_hc(event_instance_id, user_id):
+        build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+        return
     else:
-        _un_hc(event_instance_id, user_id)
         hc_action = False
     build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     update_other_region_preblast_post(

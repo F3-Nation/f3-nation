@@ -8,7 +8,6 @@ from typing import List, Optional
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     Location,
     Org,
@@ -493,7 +492,7 @@ def handle_nearby_events_hc_action(
                 Attendance(
                     event_instance_id=event_instance_id,
                     user_id=user_id,
-                    attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=1)],
+                    attendance_type=Attendance_Type.pax,
                     is_planned=True,
                 )
             )

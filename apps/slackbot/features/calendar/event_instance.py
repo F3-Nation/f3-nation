@@ -2,7 +2,7 @@ import copy
 from datetime import datetime, timedelta
 from logging import Logger
 
-from f3_data_models.models import Attendance, Attendance_x_AttendanceType
+from f3_data_models.models import Attendance, Attendance_Type
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
@@ -457,7 +457,7 @@ def handle_event_instance_add(
                 event_instance_id=record.id,
                 user_id=q_user_id,
                 is_planned=True,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # 2 = Q
+                attendance_type=Attendance_Type.q,
             )
         )
         event_preblast.send_preblast(body, client, logger, context, region_record, record.id)
