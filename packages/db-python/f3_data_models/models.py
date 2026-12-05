@@ -25,6 +25,7 @@ from sqlalchemy import (
     func,
     inspect,
 )
+from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -1178,6 +1179,11 @@ class SlackUser(Base):
     updated: Mapped[dt_update]
 
 
+# The unique index that allows one planned Q per event instance. A write that would give an event a second
+# planned Q fails with an IntegrityError naming it.
+PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key"
+
+
 class Attendance(Base):
     """
     Model representing an attendance record.
@@ -1207,6 +1213,13 @@ class Attendance(Base):
         Index("idx_attendance_event_instance_id", "event_instance_id"),
         Index("idx_attendance_user_id", "user_id"),
         Index("idx_attendance_is_planned", "is_planned"),
+        # One planned Q per event instance; actual attendance may record several Qs.
+        Index(
+            PLANNED_Q_INDEX,
+            "event_instance_id",
+            unique=True,
+            postgresql_where=sql_text("is_planned AND attendance_type = 'q'::attendance_type"),
+        ),
     )
 
     id: Mapped[intpk]

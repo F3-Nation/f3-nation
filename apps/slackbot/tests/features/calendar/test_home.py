@@ -8,8 +8,18 @@ from unittest.mock import ANY, MagicMock, patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 import pytest
-from f3_data_models.models import Attendance, Attendance_Type, EventType, Location, Org, Org_Type, Series_Exception
+from f3_data_models.models import (
+    PLANNED_Q_INDEX,
+    Attendance,
+    Attendance_Type,
+    EventType,
+    Location,
+    Org,
+    Org_Type,
+    Series_Exception,
+)
 from slack_sdk.errors import SlackApiError
+from sqlalchemy.exc import IntegrityError
 
 from features.calendar import home, other_region_preblast
 from features.calendar.home import (
@@ -953,6 +963,40 @@ def test_take_q_sets_the_q_type_only_when_attendance_is_not_q(monkeypatch, atten
         database.update_record.assert_not_called()
 
 
+def _integrity_error(constraint: str) -> IntegrityError:
+    """The IntegrityError SQLAlchemy raises when Postgres refuses a write under `constraint`."""
+    return IntegrityError(
+        "INSERT", {}, SimpleNamespace(pgcode="23505", diag=SimpleNamespace(constraint_name=constraint))
+    )
+
+
+def test_take_q_refused_by_the_one_planned_q_index_shows_the_taken_notice(monkeypatch):
+    # The pre-check found no other Q, but one was saved before this write.
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.find_records.return_value = []
+        database.create_record.side_effect = _integrity_error(PLANNED_Q_INDEX)
+        home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+    home.build_preblast_info.assert_not_called()
+
+
+def test_take_q_lets_any_other_integrity_error_through(monkeypatch):
+    _patch_home_event(monkeypatch, home)
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.find_records.return_value = []
+        database.create_record.side_effect = _integrity_error("attendance_event_instance_id_user_id_is_planned_key")
+        with pytest.raises(IntegrityError):
+            home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    client.views_push.assert_not_called()
+
+
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
     from features.calendar import get_preblast_action_blocks, home
     from utilities import constants
@@ -1566,6 +1610,19 @@ def test_take_q_on_another_regions_event_already_taken_by_someone_else_is_refuse
 
     brook_event.database.create_record.assert_not_called()
     brook_event.target_client.chat_update.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_on_another_regions_event_refused_by_the_one_planned_q_index_is_refused(brook_event):
+    # The pre-check found no other Q, but one was saved before this write.
+    brook_event.database.create_record.side_effect = _integrity_error(PLANNED_Q_INDEX)
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    brook_event.build_preblast_info.assert_not_called()
     assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
     home.build_home_form.assert_called_once()
 

@@ -295,6 +295,13 @@
       "when": 1795881861098,
       "tag": "0041_add_act_for_users_role",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796386289133,
+      "tag": "0042_one_planned_q_per_event_instance",
+      "breakpoints": true
     }
   ]
 }

@@ -51,6 +51,7 @@ from utilities.constants import (
     WEEK_SCHEDULE_LABELS,
 )
 from utilities.database.orm import SlackSettings
+from utilities.database.planned_q import is_second_planned_q
 from utilities.database.special_queries import (
     CalendarHomeQuery,
     calendar_scope_filter,
@@ -1148,7 +1149,8 @@ Q_TAKEN_TEXT = "Someone has already taken this Q."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
 
 
-def _take_q(event_instance_id: int, user_id: int) -> None:
+def _take_q(event_instance_id: int, user_id: int) -> bool:
+    """Make the user the event's planned Q. False, with nothing written, when someone else's Q was saved first."""
     attendance_record = DbManager.find_records(
         Attendance,
         filters=[
@@ -1157,20 +1159,26 @@ def _take_q(event_instance_id: int, user_id: int) -> None:
             Attendance.is_planned,
         ],
     )
-    if attendance_record:
-        if attendance_record[0].attendance_type != Attendance_Type.q:
-            DbManager.update_record(
-                Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
+    try:
+        if attendance_record:
+            if attendance_record[0].attendance_type != Attendance_Type.q:
+                DbManager.update_record(
+                    Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
+                )
+        else:
+            DbManager.create_record(
+                Attendance(
+                    event_instance_id=event_instance_id,
+                    user_id=user_id,
+                    attendance_type=Attendance_Type.q,
+                    is_planned=True,
+                )
             )
-    else:
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user_id,
-                attendance_type=Attendance_Type.q,
-                is_planned=True,
-            )
-        )
+    except IntegrityError as error:
+        if not is_second_planned_q(error):
+            raise
+        return False
+    return True
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
@@ -1330,10 +1338,9 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
     elif action == "Edit Backblast":
         build_backblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
     elif action == "Take Q":
-        if has_other_planned_q(event_instance_id, user_id):
+        if has_other_planned_q(event_instance_id, user_id) or not _take_q(event_instance_id, user_id):
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
-        _take_q(event_instance_id, user_id)
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "HC":
@@ -1468,10 +1475,9 @@ def _handle_other_region_event(
             )
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
             return
-        if has_other_planned_q(event_instance_id, user_id):
+        if has_other_planned_q(event_instance_id, user_id) or not _take_q(event_instance_id, user_id):
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
-        _take_q(event_instance_id, user_id)
     elif action == "HC":
         if not _hc(event_instance_id, user_id, logger):
             return

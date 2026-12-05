@@ -261,6 +261,22 @@ def test_home_take_q_by_the_q_changes_nothing(db, region_record, home_refresh):
     }
 
 
+def test_home_take_q_after_another_q_was_saved_is_refused_by_the_database(db, region_record, home_refresh, monkeypatch):
+    # The pre-check runs before the other Q is saved; the one-planned-Q index refuses the write.
+    seed_event(db, start_date=date.today() + timedelta(days=1))
+    monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
+    client = MagicMock()
+
+    home.handle_home_event(_home_action(PAX_USER, "Take Q"), client, MagicMock(), {}, region_record)
+
+    assert planned_attendance(db) == {
+        Q_USER: Attendance_Type.q,
+        CO_Q_USER: Attendance_Type.co_q,
+        PAX_USER: Attendance_Type.pax,
+    }
+    assert home.Q_TAKEN_TEXT in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+
+
 @pytest.mark.parametrize(
     ("new_q", "new_co_qs", "expected"),
     [

@@ -68,7 +68,7 @@ plans again, and rolls back if the plan changed. Audit history records the
 writes with source `series-drift-repair`. Pressing Ctrl+D at the prompt stops
 without writing.
 
-It connects to `DATABASE_URL` from `packages/env/.env` unless you export one
+It connects to `DATABASE_URL` from `packages/api/.env` unless you export one
 first (`dotenv` never overrides an exported variable), and prints only the
 database name, series ids and counts.
 

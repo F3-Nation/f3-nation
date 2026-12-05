@@ -232,17 +232,12 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     | "saved"
     | null
   >(null);
+  // Matching reloads can mark the field pristine; retain confirmed intent
+  // independently of RHF dirtyFields.
+  const vaultDraft = useRef<boolean | undefined>(undefined);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
-  // Drop any picked logo whenever org.byId returns a new org object (first
-  // load, or a refetch with changed data), matching the form.reset effect.
-  const [loadedOrg, setLoadedOrg] = useState(org);
-  if (org !== loadedOrg) {
-    setLoadedOrg(org);
-    setSelectedLogoFile(null);
-    setLogoPreviewUrl(null);
-  }
   const form = useForm({
     schema,
     defaultValues: {
@@ -260,37 +255,51 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       facebook: org?.facebook ?? null,
       instagram: org?.instagram ?? null,
       lastAnnualReview: org?.lastAnnualReview ?? null,
-      meta: org?.meta ?? (config.defaultMetaNull ? null : {}),
+      meta:
+        org?.meta ?? (isRegionEditor ? {} : config.defaultMetaNull ? null : {}),
       ...(config.logoPosition ? { badImage: false } : {}),
     },
   });
 
   useEffect(() => {
-    // Preserve the original editors' reset contract: missing metadata becomes
-    // null, even where the initial default is {}. React Hook Form creates an
-    // object when a nested metadata field is edited. Logo editors omit
-    // badImage here; their schema supplies false on submission when absent.
-    form.reset({
-      ...(config.retainLoadedFields ? org : {}),
-      id: org?.id ?? undefined,
-      name: org?.name ?? config.defaultName,
-      ...(config.parentTypes.length > 0
-        ? { parentId: org?.parentId ?? -1 }
-        : {}),
-      defaultLocationId: org?.defaultLocationId ?? null,
-      isActive: org?.isActive ?? true,
-      description: org?.description ?? "",
-      ...(config.retainLogo ? { logoUrl: org?.logoUrl ?? null } : {}),
-      website: org?.website ?? null,
-      email: org?.email ?? null,
-      phone: org?.phone ?? null,
-      twitter: org?.twitter ?? null,
-      facebook: org?.facebook ?? null,
-      instagram: org?.instagram ?? null,
-      lastAnnualReview: org?.lastAnnualReview ?? null,
-      meta: org?.meta ?? null,
-    });
-  }, [form, org, config]);
+    if (id != null && id >= 0 && org?.id !== id) return;
+    // Wait for the requested record rather than loading create-form defaults.
+    // Keep edited fields while refreshing untouched values so saving a draft
+    // does not undo concurrent changes, such as another admin disabling a vault.
+    // Region metadata stays an object so dirty tracking remains per key.
+    // badImage is omitted here; logo schemas default it to false on submit.
+    // Reset clears errors; revalidate submitted drafts against merged values.
+    const wasSubmitted = form.formState.isSubmitted;
+    form.reset(
+      {
+        ...(config.retainLoadedFields ? org : {}),
+        id: org?.id ?? undefined,
+        name: org?.name ?? config.defaultName,
+        ...(config.parentTypes.length > 0
+          ? { parentId: org?.parentId ?? -1 }
+          : {}),
+        defaultLocationId: org?.defaultLocationId ?? null,
+        isActive: org?.isActive ?? true,
+        description: org?.description ?? "",
+        ...(config.retainLogo ? { logoUrl: org?.logoUrl ?? null } : {}),
+        website: org?.website ?? null,
+        email: org?.email ?? null,
+        phone: org?.phone ?? null,
+        twitter: org?.twitter ?? null,
+        facebook: org?.facebook ?? null,
+        instagram: org?.instagram ?? null,
+        lastAnnualReview: org?.lastAnnualReview ?? null,
+        meta: org?.meta ?? (isRegionEditor ? {} : null),
+      },
+      { keepDirtyValues: true, keepIsSubmitted: true },
+    );
+    if (vaultDraft.current !== undefined) {
+      form.setValue("meta.password_vault_enabled", vaultDraft.current, {
+        shouldDirty: true,
+      });
+    }
+    if (wasSubmitted) void form.trigger();
+  }, [form, org, config, id, isRegionEditor]);
 
   useEffect(
     () => () => {
@@ -463,6 +472,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   try {
                     const payload = {
                       ...data,
+                      // Empty metadata is sent as null without saved Region metadata,
+                      // including on create.
+                      ...(isRegionEditor &&
+                      org?.meta == null &&
+                      data.meta &&
+                      Object.keys(data.meta).length === 0
+                        ? { meta: null }
+                        : {}),
                       ...(!hasParent ? { parentId: undefined } : {}),
                       orgType,
                     };
@@ -855,7 +872,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           savedEnabled={
                             org?.meta?.password_vault_enabled === true
                           }
-                          onChange={field.onChange}
+                          onChange={(value, confirmed) => {
+                            vaultDraft.current = confirmed ? value : undefined;
+                            field.onChange(value);
+                            if (!confirmed) {
+                              form.resetField("meta.password_vault_enabled", {
+                                defaultValue: value,
+                              });
+                            }
+                          }}
                         />
                         <FormMessage />
                       </FormItem>

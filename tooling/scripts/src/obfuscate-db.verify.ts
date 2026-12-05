@@ -23,7 +23,7 @@
  *
  * Uses docker (postgres:18) when a daemon is available; otherwise falls back
  * to a throwaway local cluster via initdb/pg_ctl (still localhost:5434, still
- * ephemeral). Cleans up the instance and restores packages/env/.env.
+ * ephemeral). Cleans up the instance when it finishes.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -32,7 +32,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -94,7 +93,6 @@ const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../..",
 );
-const envFile = path.join(repoRoot, "packages/env/.env");
 
 const KEPT_TABLES = [
   "users",
@@ -1849,39 +1847,9 @@ async function main(): Promise<void> {
   // --- 1. Throwaway Postgres ------------------------------------------------
   const stopPostgres = await startPostgres();
 
-  // --- 2. Migrate + seed (same recipe as preview-env.yml) --------------------
-  const envBackup = existsSync(envFile) ? readFileSync(envFile, "utf8") : null;
-  writeFileSync(envFile, `DATABASE_URL=${DATABASE_URL}\n`);
-
-  // We overwrite the developer's real packages/env/.env for the child processes.
-  // The finally below restores it on the normal path, but an abrupt SIGINT/
-  // SIGTERM (Ctrl-C) skips finally — restore on those signals too so we never
-  // leave their env file replaced. Idempotent so the finally can also call it.
-  let envRestored = false;
-  let envRestoreFailed = false;
-  const restoreEnv = (): void => {
-    if (envRestored) return;
-    envRestored = true;
-    try {
-      if (envBackup === null) {
-        if (existsSync(envFile)) unlinkSync(envFile);
-      } else {
-        writeFileSync(envFile, envBackup);
-      }
-    } catch (err) {
-      // Not actually best-effort-recoverable: if this fails, the developer's
-      // real packages/env/.env is left pointed at a torn-down sandbox
-      // Postgres. Loud, since nothing here can retry it.
-      envRestoreFailed = true;
-      console.error(
-        `FAILED to restore ${envFile} — it may still point at the ` +
-          `now-stopped sandbox Postgres. Restore it manually.`,
-        err,
-      );
-    }
-  };
+  // An abrupt SIGINT/SIGTERM (Ctrl-C) skips the finally below, so stop the
+  // throwaway Postgres on those signals too.
   const onSignal = (): void => {
-    restoreEnv();
     try {
       stopPostgres();
     } catch {
@@ -1894,6 +1862,9 @@ async function main(): Promise<void> {
 
   let sql = postgres(DATABASE_URL, { max: 1, onnotice: () => undefined });
   try {
+    // --- 2. Migrate + seed (same recipe as preview-env.yml) ------------------
+    // The children get DATABASE_URL from their environment, which takes
+    // precedence over anything a package's .env file sets.
     const childEnv = {
       CI: "",
       SKIP_ENV_VALIDATION: "1",
@@ -3651,19 +3622,11 @@ async function main(): Promise<void> {
     try {
       await sql.end({ timeout: 5 });
     } catch {
-      // best effort — cleanup below must still run even if the backend
-      // already went away (restoreEnv/stopPostgres would otherwise never
-      // run, leaving the developer's packages/env/.env overwritten and the
-      // container/temp cluster still running on port 5434)
+      // best effort — stopPostgres must still run even if the backend
+      // already went away, or the container/temp cluster keeps running
     }
-    restoreEnv();
     stopPostgres();
-    console.log(
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set inside restoreEnv()
-      envRestoreFailed
-        ? "Stopped throwaway postgres, but packages/env/.env restore FAILED — see above."
-        : "Cleaned up throwaway postgres and packages/env/.env.",
-    );
+    console.log("Cleaned up throwaway postgres.");
   }
 }
 
