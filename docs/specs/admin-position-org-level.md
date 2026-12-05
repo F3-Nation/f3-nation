@@ -31,7 +31,8 @@ any organization level; ownership still controls who can edit it.
 - **AC-5** — Only nation administrators see the Nation level and the
   Organization clear control.
 - **AC-6** — Restoring the concrete level selected immediately before clearing
-  preserves Organization; selecting a different concrete level clears Organization.
+  preserves Organization only if it matches its value at clear time. Selecting a different
+  concrete level, or restoring after changing Organization, clears Organization.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -51,6 +52,10 @@ Clearing a level does not rescope ownership or bypass destination checks.
 
 - Clear a region position's level and save; its organization stays selected
   and persisted while the level becomes null.
+- Clear and restore the same level without changing Organization; ownership stays.
+- Change Organization while the level is All, then restore the old level;
+  Organization clears rather than retaining the new selection under that level.
+- Select a different concrete level and verify Organization clears.
 - Reject unrelated-org and non-Nation edits without mutating the position.
 
 ## 8. Observability

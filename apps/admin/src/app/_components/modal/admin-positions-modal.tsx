@@ -86,10 +86,13 @@ export default function AdminPositionsModal({
     schema: PositionInsertSchema,
   });
 
-  const clearedOrgTypeRef = useRef<PositionInsertFormType["orgType"]>(null);
+  const clearedSelectionRef = useRef<{
+    orgType: PositionInsertFormType["orgType"];
+    orgId: PositionInsertFormType["orgId"];
+  } | null>(null);
 
   useEffect(() => {
-    clearedOrgTypeRef.current = null;
+    clearedSelectionRef.current = null;
     const defaultOrgId = position
       ? (position.orgId ?? undefined)
       : data.defaultOrgId === null
@@ -278,9 +281,11 @@ export default function AdminPositionsModal({
                 placeholder="All"
                 onValueChange={(value) => {
                   if (value && value !== selectedOrgType) {
+                    const clearedSelection = clearedSelectionRef.current;
                     const isRestoringClearedLevel =
                       selectedOrgType == null &&
-                      value === clearedOrgTypeRef.current;
+                      value === clearedSelection?.orgType &&
+                      selectedOrgId === clearedSelection.orgId;
                     form.setValue(
                       "orgType",
                       value as (typeof OrgType)[number],
@@ -289,7 +294,7 @@ export default function AdminPositionsModal({
                     if (!isRestoringClearedLevel) {
                       form.setValue("orgId", null, { shouldDirty: true });
                     }
-                    clearedOrgTypeRef.current = null;
+                    clearedSelectionRef.current = null;
                   }
                 }}
                 options={
@@ -304,7 +309,10 @@ export default function AdminPositionsModal({
                   variant="ghost"
                   aria-label="Clear Org Level"
                   onClick={() => {
-                    clearedOrgTypeRef.current = selectedOrgType;
+                    clearedSelectionRef.current = {
+                      orgType: selectedOrgType,
+                      orgId: selectedOrgId,
+                    };
                     form.setValue("orgType", null, { shouldDirty: true });
                   }}
                 >
