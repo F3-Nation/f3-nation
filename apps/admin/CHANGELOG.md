@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.14.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.1...admin@2.14.0) (2026-12-05)
+
+
+### Features
+
+* **admin,auth,me:** report server errors to PostHog ([#1880](https://github.com/F3-Nation/f3-nation/issues/1880)) ([54421c8](https://github.com/F3-Nation/f3-nation/commit/54421c82892fd7ad86309d5ac2dc063daa1616f5))
+
+
+### Bug Fixes
+
+* **admin:** preserve organization drafts across background reloads ([#1975](https://github.com/F3-Nation/f3-nation/issues/1975)) ([8800098](https://github.com/F3-Nation/f3-nation/commit/88000988c725a901fd45784439567c70665658ef))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.20.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/validators bumped to 0.6.2
+
 ## [2.13.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.0...admin@2.13.1) (2026-12-01)
 
 
