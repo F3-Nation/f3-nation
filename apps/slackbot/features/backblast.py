@@ -12,7 +12,6 @@ from cryptography.fernet import Fernet
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     EventType,
     EventType_x_EventInstance,
@@ -544,7 +543,7 @@ def build_backblast_form(
                     event_instance_id=event_instance_id,
                     user_id=f3_user_id,
                     is_planned=True,
-                    attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # assign as Q
+                    attendance_type=Attendance_Type.q,
                 )
             )
         except Exception as e:
@@ -566,7 +565,8 @@ def build_backblast_form(
         attendance_records: List[Attendance] = DbManager.find_records(
             Attendance,
             [Attendance.event_instance_id == event_instance_id, Attendance.is_planned != already_saved],
-            joinedloads="all",
+            # Only the relationships the form reads, so the query joins no other tables.
+            joinedloads=[Attendance.slack_users, Attendance.user],
         )
         attendance_slack_dict = {
             r: next((s.slack_id for s in (r.slack_users or []) if s.slack_team_id == region_record.team_id), None)
@@ -822,6 +822,15 @@ def backblast_weather(event: EventInstance | None, location_id: int | None, logg
     )
 
 
+def _backblast_attendance_type(user: SlackUser, the_q: str | None, the_coq: list[str] | None) -> Attendance_Type:
+    """The type a backblast attendee is saved with: the Q, a Co-Q, or otherwise a PAX."""
+    if user.slack_id == the_q:
+        return Attendance_Type.q
+    if user.slack_id in (the_coq or []):
+        return Attendance_Type.co_q
+    return Attendance_Type.pax
+
+
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     create_or_edit = "create" if safe_get(body, "view", "callback_id") == actions.BACKBLAST_CALLBACK_ID else "edit"
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
@@ -1058,7 +1067,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=q_user.user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # assign as Q
+                attendance_type=Attendance_Type.q,
                 is_planned=True,
             )
         )
@@ -1145,15 +1154,14 @@ COUNT: {count}
             fields={EventType_x_EventInstance.event_type_id: event_type},
         )
 
-        attendance_types = [2 if u.slack_id == the_q else 3 if u.slack_id in (the_coq or []) else 1 for u in db_users]
         attendance_records = [
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=user.user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=attendance_type)],
+                attendance_type=_backblast_attendance_type(user, the_q, the_coq),
                 is_planned=False,
             )
-            for user, attendance_type in zip(db_users, attendance_types, strict=False)
+            for user in db_users
         ]
         DbManager.create_records(attendance_records)
 
@@ -1288,15 +1296,14 @@ COUNT: {count}
         fields={EventType_x_EventInstance.event_type_id: event_type},
     )  # TODO: handle multiple event types
 
-    attendance_types = [2 if u.slack_id == the_q else 3 if u.slack_id in (the_coq or []) else 1 for u in db_users]
     attendance_records = [
         Attendance(
             event_instance_id=event_instance_id,
             user_id=user.user_id,
-            attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=attendance_type)],
+            attendance_type=_backblast_attendance_type(user, the_q, the_coq),
             is_planned=False,
         )
-        for user, attendance_type in zip(db_users, attendance_types, strict=False)
+        for user in db_users
     ]
 
     DbManager.delete_records(

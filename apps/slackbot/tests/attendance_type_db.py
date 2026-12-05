@@ -25,7 +25,7 @@ from f3_data_models.models import (
     SlackUser,
     User,
 )
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 TEAM_ID = "T1"
@@ -44,8 +44,8 @@ SYNC_MIGRATION = Path(__file__).parents[3] / "packages/db/drizzle/0039_attendanc
 def create_schema(engine) -> None:
     """The full schema, the three attendance types, and the trigger that derives the column from link rows.
 
-    The trigger comes from its migration, so writers that still add link rows (Take Q, Assign Q) update
-    the column here as they do in production.
+    The trigger comes from its migration, so seeded link rows (`with_links=True`, as on a backfilled record)
+    set the column here as they do in production.
     """
     with engine.begin() as connection:
         connection.execute(text("CREATE EXTENSION citext"))
@@ -144,3 +144,9 @@ def planned_attendance(engine, event_id: int = 100) -> dict[int, Attendance_Type
             )
         ).all()
     return dict(rows)
+
+
+def link_row_count(engine) -> int:
+    """How many attendance type link rows exist, so a test can show a writer added none."""
+    with Session(engine) as session:
+        return session.scalar(select(func.count()).select_from(Attendance_x_AttendanceType))

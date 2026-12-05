@@ -1060,7 +1060,9 @@ class Attendance_x_AttendanceType(Base):
 
     __tablename__ = "attendance_x_attendance_types"
 
-    attendance_id: Mapped[int] = mapped_column(ForeignKey("attendance.id", onupdate="CASCADE"), primary_key=True)
+    attendance_id: Mapped[int] = mapped_column(
+        ForeignKey("attendance.id", onupdate="CASCADE", ondelete="CASCADE"), primary_key=True
+    )
     attendance_type_id: Mapped[int] = mapped_column(ForeignKey("attendance_types.id"), primary_key=True)
 
     attendance: Mapped["Attendance"] = relationship(back_populates="attendance_x_attendance_types")
@@ -1195,7 +1197,7 @@ class Attendance(Base):
         is_planned (bool): Whether this is planned attendance (True) vs actual attendance (False).
         attendance_type (Attendance_Type): The record's single type. While the attendance types link table
             exists, a database trigger derives it from the link rows and overwrites it whenever they change,
-            so a writer that sets this column must also write the matching link rows.
+            so a writer that changes a record's link rows must leave them agreeing with this column.
         meta (Optional[Dict[str, Any]]): Additional metadata for the attendance.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
@@ -1241,7 +1243,6 @@ class Attendance(Base):
     )
     attendance_types: Mapped[List[AttendanceType]] = relationship(
         secondary="attendance_x_attendance_types",
-        innerjoin=True,
         cascade="expunge",
         viewonly=True,
     )

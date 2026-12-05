@@ -12,7 +12,6 @@ import pytz
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     Org,
     Series_Exception,
@@ -337,15 +336,15 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
         try:
             if attendance_record:
                 if attendance_record[0].attendance_type != Attendance_Type.q:
-                    DbManager.create_record(
-                        Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
+                    DbManager.update_record(
+                        Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
                     )
             else:
                 DbManager.create_record(
                     Attendance(
                         event_instance_id=event_instance_id,
                         user_id=user_id,
-                        attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
+                        attendance_type=Attendance_Type.q,
                         is_planned=True,
                     )
                 )

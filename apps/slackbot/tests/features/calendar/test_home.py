@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 import pytest
 from f3_data_models.models import (
     PLANNED_Q_INDEX,
+    Attendance,
     Attendance_Type,
     EventType,
     Location,
@@ -122,8 +123,10 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
     # No saved Calendar Home view unless a test supplies one.
     monkeypatch.setattr(home, "get_calendar_home_view", lambda _slack_user_pk: None)
-    # Un-HC goes through the F3 API's attendance service.
-    monkeypatch.setattr(home, "_build_attendance_service", MagicMock())
+    # Un-HC goes through the F3 API's attendance service, which deletes a PAX's record.
+    attendance_service = MagicMock()
+    attendance_service.return_value.remove_hc.return_value = None
+    monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
     monkeypatch.setattr(
@@ -341,12 +344,19 @@ def test_open_q_slot_is_bold_and_take_q_leads_the_menu():
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
 
 
-def test_going_and_q_show_icons_and_offer_un_hc_and_edit_preblast():
+def test_going_and_q_show_icons_and_offer_edit_preblast_without_un_hc():
+    # A Q or Co-Q steps down with Take myself off Q, so the menu offers no Un-HC.
     view, _ = _render([_calendar_event(7, FUTURE, user_attending=True, user_q=True)])
 
     section = _event_blocks(view)[1]
     assert section["text"]["text"].endswith("Q: Chip · 3 HC · :muscle: :white_check_mark:")
-    assert _menu(section) == ["Un-HC", "Edit Preblast"]
+    assert _menu(section) == ["Edit Preblast"]
+
+
+def test_going_as_pax_offers_un_hc():
+    view, _ = _render([_calendar_event(7, FUTURE, user_attending=True)])
+
+    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "View Preblast"]
 
 
 def test_admin_menu_leads_with_hc_then_admin_actions():
@@ -824,10 +834,11 @@ def test_event_menu_hc_and_un_hc(option, expected):
     if expected == "create":
         attendance = database.create_record.call_args.args[0]
         assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-        assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
+        assert attendance.attendance_type == Attendance_Type.pax
+        assert attendance.attendance_x_attendance_types == []
         database.delete_records.assert_not_called()
     else:
-        # The API removes only the HC role, keeping a Q or Co-Q on the same attendance.
+        # The API client deletes a PAX's record; a Q or Co-Q keeps theirs.
         home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
         database.delete_records.assert_not_called()
         database.create_record.assert_not_called()
@@ -931,10 +942,10 @@ def _patch_home_event(monkeypatch, home, preblast_info=None):
 
 
 @pytest.mark.parametrize(
-    ("attendance_type", "inserts_q"),
+    ("attendance_type", "sets_q"),
     [(Attendance_Type.pax, True), (Attendance_Type.co_q, True), (Attendance_Type.q, False)],
 )
-def test_take_q_adds_q_link_only_when_attendance_is_not_q(monkeypatch, attendance_type, inserts_q):
+def test_take_q_sets_the_q_type_only_when_attendance_is_not_q(monkeypatch, attendance_type, sets_q):
     from features.calendar import home
 
     _patch_home_event(monkeypatch, home)
@@ -943,11 +954,13 @@ def test_take_q_adds_q_link_only_when_attendance_is_not_q(monkeypatch, attendanc
         database.find_records.return_value = [attendance]
         home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    if inserts_q:
-        [created] = [c.args[0] for c in database.create_record.call_args_list]
-        assert (created.attendance_id, created.attendance_type_id) == (9, 2)
+    database.create_record.assert_not_called()
+    if sets_q:
+        database.update_record.assert_called_once_with(
+            Attendance, 9, fields={Attendance.attendance_type: Attendance_Type.q}
+        )
     else:
-        database.create_record.assert_not_called()
+        database.update_record.assert_not_called()
 
 
 def _integrity_error(constraint: str) -> IntegrityError:
@@ -1154,12 +1167,12 @@ def test_selecting_the_home_region_in_the_search_adds_nothing():
     assert "more region" not in _summary(view)
 
 
-def test_q_of_another_regions_event_is_offered_edit_preblast():
+def test_q_of_another_regions_event_is_offered_edit_preblast_without_un_hc():
     view, _ = _render(
         [_calendar_event(7, FUTURE, user_attending=True, user_q=True, region_id=200)], admin=True, regions=[BROOK]
     )
 
-    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "Edit Preblast"]
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
 
 
 @pytest.mark.parametrize(
@@ -1463,7 +1476,8 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
 
     attendance = brook_event.database.create_record.call_args.args[0]
     assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-    assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
+    assert attendance.attendance_type == Attendance_Type.pax
+    assert attendance.attendance_x_attendance_types == []
     home.build_home_form.assert_called_once()
     # The preblast is rebuilt for Brook's workspace without looking the viewer up there.
     args = brook_event.build_preblast_info.call_args.args
@@ -1481,6 +1495,17 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
         "U_ACTOR",
     )
     assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
+
+
+def test_un_hc_by_a_leader_of_another_regions_event_changes_and_announces_nothing(brook_event):
+    # The API client keeps a Q's or Co-Q's record and returns it.
+    home._build_attendance_service.return_value.remove_hc.return_value = SimpleNamespace(id=1)
+
+    home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    home.build_home_form.assert_called_once()
 
 
 def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_workspace(brook_event):
@@ -1713,7 +1738,8 @@ def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
 
     attendance = brook_event.database.create_record.call_args.args[0]
     assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
-    assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [2]
+    assert attendance.attendance_type == Attendance_Type.q
+    assert attendance.attendance_x_attendance_types == []
     assert brook_event.target_client.chat_update.call_args.kwargs["channel"] == "C_T_200"
     home.post_hc_thread_reply.assert_not_called()
 
