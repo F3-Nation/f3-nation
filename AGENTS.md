@@ -87,10 +87,14 @@ release-please PR, follow
 [`.agents/skills/db-migration/SKILL.md`](.agents/skills/db-migration/SKILL.md)
 for any change to the database schema or migrations.
 
-When asked to write or edit comments or markdown, or to review a PR that
-touches comments or markdown, use
-[`.agents/skills/durable-docs/SKILL.md`](.agents/skills/durable-docs/SKILL.md)
-for the repo's durable documentation rules.
+Every comment, and every line of a committed markdown file, that you write or
+edit follows
+[`.agents/skills/durable-docs/SKILL.md`](.agents/skills/durable-docs/SKILL.md),
+even when the task isn't about docs and even if your tool does not load skills
+automatically. Before each commit, check what the diff adds or changes against
+its writing mode. When you review a PR, apply its review mode to every comment
+and markdown line the PR adds or changes; [`REVIEW.md`](REVIEW.md) makes that
+part of every review.
 
 To review a PR with inline comments, or to test one hands-on in a local
 sandbox, follow

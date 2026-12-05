@@ -403,6 +403,10 @@ Weigh each comment by these rules:
   claim against the PR head, and push back with evidence when it doesn't hold.
 - No performative agreement ("Great catch!"). State what changed, or why nothing did.
 - YAGNI: decline a suggestion that adds unused generality, and say why in the reply.
+- Every comment or markdown line a fix adds or edits follows
+  [`durable-docs`](../durable-docs/SKILL.md). The review conversation stays in its thread: a
+  fix never writes the reviewer's name, "per review", the PR number or what the code used to
+  do into the file.
 - **Pause:** if two comments conflict, or one is unclear, ask the user before changing code.
   _Unattended:_ change no code for it; reply in its thread with the question, @-mentioning the
   person who raised it (never a bot).
