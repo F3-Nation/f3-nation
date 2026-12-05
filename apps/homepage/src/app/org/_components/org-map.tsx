@@ -53,6 +53,7 @@ import {
   beginPinHoverGuard,
   clearPinHoverGuard,
   createPinHoverGuard,
+  PIN_HOVER_ARM_DISTANCE_PX,
   releaseBlockedPin,
   shouldOpenPinOnHover,
   shouldOpenPinOnMove,
@@ -71,9 +72,7 @@ import { SearchBox } from "./search-box";
 const PIN_FAN_RADIUS_PX = 18;
 
 // Square tap target around each 14px pin dot — finger-sized on phones.
-// Keep in sync with PIN_HOVER_ARM_DISTANCE_PX in pin-hover.ts: hover arms
-// after a move of this many pixels, which is enough to leave this hit box.
-const PIN_TAP_TARGET_PX = 32;
+const PIN_TAP_TARGET_PX = PIN_HOVER_ARM_DISTANCE_PX;
 
 // Matches the `org-wide` custom variant in globals.css: where the layout
 // switches from the phone overlay (floating search + bottom sheet) to the
@@ -210,6 +209,13 @@ function pointerFromLeafletEvent(
 ): PointerXY | null {
   if (!map) return null;
   const point = map.mouseEventToContainerPoint(event.originalEvent);
+  return { x: point.x, y: point.y };
+}
+
+/** A marker's current position in map-container pixels. */
+function pinCenterOf(map: L.Map | null, marker: L.Marker): PointerXY | null {
+  if (!map) return null;
+  const point = map.latLngToContainerPoint(marker.getLatLng());
   return { x: point.x, y: point.y };
 }
 
@@ -680,6 +686,7 @@ export default function OrgMap({
                 pinHoverGuardRef.current,
                 loc.locationId,
                 pointerFromLeafletEvent(mapRef.current, event),
+                pinCenterOf(mapRef.current, marker),
               )
             ) {
               void loadLocationInfo(loc.locationId);
@@ -695,6 +702,7 @@ export default function OrgMap({
                 pinHoverGuardRef.current,
                 loc.locationId,
                 pointerFromLeafletEvent(mapRef.current, event),
+                pinCenterOf(mapRef.current, marker),
               )
             ) {
               void loadLocationInfo(loc.locationId);
