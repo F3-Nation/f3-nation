@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import StatementError
 
 from scripts import auto_preblast_send, backblast_reminders, home_region_nudge, preblast_reminders, q_lineups
 from tests import log_privacy
@@ -135,12 +136,12 @@ def lineup(monkeypatch):
     return client, org, update, lambda: q_lineups.send_q_lineup_message(org, [], settings)
 
 
-@pytest.mark.parametrize("make_error", ERRORS)
-def test_failed_lineup_send_logs_privately_then_joins_and_resends(lineup, caplog, capsys, make_error):
+@pytest.mark.parametrize("code", ["not_in_channel", "channel_not_found"])
+def test_failed_lineup_send_logs_privately_then_joins_and_resends(lineup, caplog, capsys, code):
     client, org, update, send = lineup
-    client.chat_postMessage.side_effect = [make_error(), {"ts": "1700000000.000200"}]
+    client.chat_postMessage.side_effect = [log_privacy.slack_error(code), {"ts": "1700000000.000200"}]
 
-    send()
+    assert send() is True
 
     log_privacy.assert_private(caplog, capsys)
     (record,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed_retrying", level=logging.WARNING)
@@ -151,19 +152,177 @@ def test_failed_lineup_send_logs_privately_then_joins_and_resends(lineup, caplog
     assert org.meta == {"q_lineup_ts": "1700000000.000200"}
 
 
+@pytest.mark.parametrize("make_error", [log_privacy.database_error, lambda: RuntimeError(log_privacy.SENSITIVE_TEXT)])
+def test_lineup_send_error_that_is_not_from_slack_raises_without_a_resend(lineup, make_error):
+    client, org, update, send = lineup
+    client.chat_postMessage.side_effect = make_error()
+
+    with pytest.raises(type(client.chat_postMessage.side_effect)):
+        send()
+
+    assert client.chat_postMessage.call_count == 1
+    client.conversations_join.assert_not_called()
+
+
+def test_failed_lineup_ts_write_after_a_post_raises_without_posting_twice(lineup):
+    client, org, update, send = lineup
+    client.chat_postMessage.return_value = {"ts": "1700000000.000200"}
+    update.side_effect = log_privacy.database_error()
+
+    with pytest.raises(StatementError):
+        send()
+
+    assert client.chat_postMessage.call_count == 1
+    client.conversations_join.assert_not_called()
+
+
 def test_failed_lineup_resend_logs_privately_and_stops(lineup, caplog, capsys):
     client, org, update, send = lineup
-    client.chat_postMessage.side_effect = [log_privacy.slack_error("not_in_channel"), log_privacy.database_error()]
+    client.chat_postMessage.side_effect = [
+        log_privacy.slack_error("not_in_channel"),
+        log_privacy.slack_error("channel_not_found"),
+    ]
 
-    send()
+    assert send() is False
 
     log_privacy.assert_private(caplog, capsys)
     (retrying,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed_retrying", level=logging.WARNING)
     assert retrying.json_fields["slack_error"] == "not_in_channel"
     (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
-    assert (failed.json_fields["org_id"], failed.json_fields["error_type"]) == (21, "StatementError")
+    assert (failed.json_fields["org_id"], failed.json_fields["slack_error"]) == (21, "channel_not_found")
     assert client.chat_postMessage.call_count == 2
     update.assert_not_called()
+
+
+JOIN_REFUSED = "method_not_supported_for_channel_type"
+
+
+def test_failed_lineup_channel_join_logs_slack_error_and_stops(lineup, caplog, capsys):
+    client, org, update, send = lineup
+    client.chat_postMessage.side_effect = log_privacy.slack_error("not_in_channel")
+    client.conversations_join.side_effect = log_privacy.slack_error(JOIN_REFUSED)
+
+    assert send() is False
+
+    log_privacy.assert_private(caplog, capsys)
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert failed.json_fields["slack_error"] == JOIN_REFUSED
+    assert failed.json_fields["slack_method"] == "conversations.join"
+    assert failed.json_fields["channel_id"] == "C123"
+    assert (failed.json_fields["team_id"], failed.json_fields["org_id"]) == ("T123", 21)
+    assert client.chat_postMessage.call_count == 1
+    update.assert_not_called()
+
+
+def test_lineup_run_records_a_region_whose_channel_cannot_be_joined_and_sends_the_next(monkeypatch, caplog, capsys):
+    spaces = [
+        SimpleNamespace(
+            settings={
+                "team_id": team_id,
+                "org_id": org_id,
+                "send_q_lineups": True,
+                "send_q_lineups_method": "yes_for_all",
+                "send_q_lineups_channel": f"C{org_id}",
+            }
+        )
+        for team_id, org_id in (("T1", 1), ("T2", 2))
+    ]
+    db = q_lineups.DbManager
+    monkeypatch.setattr(db, "find_records", lambda *args, **kwargs: spaces)
+    monkeypatch.setattr(db, "get", lambda cls, org_id: SimpleNamespace(id=org_id, name="Region", meta={}))
+    monkeypatch.setattr(db, "update_record", MagicMock())
+    monkeypatch.setattr(q_lineups.PreblastList, "pull_data", lambda self, *args, **kwargs: None)
+    client = MagicMock()
+
+    def post(channel, **kwargs):
+        if channel == "C1":
+            raise log_privacy.slack_error("not_in_channel")
+        return {"ts": "1700000000.000300"}
+
+    client.chat_postMessage.side_effect = post
+    client.conversations_join.side_effect = log_privacy.slack_error(JOIN_REFUSED)
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda *args, **kwargs: client)
+
+    with pytest.raises(RuntimeError, match="skipped for 1 workspace"):
+        q_lineups.send_lineups(force=True)
+
+    log_privacy.assert_private(caplog, capsys)
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert (failed.json_fields["team_id"], failed.json_fields["org_id"]) == ("T1", 1)
+    assert failed.json_fields["slack_error"] == JOIN_REFUSED
+    assert [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list] == ["C1", "C2"]
+
+
+@pytest.fixture
+def unjoinable_lineup_signup(monkeypatch):
+    """A lineup signup whose refresh hits a channel the bot can't join; returns (client, create_record, click)."""
+    org = MagicMock(id=21, parent_id=1, meta={})  # hashable, as the handler groups events by org in a set
+    org.name = "AO"
+    item = SimpleNamespace(
+        event=SimpleNamespace(id=100, start_date=current_date_cst(), start_time="0530", series_exception=None),
+        event_type=SimpleNamespace(name="Bootcamp"),
+        org=org,
+        q_name=None,
+    )
+
+    def pull_data(self, *args, **kwargs):
+        self.items = [item]
+
+    monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data)
+    monkeypatch.setattr(q_lineups, "get_user", lambda *args, **kwargs: SimpleNamespace(user_id=7))
+    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: [])
+    create = MagicMock()
+    monkeypatch.setattr(q_lineups.DbManager, "create_record", create)
+    client = MagicMock()
+    client.chat_update.side_effect = log_privacy.slack_error("not_in_channel")
+    client.conversations_join.side_effect = log_privacy.slack_error(JOIN_REFUSED)
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda *args, **kwargs: client)
+    body = {
+        "actions": [{"value": "100"}],
+        "user": {"id": "U_SYNTHETIC_Q"},
+        "channel": {"id": "C123"},
+        "message": {
+            "ts": "1700000000.000100",
+            "metadata": {"event_payload": {"send_q_lineups_method": "yes_for_all"}},
+        },
+    }
+    settings = SlackSettings(team_id="T123", send_q_lineups_method="yes_for_all", send_q_lineups_channel="C123")
+    return (
+        client,
+        create,
+        lambda: q_lineups.handle_lineup_signup(body, client, logging.getLogger("tests.signup"), {}, settings),
+    )
+
+
+def test_lineup_signup_is_kept_and_the_member_is_told_by_dm_when_the_lineup_channel_cannot_be_joined(
+    unjoinable_lineup_signup, caplog, capsys
+):
+    client, create, click = unjoinable_lineup_signup
+
+    click()
+
+    log_privacy.assert_private(caplog, capsys)
+    create.assert_called_once()
+    assert create.call_args.args[0].event_instance_id == 100
+    client.chat_update.assert_called_once()
+    client.chat_postEphemeral.assert_not_called()
+    client.chat_postMessage.assert_called_once_with(channel="U_SYNTHETIC_Q", text=q_lineups.LINEUP_NOT_REFRESHED_TEXT)
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert failed.json_fields["slack_error"] == JOIN_REFUSED
+    assert failed.json_fields["team_id"] == "T123"
+
+
+def test_failed_lineup_signup_dm_is_logged_and_the_signup_kept(unjoinable_lineup_signup, caplog, capsys):
+    client, create, click = unjoinable_lineup_signup
+    client.chat_postMessage.side_effect = log_privacy.slack_error("cannot_dm_bot")
+
+    click()
+
+    log_privacy.assert_private(caplog, capsys)
+    create.assert_called_once()
+    (notice,) = log_privacy.error_events(caplog, "slack.q_lineups.signup_notice_failed")
+    assert (notice.json_fields["team_id"], notice.json_fields["event_id"]) == ("T123", 100)
+    assert notice.json_fields["slack_error"] == "cannot_dm_bot"
 
 
 @pytest.mark.parametrize("make_error", ERRORS)
