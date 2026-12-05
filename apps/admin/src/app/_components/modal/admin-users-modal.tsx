@@ -250,7 +250,11 @@ export default function UserModal({
             ? err.code === "CONFLICT"
               ? "This profile or its home region changed. Reloading the latest values replaces your unsaved edits."
               : err.code === "UNAUTHORIZED"
-                ? "You are not authorized to update this user"
+                ? // ORPCError fills a missing message with the code's default.
+                  err.message &&
+                  err.message !== new ORPCError("UNAUTHORIZED").message
+                  ? err.message
+                  : "You are not authorized to update this user"
                 : err.message || "Failed to update user"
             : "Failed to update user",
         );
