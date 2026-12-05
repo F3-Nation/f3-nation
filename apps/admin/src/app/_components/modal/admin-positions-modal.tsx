@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
@@ -77,12 +77,19 @@ export default function AdminPositionsModal({
   const router = useRouter();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedOrgOption, setSelectedOrgOption] = useState<{
+    value: string;
+    label: string;
+  } | null>(null);
 
   const form = useForm({
     schema: PositionInsertSchema,
   });
 
+  const clearedOrgTypeRef = useRef<PositionInsertFormType["orgType"]>(null);
+
   useEffect(() => {
+    clearedOrgTypeRef.current = null;
     const defaultOrgId = position
       ? (position.orgId ?? undefined)
       : data.defaultOrgId === null
@@ -102,6 +109,8 @@ export default function AdminPositionsModal({
   const isEditing = !!position?.id;
 
   const selectedOrgType = form.watch("orgType");
+  const selectedOrgId = form.watch("orgId");
+  const formPositionId = form.watch("id");
 
   // This dropdown needs every editable org, not one page of them — org.all
   // is capped server-side (see pagination.ts), so page through it instead
@@ -109,6 +118,7 @@ export default function AdminPositionsModal({
   const { data: editableOrgs } = useFetchAllPages({
     path: ["org", "all"],
     queryKey: ["org.all.everyEditable", selectedOrgType],
+    enabled: data.id == null || formPositionId === data.id,
     fetchPage: async ({ pageIndex, pageSize }) => {
       const { orgs, total } = await client.org.all({
         orgTypes: selectedOrgType ? [selectedOrgType] : [...OrgType],
@@ -146,8 +156,23 @@ export default function AdminPositionsModal({
       });
     }
 
+    if (
+      selectedOrgOption &&
+      selectedOrgOption.value === selectedOrgId?.toString() &&
+      !options.some((option) => option.value === selectedOrgOption.value)
+    ) {
+      options.push(selectedOrgOption);
+    }
+
     return options;
-  }, [editableOrgs, isNationAdmin, selectedOrgType, position]);
+  }, [
+    editableOrgs,
+    isNationAdmin,
+    selectedOrgType,
+    position,
+    selectedOrgId,
+    selectedOrgOption,
+  ]);
 
   const actionText = isEditing ? "update" : "add";
   const actionTextPast = isEditing ? "updated" : "added";
@@ -253,12 +278,18 @@ export default function AdminPositionsModal({
                 placeholder="All"
                 onValueChange={(value) => {
                   if (value && value !== selectedOrgType) {
+                    const isRestoringClearedLevel =
+                      selectedOrgType == null &&
+                      value === clearedOrgTypeRef.current;
                     form.setValue(
                       "orgType",
                       value as (typeof OrgType)[number],
                       { shouldDirty: true },
                     );
-                    form.setValue("orgId", null, { shouldDirty: true });
+                    if (!isRestoringClearedLevel) {
+                      form.setValue("orgId", null, { shouldDirty: true });
+                    }
+                    clearedOrgTypeRef.current = null;
                   }
                 }}
                 options={
@@ -272,9 +303,10 @@ export default function AdminPositionsModal({
                   type="button"
                   variant="ghost"
                   aria-label="Clear Org Level"
-                  onClick={() =>
-                    form.setValue("orgType", null, { shouldDirty: true })
-                  }
+                  onClick={() => {
+                    clearedOrgTypeRef.current = selectedOrgType;
+                    form.setValue("orgType", null, { shouldDirty: true });
+                  }}
                 >
                   Clear Org Level
                 </Button>
@@ -315,6 +347,7 @@ export default function AdminPositionsModal({
                             next === NATIONAL_ORG_VALUE ||
                             next === ""
                           ) {
+                            setSelectedOrgOption(null);
                             field.onChange(null);
                             return;
                           }
@@ -323,6 +356,11 @@ export default function AdminPositionsModal({
                             toast.error("Invalid organization");
                             return;
                           }
+                          setSelectedOrgOption(
+                            orgOptions.find(
+                              (option) => option.value === next,
+                            ) ?? null,
+                          );
                           field.onChange(orgId);
                         }}
                         isMulti={false}

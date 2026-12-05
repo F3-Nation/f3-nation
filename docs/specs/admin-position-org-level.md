@@ -22,7 +22,7 @@ any organization level; ownership still controls who can edit it.
 ## 4. Acceptance criteria (testable, non-contradictory)
 
 - **AC-1** — Clearing Org Level displays All and saves `orgType: null`.
-- **AC-2** — Clearing the level preserves the position’s saved Organization and its
+- **AC-2** — Clearing the level preserves the selected Organization and its
   displayed name, including while organization options load.
 - **AC-3** — An editor on the owning organization can clear the level; an
   editor of another organization receives `UNAUTHORIZED` and changes no data.
@@ -30,6 +30,8 @@ any organization level; ownership still controls who can edit it.
   the API; the editor UI requires a nation administrator.
 - **AC-5** — Only nation administrators see the Nation level and the
   Organization clear control.
+- **AC-6** — Restoring the concrete level selected immediately before clearing
+  preserves Organization; selecting a different concrete level clears Organization.
 
 ## 5. Roles & authorization (RBAC)
 

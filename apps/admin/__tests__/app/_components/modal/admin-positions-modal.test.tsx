@@ -189,6 +189,7 @@ describe("Position ID field", () => {
       const id = screen.getByPlaceholderText<HTMLInputElement>("ID");
       expect(id.disabled).toBe(true);
       expect(id.value).toBe("");
+      expect(mocks.all).not.toHaveBeenCalled();
 
       await act(async () => {
         resolvePosition({
@@ -297,6 +298,153 @@ describe("Territory positions", () => {
 });
 
 describe("All org levels", () => {
+  it("keeps an unsaved organization's label while all-level options load", async () => {
+    let resolveAll!: (value: unknown) => void;
+    const allLookup = new Promise((resolve) => {
+      resolveAll = resolve;
+    });
+    mocks.all.mockImplementation(async (input) => {
+      const { orgTypes } = input as { orgTypes: string[] };
+      if (orgTypes.length > 1) return allLookup;
+      return {
+        orgs: [
+          { id: 42, name: "Saved Region" },
+          { id: 43, name: "Selected Region" },
+        ],
+        total: 2,
+      };
+    });
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "Region Q",
+        orgType: "region",
+        orgId: 42,
+        orgName: "Saved Region",
+        isActive: true,
+      },
+    });
+    mount(7);
+    await screen.findByRole("option", { name: "Selected Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "43" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "43",
+    );
+    expect(
+      screen.getByRole("option", { name: "Selected Region" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: null, orgId: 43 }),
+        expect.anything(),
+      ),
+    );
+    await act(async () => {
+      resolveAll({ orgs: [{ id: 43, name: "Selected Region" }], total: 1 });
+      await allLookup;
+    });
+  });
+
+  it("clears ownership when choosing a different level after clearing", async () => {
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "Region Q",
+        orgType: "region",
+        orgId: 42,
+        orgName: "Example Region",
+        isActive: true,
+      },
+    });
+    mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+        "region",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "ao" },
+    });
+    await screen.findByRole("option", { name: "Example Territory" });
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "",
+    );
+  });
+
+  it.each([false, true])(
+    "preserves ownership when restoring a cleared level (nation admin: %s)",
+    async (nationAdmin) => {
+      mocks.isNationAdmin = nationAdmin;
+      mocks.byId.mockResolvedValue({
+        position: {
+          id: 7,
+          name: "Region Q",
+          orgType: "region",
+          orgId: 42,
+          orgName: "Example Region",
+          isActive: true,
+        },
+      });
+      mount(7);
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText<HTMLSelectElement>("Org Level").value,
+        ).toBe("region"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+      fireEvent.change(screen.getByLabelText("Org Level"), {
+        target: { value: "region" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() =>
+        expect(mocks.save).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+          expect.anything(),
+        ),
+      );
+    },
+  );
+
+  it("ignores an empty level selection without clearing ownership", async () => {
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "Region Q",
+        orgType: "region",
+        orgId: 42,
+        orgName: "Example Region",
+        isActive: true,
+      },
+    });
+    mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+        "region",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "" },
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+      "region",
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "42",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it("clears the organization when selecting a different concrete level", async () => {
     mocks.byId.mockResolvedValue({
       position: {
