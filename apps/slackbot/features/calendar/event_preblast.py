@@ -57,6 +57,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     get_user,
     get_user_names,
+    log_error_event,
     parse_rich_block,
     replace_user_channel_ids,
     safe_convert,
@@ -457,7 +458,7 @@ def build_event_preblast_form(
             update_view_id,
         )
     except Exception as e:
-        logger.exception(f"Error building preblast form for event {event_instance_id}: {e}")
+        log_error_event(logger, "slack.preblast.form_build_failed", e, event_instance_id=event_instance_id)
         # Update the loading screen with an error message so it doesn't stay stuck
         from slack_sdk.models.blocks import SectionBlock
         from slack_sdk.models.blocks.basic_components import MarkdownTextObject
@@ -790,8 +791,8 @@ def _upload_preblast_image(
             bucket_name="event_instance_images",
             file_name=f"{event_instance_id}_{source_file_id}_preblast",
         )
-    except Exception:
-        logger.exception("Error uploading preblast image for event %s", event_instance_id)
+    except Exception as e:
+        log_error_event(logger, "slack.preblast.image_upload_failed", e, event_instance_id=event_instance_id)
         return None
     if not file_list:
         logger.error(f"Preblast image upload for event {event_instance_id} produced no file")
@@ -1149,10 +1150,10 @@ def build_preblast_info(
             for su in slack_users:
                 attendance_slack_dict[su.user_id] = su.slack_id
         except Exception as e:
-            message = f"Failed to resolve Slack user IDs for attendance on event {event_instance_id}: {e}"
-            if logger:
-                logger.exception(message)
-            raise RuntimeError(message) from e
+            log_error_event(
+                logger, "slack.preblast.attendance_slack_ids_failed", e, event_instance_id=event_instance_id
+            )
+            raise RuntimeError(f"Failed to resolve Slack user IDs for attendance on event {event_instance_id}") from e
 
     # Build action blocks as plain dicts
     action_blocks: list[dict[str, Any]] = []

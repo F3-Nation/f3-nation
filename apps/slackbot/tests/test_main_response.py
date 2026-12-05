@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from unittest.mock import MagicMock, patch
@@ -9,7 +10,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from features import backblast, positions
 from features.calendar import ao, event_instance, home, series
+from infrastructure.api_client.exceptions import F3ApiError
 from main import main_response
+from tests import log_privacy
 from utilities.routing import MAIN_MAPPER
 from utilities.slack import actions
 
@@ -202,3 +205,55 @@ def test_slack_handler_failure_logs_only_sanitized_error_code():
     logged_values = " ".join(str(value) for call in logger.error.call_args_list for value in call.args)
     assert "SECRET_EVENT_NAME" not in logged_values
     assert "slack.com/api" not in logged_values
+
+
+def _dispatch_failing_handler(error, caplog, region_error=None):
+    handler = MagicMock(side_effect=error)
+    handler.__name__ = "failing_handler"
+    body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T123"}}
+    region = MagicMock(side_effect=region_error) if region_error else MagicMock()
+    with (
+        patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (handler, False, False)}}),
+        patch("main.get_region_record", region),
+        patch("main.send_error_response") as send_error_response,
+    ):
+        main_response(body, logging.getLogger("test_main_response"), MagicMock(), MagicMock(), {})
+    send_error_response.assert_called_once()
+    return handler
+
+
+@pytest.mark.parametrize("make_error", [log_privacy.database_error, lambda: RuntimeError(log_privacy.SENSITIVE_TEXT)])
+def test_handler_failure_logs_where_it_failed_without_the_message(make_error, caplog, capsys):
+    _dispatch_failing_handler(make_error(), caplog)
+
+    log_privacy.assert_private(caplog, capsys)
+    (record,) = log_privacy.error_events(caplog, "slack.request.handler_failed")
+    fields = record.json_fields
+    assert (fields["request_type"], fields["handler"], fields["team_id"]) == ("shortcut", "failing_handler", "T123")
+    assert fields["error_type"] in {"StatementError", "RuntimeError"}
+    assert "main.py" in fields["error_stack"]
+    assert "status_code" not in fields
+
+
+def test_f3_api_failure_logs_its_status_code_not_its_detail(caplog, capsys):
+    _dispatch_failing_handler(F3ApiError(409, log_privacy.SENSITIVE_TEXT), caplog)
+
+    log_privacy.assert_private(caplog, capsys)
+    (record,) = log_privacy.error_events(caplog, "slack.request.handler_failed")
+    assert (record.json_fields["error_type"], record.json_fields["status_code"]) == ("F3ApiError", 409)
+
+
+def test_region_record_failure_logs_privately_and_still_runs_the_handler(caplog, capsys):
+    handler = MagicMock()
+    body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T123"}}
+    with (
+        patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (handler, False, False)}}),
+        patch("main.get_region_record", side_effect=log_privacy.database_error()),
+    ):
+        main_response(body, logging.getLogger("test_main_response"), MagicMock(), MagicMock(), {})
+
+    handler.assert_called_once()
+    assert handler.call_args.kwargs["region_record"].team_id == "T123"
+    log_privacy.assert_private(caplog, capsys)
+    (record,) = log_privacy.error_events(caplog, "slack.request.region_record_failed", level=logging.WARNING)
+    assert (record.json_fields["team_id"], record.json_fields["error_type"]) == ("T123", "StatementError")
