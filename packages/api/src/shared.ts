@@ -27,6 +27,7 @@ import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 import { getTrustedClientIp } from "@acme/shared/common/client-ip";
 import { isDevelopment } from "@acme/shared/common/constants";
 import { Client, Header } from "@acme/shared/common/enums";
+import { ACT_AS_USER_SCOPE } from "@acme/shared/common/oauth-scopes";
 
 import {
   ACT_FOR_USERS_ROLE,
@@ -713,14 +714,27 @@ async function getSessionFromJWT(token: string): Promise<Session | null> {
 
   // A trusted issuer signs access tokens for every registered OAuth client,
   // third-party apps included. Without this check, any app a user signs in
-  // to could call the API as that user, with their roles.
+  // to could call the API as that user, with their roles. A client is
+  // trusted either by holding the f3:act_as_user scope (#1630 — the scope
+  // is granted per-client on auth3, so this reads the same way a role would)
+  // or, while that migration is in progress, by being on the legacy
+  // AUTH_TRUSTED_CLIENT_IDS allowlist. Both are logged so the allowlist can
+  // be dropped once logs show only the scope path.
   const clientId = payload.client_id;
-  if (typeof clientId !== "string" || !authClientIds.has(clientId)) {
+  const scope = payload.scope;
+  const hasActAsUserScope =
+    typeof scope === "string" && scope.split(" ").includes(ACT_AS_USER_SCOPE);
+  const clientIdTrusted =
+    typeof clientId === "string" && authClientIds.has(clientId);
+  if (!hasActAsUserScope && !clientIdTrusted) {
     logWarn("api.auth.client_not_trusted", {
       clientId: typeof clientId === "string" ? clientId.slice(0, 200) : null,
     });
     return null;
   }
+  logInfo("api.auth.client_trusted", {
+    via: hasActAsUserScope ? "scope" : "allowlist",
+  });
 
   const userId = Number(payload.sub);
   if (!userId) return null;
