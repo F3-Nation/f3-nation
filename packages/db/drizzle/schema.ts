@@ -19,6 +19,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -399,6 +400,11 @@ export const attendance = pgTable(
       table.isPlanned,
       table.eventInstanceId,
     ),
+    // One planned Q per event instance. Actual (backblast) attendance may
+    // record several Qs.
+    uniqueIndex("attendance_planned_q_event_instance_id_key")
+      .on(table.eventInstanceId)
+      .where(sql`is_planned AND attendance_type = 'q'::attendance_type`),
   ],
 );
 
