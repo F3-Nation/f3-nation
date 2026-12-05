@@ -565,8 +565,7 @@ def build_backblast_form(
         attendance_records: List[Attendance] = DbManager.find_records(
             Attendance,
             [Attendance.event_instance_id == event_instance_id, Attendance.is_planned != already_saved],
-            # Only what the form reads: loading every relationship inner-joins the attendance type link rows,
-            # which drops the records saved without them.
+            # Only the relationships the form reads, so the query joins no other tables.
             joinedloads=[Attendance.slack_users, Attendance.user],
         )
         attendance_slack_dict = {
