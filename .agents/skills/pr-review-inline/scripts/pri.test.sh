@@ -62,7 +62,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 PRI_SOURCE_ONLY=1 source "$pri"
 set +e
 
-depth_of() { printf '%b' "$1" | pick_depth "${2:-}" "${3:-false}" | sed -n 's/^DEPTH=//p'; }
+depth_of() { printf '%b' "$1" | pick_depth "${2:-}" "${3:-false}" "${4:-}" | sed -n 's/^DEPTH=//p'; }
 seats_of() { printf '%b' "$1" | pick_depth "" false | sed -n 's/^SEATS=//p'; }
 
 assert_eq "200 changed lines get one seat" one "$(depth_of '150\t50\tapps/map/src/page.tsx\n')"
@@ -76,6 +76,7 @@ assert_eq "lockfile lines don't count toward the tier" two "$(depth_of '10\t0\ta
 assert_eq "a dependency change is never one seat" two "$(depth_of '2\t2\tapps/map/package.json\n')"
 assert_eq "prose only gets the docs seat" docs "$(depth_of '900\t0\tdocs/testing.md\n3\t0\tREADME.md\n')"
 assert_eq "prose with a lockfile is not docs-only" two "$(depth_of '9\t0\tdocs/testing.md\n40\t2\tpnpm-lock.yaml\n')"
+assert_eq "a caller's line count sets the size" one "$(depth_of '400\t400\tsrc/a.ts\n' "" false 0)"
 assert_eq "prose with code is not docs-only" one "$(depth_of '9\t0\tdocs/testing.md\n3\t0\tapps/map/src/a.ts\n')"
 assert_eq "agent instructions are never one seat" two "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
 assert_eq "agent instructions are never docs-only" two "$(depth_of '3\t1\tAGENTS.md\n')"
@@ -383,6 +384,7 @@ git checkout -q main
 echo "$moved_sha" >"$GH_STUB/head"
 out=$(bash "$pri" prepare 7 --dry-run 2>&1)
 assert_eq "moving a script out of scripts/ is still a scripts change" two "$(val "$out" DEPTH)"
+assert_eq "a moved file's unchanged lines don't count toward the size" 0 "$(sed -n "s/^LINES=//p" "$(val "$out" RUN_DIR)/depth.env")"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 
 # a pinned run with no earlier review cuts off at the next commit that follows the pinned one,

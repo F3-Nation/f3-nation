@@ -68,6 +68,7 @@ st_set() {
 
 # Reads `git diff --numstat` on stdin; prints DEPTH, DEPTH_REASON, SEATS, LINES and FILES.
 # $1: gated reason ("" when not gated)   $2: "true" for a cross-repository target
+# $3: changed-line count to size by, when the caller counted it another way (optional)
 pick_depth() {
   local gated="$1" cross="$2" adds dels path lower rel
   local lines=0 files=0 nonprose=0 agent=0 auth=0 db=0 safety=0
@@ -103,6 +104,7 @@ pick_depth() {
       [[ "$lower" =~ ^scripts/ ]] || [[ "$lower" =~ (dockerfile|docker-compose|next\.config\.|\.env) ]]; } && safety=1
     :
   done
+  [ -z "${3:-}" ] || lines="$3"
 
   local depth reason
   if [ "$nonprose" -eq 0 ] && [ -z "$gated" ] && [ "$files" -gt 0 ]; then
@@ -409,7 +411,13 @@ cmd_prepare() {
   git -C "$top" -c core.quotepath=off diff "$diff_base" "$ref" >"$run/diff.patch"
   git -C "$top" -c core.quotepath=off diff --numstat --no-renames "$diff_base" "$ref" >"$run/numstat.tsv"
   git -C "$top" -c core.quotepath=off diff -U0 "$merge_base" "$ref" | diff_ranges >"$run/ranges.tsv"
-  pick_depth "$gated" "$cross" <"$run/numstat.tsv" >"$run/depth.env"
+  # Paths come from the list without renames, so a moved file is classified under both names.
+  # Size comes from the rename-aware count, so moving a file doesn't count its lines twice.
+  local sized
+  sized=$(git -C "$top" -c core.quotepath=off diff --numstat -M "$diff_base" "$ref" | awk -F'\t' '
+    tolower($3) !~ /(^|\/)(pnpm-lock\.yaml|uv\.lock|package-lock\.json)}?$/ { n += ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2) }
+    END { print n + 0 }')
+  pick_depth "$gated" "$cross" "$sized" <"$run/numstat.tsv" >"$run/depth.env"
   local depth reason seats lines files
   depth=$(sed -n 's/^DEPTH=//p' "$run/depth.env")
   reason=$(sed -n 's/^DEPTH_REASON=//p' "$run/depth.env")
