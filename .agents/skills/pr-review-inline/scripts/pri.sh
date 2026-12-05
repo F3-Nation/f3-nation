@@ -375,7 +375,8 @@ cmd_prepare() {
     [ -n "$cutoff" ] || cutoff=$(jq -r --arg s "$head_sha" --arg me "$me" --arg m "$MARK" \
       'select(.user == $me and (.body | contains($m)) and (.body | contains($s))) | .at' "$run/conversation.jsonl" | sort | head -1)
     if [ -z "$cutoff" ]; then
-      next=$(git -C "$top" rev-list --reverse "$head_sha..$pr_head" | head -1)
+      # --ancestry-path: a merged-in commit can be older than the pinned one without following it.
+      next=$(git -C "$top" rev-list --reverse --ancestry-path "$head_sha..$pr_head" | head -1)
       [ -z "$next" ] || cutoff=$(TZ=UTC git -C "$top" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$next")
     fi
     cutoff="${cutoff:-9999}"
@@ -384,9 +385,11 @@ cmd_prepare() {
     done
     jq -c --arg keep "$keep" --arg m "<!-- pr-review-inline" --arg cutoff "$cutoff" \
       'select((.body | contains($m) | not) and .at < $cutoff and (.sha as $s | $keep | split(" ") | index($s)))' \
-      "$run/inline.jsonl" >"$run/inline.pinned" && mv "$run/inline.pinned" "$run/inline.jsonl"
+      "$run/inline.jsonl" >"$run/inline.pinned" || die "couldn't filter the review comments for the pinned commit"
+    mv "$run/inline.pinned" "$run/inline.jsonl"
     jq -c --arg m "<!-- pr-review-inline" --arg cutoff "$cutoff" 'select((.body | contains($m) | not) and .at < $cutoff)' \
-      "$run/conversation.jsonl" >"$run/conversation.pinned" && mv "$run/conversation.pinned" "$run/conversation.jsonl"
+      "$run/conversation.jsonl" >"$run/conversation.pinned" || die "couldn't filter the conversation for the pinned commit"
+    mv "$run/conversation.pinned" "$run/conversation.jsonl"
   fi
   existing_lines >"$run/existing.txt"
 

@@ -385,6 +385,27 @@ out=$(bash "$pri" prepare 7 --dry-run 2>&1)
 assert_eq "moving a script out of scripts/ is still a scripts change" two "$(val "$out" DEPTH)"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 
+# a pinned run with no earlier review cuts off at the next commit that follows the pinned one,
+# not at an older commit a merge brought in
+git checkout -q -b pinned main
+printf 'p\n' >src/p.ts && git add src/p.ts
+GIT_AUTHOR_DATE=2026-01-03T00:00:00Z GIT_COMMITTER_DATE=2026-01-03T00:00:00Z git commit -qm pinned
+pinned_sha=$(git rev-parse HEAD)
+git checkout -q -b side main
+printf 's\n' >src/s.ts && git add src/s.ts
+GIT_AUTHOR_DATE=2026-01-02T00:00:00Z GIT_COMMITTER_DATE=2026-01-02T00:00:00Z git commit -qm side
+git checkout -q pinned
+GIT_AUTHOR_DATE=2026-01-05T00:00:00Z GIT_COMMITTER_DATE=2026-01-05T00:00:00Z git merge -q --no-ff -m merge side
+git push -q origin "+pinned:refs/pull/7/head"
+git rev-parse HEAD >"$GH_STUB/head"
+git checkout -q main
+jq -cn --arg s "$pinned_sha" '{path: "src/p.ts", line: 1, sha: $s, at: "2026-01-04T00:00:00Z", user: "bot", reply: false, body: "raised before the next commit"}' >"$GH_STUB/inline.jsonl"
+out=$(bash "$pri" prepare 7 --at "$pinned_sha" 2>&1)
+assert_eq "a merged-in older commit doesn't move a pinned run's cutoff earlier" \
+  "src/p.ts:1 — @bot: raised before the next commit" "$(cat "$(val "$out" EXISTING)")"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+: >"$GH_STUB/inline.jsonl"
+
 # a failed prepare leaves nothing behind
 echo 0000000000000000000000000000000000000000 >"$GH_STUB/head"
 out=$(bash "$pri" prepare 7 --dry-run 2>&1)
