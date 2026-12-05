@@ -1,0 +1,246 @@
+// Tests for scripts/review-usage.mjs: which sessions count as a review run, how
+// their tokens are tallied and weighted, and what the report prints.
+// Run: node --test scripts/review-usage.test.mjs
+import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  collect,
+  median,
+  parseArgs,
+  readTranscript,
+  render,
+  sessionRow,
+  summarize,
+  weighted,
+} from "./review-usage.mjs";
+
+const usage = (input, cacheWrite, cacheRead, output) => ({
+  input_tokens: input,
+  cache_creation_input_tokens: cacheWrite,
+  cache_read_input_tokens: cacheRead,
+  output_tokens: output,
+});
+const command = (skill, args) => ({
+  type: "user",
+  message: {
+    content: `<command-name>/${skill}</command-name><command-args>${args}</command-args>`,
+  },
+});
+const reply = (id, use, extra = {}) => ({
+  type: "assistant",
+  timestamp: "2026-03-04T10:00:00Z",
+  message: { id, model: "claude-opus-5-5", usage: use, content: [] },
+  ...extra,
+});
+const lines = (...entries) => entries.map((e) => JSON.stringify(e)).join("\n");
+// Four replies, the fewest a session needs to count as a run.
+const fourReplies = () =>
+  [1, 2, 3, 4].map((n) => reply(`m${n}`, usage(100, 0, 1000, 10)));
+
+test("weighted prices each kind of token against plain input", () => {
+  assert.equal(
+    weighted({ input: 100, cacheWrite: 100, cacheRead: 100, output: 100 }),
+    100 + 125 + 10 + 500,
+  );
+});
+
+test("a response written once per content block is counted once", () => {
+  const read = readTranscript(
+    lines(
+      reply("a", usage(10, 0, 0, 1)),
+      reply("a", usage(10, 0, 0, 7)),
+      reply("b", usage(5, 0, 0, 2)),
+    ),
+  );
+  assert.equal(read.main.calls, 2);
+  assert.equal(read.main.input, 15);
+  assert.equal(read.main.output, 9);
+});
+
+test("context sizes come from the first and the largest request", () => {
+  const read = readTranscript(
+    lines(reply("a", usage(10, 20, 30, 1)), reply("b", usage(10, 0, 400, 1))),
+  );
+  assert.equal(read.main.startContext, 60);
+  assert.equal(read.main.maxContext, 410);
+});
+
+test("sub-agent turns inside the main transcript are tallied apart", () => {
+  const read = readTranscript(
+    lines(
+      reply("a", usage(10, 0, 0, 1)),
+      reply("s", usage(70, 0, 0, 3), { isSidechain: true }),
+    ),
+  );
+  assert.equal(read.main.input, 10);
+  assert.equal(read.side.input, 70);
+});
+
+test("a typed command and a Skill tool call both count as runs", () => {
+  const read = readTranscript(
+    lines(
+      command("pr-review-inline", "https://github.com/o/r/pull/42 --dry-run"),
+      {
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              name: "Skill",
+              input: { skill: "pr-local-test", args: "#7" },
+            },
+          ],
+        },
+      },
+    ),
+  );
+  assert.deepEqual(read.runs, [
+    { skill: "pr-review-inline", pr: 42, dryRun: true },
+    { skill: "pr-local-test", pr: 7, dryRun: false },
+  ]);
+});
+
+test("other skills and a partial last line are ignored", () => {
+  const read = readTranscript(
+    `${lines(command("release", "12"))}\n{"type":"assis`,
+  );
+  assert.deepEqual(read.runs, []);
+});
+
+test("a session row adds sub-agent transcripts to the reviewers' share", () => {
+  const sub = lines(
+    reply("s1", usage(60000, 0, 0, 100), { isSidechain: true }),
+    reply("s2", usage(0, 0, 60000, 100), { isSidechain: true }),
+  );
+  const row = sessionRow(
+    lines(command("pr-review-inline", "42"), ...fourReplies()),
+    [sub, sub],
+  );
+  assert.equal(row.skill, "pr-review-inline");
+  assert.equal(row.pr, 42);
+  assert.equal(row.date, "2026-03-04");
+  assert.equal(row.model, "opus-5-5");
+  assert.equal(row.subAgents, 2);
+  assert.equal(row.subAgentStartContext, 60000);
+  assert.equal(row.mainTokens, 4 * (100 + 100 + 50));
+  assert.equal(row.subAgentTokens, 2 * (60000 + 500 + 6000 + 500));
+  assert.equal(row.totalTokens, row.mainTokens + row.subAgentTokens);
+});
+
+test("a session with no review skill, or one that stopped at once, gets no row", () => {
+  assert.equal(
+    sessionRow(lines(command("release", "1"), ...fourReplies())),
+    null,
+  );
+  assert.equal(
+    sessionRow(
+      lines(command("pr-local-test", "1"), ...fourReplies().slice(0, 3)),
+    ),
+    null,
+  );
+});
+
+test("median takes the middle value, or the mean of the middle two", () => {
+  assert.equal(median([]), 0);
+  assert.equal(median([9, 1, 5]), 5);
+  assert.equal(median([1, 3, 10, 20]), 7);
+});
+
+test("summarize groups by skill and model", () => {
+  const row = (skill, model, totalTokens) => ({
+    skill,
+    model,
+    totalTokens,
+    mainTokens: 1,
+    subAgentTokens: 2,
+    subAgents: 3,
+    mainCalls: 4,
+  });
+  const summary = summarize([
+    row("pr-review-inline", "opus-5-5", 100),
+    row("pr-review-inline", "opus-5-5", 300),
+    row("pr-review-inline", "sonnet-5-5", 50),
+  ]);
+  assert.deepEqual(
+    summary.map((s) => [s.skill, s.model, s.sessions, s.totalTokens]),
+    [
+      ["pr-review-inline", "opus-5-5", 2, 200],
+      ["pr-review-inline", "sonnet-5-5", 1, 50],
+    ],
+  );
+});
+
+test("collect reads recent sessions and their sub-agents from the config directory", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = join(dir, "projects", "some-project");
+  mkdirSync(join(project, "recent", "subagents"), { recursive: true });
+  const session = lines(command("pr-review-inline", "42"), ...fourReplies());
+  writeFileSync(join(project, "recent.jsonl"), session);
+  writeFileSync(
+    join(project, "recent", "subagents", "agent-1.jsonl"),
+    lines(reply("s1", usage(500, 0, 0, 0), { isSidechain: true })),
+  );
+  writeFileSync(join(project, "old.jsonl"), session);
+  const now = Date.now();
+  const longAgo = new Date(now - 40 * 24 * 60 * 60 * 1000);
+  utimesSync(join(project, "old.jsonl"), longAgo, longAgo);
+
+  const rows = collect({ dir, days: 30, now });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].subAgents, 1);
+  assert.equal(rows[0].subAgentTokens, 500);
+  assert.equal(collect({ dir, days: 60, now }).length, 2);
+});
+
+test("collect says so when the directory holds no sessions", () => {
+  assert.throws(
+    () => collect({ dir: join(tmpdir(), "no-such-claude-dir"), days: 30 }),
+    /no Claude Code sessions/,
+  );
+});
+
+test("the report shows numbers and nothing from the transcript", () => {
+  const secret = "the text of the review";
+  const row = sessionRow(
+    lines(
+      command("pr-review-inline", `42 ${secret}`),
+      { type: "user", message: { content: secret } },
+      ...fourReplies(),
+    ),
+  );
+  const report = render([row], 30);
+  assert.match(
+    report,
+    /\| 2026-03-04 \| pr-review-inline \| 42 \| opus-5-5 \| 1K \|/,
+  );
+  assert.ok(!report.includes(secret));
+  assert.ok(!JSON.stringify(row).includes(secret));
+  assert.match(
+    render([], 30),
+    /^No pr-review-inline or pr-local-test sessions/,
+  );
+});
+
+test("parseArgs reads its flags and rejects bad ones", () => {
+  assert.deepEqual(parseArgs(["--days", "7", "--dir", "/x", "--json"], {}), {
+    days: 7,
+    dir: "/x",
+    json: true,
+    help: false,
+  });
+  assert.equal(parseArgs([], { CLAUDE_CONFIG_DIR: "/cfg" }).dir, "/cfg");
+  assert.throws(() => parseArgs(["--days"], {}), /needs a value/);
+  assert.throws(() => parseArgs(["--days", "soon"], {}), /positive number/);
+  assert.throws(() => parseArgs(["--nope"], {}), /unknown option/);
+});
