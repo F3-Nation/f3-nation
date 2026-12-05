@@ -273,6 +273,8 @@ These rules cover everything an AI assistant writes to GitHub — issues, pull r
   - `Suggested change not used; I addressed the concern by <how>. Fixed in <sha>.`
   - `Not changed: <why>.` when you decline both the code and the concern. For an out-of-scope finding, put the tracking issue link in `<why>`.
 
+  A reply that asks a question, or leaves the decision to a maintainer, doesn't use these forms; it says that no decision has been made yet.
+
 ## Filing Issues
 
 These apply to every issue an agent opens, for any reason. The full rule and its rationale are in [`docs/CONTRIBUTING.md` § Filing issues](docs/CONTRIBUTING.md#filing-issues).
