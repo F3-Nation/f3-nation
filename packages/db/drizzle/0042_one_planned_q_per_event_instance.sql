@@ -19,10 +19,12 @@ SET LOCAL lock_timeout = '3s';--> statement-breakpoint
 -- rows said so. The index and the API's and Slack bot's Q checks read the
 -- column, so without this they would miss that Q and let someone else take it.
 --
--- Locking attendance first keeps new Qs from arriving between the clean-up
--- and the index build. Reads go on; attendance writes wait until the
--- migration commits.
-LOCK TABLE public.attendance IN SHARE ROW EXCLUSIVE MODE;--> statement-breakpoint
+-- Locking attendance and its link rows first keeps planned Qs from changing
+-- between the clean-up and the index build. A link-row write would otherwise
+-- go ahead and wait only at its trigger's attendance update, after the
+-- clean-up had already read the links. Reads go on; writes to either table
+-- wait until the migration commits.
+LOCK TABLE public.attendance, public.attendance_x_attendance_types IN SHARE ROW EXCLUSIVE MODE;--> statement-breakpoint
 
 CREATE TEMPORARY TABLE extra_planned_q ON COMMIT DROP AS
 SELECT id

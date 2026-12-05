@@ -101,7 +101,7 @@ it("keeps each event's earliest planned Q and turns the other planned Qs into PA
 
       const earliestQ = await record(duplicated!.id, 0, true, ["Q"]);
       const qAndCoQ = await record(duplicated!.id, 1, true, ["Q", "Co-Q"]);
-      // Only the closing UPDATE changes this one: its link rows are already PAX.
+      // Only the demote UPDATE after the deletes changes this one: its link rows are already PAX.
       const columnOnlyQ = await record(duplicated!.id, 2, true, ["PAX"], "q");
       // A Q link the backfill hasn't copied to the column yet.
       const linkOnlyQ = await record(duplicated!.id, 3, true, ["Q"], "pax");

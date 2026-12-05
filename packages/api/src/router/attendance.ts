@@ -248,8 +248,8 @@ async function assertNoOtherQ(
   }
 }
 
-const qTakenError = () =>
-  new ORPCError("CONFLICT", { message: "Event already has a Q assigned" });
+const qTakenError = (message = "Event already has a Q assigned") =>
+  new ORPCError("CONFLICT", { message });
 
 // The unique index allowing one planned Q per event instance.
 const PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key";
@@ -260,10 +260,10 @@ const PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key";
  * committed yet, so two requests can both pass it; the index then refuses
  * the later write, which this reports as the same CONFLICT the pre-check
  * gives. Any other database failure is logged and reported as
- * INTERNAL_SERVER_ERROR.
+ * INTERNAL_SERVER_ERROR. `conflictMessage` replaces the CONFLICT's message.
  */
 const refuseSecondPlannedQ =
-  (eventInstanceId: number) =>
+  (eventInstanceId: number, conflictMessage?: string) =>
   (error: unknown): never => {
     if (error instanceof ORPCError) throw error;
     const pgError = getPgError(error);
@@ -271,7 +271,7 @@ const refuseSecondPlannedQ =
       pgError?.code === "23505" &&
       pgError.constraint_name === PLANNED_Q_INDEX
     ) {
-      throw qTakenError();
+      throw qTakenError(conflictMessage);
     }
     logError("api.attendance.write_failed", { eventInstanceId }, error);
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
@@ -911,6 +911,13 @@ export const attendanceRouter = {
         return { success: true };
       });
 
-      return assigned.catch(refuseSecondPlannedQ(eventInstanceId));
+      // The editor's assignment replaces the Q, so a retry, which sees the
+      // new Q and demotes it, succeeds.
+      return assigned.catch(
+        refuseSecondPlannedQ(
+          eventInstanceId,
+          "Someone else took Q while you were assigning it; try again",
+        ),
+      );
     }),
 };

@@ -3003,7 +3003,7 @@ describe("Attendance Router", () => {
       ]);
     });
 
-    it("should refuse assignQAndCoQs with CONFLICT when another Q commits first", async () => {
+    it("should refuse assignQAndCoQs with a CONFLICT asking to retry when another Q commits first", async () => {
       const eventInstanceId = await setUpEvent();
       const holder = await newUserId();
       const assigned = await newUserId();
@@ -3016,7 +3016,10 @@ describe("Attendance Router", () => {
       );
 
       expect(outcome).toMatchObject({
-        error: { code: "CONFLICT", message: "Event already has a Q assigned" },
+        error: {
+          code: "CONFLICT",
+          message: "Someone else took Q while you were assigning it; try again",
+        },
       });
       expect(await plannedQHolders(eventInstanceId)).toEqual([holder]);
       expect(await plannedRecordOf(eventInstanceId, assigned)).toBeUndefined();
