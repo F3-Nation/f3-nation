@@ -95,7 +95,7 @@
     },
     {
       "id": "docs-facts-only",
-      "rule": "In Markdown and docs, flag only factual errors against the code, broken links or anchors (resolve relative links from the file's own directory first), commands, paths, env var names or check names that no longer exist, verification steps whose expected result can't happen at that point in the flow, and breaks of the durable-docs rules in .agents/skills/durable-docs/SKILL.md (change history, issue or PR references, one-time instructions, references to other code that go stale silently), each with a rewrite the author can paste. A phrase quoted inside the rule that bans it, or a `#<n>` placeholder in an example, is not a break. Don't comment on wording, tone, grammar, formatting or structure.",
+      "rule": "In Markdown and docs, flag only factual errors against the code, broken links or anchors (resolve relative links from the file's own directory first), commands, paths, env var names or check names that no longer exist, verification steps whose expected result can't happen at that point in the flow, and breaks of the durable-docs rules in .agents/skills/durable-docs/SKILL.md (change history, issue or PR references, allusions to discussions, one-time instructions, references that go stale silently), each with a rewrite the author can paste. A phrase quoted inside the rule that bans it, or a `#<n>` placeholder in an example, is not a break. Dates a standing constraint depends on, constraints in force now, and an ADR's Date and Author(s) header are not breaks either. Don't comment on wording, tone, grammar, formatting or structure.",
       "scope": ["**/*.md", "docs/**"],
       "severity": "low"
     },

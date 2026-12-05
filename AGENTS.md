@@ -87,7 +87,8 @@ release-please PR, follow
 [`.agents/skills/db-migration/SKILL.md`](.agents/skills/db-migration/SKILL.md)
 for any change to the database schema or migrations.
 
-Every comment and markdown line you write or edit follows
+Every comment, and every line of a committed markdown file, that you write or
+edit follows
 [`.agents/skills/durable-docs/SKILL.md`](.agents/skills/durable-docs/SKILL.md),
 even when the task isn't about docs and even if your tool does not load skills
 automatically. Before each commit, check what the diff adds or changes against

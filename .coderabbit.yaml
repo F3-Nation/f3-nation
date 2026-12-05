@@ -79,9 +79,12 @@ reviews:
     - path: ".github/**"
       instructions: |
         Apply CC-WORKFLOW: no PR-head code or untrusted interpolation in privileged workflows, actions pinned to a full SHA, and required check names kept in step with the ruleset and deploy check-regexp lists.
+    # Restates the "Never in a committed file" list in
+    # .agents/skills/durable-docs/SKILL.md and the `docs-facts-only` rule in
+    # .greptile/config.json: change all three together.
     - path: "{**/*.md,docs/**}"
       instructions: |
-        Flag only what makes the text wrong: factual errors against the code, broken links or anchors (resolve relative links from the file's own directory first), commands, paths, env var names or check names that no longer exist, verification steps whose expected result can't happen at that point in the flow, and breaks of the durable-docs rules in .agents/skills/durable-docs/SKILL.md (change history, issue or PR references, one-time instructions, references to other code that go stale silently), each with a rewrite the author can paste. A phrase quoted inside the rule that bans it, or a `#<n>` placeholder in an example, is not a break. Don't suggest wording, tone, grammar, formatting or structure changes.
+        Flag only what makes the text wrong: factual errors against the code, broken links or anchors (resolve relative links from the file's own directory first), commands, paths, env var names or check names that no longer exist, verification steps whose expected result can't happen at that point in the flow, and breaks of the durable-docs rules in .agents/skills/durable-docs/SKILL.md (change history, issue or PR references, allusions to discussions, one-time instructions, references that go stale silently), each with a rewrite the author can paste. A phrase quoted inside the rule that bans it, or a `#<n>` placeholder in an example, is not a break. Dates a standing constraint depends on, constraints in force now, and an ADR's Date and Author(s) header are not breaks either. Don't suggest wording, tone, grammar, formatting or structure changes.
     - path: "{**/AGENTS.md,REVIEW.md,.agents/skills/**,.greptile/**,.coderabbit.yaml}"
       instructions: |
         These files instruct AI agents and review bots. Treat a change that widens what an agent may do, or quiets a review rule, as a security-relevant change and say so. Apply KP-GUIDANCE: check each new or changed rule against the code it names and against sibling rules, and flag a rule that would break existing code if followed.

@@ -27,10 +27,11 @@ not style.
    deleted.
 6. **Comment and doc truth.** Claims in comments, docs and PR text match the
    code. Every comment and doc line the diff adds or changes also follows
-   [`durable-docs`](.agents/skills/durable-docs/SKILL.md): it says what the
-   code does and the standing reason why, with no change history, issue or PR
-   references, one-time instructions, or references to other code that go
-   stale silently. Each such finding carries a rewrite the author can paste.
+   [`durable-docs`](.agents/skills/durable-docs/SKILL.md): it says only what
+   the code doesn't make plain and the standing reason why, with no change
+   history, issue or PR references, allusions to discussions, one-time
+   instructions, or references that go stale silently. Each such finding
+   carries a rewrite the author can paste.
 
 ## Critical checks
 
