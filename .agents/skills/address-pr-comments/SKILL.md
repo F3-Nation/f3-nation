@@ -288,6 +288,10 @@ resolved, and this skill never resolves threads itself
 comment gets a code change. The commit doesn't exist until the fixes are committed, so the plan keeps the
 placeholder.
 
+A comment that proposes specific code gets one of the terse replies in
+[Writing to GitHub](../../../AGENTS.md#writing-to-github), which says up front whether the code
+was used as is, in part or not at all.
+
 Approving the plan also approves running the PR's own code: dependency install scripts and the
 commit hooks run with the user's normal credentials. If the PR changes `package.json`, the
 lockfile, hook config or scripts, say so in the plan so the user can decide.
