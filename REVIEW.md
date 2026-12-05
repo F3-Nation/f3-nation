@@ -242,6 +242,8 @@ Repo decisions that review bots have repeatedly flagged by mistake.
   commit message, which is where that content belongs.
 - A phrase quoted inside the rule that bans it, or a `#<n>` placeholder in an
   example: these illustrate the rule rather than break it.
+- Dates a standing constraint depends on, constraints in force now, and an
+  ADR's `Date` and `Author(s)` header: `durable-docs` keeps these.
 - A missing `docs/specs/` update when no spec covers the feature. The docs
   table asks for an existing spec to be updated, not for a new one to be
   written.
