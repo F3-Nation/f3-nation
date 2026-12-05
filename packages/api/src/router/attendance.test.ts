@@ -2810,7 +2810,9 @@ describe("Attendance Router", () => {
       });
 
       try {
-        await writtenPromise;
+        // `holder` settles before `written()` only if its setup failed, so
+        // that failure surfaces here instead of as a test timeout.
+        await Promise.race([writtenPromise, holder]);
         const state = { settled: false };
         const settled = call().then(
           (value) => {
