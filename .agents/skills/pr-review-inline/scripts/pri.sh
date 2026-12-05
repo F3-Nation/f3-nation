@@ -248,16 +248,30 @@ cmd_prepare() {
   need git gh jq
   local top here repo n rest
   top=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this from inside the repository"
-  here=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || die "gh can't see this repository"
-  repo="$here"
+  local url_repo=""
   case "$target" in
     https://github.com/*/pull/*)
       rest="${target#https://github.com/}"
-      repo="${rest%%/pull/*}"
+      url_repo="${rest%%/pull/*}"
       rest="${rest#*/pull/}"
       n="${rest%%[!0-9]*}"
-      [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "can't read a repository from $target"
+      [[ "$url_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "can't read a repository from $target"
       ;;
+  esac
+
+  # Repo GitHub policy, before any other gh call: read access for a dry run, write access otherwise.
+  local check_args=()
+  [ "$dry" = true ] || check_args=(--require-write)
+  if [ -n "$url_repo" ]; then
+    GH_REPO="$url_repo" bash "$top/scripts/gh-check.sh" ${check_args[@]+"${check_args[@]}"} >&2 || exit 2
+  else
+    (cd "$top" && bash scripts/gh-check.sh ${check_args[@]+"${check_args[@]}"}) >&2 || exit 2
+  fi
+
+  here=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || die "gh can't see this repository"
+  repo="${url_repo:-$here}"
+  case "$target" in
+    https://github.com/*/pull/*) ;;
     "")
       n=$(gh pr view --json number --jq .number 2>/dev/null) ||
         die "No open PR found — specify a PR number or URL, or check out the PR branch first."
@@ -267,15 +281,6 @@ cmd_prepare() {
   [[ "$n" =~ ^[0-9]+$ ]] || die "not a PR number or URL: $target"
   local cross=false
   [ "$repo" = "$here" ] || cross=true
-
-  # Repo GitHub policy: read access for a dry run, write access otherwise.
-  local check_args=()
-  [ "$dry" = true ] || check_args=(--require-write)
-  if [ "$cross" = true ]; then
-    GH_REPO="$repo" bash "$top/scripts/gh-check.sh" ${check_args[@]+"${check_args[@]}"} >&2 || exit 2
-  else
-    (cd "$top" && bash scripts/gh-check.sh ${check_args[@]+"${check_args[@]}"}) >&2 || exit 2
-  fi
 
   check_root
   trap prepare_failed EXIT
@@ -648,13 +653,16 @@ cmd_post() {
       echo "CLEAN_COMMENT $url"
       st_set '.clean_posted = true'
     else
-      echo "CLEAN_COMMENT failed: the marker was not posted; PR_TRIAGE_LEDGER is the only checkpoint a later --rereview can use"
+      echo "CLEAN_COMMENT failed: $(tr '\n' ' ' <"$RUN_DIR/.post-err" | cut -c1-200)"
+      skipped=$((skipped + 1))
     fi
   fi
   # Only a review whose every comment reached GitHub is a checkpoint for the triage ledger.
   if [ "$skipped" -eq 0 ] && [ "$incomplete" = false ]; then st_set '.complete = true'; else st_set '.complete = false'; fi
+  st_set --argjson n "$skipped" '.undelivered = $n'
   echo "POSTED_COUNT=$posted"
   echo "SKIPPED_COUNT=$skipped"
+  [ "$skipped" -eq 0 ] || exit 3
 }
 
 cmd_cleanup() {
@@ -690,6 +698,13 @@ cmd_cleanup() {
     exit 1
   fi
   echo "WORKTREE_REMOVED=yes"
+  # Drafts GitHub never received are the only copy of those findings.
+  local undelivered
+  undelivered=$(st '.undelivered // 0')
+  if [ "$undelivered" -gt 0 ]; then
+    echo "UNDELIVERED=$undelivered"
+    keep=true
+  fi
   if [ "$keep" = true ]; then
     echo "DRAFTS_KEPT=$RUN_DIR"
   else

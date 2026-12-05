@@ -17,7 +17,7 @@ Conventions:
 
 - **Inline, one comment per finding.** Each finding is its own line-level comment, so the author
   sees how many things need fixing and exactly where. No review-summary comment; the one
-  top-level comment is the short "no issues" note a clean review posts (Step 7).
+  top-level comment is the short "no issues" note a clean review posts (the post step).
 - **Every comment serves two readers.** A plain-language explanation for a human who may not
   read the code, then a `## For the coding agent` section with a self-contained spec an AI agent
   can execute without any other context ([`comment-format.md`](comment-format.md)).
@@ -25,8 +25,8 @@ Conventions:
   signature and thread handling. The helper runs the pre-flight.
 - **Review the PR head SHA** the helper pinned, never the user's working tree.
 - **The diff is the source of truth for what the PR does.** The report leads with a summary
-  derived from the code (Step 2). The PR's title and body are read only after the review
-  (Step 5), so neither the reviewers nor this session judge the code by the author's account
+  derived from the code (the characterize step). The PR's title and body are read only after the review
+  (the stated-intent step), so neither the reviewers nor this session judge the code by the author's account
   of it.
 - **Reviewers suggest, authors fix.** Never push to the PR's branch, update it from the base
   branch, or edit its title or description, unless the user explicitly asks for that change on
@@ -49,10 +49,10 @@ shallow review, say that the skill picks the depth from the diff, and carry on.
 
 ## Requirements
 
-| Need                                 | If missing                                                                                                                                                                                           |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git`, `gh` (`gh auth status`), `jq` | The helper stops and names the tool. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux).                                                                            |
-| A sub-agent tool                     | Continue, and tell the user now that each reviewer will run as a pass in this session rather than in its own context. Step 3 says how to keep those passes independent; the report says it happened. |
+| Need                                 | If missing                                                                                                                                                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git`, `gh` (`gh auth status`), `jq` | The helper stops and names the tool. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux).                                                                                         |
+| A sub-agent tool                     | Continue, and tell the user now that each reviewer will run as a pass in this session rather than in its own context. "Run the reviewers" says how to keep those passes independent; the report says it happened. |
 
 A sub-agent tool is any tool that starts a new agent with its own empty context and only the
 prompt you give it. Claude Code calls it the Agent tool; other agents name it differently, and
@@ -87,14 +87,14 @@ Read its output before going on:
 - **`ASSIGNEE=already assigned to <login>`:** another reviewer has the PR. Tell the user who,
   and ask whether to continue. Never remove an assignee.
 - **`GATED`** is anything but `no`: the PR is from a fork or an outside contributor, or the
-  lookup failed. It gets Step 2's safety checklist and never fewer than two reviewers. That is a reason to look
+  lookup failed. It gets the characterize step's safety checklist and never fewer than two reviewers. That is a reason to look
   closer, not a judgment of the author.
 - **`REREVIEW`** says which commit the diff starts from, or that no earlier review could be
   used and the whole PR is under review.
 - **`BEHIND`, `CONFLICTS`, `CONFLICT_FILES`** go in the report. Neither stops the review, and
   the branch is the author's to update.
 
-`prepare` doesn't fetch the PR's title or body. Don't fetch or open them before Step 5.
+`prepare` doesn't fetch the PR's title or body. Don't fetch or open them before the stated-intent step.
 
 ## Step 2 — Characterize the diff on its own terms
 
@@ -144,7 +144,7 @@ anyone. Build `OPEN_EXISTING`, independent of what the review finds: every conce
 still applies at `HEAD_SHA`. Read each cited line in `$RUN/wt`; a concern is closed only when
 you confirm the code now does what the comment asked, or a later reply explains why it is
 intended and no one disputes it (`$RUN/inline.jsonl` has the replies). Anything you can't
-confirm stays open. Step 7 uses this list, because the review can say nothing new about a
+confirm stays open. The post step uses this list, because the review can say nothing new about a
 problem it was told to skip.
 
 ## Step 3 — Run the reviewers
@@ -165,7 +165,7 @@ whatever their extension: anything under `.agents/`, `.claude/` or `.github/`, a
 They decide what commands an agent runs and what a review lets through.
 
 The helper judges by file path, so it can miss sensitive code in a file whose name doesn't say
-so. If Step 2 found that the diff changes sign-in, session, permission, token or API-key
+so. If the characterize step found that the diff changes sign-in, session, permission, token or API-key
 handling, or a database schema or migration, and `DEPTH` isn't `five`, pass
 `--five "<what the diff touches>"` below. That is the only change this session makes to the
 depth, and it only ever adds reviewers.
@@ -220,7 +220,7 @@ For each finding, extract:
   steps. Built from `suggested_fix`, filled in where the reviewer left it vague.
 
 Keep a finding marked "outside lane" even when the seat that owns that lane didn't raise it:
-that seat may have missed it. Step 6 verifies it like any other finding. When a finding has no
+that seat may have missed it. The verify step checks it like any other finding. When a finding has no
 usable `path:line`, find the line yourself in `$RUN/wt`; if it can't be placed on a changed
 line, drop it and record it for the report.
 
@@ -284,7 +284,7 @@ or `[]` when nothing survived:
 ]
 ```
 
-`side` is the value from Step 4, per finding. Then post them all with one command:
+`side` is the value from the parse step, per finding. Then post them all with one command:
 
 ```bash
 <P> post "$RUN" --signature "<model name>" [--open-existing <N>] [--incomplete]
@@ -293,13 +293,14 @@ or `[]` when nothing survived:
 It posts one comment per finding, each on its own file and line at `HEAD_SHA`, and prints a
 `POSTED` or `SKIPPED` line for each. A line GitHub rejects as outside the diff is moved to the
 nearest changed line in that file; if that fails too, the finding is skipped and goes in the
-report. Running it again posts only what hasn't been posted. Never post a review-summary
+report. When any comment didn't reach GitHub it exits 3: tell the user which ones and why, and
+don't treat the review as posted. Running it again posts only what hasn't been posted. Never post a review-summary
 comment.
 
 - **Clean review:** with an empty `findings.json`, it posts the one conversation comment that
   lets the author and `scripts/pr-triage.sh` see the review happened. Pass
-  `--open-existing <N>` with the size of `OPEN_EXISTING` (Step 2), not the number of findings
-  Step 6 dropped: when it isn't zero the comment says "no new issues" and counts them, because
+  `--open-existing <N>` with the size of `OPEN_EXISTING` (the characterize step), not the number of findings
+  the verify step dropped: when it isn't zero the comment says "no new issues" and counts them, because
   those problems may still be open whatever the reviewers reported. If the comment can't be
   posted (Issues are disabled on some advisory forks), the output says so; carry on.
 - **Unreviewed lane:** if a seat failed twice, write every body with the incomplete-run marker
@@ -307,7 +308,7 @@ comment.
   `--incomplete`. No clean-review comment is posted, and neither `--rereview` nor
   `scripts/pr-triage.sh` counts the run. Say in the report which lanes still need reviewing.
 - **`--dry-run`:** don't run `post` yet. Show each drafted comment in full with its `path:line`
-  in the report, and run cleanup with `--keep-drafts` (Step 8). When the user approves some or
+  in the report, and run cleanup with `--keep-drafts` ("Cleanup and report"). When the user approves some or
   all of them, trim `findings.json` to the approved ones and run `<P> post "$RUN" --approved`
   with the same flags, then `<P> cleanup "$RUN"`. If it prints `HEAD_MOVED`, the author has
   pushed since the review: tell the user a line may have moved or been fixed, offer a
@@ -324,7 +325,8 @@ the same one-call-per-finding rule.
 ```
 
 It removes the worktree, this run's refs and the run directory (`--keep-drafts` keeps the
-drafted bodies for a dry run awaiting approval). When `PR_TRIAGE_LEDGER` is set, it appends the
+drafted bodies for a dry run awaiting approval, and it keeps them on its own, printing
+`UNDELIVERED=<n>`, when `post` left a comment unposted). When `PR_TRIAGE_LEDGER` is set, it appends the
 run only if `post` delivered every comment: a dry run nobody approved, or a run with a
 `SKIPPED` finding, is not recorded as a review. Pass `--incomplete` when a lane went unreviewed, so the run isn't recorded
 as a review. If it prints `WORKTREE_REMOVED=no`, don't work around it: give the user the path

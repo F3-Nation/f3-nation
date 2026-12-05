@@ -55,6 +55,7 @@ export PRI_ROOT="$work/runs"
 unset PR_TRIAGE_LEDGER GH_REPO
 # Hooks and config from the checkout running this test must not reach the throwaway repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 # --- pure functions ---------------------------------------------------------------------------
 # shellcheck source=/dev/null
@@ -128,7 +129,7 @@ git config user.email t@example.com
 git config user.name t
 git config commit.gpgsign false
 mkdir -p scripts src
-printf '#!/usr/bin/env bash\necho "gh-check $*" >>"%s/gh-check.log"\n' "$work" >scripts/gh-check.sh
+printf '#!/usr/bin/env bash\necho "gh-check $*" >>"%s/gh-check.log"\necho "gh-check" >>"%s/stub/calls.log"\n' "$work" "$work" >scripts/gh-check.sh
 printf 'one\ntwo\nthree\n' >src/a.ts
 git add . && git commit -qm base && git branch -M main && git push -q origin main
 git checkout -q -b feature
@@ -260,10 +261,18 @@ mkbody 01.md
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
 echo all >"$GH_STUB/reject-line"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_eq "post fails when a finding didn't reach GitHub" 3 "$?"
 assert_contains "a finding GitHub rejects on every line is skipped" "SKIPPED 01.md src/a.ts:2" "$out"
-bash "$pri" cleanup "$run" >/dev/null 2>&1
+out=$(bash "$pri" cleanup "$run" 2>&1)
+assert_contains "cleanup says a finding was never delivered" "UNDELIVERED=1" "$out"
+assert_eq "cleanup keeps a draft GitHub never received" yes "$([ -f "$run/bodies/01.md" ] && echo yes || echo no)"
 assert_eq "a run with a skipped finding adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+rm -rf "$run"
 echo 30 >"$GH_STUB/reject-line"
+calls_before=$(wc -l <"$GH_STUB/calls.log" | tr -d ' ')
+bash "$pri" prepare https://github.com/acme/app/pull/7 --dry-run >"$work/url-run.txt" 2>&1
+assert_eq "the access check runs before any other gh call" gh-check "$(sed -n "$((calls_before + 1))p" "$GH_STUB/calls.log")"
+bash "$pri" cleanup "$(val "$(cat "$work/url-run.txt")" RUN_DIR)" >/dev/null 2>&1
 out=$(bash "$pri" prepare 7 --dry-run 2>&1)
 run=$(val "$out" RUN_DIR)
 mkbody 01.md
