@@ -22,10 +22,12 @@ from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
 from slack_sdk.models.metadata import Metadata
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 
 from scripts.preblast_reminders import PreblastItem, PreblastList
 from utilities import storage
 from utilities.database.orm import SlackSettings
+from utilities.database.planned_q import is_second_planned_q
 from utilities.helper_functions import (
     current_date_cst,
     get_user,
@@ -332,19 +334,29 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
             text=f"Sorry, {event_info.q_name} already signed up for this event.",
         )
     else:
-        if attendance_record:
-            if attendance_record[0].attendance_type != Attendance_Type.q:
+        try:
+            if attendance_record:
+                if attendance_record[0].attendance_type != Attendance_Type.q:
+                    DbManager.create_record(
+                        Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
+                    )
+            else:
                 DbManager.create_record(
-                    Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
+                    Attendance(
+                        event_instance_id=event_instance_id,
+                        user_id=user_id,
+                        attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
+                        is_planned=True,
+                    )
                 )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=user_id,
-                    attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
-                    is_planned=True,
-                )
+        except IntegrityError as error:
+            # Someone else's Q was saved after the check above.
+            if not is_second_planned_q(error):
+                raise
+            client.chat_postEphemeral(
+                user=slack_user_id,
+                channel=slack_channel_id,
+                text="Sorry, someone else already signed up for this event.",
             )
     # Update the Q Lineup
     if send_q_lineup_method == "yes_per_ao":

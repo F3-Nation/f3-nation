@@ -132,7 +132,7 @@ follow
 - **First-time setup:** `pnpm local:setup` — copies per-directory `.env` files, starts Docker services, runs migrations, and seeds the database. See [docs/LOCAL_DEV_DOCKER.md](docs/LOCAL_DEV_DOCKER.md) for the full guide.
 - **Second checkout or worktree:** if your tool creates and tracks worktrees itself, let it. Otherwise run `git worktree add .claude/worktrees/<name> <branch>` from the main checkout, never into a sibling folder (`..`). A sandboxed agent can only write inside the repo; that folder is gitignored, is excluded from the Docker build context, and is where Claude Code puts its own. A skill whose worktree only lives for one run and is deleted at the end may use `/tmp` instead. Then `pnpm local:setup --slot N` (N = 1–9) gives the worktree its own ports, containers, and database so it can run next to the main one. See [Running several checkouts at once](docs/LOCAL_DEV_DOCKER.md#running-several-checkouts-at-once-git-worktrees).
 - **Docker services:** `pnpm docker:up` to start (Postgres, Adminer, GCS emulator, Mailpit), `pnpm docker:down` to stop.
-- Each app, `packages/env`, and `packages/db` has its own `.env` file (copied from `.env.example` by `pnpm local:setup`). Never commit `.env` files.
+- Each app, and each package whose scripts load one through `with-env`, has its own `.env` file (copied from its `.env.example` by `pnpm local:setup`). Never commit `.env` files.
 - Code quality: always run `pnpm lint:fix` (whole repo only; it takes no arguments) and `pnpm format:fix` (whole repo only; do not append `--filter`) to ensure your code passes all lint and formatting checks. Also run `pnpm typecheck` to validate types.
 - `pnpm lint` does **not** cover dead-code detection: CI's `lint` job runs `pnpm lint` and `pnpm lint:unused` (knip) as two separate steps, so run `pnpm lint:unused` as well before pushing.
 - `pnpm ci:local` chains the whole CI sequence (`format` → `lint` → `lint:unused` → `typecheck` → `build` → `test`) and is the closest local predictor of the CI gate.
@@ -204,7 +204,7 @@ Rules for files under `.github/` live in [`.github/AGENTS.md`](.github/AGENTS.md
 ## Testing Guidelines
 
 - Use Vitest for unit and integration tests; name test files `*.test.ts[x]` and place under or near source code or in `__tests__`.
-- Suites that mutate the database run against a reset test DB. `packages/api`'s Vitest global setup resets it on every run (see [`packages/api/AGENTS.md`](packages/api/AGENTS.md)); other suites need `pnpm reset-test-db` (or `pnpm -C packages/db reset-test-db`) first.
+- Suites that mutate the database run against a reset test DB. `packages/api`'s Vitest global setup resets it on every run, as does `apps/api`'s characterization suite with its default target (see [`packages/api/AGENTS.md`](packages/api/AGENTS.md) and [`docs/testing.md`](docs/testing.md)); other suites need `pnpm reset-test-db` (or `pnpm -C packages/db reset-test-db`) first.
 - Prefer fixtures in `apps/map/tests` or `packages/*/__mocks__` instead of live service calls.
 - A test must fail if the line it guards is deleted: assert values and persisted state (not `200` or `toBeDefined()`), assert the specific error code (`rejects.toMatchObject({ code })`), and cover both sides of every guard, including a cross-org authorization case. Details and isolation rules: [`docs/testing.md` § Writing tests that can fail](docs/testing.md#writing-tests-that-can-fail).
 - **Coverage thresholds ratchet upward.** `vitest.config.ts` being rewritten by a
@@ -292,7 +292,7 @@ These apply to every issue an agent opens, for any reason. The full rule and its
 
 ## Security & Environment
 
-- Store all secrets in per-directory `.env` files (one per app, `packages/env`, and `packages/db`). Package scripts load their `.env` through the `with-env` script prefix; app code reads configuration through its validated `env.ts` module. Never commit `.env` files to the repo.
+- Store all secrets in per-directory `.env` files (one per app and per package whose scripts load one through `with-env`). Package scripts load their `.env` through the `with-env` script prefix; app code reads configuration through its validated `env.ts` module. Never commit `.env` files to the repo.
 - Scope PostHog/analytics keys per environment and rotate if leaked. Run production DB changes only through scripts in `packages/db`.
 
 <!-- BEGIN:turborepo-agent-rules -->

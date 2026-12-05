@@ -3,7 +3,7 @@
  * the future dates of recurring series back in line with the series. See
  * src/scripts/series-drift-repair.ts for which dates it changes.
  *
- * Connects to DATABASE_URL (packages/env/.env, unless you export another one
+ * Connects to DATABASE_URL (packages/api/.env, unless you export another one
  * first) and prints only the database name, series ids and counts. Without
  * `--apply` it only reads.
  */

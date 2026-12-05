@@ -17,6 +17,10 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
+vi.mock("../logger", { spy: true });
+
+import { ORPCError } from "@orpc/server";
+
 import { and, eq, inArray, schema, sql } from "@acme/db";
 import {
   afterAll,
@@ -40,6 +44,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
+import { logError } from "../logger";
 
 /**
  * Store attendance type IDs fetched/created during setup
@@ -1466,69 +1471,6 @@ describe("Attendance Router", () => {
       ]);
     });
 
-    it("should let one of two existing Qs change their other types", async () => {
-      const { ao } = await createTestAO();
-      const eventInstance = await createTestEventInstance(ao!.id);
-      const qA = await createTestUser();
-      const qB = await createTestUser();
-      const attendanceA = await createPlannedAttendanceWithTypes(
-        eventInstance!.id,
-        qA!.id,
-        [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
-      );
-      await createPlannedAttendanceWithTypes(eventInstance!.id, qB!.id, [
-        ATTENDANCE_TYPE_IDS!.Q,
-      ]);
-      await signInAs(qA!);
-
-      const client = createTestClient();
-      await client.attendance.updateAttendanceTypes({
-        attendanceId: attendanceA.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
-      });
-
-      expect(await getTypeIds(attendanceA.id)).toEqual([
-        ATTENDANCE_TYPE_IDS!.Q,
-      ]);
-    });
-
-    it("should reject a third user adding Q when the event has two Qs", async () => {
-      const { ao } = await createTestAO();
-      const eventInstance = await createTestEventInstance(ao!.id);
-      const qA = await createTestUser();
-      const qB = await createTestUser();
-      const member = await createTestUser();
-      await createPlannedAttendanceWithTypes(eventInstance!.id, qA!.id, [
-        ATTENDANCE_TYPE_IDS!.PAX,
-        ATTENDANCE_TYPE_IDS!.Q,
-      ]);
-      await createPlannedAttendanceWithTypes(eventInstance!.id, qB!.id, [
-        ATTENDANCE_TYPE_IDS!.Q,
-      ]);
-      const memberAttendance = await createPlannedAttendanceWithTypes(
-        eventInstance!.id,
-        member!.id,
-        [ATTENDANCE_TYPE_IDS!.PAX],
-      );
-      await signInAs(member!);
-
-      const client = createTestClient();
-      await expect(
-        client.attendance.updateAttendanceTypes({
-          attendanceId: memberAttendance.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
-        }),
-      ).rejects.toMatchObject({ code: "CONFLICT" });
-
-      expect(await getTypeIds(memberAttendance.id)).toEqual([
-        ATTENDANCE_TYPE_IDS!.PAX,
-      ]);
-      const qUserIds = await getPlannedQUserIds(eventInstance!.id);
-      expect(qUserIds.sort((a, b) => a - b)).toEqual(
-        [qA!.id, qB!.id].sort((a, b) => a - b),
-      );
-    });
-
     it("should let a member change non-Q types when another user is Q", async () => {
       const { ao } = await createTestAO();
       const eventInstance = await createTestEventInstance(ao!.id);
@@ -2775,6 +2717,392 @@ describe("Attendance Router", () => {
         expect(await getStored(oldCoQAttendance.id)).toEqual(stored("pax"));
         expect(await getStored(paxAttendance.id)).toEqual(stored("pax"));
       });
+    });
+  });
+
+  // The attendance_planned_q_event_instance_id_key index allows one planned
+  // Q per event instance. These tests let a write pass the assertNoOtherQ
+  // pre-check and then meet another user's Q in the index.
+  describe("one planned Q per event instance", () => {
+    const setUpEvent = async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      const eventInstance = await createTestEventInstance(ao!.id);
+      if (!eventInstance) throw new Error("Expected an event instance");
+      return eventInstance.id;
+    };
+
+    const newUserId = async () => {
+      const user = await createTestUser();
+      if (!user) throw new Error("Expected a user");
+      return user.id;
+    };
+
+    // The users holding planned Q on the event, by the attendance_type column
+    const plannedQHolders = async (eventInstanceId: number) =>
+      (
+        await db
+          .select({ userId: schema.attendance.userId })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, eventInstanceId),
+              eq(schema.attendance.isPlanned, true),
+              eq(schema.attendance.attendanceType, "q"),
+            ),
+          )
+      ).map((row) => row.userId);
+
+    const plannedRecordOf = async (eventInstanceId: number, userId: number) => {
+      const [row] = await db
+        .select({
+          id: schema.attendance.id,
+          attendanceType: schema.attendance.attendanceType,
+        })
+        .from(schema.attendance)
+        .where(
+          and(
+            eq(schema.attendance.eventInstanceId, eventInstanceId),
+            eq(schema.attendance.userId, userId),
+            eq(schema.attendance.isPlanned, true),
+          ),
+        );
+      return row;
+    };
+
+    // Gives `holderUserId` planned Q in a transaction on another connection
+    // and starts `call` while that Q is still uncommitted, so `call` passes
+    // the pre-check. The transaction commits once `call` is waiting on it,
+    // that is, once `call`'s own Q write has reached the index. Returns how
+    // `call` settled.
+    const qCommittedDuring = async (
+      eventInstanceId: number,
+      holderUserId: number,
+      call: () => Promise<unknown>,
+    ) => {
+      let holderPid!: number;
+      let written!: () => void;
+      const writtenPromise = new Promise<void>(
+        (resolve) => (written = resolve),
+      );
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const holder = db.transaction(async (tx) => {
+        const [pidRow] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        holderPid = pidRow!.pid;
+        const [record] = await tx
+          .insert(schema.attendance)
+          .values({
+            eventInstanceId,
+            userId: holderUserId,
+            isPlanned: true,
+            attendanceType: "q",
+          })
+          .returning({ id: schema.attendance.id });
+        await tx.insert(schema.attendanceXAttendanceTypes).values({
+          attendanceId: record!.id,
+          attendanceTypeId: ATTENDANCE_TYPE_IDS!.Q,
+        });
+        written();
+        await released;
+      });
+
+      try {
+        // `holder` settles before `written()` only if its setup failed, so
+        // that failure surfaces here instead of as a test timeout.
+        await Promise.race([writtenPromise, holder]);
+        const state = { settled: false };
+        const settled = call().then(
+          (value) => {
+            state.settled = true;
+            return { value };
+          },
+          (error: unknown) => {
+            state.settled = true;
+            return { error };
+          },
+        );
+        const deadline = Date.now() + 5_000;
+        for (;;) {
+          if (state.settled) {
+            throw new Error(
+              `Expected the call to wait on the uncommitted Q; it settled with ${JSON.stringify(await settled)}`,
+            );
+          }
+          const [blocked] = await db.execute<{ count: number }>(sql`
+            SELECT count(*)::int AS count FROM pg_stat_activity
+            WHERE ${holderPid} = ANY (pg_blocking_pids(pid))`);
+          if (blocked && blocked.count > 0) break;
+          if (Date.now() > deadline) {
+            throw new Error("Timed out waiting for the call to block");
+          }
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        release();
+        await holder;
+        return await settled;
+      } finally {
+        release();
+        await holder.catch(() => undefined);
+      }
+    };
+
+    it("should reject a second planned Q on the event in the database", async () => {
+      const eventInstanceId = await setUpEvent();
+      const firstQ = await newUserId();
+      const secondQ = await newUserId();
+      await db.insert(schema.attendance).values({
+        eventInstanceId,
+        userId: firstQ,
+        isPlanned: true,
+        attendanceType: "q",
+      });
+
+      const insertSecond = db.insert(schema.attendance).values({
+        eventInstanceId,
+        userId: secondQ,
+        isPlanned: true,
+        attendanceType: "q",
+      });
+
+      await expect(insertSecond).rejects.toMatchObject({
+        cause: {
+          code: "23505",
+          constraint_name: "attendance_planned_q_event_instance_id_key",
+        },
+      });
+      expect(await plannedQHolders(eventInstanceId)).toEqual([firstQ]);
+    });
+
+    it("should allow several actual Qs and one planned Q on each event", async () => {
+      const eventInstanceId = await setUpEvent();
+      const otherEventInstanceId = await setUpEvent();
+      const firstQ = await newUserId();
+      const secondQ = await newUserId();
+
+      await db.insert(schema.attendance).values([
+        {
+          eventInstanceId,
+          userId: firstQ,
+          isPlanned: false,
+          attendanceType: "q",
+        },
+        {
+          eventInstanceId,
+          userId: secondQ,
+          isPlanned: false,
+          attendanceType: "q",
+        },
+        {
+          eventInstanceId,
+          userId: firstQ,
+          isPlanned: true,
+          attendanceType: "q",
+        },
+        {
+          eventInstanceId: otherEventInstanceId,
+          userId: secondQ,
+          isPlanned: true,
+          attendanceType: "q",
+        },
+      ]);
+
+      expect(await plannedQHolders(eventInstanceId)).toEqual([firstQ]);
+      expect(await plannedQHolders(otherEventInstanceId)).toEqual([secondQ]);
+    });
+
+    it("should let exactly one of two simultaneous takeQ calls win", async () => {
+      for (let round = 0; round < 5; round++) {
+        const eventInstanceId = await setUpEvent();
+        const firstUser = await newUserId();
+        const secondUser = await newUserId();
+        const client = createTestClient();
+
+        const results = await Promise.allSettled([
+          client.attendance.takeQ({ eventInstanceId, userId: firstUser }),
+          client.attendance.takeQ({ eventInstanceId, userId: secondUser }),
+        ]);
+
+        const won = results.filter((result) => result.status === "fulfilled");
+        const lost = results.filter((result) => result.status === "rejected");
+        expect(won).toHaveLength(1);
+        expect(lost).toHaveLength(1);
+        expect(lost[0]!.reason).toMatchObject({
+          code: "CONFLICT",
+          message: "Event already has a Q assigned",
+        });
+        const holders = await plannedQHolders(eventInstanceId);
+        expect(holders).toHaveLength(1);
+        expect([firstUser, secondUser]).toContain(holders[0]);
+      }
+    });
+
+    it("should refuse takeQ with CONFLICT when another Q commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const holder = await newUserId();
+      const taker = await newUserId();
+
+      const outcome = await qCommittedDuring(eventInstanceId, holder, () =>
+        createTestClient().attendance.takeQ({ eventInstanceId, userId: taker }),
+      );
+
+      expect(outcome).toMatchObject({
+        error: { code: "CONFLICT", message: "Event already has a Q assigned" },
+      });
+      expect(await plannedQHolders(eventInstanceId)).toEqual([holder]);
+      expect(await plannedRecordOf(eventInstanceId, taker)).toBeUndefined();
+    });
+
+    it("should refuse createPlanned as Q with CONFLICT when another Q commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const holder = await newUserId();
+      const taker = await newUserId();
+
+      const outcome = await qCommittedDuring(eventInstanceId, holder, () =>
+        createTestClient().attendance.createPlanned({
+          eventInstanceId,
+          userId: taker,
+          attendanceType: "q",
+        }),
+      );
+
+      expect(outcome).toMatchObject({
+        error: { code: "CONFLICT", message: "Event already has a Q assigned" },
+      });
+      expect(await plannedQHolders(eventInstanceId)).toEqual([holder]);
+      expect(await plannedRecordOf(eventInstanceId, taker)).toBeUndefined();
+    });
+
+    it("should refuse updateAttendanceTypes to Q with CONFLICT when another Q commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const holder = await newUserId();
+      const taker = await newUserId();
+      const takerAttendance = await createPlannedAttendanceWithTypes(
+        eventInstanceId,
+        taker,
+        [ATTENDANCE_TYPE_IDS!.PAX],
+      );
+
+      const outcome = await qCommittedDuring(eventInstanceId, holder, () =>
+        createTestClient().attendance.updateAttendanceTypes({
+          attendanceId: takerAttendance.id,
+          attendanceType: "q",
+        }),
+      );
+
+      expect(outcome).toMatchObject({
+        error: { code: "CONFLICT", message: "Event already has a Q assigned" },
+      });
+      expect(await plannedQHolders(eventInstanceId)).toEqual([holder]);
+      expect(await plannedRecordOf(eventInstanceId, taker)).toEqual({
+        id: takerAttendance.id,
+        attendanceType: "pax",
+      });
+      expect(await getTypeIds(takerAttendance.id)).toEqual([
+        ATTENDANCE_TYPE_IDS!.PAX,
+      ]);
+    });
+
+    it("should refuse assignQAndCoQs with a CONFLICT asking to retry when another Q commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const holder = await newUserId();
+      const assigned = await newUserId();
+
+      const outcome = await qCommittedDuring(eventInstanceId, holder, () =>
+        createTestClient().attendance.assignQAndCoQs({
+          eventInstanceId,
+          qUserId: assigned,
+        }),
+      );
+
+      expect(outcome).toMatchObject({
+        error: {
+          code: "CONFLICT",
+          message: "Someone else took Q while you were assigning it; try again",
+        },
+      });
+      expect(await plannedQHolders(eventInstanceId)).toEqual([holder]);
+      expect(await plannedRecordOf(eventInstanceId, assigned)).toBeUndefined();
+    });
+
+    // Fails the endpoint's transaction with `error` and returns how takeQ settled.
+    const takeQFailingWith = async (error: Error) => {
+      const eventInstanceId = await setUpEvent();
+      const userId = await newUserId();
+      if (!globalThis.db)
+        throw new Error("Database fixture was not initialized");
+      const transaction = vi
+        .spyOn(globalThis.db, "transaction")
+        .mockRejectedValueOnce(error);
+      try {
+        return {
+          eventInstanceId,
+          outcome: await createTestClient()
+            .attendance.takeQ({ eventInstanceId, userId })
+            .then(
+              (value) => ({ value }),
+              (rejected: unknown) => ({ error: rejected }),
+            ),
+        };
+      } finally {
+        transaction.mockRestore();
+      }
+    };
+
+    it("should log any other database failure and report INTERNAL_SERVER_ERROR", async () => {
+      const otherViolation = new Error("duplicate key", {
+        cause: {
+          code: "23505",
+          constraint_name:
+            "attendance_event_instance_id_user_id_is_planned_key",
+        },
+      });
+
+      const { eventInstanceId, outcome } =
+        await takeQFailingWith(otherViolation);
+
+      expect(outcome).toMatchObject({
+        error: {
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to save attendance",
+        },
+      });
+      expect(logError).toHaveBeenCalledWith(
+        "api.attendance.write_failed",
+        { eventInstanceId },
+        otherViolation,
+      );
+    });
+
+    it("should pass an API error from the write through unchanged", async () => {
+      const apiError = new ORPCError("NOT_FOUND", {
+        message: "Attendance record not found",
+      });
+
+      const { outcome } = await takeQFailingWith(apiError);
+
+      expect(outcome).toEqual({ error: apiError });
+      expect(logError).not.toHaveBeenCalled();
+    });
+
+    it("should still let a user who holds the Q take it again", async () => {
+      const eventInstanceId = await setUpEvent();
+      const qUser = await newUserId();
+      const existing = await createPlannedAttendanceWithTypes(
+        eventInstanceId,
+        qUser,
+        [ATTENDANCE_TYPE_IDS!.Q],
+      );
+
+      const result = await createTestClient().attendance.takeQ({
+        eventInstanceId,
+        userId: qUser,
+      });
+
+      expect(result).toEqual({ success: true, attendanceId: existing.id });
+      expect(await plannedQHolders(eventInstanceId)).toEqual([qUser]);
     });
   });
 });

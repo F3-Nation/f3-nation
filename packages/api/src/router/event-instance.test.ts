@@ -3665,7 +3665,9 @@ describe("Event Instance Router", () => {
       };
 
       // A record with a Q link row whose type is then set back to pax, which
-      // the trigger never does on its own.
+      // the trigger never does on its own. Create it before the event's real
+      // Q: the trigger makes it a planned Q until the reset, and the database
+      // allows one planned Q per event instance.
       const attendWithStaleQLink = async (
         eventInstanceId: number,
         userId: number,
@@ -3694,9 +3696,9 @@ describe("Event Instance Router", () => {
         const q = await createUser();
         const coQ = await createUser();
         const pax = await createUser();
+        await attendWithStaleQLink(instance.id, pax.id);
         await attendWithColumnType(instance.id, q.id, "q");
         await attendWithColumnType(instance.id, coQ.id, "co_q");
-        await attendWithStaleQLink(instance.id, pax.id);
         return { instance, q, coQ, pax };
       };
 
