@@ -67,9 +67,9 @@ const looksLikeSocketTypo = (value: string) =>
  * path). With several socket `host=` parameters, the last one wins.
  *
  * Keeping the socket inside `DATABASE_URL` means switching a service between
- * the pooler and the socket stays a swap of that one secret. URLs without a
- * socket `host=` (every TCP URL today) are returned unchanged, including a
- * TCP-style `host=` value. Two likely mistakes fail loudly instead of falling
+ * TCP and the socket stays a swap of that one secret. URLs without a socket
+ * `host=` (every TCP URL) are returned unchanged, including a TCP-style
+ * `host=` value. Two likely mistakes fail loudly instead of falling
  * back to TCP or an opaque `Invalid URL`: a socket path missing its leading
  * slash, and an empty URL host (`user:pass@/db`) without a socket `host=`.
  * Neither error message includes the URL, which carries credentials.
@@ -166,14 +166,18 @@ export const getDbUrl = () => {
       "DATABASE_URL is not defined (or TEST_DATABASE_URL when NODE_ENV=test)",
     );
   const databaseName = getDatabaseNameFromUri(databaseUrl);
-  // Remove SSL to enable PGBouncer to work
+  // SSL is off. No pooler sits in front of Postgres any more, so nothing
+  // requires that; it stays off because turning SSL on changes how every
+  // connection is made (Cloud SQL socket, proxy, local) and must ship as its
+  // own tested change. The Cloud SQL connector already encrypts the socket.
   const useSsl = false; //  isProduction || (databaseName?.includes("_prod") ?? false);
   return { databaseUrl, useSsl, databaseName };
 };
 
 /**
- * Idle timeout (s) for TCP connections through the pooler, where reopening
- * is cheap because the pooler keeps its own server connections warm.
+ * Idle timeout (s) for TCP connections: local Postgres, tests and the Cloud
+ * SQL proxy, where reopening a connection is cheap. The name is left over from
+ * a TCP connection pooler that no longer sits in front of production.
  */
 export const IDLE_TIMEOUT_POOLER_S = 20;
 /**
@@ -190,25 +194,27 @@ export const poolOptions = (hostOptions: { host?: string }) => ({
   // Cloud SQL Unix socket (see splitSocketHost); empty for TCP URLs.
   ...hostOptions,
   // Cloud Run scales to many instances, each holding its own pool (see
-  // client.ts) — an untuned client defaults to `max: 10` per instance,
-  // which exhausts the pooler's client ceiling under autoscaling.
+  // client.ts), and no pooler caps connections into Postgres — an untuned
+  // client defaults to `max: 10` per instance, which breaks ADR 0004's
+  // whole-instance connection budget under autoscaling.
   // connect_timeout tightens postgres-js's 30s default to 10s so a
-  // saturated pooler surfaces as a fast failure instead of a slow one.
+  // saturated database surfaces as a fast failure instead of a slow one.
   // Sizing rationale: docs/AI_DEVELOPMENT_GUIDE.md ("Data layer").
   // max_lifetime is deliberately left on its postgres-js default — a
   // jittered 30–60min per connection; a fixed value would synchronize
   // expiry across every connection of a deploy into periodic reconnect
-  // stampedes through the pooler.
+  // stampedes against Cloud SQL.
   max: 5,
   idle_timeout: hostOptions.host
     ? IDLE_TIMEOUT_SOCKET_S
     : IDLE_TIMEOUT_POOLER_S,
   connect_timeout: 10,
-  // PgBouncer fronts the database in transaction pooling mode, which does
-  // not support named prepared statements. Drizzle survives on the default
-  // only because it issues queries through `client.unsafe()` (unprepared);
-  // direct tagged-template usage (e.g. the seed/reset scripts) prepares by
-  // default and would fail intermittently through the pooler.
+  // Not required: no transaction-pooling PgBouncer sits in front of the
+  // database any more. Kept as is. This flag gates every prepared statement
+  // on the client. Drizzle's unnamed queries stay unprepared either way, but
+  // on the default, Drizzle queries built with `.prepare(name)` and
+  // tagged-template calls on the raw client would start preparing, so find
+  // and exercise those before changing it.
   prepare: false,
 });
 

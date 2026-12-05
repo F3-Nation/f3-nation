@@ -516,7 +516,7 @@ export async function migrateRemote(target: RemoteEnvironment): Promise<void> {
     ...hostOptions,
     max: 1,
     connect_timeout: 15,
-    // Safe through a transaction-pooling PgBouncer too (see createDbClient).
+    // Same as the shared client (poolOptions); no pooler requires it.
     prepare: false,
     onnotice: () => undefined,
     connection: {
