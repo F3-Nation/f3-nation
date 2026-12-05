@@ -1780,7 +1780,11 @@ it("refuses to submit a Region draft against a mismatched reloaded record", asyn
     await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
     await new Promise<void>((resolve) => notifyManager.schedule(resolve));
   });
-  save();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Save Changes" })
+      .disabled,
+  ).toBe(true);
+  fireEvent.submit(field("Name").closest("form")!);
   await waitFor(() =>
     expect(mocks.error).toHaveBeenCalledWith(
       "Region details are not ready. Reload before saving.",
@@ -2087,6 +2091,129 @@ it("retains validation feedback across reloads and validates subsequent edits", 
   await waitFor(() =>
     expect(screen.queryByText("Name is required")).toBeNull(),
   );
+});
+
+describe.each([
+  { type: "nation" as const, label: "Nation" },
+  { type: "sector" as const, label: "Sector" },
+  { type: "territory" as const, label: "Territory" },
+  { type: "area" as const, label: "Area" },
+  { type: "ao" as const, label: "AO" },
+])("existing $label record loading", ({ type, label }) => {
+  const saveButton = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Save Changes" });
+  const reload = () =>
+    act(async () => {
+      await clients.at(-1)!.invalidateQueries({ queryKey: ["org", "byId"] });
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+  beforeEach(() => {
+    // AO parents are Regions; the picker filters out other types.
+    if (type === "ao") {
+      mocks.all.mockResolvedValue({
+        orgs: parents.map((parent) => ({ ...parent, orgType: "region" })),
+      });
+    }
+  });
+  const fillRequiredFields = async () => {
+    fireEvent.change(field("Name"), { target: { value: "Early edit" } });
+    if (type === "nation") return;
+    await waitFor(() => expect(parentOptions().length).toBeGreaterThan(0));
+    fireEvent.change(parentSelect(), { target: { value: "3" } });
+  };
+  const submitBlocked = async (message: string) => {
+    expect(screen.getByRole("heading").textContent).toBe(`Edit ${label}`);
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe(message);
+    fireEvent.submit(field("Name").closest("form")!);
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith(message));
+    expect(mocks.save).not.toHaveBeenCalled();
+  };
+  const saveExisting = async () => {
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(screen.queryByRole("status")).toBeNull();
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: record.id,
+      orgType: type,
+    });
+  };
+
+  it("does not submit before the record arrives, then saves its ID", async () => {
+    let resolveRecord!: (value: unknown) => void;
+    mocks.byId.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRecord = resolve;
+      }),
+    );
+    mount(type, record.id);
+    await fillRequiredFields();
+    await submitBlocked(`Loading ${label} details. Wait before saving.`);
+    await act(async () => {
+      resolveRecord({ org: record });
+    });
+    await saveExisting();
+    expect(field("ID").value).toBe("40");
+  });
+
+  it.each(["failed", "missing"])(
+    "blocks saving while the record is %s and saves once it loads",
+    async (state) => {
+      if (state === "failed") {
+        mocks.byId.mockRejectedValue(new Error("Synthetic load failure"));
+      } else {
+        mocks.byId.mockResolvedValue({ org: null });
+      }
+      mount(type, record.id);
+      const message =
+        state === "failed"
+          ? `Unable to load this ${label}. Try again before saving.`
+          : `This ${label} could not be found. Reload before saving.`;
+      await screen.findByText(message);
+      await fillRequiredFields();
+      await submitBlocked(message);
+      mocks.byId.mockResolvedValue({ org: record });
+      await reload();
+      await saveExisting();
+      expect(field("ID").value).toBe("40");
+    },
+  );
+
+  it("does not load a different record cached before the editor opens", async () => {
+    mocks.byId.mockResolvedValue({ org: { ...record, id: 41 } });
+    const client = createTestQueryClient();
+    client.setQueryData(["org", "byId", { id: record.id, orgType: type }], {
+      org: { ...record, id: 41 },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <AdminOrgEditModal orgType={type} id={record.id} />
+      </QueryClientProvider>,
+    );
+    expect(field("ID").value).toBe("");
+    await fillRequiredFields();
+    await submitBlocked(
+      `${label} details are not ready. Reload before saving.`,
+    );
+  });
+
+  it("blocks saving a different record and saves once the requested one loads", async () => {
+    mocks.byId.mockResolvedValue({ org: { ...record, id: 41 } });
+    mount(type, record.id);
+    const message = `${label} details are not ready. Reload before saving.`;
+    await screen.findByText(message);
+    // The other record reaches neither the form nor the Deactivate action.
+    expect(field("ID").value).toBe("");
+    expect(screen.queryByRole("button", { name: /Deactivate/ })).toBeNull();
+    await fillRequiredFields();
+    await submitBlocked(message);
+    expect(mocks.close).not.toHaveBeenCalled();
+    mocks.byId.mockResolvedValue({ org: record });
+    await reload();
+    await saveExisting();
+    expect(field("ID").value).toBe("40");
+  });
 });
 
 it.each(["nation", "sector", "territory", "area", "region", "ao"] as const)(
