@@ -67,6 +67,15 @@ import { AdminScopeOrgTypes } from "~/app/_components/org/org-ancestry";
 import { EmailChangeHint } from "~/app/_components/email-change-hint";
 import { canEditUserProfile } from "./user-editor-config";
 
+// A server error thrown without a message still arrives carrying this default.
+const DEFAULT_UNAUTHORIZED_MESSAGE = new ORPCError("UNAUTHORIZED").message;
+
+function unauthorizedMessage(message: string) {
+  return message && message !== DEFAULT_UNAUTHORIZED_MESSAGE
+    ? message
+    : "You are not authorized to update this user";
+}
+
 export default function UserModal({
   data,
 }: {
@@ -250,11 +259,7 @@ export default function UserModal({
             ? err.code === "CONFLICT"
               ? "This profile or its home region changed. Reloading the latest values replaces your unsaved edits."
               : err.code === "UNAUTHORIZED"
-                ? // ORPCError fills a missing message with the code's default.
-                  err.message &&
-                  err.message !== new ORPCError("UNAUTHORIZED").message
-                  ? err.message
-                  : "You are not authorized to update this user"
+                ? unauthorizedMessage(err.message)
                 : err.message || "Failed to update user"
             : "Failed to update user",
         );
