@@ -50,8 +50,10 @@ vi.mock("@acme/ui/select", async () => {
       name,
       label,
       options,
+      onValueChange,
     }: {
       control: Control<{ orgType: string }>;
+      onValueChange?: (value: string) => void;
       name: "orgType";
       label: string;
       options: { value: string; label: string }[];
@@ -62,7 +64,10 @@ vi.mock("@acme/ui/select", async () => {
           aria-label={label}
           // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- react-hook-form values are undefined until reset() fills them
           value={field.value ?? ""}
-          onChange={field.onChange}
+          onChange={(event) => {
+            if (onValueChange) onValueChange(event.target.value);
+            else field.onChange(event);
+          }}
         >
           <option value="">Choose</option>
           {options.map((option) => (
@@ -284,4 +289,65 @@ describe("Territory positions", () => {
     mount();
     expect(screen.getByRole("option", { name: "Nation" })).toBeTruthy();
   });
+});
+
+describe("All org levels", () => {
+  it("clears the organization when selecting a different concrete level", async () => {
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "Region Q",
+        orgType: "region",
+        orgId: 42,
+        orgName: "Example Region",
+        isActive: true,
+      },
+    });
+    mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+        "region",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "ao" },
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "",
+    );
+  });
+
+  it.each([false, true])(
+    "clears the level without changing the existing organization (nation admin: %s)",
+    async (nationAdmin) => {
+      mocks.isNationAdmin = nationAdmin;
+      mocks.byId.mockResolvedValue({
+        position: {
+          id: 7,
+          name: "Region Q",
+          orgType: "region",
+          orgId: 42,
+          orgName: "Example Region",
+          isActive: true,
+        },
+      });
+      mount(7);
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText<HTMLSelectElement>("Org Level").value,
+        ).toBe("region"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+      expect(
+        screen.getByLabelText<HTMLSelectElement>("Organization").value,
+      ).toBe("42");
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() =>
+        expect(mocks.save).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 7, orgType: null, orgId: 42 }),
+          expect.anything(),
+        ),
+      );
+    },
+  );
 });

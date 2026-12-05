@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
@@ -109,10 +109,9 @@ export default function AdminPositionsModal({
   const { data: editableOrgs } = useFetchAllPages({
     path: ["org", "all"],
     queryKey: ["org.all.everyEditable", selectedOrgType],
-    enabled: !!selectedOrgType,
     fetchPage: async ({ pageIndex, pageSize }) => {
       const { orgs, total } = await client.org.all({
-        orgTypes: selectedOrgType ? [selectedOrgType] : ["region"],
+        orgTypes: selectedOrgType ? [selectedOrgType] : undefined,
         onlyMine: true,
         pageIndex,
         pageSize,
@@ -120,18 +119,6 @@ export default function AdminPositionsModal({
       return { items: orgs, total };
     },
   });
-
-  const prevOrgTypeRef = useRef<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    if (
-      prevOrgTypeRef.current != null &&
-      prevOrgTypeRef.current !== selectedOrgType
-    ) {
-      form.setValue("orgId", null, { shouldDirty: true });
-    }
-    prevOrgTypeRef.current = selectedOrgType;
-  }, [selectedOrgType, form]);
 
   const orgOptions = useMemo(() => {
     const orgs = editableOrgs ?? [];
@@ -150,7 +137,7 @@ export default function AdminPositionsModal({
     if (
       position?.orgId != null &&
       position.orgName &&
-      position.orgType === selectedOrgType &&
+      (!selectedOrgType || position.orgType === selectedOrgType) &&
       !options.some((o) => o.value === position.orgId!.toString())
     ) {
       options.push({
@@ -263,12 +250,35 @@ export default function AdminPositionsModal({
                 control={form.control}
                 label="Org Level"
                 name="orgType"
+                placeholder="All"
+                onValueChange={(value) => {
+                  if (value && value !== selectedOrgType) {
+                    form.setValue(
+                      "orgType",
+                      value as (typeof OrgType)[number],
+                      { shouldDirty: true },
+                    );
+                    form.setValue("orgId", null, { shouldDirty: true });
+                  }
+                }}
                 options={
                   isNationAdmin
                     ? [...ORG_TYPE_OPTIONS]
                     : ORG_TYPE_OPTIONS.filter((o) => o.value !== "nation")
                 }
               />
+              {selectedOrgType && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label="Clear Org Level"
+                  onClick={() =>
+                    form.setValue("orgType", null, { shouldDirty: true })
+                  }
+                >
+                  All (clear level)
+                </Button>
+              )}
             </div>
             <div className="mb-3 w-full px-2 md:w-1/2">
               <FormField
@@ -283,7 +293,7 @@ export default function AdminPositionsModal({
                       : field.value.toString();
 
                   const placeholder = !selectedOrgType
-                    ? "Pick an org level first"
+                    ? "Select an organization"
                     : `Select a ${selectedOrgType}`;
 
                   return (
@@ -297,7 +307,6 @@ export default function AdminPositionsModal({
                         value={selectedValue}
                         options={orgOptions}
                         searchPlaceholder={placeholder}
-                        disabled={!selectedOrgType}
                         hideClearButton={!isNationAdmin}
                         onSelect={(value) => {
                           const next = Array.isArray(value) ? value[0] : value;

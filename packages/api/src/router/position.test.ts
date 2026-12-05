@@ -475,6 +475,58 @@ describe("Position Router", () => {
   });
 
   describe("crupdate", () => {
+    it("lets the owning editor clear org level while preserving organization", async () => {
+      const region = await createTestRegion();
+      const position = await createTestPosition({
+        orgId: region.id,
+        orgType: "region",
+      });
+      await mockAuthWithSession(
+        createEditorSession({ orgId: region.id, orgName: region.name }),
+      );
+      await createTestClient().position.crupdate({
+        id: position.id,
+        name: position.name,
+        orgType: null,
+      });
+      const [stored] = await db
+        .select()
+        .from(schema.positions)
+        .where(eq(schema.positions.id, position.id));
+      expect(stored).toMatchObject({ orgType: null, orgId: region.id });
+    });
+
+    it.each([false, true])(
+      "rejects clearing a position outside the editor's org (national: %s)",
+      async (national) => {
+        const region = await createTestRegion();
+        const other = await createTestRegion();
+        const position = await createTestPosition({
+          orgId: national ? null : other.id,
+          orgType: "region",
+        });
+        await mockAuthWithSession(
+          createEditorSession({ orgId: region.id, orgName: region.name }),
+        );
+        await expect(
+          createTestClient().position.crupdate({
+            id: position.id,
+            name: position.name,
+            orgType: null,
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+        const [stored] = await db
+          .select()
+          .from(schema.positions)
+          .where(eq(schema.positions.id, position.id));
+        expect(stored).toMatchObject({
+          orgType: "region",
+          orgId: national ? null : other.id,
+          name: position.name,
+        });
+      },
+    );
+
     it("should create a new org-specific position", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
