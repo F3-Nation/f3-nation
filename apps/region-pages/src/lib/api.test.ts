@@ -58,6 +58,8 @@ describe("fetchRegions", () => {
     );
   });
 
+  // Error, not warn: Next swallows failures of a background stale-entry
+  // refresh in unstable_cache, so this log is the only report of them.
   it("logs an error with the cause and rejects when the request fails", async () => {
     const networkError = new TypeError("fetch failed");
     vi.mocked(globalThis.fetch).mockRejectedValueOnce(networkError);
@@ -69,5 +71,6 @@ describe("fetchRegions", () => {
       expect.any(Object),
       networkError,
     );
+    expect(logWarn).not.toHaveBeenCalled();
   });
 });
