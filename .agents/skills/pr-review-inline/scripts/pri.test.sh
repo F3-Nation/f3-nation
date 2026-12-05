@@ -75,13 +75,19 @@ assert_eq "lockfile lines don't count toward the tier" two "$(depth_of '10\t0\ta
 assert_eq "a dependency change is never one seat" two "$(depth_of '2\t2\tapps/map/package.json\n')"
 assert_eq "prose only gets the docs seat" docs "$(depth_of '900\t0\tdocs/testing.md\n3\t0\tREADME.md\n')"
 assert_eq "prose with code is not docs-only" one "$(depth_of '9\t0\tdocs/testing.md\n3\t0\tapps/map/src/a.ts\n')"
-assert_eq "agent instructions get five seats" five "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
-assert_eq "a nested AGENTS.md is agent instructions" five "$(depth_of '3\t1\tpackages/api/AGENTS.md\n')"
-assert_eq "a workflow change gets five seats" five "$(depth_of '3\t1\t.github/workflows/ci.yml\n')"
+assert_eq "agent instructions are never one seat" two "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
+assert_eq "agent instructions are never docs-only" two "$(depth_of '3\t1\tAGENTS.md\n')"
+assert_eq "large agent-instruction changes get five seats" five "$(depth_of '601\t0\t.agents/skills/tdd/SKILL.md\n')"
+assert_eq "a nested AGENTS.md is agent instructions" two "$(depth_of '3\t1\tpackages/api/AGENTS.md\n')"
+assert_eq "a workflow change is never one seat" two "$(depth_of '3\t1\t.github/workflows/ci.yml\n')"
 assert_eq "an auth file gets five seats" five "$(depth_of '3\t1\tapps/auth/src/lib/session.ts\n')"
+assert_eq "the auth app's config is not sign-in code" one "$(depth_of '3\t1\tapps/auth/vitest.config.ts\n')"
+assert_eq "an auth-named file in another app gets five seats" five "$(depth_of '3\t1\tapps/map/src/app/auth/error/page.tsx\n')"
 assert_eq "a migration gets five seats" five "$(depth_of '3\t0\tpackages/db/drizzle/0040_x.sql\n')"
-assert_eq "a gated small PR gets five seats" five "$(depth_of '3\t1\tapps/map/src/a.ts\n' fork)"
-assert_eq "gated prose is not docs-only" five "$(depth_of '3\t1\tdocs/testing.md\n' fork)"
+assert_eq "a gated small PR is never one seat" two "$(depth_of '3\t1\tapps/map/src/a.ts\n' fork)"
+assert_eq "a gated large PR gets five seats" five "$(depth_of '601\t0\tapps/map/src/a.ts\n' fork)"
+assert_eq "a gated PR touching sign-in gets five seats" five "$(depth_of '3\t1\tapps/auth/src/lib/session.ts\n' fork)"
+assert_eq "gated prose is not docs-only" two "$(depth_of '3\t1\tdocs/testing.md\n' fork)"
 assert_eq "another repository's PR gets five seats" five "$(depth_of '3\t1\tapps/map/src/a.ts\n' '' true)"
 assert_eq "a binary file counts as zero lines" one "$(depth_of '-\t-\tapps/map/public/a.png\n')"
 
@@ -248,11 +254,11 @@ printf 'CONTRIBUTOR\tfalse\n' >"$GH_STUB/assoc"
 out=$(bash "$pri" prepare 7 --dry-run 2>&1)
 run=$(val "$out" RUN_DIR)
 assert_eq "an outside contributor's PR is gated" "author association CONTRIBUTOR" "$(val "$out" GATED)"
-assert_eq "a gated PR gets five seats" five "$(val "$out" DEPTH)"
+assert_eq "a gated small PR gets two seats" two "$(val "$out" DEPTH)"
 assert_eq "a dry run doesn't claim the PR" "skipped (dry run)" "$(val "$out" ASSIGNEE)"
 echo "Uppercases two lines." >"$run/description.md"
 bash "$pri" briefs "$run" >/dev/null 2>&1
-assert_contains "a gated brief says so" "This PR is gated (author association CONTRIBUTOR)" "$(cat "$run/brief-tests.md")"
+assert_contains "a gated brief says so" "This PR is gated (author association CONTRIBUTOR)" "$(cat "$run/brief-tests-docs.md")"
 mkbody 01.md
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)

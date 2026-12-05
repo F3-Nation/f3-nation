@@ -87,7 +87,7 @@ Read its output before going on:
 - **`ASSIGNEE=already assigned to <login>`:** another reviewer has the PR. Tell the user who,
   and ask whether to continue. Never remove an assignee.
 - **`GATED`** is anything but `no`: the PR is from a fork or an outside contributor, or the
-  lookup failed. It gets Step 2's safety checklist and five reviewers. That is a reason to look
+  lookup failed. It gets Step 2's safety checklist and never fewer than two reviewers. That is a reason to look
   closer, not a judgment of the author.
 - **`REREVIEW`** says which commit the diff starts from, or that no earlier review could be
   used and the whole PR is under review.
@@ -151,17 +151,22 @@ problem it was told to skip.
 
 `prepare` picked the depth from the changed files, using the first row that matches:
 
-| Diff                                                                                                   | Reviewers                                                                  |
-| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Prose only, not gated                                                                                  | One, with the `docs-truth` lens                                            |
-| Gated, in another repository, or touching agent instructions, sign-in and permissions, or the database | Five, one per lens in [`lenses/`](lenses/)                                 |
-| More than 600 changed lines                                                                            | Five; over 1,000 lines, `correctness` is split across two                  |
-| More than 200 changed lines, or touching dependencies, scripts, env or build config                    | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
-| Anything else                                                                                          | One, with every lens                                                       |
+| Diff                                                                                                           | Reviewers                                                                  |
+| -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Prose only, not gated                                                                                          | One, with the `docs-truth` lens                                            |
+| In another repository, or touching sign-in and permission files or the database                                | Five, one per lens in [`lenses/`](lenses/)                                 |
+| More than 600 changed lines                                                                                    | Five; over 1,000 lines, `correctness` is split across two                  |
+| More than 200 changed lines, gated, or touching agent instructions, dependencies, scripts, env or build config | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
+| Anything else                                                                                                  | One, with every lens                                                       |
+
+Prose is Markdown or plain text that no agent follows. Agent instructions are not prose,
+whatever their extension: anything under `.agents/`, `.claude/` or `.github/`, any `AGENTS.md`,
+`REVIEW.md` or `CLAUDE.md`, and `docs/AI_GUARDRAILS.md` and `docs/AI_DEVELOPMENT_GUIDE.md`.
+They decide what commands an agent runs and what a review lets through.
 
 The helper judges by file path, so it can miss sensitive code in a file whose name doesn't say
 so. If Step 2 found that the diff changes sign-in, session, permission, token or API-key
-handling, or a database schema, migration or SQL query, and `DEPTH` isn't `five`, pass
+handling, or a database schema or migration, and `DEPTH` isn't `five`, pass
 `--five "<what the diff touches>"` below. That is the only change this session makes to the
 depth, and it only ever adds reviewers.
 

@@ -68,7 +68,7 @@ st_set() {
 # Reads `git diff --numstat` on stdin; prints DEPTH, DEPTH_REASON, SEATS, LINES and FILES.
 # $1: gated reason ("" when not gated)   $2: "true" for a cross-repository target
 pick_depth() {
-  local gated="$1" cross="$2" adds dels path lower
+  local gated="$1" cross="$2" adds dels path lower rel
   local lines=0 files=0 nonprose=0 agent=0 auth=0 db=0 safety=0
   while IFS=$'\t' read -r adds dels path; do
     [ -n "$path" ] || continue
@@ -89,7 +89,12 @@ pick_depth() {
       continue
     fi
     [[ "$lower" =~ \.(md|mdx|txt)$ ]] || nonprose=1
-    [[ "$lower" =~ (auth|session|permission|token|api[-_]?key|rbac|credential|password|secret|sso) ]] && auth=1
+    # The auth app's own name isn't a signal: its config files are no more sensitive than
+    # another app's. Its source is.
+    rel="${lower#apps/auth/}"
+    rel="${rel#packages/auth/}"
+    { [[ "$lower" =~ ^(apps|packages)/auth/src/ ]] ||
+      [[ "$rel" =~ (auth|session|permission|token|api[-_]?key|rbac|credential|password|secret|sso) ]]; } && auth=1
     { [[ "$lower" =~ ^packages/db/drizzle/ ]] || [[ "$lower" =~ \.sql$ ]] ||
       [[ "$lower" =~ (^|/)schema\.ts$ ]] || [[ "$lower" =~ migrat ]]; } && db=1
     { [[ "$lower" =~ (^|/)(package\.json|pnpm-workspace\.yaml|pyproject\.toml|\.npmrc|turbo\.json|env\.ts)$ ]] ||
@@ -100,12 +105,8 @@ pick_depth() {
   local depth reason
   if [ "$nonprose" -eq 0 ] && [ -z "$gated" ] && [ "$files" -gt 0 ]; then
     depth=docs reason="prose only"
-  elif [ -n "$gated" ]; then
-    depth=five reason="gated PR ($gated)"
   elif [ "$cross" = "true" ]; then
     depth=five reason="PR is in another repository"
-  elif [ "$agent" -eq 1 ]; then
-    depth=five reason="changes agent instructions"
   elif [ "$auth" -eq 1 ]; then
     depth=five reason="touches sign-in, session, permission, token or secret files"
   elif [ "$db" -eq 1 ]; then
@@ -114,6 +115,10 @@ pick_depth() {
     depth=five reason="$lines changed lines (more than $TWO_SEAT_MAX_LINES)"
   elif [ "$lines" -gt "$ONE_SEAT_MAX_LINES" ]; then
     depth=two reason="$lines changed lines (more than $ONE_SEAT_MAX_LINES)"
+  elif [ -n "$gated" ]; then
+    depth=two reason="gated PR ($gated)"
+  elif [ "$agent" -eq 1 ]; then
+    depth=two reason="changes agent instructions"
   elif [ "$safety" -eq 1 ]; then
     depth=two reason="touches dependencies, scripts, env or build config"
   else
