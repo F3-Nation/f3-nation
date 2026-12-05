@@ -272,12 +272,12 @@ test("a session that ran both skills is reported apart from either one", () => {
 test("a model or date that isn't shaped like one is left out of the row", () => {
   const odd = fourReplies({ timestamp: "| pasted | text |" }).map((entry) => ({
     ...entry,
-    message: { ...entry.message, model: "[click](https://example.com) | x" },
+    message: { ...entry.message, model: "[pasted link](target) | x" },
   }));
   const row = sessionRow(lines(command("pr-review-inline", "42"), ...odd));
   assert.equal(row.model, null);
   assert.equal(row.date, null);
-  assert.ok(!render([row], 30).includes("example.com"));
+  assert.ok(!render([row], 30).includes("pasted link"));
 });
 
 test("a relative --dir is the caller's, not the repository root's", () => {
