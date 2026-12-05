@@ -271,7 +271,7 @@ These rules cover everything an AI assistant writes to GitHub — issues, pull r
   - `Accepted as is. Fixed in <sha>.`
   - `Accepted in part: I changed <what> because <why>. Fixed in <sha>.`
   - `Suggested change not used; I addressed the concern by <how>. Fixed in <sha>.`
-  - `Not changed: <why>.` when you decline both the code and the concern.
+  - `Not changed: <why>.` when you decline both the code and the concern. For an out-of-scope finding, put the tracking issue link in `<why>`.
 
 ## Filing Issues
 
