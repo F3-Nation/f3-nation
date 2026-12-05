@@ -13,7 +13,8 @@
 #                    [--approved [--stale-ok]]
 #       post findings.json's comments one by one, or the clean-review comment when it is empty
 #   bash pri.sh cleanup <run-dir> [--keep-drafts] [--incomplete]
-#       remove the worktree and refs, write the triage ledger line, delete the run directory
+#       remove the worktree and refs, delete the run directory, and write the triage ledger
+#       line when post delivered every comment
 #   bash pri.sh list                        run directories on this machine
 #
 # When changing this script: the reviewer brief and lenses are read from this skill's own
@@ -75,6 +76,7 @@ pick_depth() {
     lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
     if [[ "$lower" =~ (^|/)(pnpm-lock\.yaml|uv\.lock|package-lock\.json)$ ]]; then
       safety=1
+      nonprose=1
       continue
     fi
     files=$((files + 1))
@@ -160,9 +162,13 @@ seat_lenses() {
 # Reads `git diff -U0` on stdin; prints path<TAB>side<TAB>first<TAB>last per changed range.
 diff_ranges() {
   awk '
-    /^--- / { old = substr($0, 5); sub(/^a\//, "", old); next }
-    /^\+\+\+ / { new = substr($0, 5); sub(/^b\//, "", new); next }
+    # A removed "-- comment" line prints as "--- comment", so only the lines between
+    # "diff --git" and the first hunk are file headers. Git ends a path with spaces in a tab.
+    /^diff --git / { hdr = 1; next }
+    hdr && /^--- / { old = substr($0, 5); sub(/^a\//, "", old); sub(/\t$/, "", old); next }
+    hdr && /^\+\+\+ / { new = substr($0, 5); sub(/^b\//, "", new); sub(/\t$/, "", new); next }
     /^@@ / {
+      hdr = 0
       split($2, l, ","); split($3, r, ",")
       ls = substr(l[1], 2) + 0; ln = (l[2] == "" ? 1 : l[2] + 0)
       rs = substr(r[1], 2) + 0; rn = (r[2] == "" ? 1 : r[2] + 0)
@@ -284,7 +290,7 @@ cmd_prepare() {
 
   gh pr view "$n" --repo "$repo" --json number,headRefOid,baseRefName,state,url,author,assignees >"$run/pr.json" ||
     die "PR $n not found in $repo"
-  local head_sha base state author me
+  local head_sha base state author me pr_head=""
   head_sha=$(jq -r .headRefOid "$run/pr.json")
   base=$(jq -r .baseRefName "$run/pr.json")
   state=$(jq -r .state "$run/pr.json")
@@ -324,7 +330,12 @@ cmd_prepare() {
   if [ -n "$at" ]; then
     git -C "$top" cat-file -e "$at^{commit}" 2>/dev/null || git -C "$top" fetch -q "$src" "$at" 2>/dev/null ||
       die "commit $at isn't available from $src"
+    pr_head="$head_sha"
     head_sha=$(git -C "$top" rev-parse "$at^{commit}")
+    git -C "$top" merge-base --is-ancestor "$head_sha" "$pr_head" 2>/dev/null ||
+      die "commit $at is not part of PR $n (it must be the PR's head or one of its ancestors)"
+    [ "$(git -C "$top" merge-base "$head_sha" "$ref-base")" != "$head_sha" ] ||
+      die "commit $at is on the base branch, not one of PR $n's own commits"
     git -C "$top" update-ref "$ref" "$head_sha"
   fi
   [ "$(git -C "$top" rev-parse "$ref")" = "$head_sha" ] || die "the PR's head moved while fetching; run prepare again"
@@ -351,14 +362,25 @@ cmd_prepare() {
   if [ -n "$at" ]; then
     # A pinned run reviews the PR as it stood then: drop this skill's own comments and anything
     # raised on a later commit, so the reviewers aren't told to skip what they should find.
-    local keep="" sha
+    # Later means after this account's review of that commit, or failing that after the
+    # PR's next commit.
+    local keep="" sha cutoff next
+    cutoff=$(jq -r --arg s "$head_sha" --arg me "$me" --arg m "$MARK" \
+      'select(.user == $me and .sha == $s and (.body | contains($m))) | .at' "$run/inline.jsonl" | sort | head -1)
+    [ -n "$cutoff" ] || cutoff=$(jq -r --arg s "$head_sha" --arg me "$me" --arg m "$MARK" \
+      'select(.user == $me and (.body | contains($m)) and (.body | contains($s))) | .at' "$run/conversation.jsonl" | sort | head -1)
+    if [ -z "$cutoff" ]; then
+      next=$(git -C "$top" rev-list --reverse "$head_sha..$pr_head" | head -1)
+      [ -z "$next" ] || cutoff=$(TZ=UTC git -C "$top" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$next")
+    fi
+    cutoff="${cutoff:-9999}"
     for sha in $(jq -r .sha "$run/inline.jsonl" | sort -u); do
       if git -C "$top" merge-base --is-ancestor "$sha" "$head_sha" 2>/dev/null; then keep="$keep $sha"; fi
     done
-    jq -c --arg keep "$keep" --arg m "<!-- pr-review-inline" \
-      'select((.body | contains($m) | not) and (.sha as $s | $keep | split(" ") | index($s)))' \
+    jq -c --arg keep "$keep" --arg m "<!-- pr-review-inline" --arg cutoff "$cutoff" \
+      'select((.body | contains($m) | not) and .at < $cutoff and (.sha as $s | $keep | split(" ") | index($s)))' \
       "$run/inline.jsonl" >"$run/inline.pinned" && mv "$run/inline.pinned" "$run/inline.jsonl"
-    jq -c --arg m "<!-- pr-review-inline" 'select(.body | contains($m) | not)' \
+    jq -c --arg m "<!-- pr-review-inline" --arg cutoff "$cutoff" 'select((.body | contains($m) | not) and .at < $cutoff)' \
       "$run/conversation.jsonl" >"$run/conversation.pinned" && mv "$run/conversation.pinned" "$run/conversation.jsonl"
   fi
   existing_lines >"$run/existing.txt"
@@ -377,7 +399,7 @@ cmd_prepare() {
   fi
 
   git -C "$top" -c core.quotepath=off diff "$diff_base" "$ref" >"$run/diff.patch"
-  git -C "$top" -c core.quotepath=off diff --numstat "$diff_base" "$ref" >"$run/numstat.tsv"
+  git -C "$top" -c core.quotepath=off diff --numstat --no-renames "$diff_base" "$ref" >"$run/numstat.tsv"
   git -C "$top" -c core.quotepath=off diff -U0 "$merge_base" "$ref" | diff_ranges >"$run/ranges.tsv"
   pick_depth "$gated" "$cross" <"$run/numstat.tsv" >"$run/depth.env"
   local depth reason seats lines files
@@ -620,12 +642,17 @@ cmd_post() {
     [ "$open_existing" -eq 0 ] ||
       first="**pr-review-inline found no new issues** at commit \`$head\` ($open_existing already raised on this PR and still open)."
     printf '%s\n\n%s\n\n_written by %s_\n' "$first" "$MARK" "$signature" >"$RUN_DIR/bodies/clean.md"
-    if url=$(gh api "repos/$repo/issues/$pr/comments" -F "body=@$RUN_DIR/bodies/clean.md" --jq .html_url 2>"$RUN_DIR/.post-err"); then
+    if [ "$(st '.clean_posted // false')" = true ]; then
+      echo "ALREADY_POSTED clean"
+    elif url=$(gh api "repos/$repo/issues/$pr/comments" -F "body=@$RUN_DIR/bodies/clean.md" --jq .html_url 2>"$RUN_DIR/.post-err"); then
       echo "CLEAN_COMMENT $url"
+      st_set '.clean_posted = true'
     else
       echo "CLEAN_COMMENT failed: the marker was not posted; PR_TRIAGE_LEDGER is the only checkpoint a later --rereview can use"
     fi
   fi
+  # Only a review whose every comment reached GitHub is a checkpoint for the triage ledger.
+  if [ "$skipped" -eq 0 ] && [ "$incomplete" = false ]; then st_set '.complete = true'; else st_set '.complete = false'; fi
   echo "POSTED_COUNT=$posted"
   echo "SKIPPED_COUNT=$skipped"
 }
@@ -650,7 +677,7 @@ cmd_cleanup() {
   git -C "$top" update-ref -d "$ref" 2>/dev/null || true
   git -C "$top" update-ref -d "$ref-base" 2>/dev/null || true
   if [ -n "${PR_TRIAGE_LEDGER:-}" ] && [ "$incomplete" = false ] && [ "$(st .pinned)" = false ] &&
-    [ "$(st '.ledger // false')" = false ]; then
+    [ "$(st '.complete // false')" = true ] && [ "$(st '.ledger // false')" = false ]; then
     mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")"
     printf '%s\t%s\t%s\t%s\t%s\n' "$(st .repo)" "$(st .pr)" pr-review-inline "$(st .head_sha)" \
       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$PR_TRIAGE_LEDGER"

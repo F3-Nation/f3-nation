@@ -154,7 +154,7 @@ problem it was told to skip.
 | Diff                                                                                                           | Reviewers                                                                  |
 | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Prose only, not gated                                                                                          | One, with the `docs-truth` lens                                            |
-| In another repository, or touching sign-in and permission files or the database                                | Five, one per lens in [`lenses/`](lenses/)                                 |
+| In another repository, or touching sign-in and permission files, a database schema, a migration or SQL         | Five, one per lens in [`lenses/`](lenses/)                                 |
 | More than 600 changed lines                                                                                    | Five; over 1,000 lines, `correctness` is split across two                  |
 | More than 200 changed lines, gated, or touching agent instructions, dependencies, scripts, env or build config | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
 | Anything else                                                                                                  | One, with every lens                                                       |
@@ -324,8 +324,9 @@ the same one-call-per-finding rule.
 ```
 
 It removes the worktree, this run's refs and the run directory (`--keep-drafts` keeps the
-drafted bodies for a dry run awaiting approval), and appends the run to `PR_TRIAGE_LEDGER`
-when that is set. Pass `--incomplete` when a lane went unreviewed, so the run isn't recorded
+drafted bodies for a dry run awaiting approval). When `PR_TRIAGE_LEDGER` is set, it appends the
+run only if `post` delivered every comment: a dry run nobody approved, or a run with a
+`SKIPPED` finding, is not recorded as a review. Pass `--incomplete` when a lane went unreviewed, so the run isn't recorded
 as a review. If it prints `WORKTREE_REMOVED=no`, don't work around it: give the user the path
 and the command it printed.
 

@@ -74,6 +74,7 @@ assert_eq "over 1000 lines splits correctness" "correctness-a correctness-b acce
 assert_eq "lockfile lines don't count toward the tier" two "$(depth_of '10\t0\tapps/map/src/a.ts\n5000\t4000\tpnpm-lock.yaml\n')"
 assert_eq "a dependency change is never one seat" two "$(depth_of '2\t2\tapps/map/package.json\n')"
 assert_eq "prose only gets the docs seat" docs "$(depth_of '900\t0\tdocs/testing.md\n3\t0\tREADME.md\n')"
+assert_eq "prose with a lockfile is not docs-only" two "$(depth_of '9\t0\tdocs/testing.md\n40\t2\tpnpm-lock.yaml\n')"
 assert_eq "prose with code is not docs-only" one "$(depth_of '9\t0\tdocs/testing.md\n3\t0\tapps/map/src/a.ts\n')"
 assert_eq "agent instructions are never one seat" two "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
 assert_eq "agent instructions are never docs-only" two "$(depth_of '3\t1\tAGENTS.md\n')"
@@ -98,13 +99,22 @@ diff --git a/src/a.ts b/src/a.ts
 +++ b/src/a.ts
 @@ -10,2 +10,3 @@ ctx
 @@ -40 +41,0 @@ ctx
+diff --git a/db/x.sql b/db/x.sql
+--- a/db/x.sql
++++ b/db/x.sql
+@@ -3 +3 @@
+--- a removed SQL comment
++++ an added line that starts with two plus signs
+@@ -9 +9 @@
 diff --git a/src/new.ts b/src/new.ts
 --- /dev/null
 +++ b/src/new.ts
 @@ -0,0 +1,4 @@
 DIFF
 assert_eq "diff_ranges lists each side's changed lines" \
-  $'src/a.ts\tLEFT\t10\t11\nsrc/a.ts\tRIGHT\t10\t12\nsrc/a.ts\tLEFT\t40\t40\nsrc/new.ts\tRIGHT\t1\t4' "$(cat "$ranges")"
+  $'src/a.ts\tLEFT\t10\t11\nsrc/a.ts\tRIGHT\t10\t12\nsrc/a.ts\tLEFT\t40\t40\nsrc/new.ts\tRIGHT\t1\t4' "$(grep -v '^db/' "$ranges")"
+assert_eq "a removed or added line that looks like a file header keeps the file's path" \
+  $'db/x.sql\tLEFT\t3\t3\ndb/x.sql\tRIGHT\t3\t3\ndb/x.sql\tLEFT\t9\t9\ndb/x.sql\tRIGHT\t9\t9' "$(grep '^db/' "$ranges")"
 assert_eq "nearest_line keeps a changed line" 11 "$(nearest_line "$ranges" src/a.ts RIGHT 11)"
 assert_eq "nearest_line moves to the closest range" 12 "$(nearest_line "$ranges" src/a.ts RIGHT 30)"
 assert_eq "nearest_line respects the side" 40 "$(nearest_line "$ranges" src/a.ts LEFT 30)"
@@ -147,7 +157,8 @@ case "$1 $2" in
   "api repos/acme/app/pulls/7/comments")
     if [[ "$*" == *"body=@"* ]]; then
       line=$(printf '%s\n' "$@" | sed -n 's/^line=//p')
-      if [ "$line" = "$(cat "$GH_STUB/reject-line" 2>/dev/null)" ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+      reject=$(cat "$GH_STUB/reject-line" 2>/dev/null)
+      if [ "$line" = "$reject" ] || [ "$reject" = all ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
       echo "https://github.com/acme/app/pull/7#r$line"
     else cat "$GH_STUB/inline.jsonl"; fi ;;
   "api repos/acme/app/issues/7/comments")
@@ -237,15 +248,38 @@ out=$(bash "$pri" post "$run" --signature "Test Model" --open-existing 2 2>&1)
 assert_contains "an empty review posts the clean comment" "CLEAN_COMMENT https://github.com/acme/app/pull/7#clean" "$out"
 assert_contains "open earlier comments change the clean comment's wording" "found no new issues** at commit \`$head_sha\` (2 already raised" "$(cat "$run/bodies/clean.md")"
 assert_eq "the clean comment ends with the signature" "_written by Test Model_" "$(tail -1 "$run/bodies/clean.md")"
+out=$(bash "$pri" post "$run" --signature "Test Model" --open-existing 2 2>&1)
+assert_contains "a second post run doesn't repeat the clean comment" "ALREADY_POSTED clean" "$out"
+assert_eq "GitHub gets one clean comment" 1 "$(grep -c '^api repos/acme/app/issues/7/comments .*body=@' "$GH_STUB/calls.log")"
 bash "$pri" cleanup "$run" --incomplete >/dev/null 2>&1
 assert_eq "an incomplete run adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
-unset PR_TRIAGE_LEDGER
 echo author1 >"$GH_STUB/author"
+out=$(bash "$pri" prepare 7 2>&1)
+run=$(val "$out" RUN_DIR)
+mkbody 01.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+echo all >"$GH_STUB/reject-line"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a finding GitHub rejects on every line is skipped" "SKIPPED 01.md src/a.ts:2" "$out"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+assert_eq "a run with a skipped finding adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+echo 30 >"$GH_STUB/reject-line"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+mkbody 01.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+bash "$pri" cleanup "$run" --keep-drafts >/dev/null 2>&1
+assert_eq "a dry run nobody approved adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+bash "$pri" post "$run" --signature "Test Model" --approved >/dev/null 2>&1
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+assert_eq "an approved and posted dry run adds its ledger line" 2 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+unset PR_TRIAGE_LEDGER
 echo '{"login":"other-reviewer"}' >"$GH_STUB/assignees"
+edits_before=$(grep -c '^pr edit' "$GH_STUB/calls.log")
 out=$(bash "$pri" prepare 7 2>&1)
 run=$(val "$out" RUN_DIR)
 assert_eq "another reviewer's claim is reported, not replaced" "already assigned to other-reviewer" "$(val "$out" ASSIGNEE)"
-assert_eq "no assignee call is made over another reviewer" 1 "$(grep -c '^pr edit' "$GH_STUB/calls.log")"
+assert_eq "no assignee call is made over another reviewer" "$edits_before" "$(grep -c '^pr edit' "$GH_STUB/calls.log")"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
 : >"$GH_STUB/assignees"
 
@@ -292,10 +326,24 @@ bash "$pri" cleanup "$run" >/dev/null 2>&1
   jq -cn --arg s "$first_sha" '{path: "src/a.ts", line: 2, sha: $s, at: "2026-01-02T00:00:00Z", user: "reviewer", reply: false, body: "the earlier review\n<!-- pr-review-inline -->"}'
   jq -cn --arg s "$head_sha" '{path: "src/a.ts", line: 4, sha: $s, at: "2026-01-03T00:00:00Z", user: "bot", reply: false, body: "raised on a later commit"}'
 } >"$GH_STUB/inline.jsonl"
+{
+  jq -cn '{at: "2026-01-01T12:00:00Z", user: "human", body: "said before the review"}'
+  jq -cn '{at: "2026-01-05T00:00:00Z", user: "human", body: "said after the review"}'
+} >"$GH_STUB/conversation.jsonl"
 out=$(bash "$pri" prepare 7 --at "$first_sha" 2>&1)
-assert_eq "a pinned run lists only comments that predate it and aren't this skill's" \
-  "src/a.ts:2 — @bot: raised before the pin" "$(cat "$(val "$out" EXISTING)")"
+assert_eq "a pinned run lists only what was raised before that commit's review, and nothing of this skill's" \
+  $'src/a.ts:2 — @bot: raised before the pin\n(conversation) — @human: said before the review' "$(cat "$(val "$out" EXISTING)")"
+: >"$GH_STUB/conversation.jsonl"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+git checkout -q -b sibling main
+printf 'elsewhere\n' >src/b.ts
+git add . && git commit -qm sibling && sibling_sha=$(git rev-parse HEAD)
+git checkout -q main
+out=$(bash "$pri" prepare 7 --at "$sibling_sha" 2>&1)
+assert_contains "--at refuses a commit from another branch" "is not part of PR 7" "$out"
+out=$(bash "$pri" prepare 7 --at "$(git rev-parse main)" 2>&1)
+assert_contains "--at refuses a commit of the base branch" "on the base branch" "$out"
 
 # --rereview: only this account's marked comment inside the PR is a checkpoint.
 # The stub returns what gh's --jq would have produced.
@@ -313,6 +361,19 @@ bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 jq -c '.user = "reviewer" | .body = "x\n<!-- pr-review-inline-incomplete -->"' "$GH_STUB/inline.jsonl" >"$work/c3.jsonl" && cp "$work/c3.jsonl" "$GH_STUB/inline.jsonl"
 out=$(bash "$pri" prepare 7 --rereview --dry-run 2>&1)
 assert_eq "an incomplete run is not a checkpoint" "$(val "$out" MERGE_BASE)" "$(val "$out" DIFF_BASE)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+# a renamed file is classified by both of its real paths
+: >"$GH_STUB/inline.jsonl"
+git checkout -q -b moved main
+mkdir tools && git mv scripts/gh-check.sh tools/gh-check.sh
+git commit -qm "move a script" && moved_sha=$(git rev-parse HEAD)
+git push -q origin "+moved:refs/pull/7/head"
+git checkout -q feature -- scripts/gh-check.sh 2>/dev/null
+git checkout -q main
+echo "$moved_sha" >"$GH_STUB/head"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_eq "moving a script out of scripts/ is still a scripts change" two "$(val "$out" DEPTH)"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 
 # a failed prepare leaves nothing behind
