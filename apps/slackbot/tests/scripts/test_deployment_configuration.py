@@ -591,3 +591,18 @@ def test_local_email_defaults_follow_checkout_mailpit_port(tmp_path: Path, slot:
     assert assignments["EMAIL_FROM"] == "F3 Nation <no-reply@f3local.dev>"
     if slot:
         assert f"F3_MAILPIT_SMTP_PORT={smtp_port}\n" in (tmp_path / ".env").read_text()
+
+
+def test_posthog_key_is_set_on_the_service_and_scripts_job_as_a_plain_env_var(tmp_path: Path):
+    result, calls = _run_cloud_run_env(
+        tmp_path,
+        "staging",
+        "EMAIL_FROM=n@example.test\nPOSTHOG_KEY=phc_synthetic\n",
+        secret_exists=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    update_calls = [call for call in calls if call[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
+    assert len(update_calls) == 2
+    for call in update_calls:
+        assert "POSTHOG_KEY=phc_synthetic" in call[call.index("--update-env-vars") + 1].split("__F3_ENV_DELIM__")
+        assert "POSTHOG_KEY" not in call[call.index("--update-secrets") + 1]

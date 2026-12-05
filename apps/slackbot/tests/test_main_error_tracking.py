@@ -1,0 +1,44 @@
+import importlib
+import logging
+from unittest.mock import MagicMock, patch
+
+import main
+
+
+def test_service_attaches_the_posthog_handler_as_slackbot():
+    root = logging.getLogger()
+    previous_handlers, previous_level = root.handlers[:], root.level
+    # Patch both so the reload can't read a developer's .env or build a live client.
+    try:
+        with (
+            patch("dotenv.load_dotenv"),
+            patch("infrastructure.error_tracking.install_error_tracking") as install,
+        ):
+            importlib.reload(main)
+    finally:
+        for handler in root.handlers:
+            if handler not in previous_handlers:
+                handler.close()
+        root.handlers[:] = previous_handlers
+        root.setLevel(previous_level)
+    install.assert_called_once_with(app="slackbot")
+
+
+def test_failed_handler_is_logged_with_its_exception_and_an_event_name():
+    error = RuntimeError("boom")
+
+    def failing_handler(**kwargs):
+        raise error
+
+    body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T_TEST"}}
+    logger = MagicMock()
+    with (
+        patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (failing_handler, False, False)}}),
+        patch("main.get_region_record", return_value=MagicMock()),
+        patch("main.send_error_response"),
+    ):
+        main.main_response(body, logger, MagicMock(), MagicMock(), {})
+
+    logger.error.assert_called_once_with(
+        "slack.handler.failed type=%s handler=%s", "shortcut", "failing_handler", exc_info=error
+    )

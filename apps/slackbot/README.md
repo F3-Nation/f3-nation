@@ -318,6 +318,29 @@ number of identities created or linked, without member profile fields. Cached
 identity-link failures retain the cached row and report bounded SQLSTATE and
 allowlisted constraint diagnostics for database errors.
 
+### PostHog error tracking
+
+The service and the scripts job send every log record at ERROR or above to
+PostHog error tracking (`infrastructure/error_tracking.py`), with `app`
+(`slackbot` or `slackbot-scripts`) and `environment` (`prod` or `staging`).
+Reporting is on only when `POSTHOG_KEY` is set and `SLACKBOT_ENV` is `staging` or
+`production`; local and test runs never send. Message and exception text is
+scrubbed of emails, phone numbers, Slack user ids, tokens, URL credentials and
+SQL values before it leaves, and no person profile is created.
+
+Turn it on by putting the project key (the JS apps' `NEXT_PUBLIC_POSTHOG_KEY`)
+in `.env.cloud-run.<env>` as `POSTHOG_KEY` and running
+`bash scripts/cloud-run-env.sh --env <staging|prod>`, which updates the service
+and the scripts job. An empty `POSTHOG_KEY` there leaves the deployed value
+unchanged, so to turn reporting off, remove the variable from both:
+
+```bash
+gcloud run services update f3-slackbot --project <project> --region us-central1 --remove-env-vars=POSTHOG_KEY
+gcloud run jobs update f3-slackbot-scripts --project <project> --region us-central1 --remove-env-vars=POSTHOG_KEY
+```
+
+(`<project>` is `f3-slackbot-staging` or `f3-slackbot`.)
+
 ### Unlinked workspace identities
 
 In production, an identity without a usable member email or established F3 link

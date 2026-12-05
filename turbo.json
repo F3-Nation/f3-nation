@@ -77,6 +77,8 @@
     "F3_ADMIN_URL",
     "F3_API_TIMEOUT_MS",
     "F3_CHANNEL",
+    "POSTHOG_HOST",
+    "POSTHOG_KEY",
     "GA_MEASUREMENT_ID",
     "SITE_URL",
     "F3_GOOGLE_API_KEY",

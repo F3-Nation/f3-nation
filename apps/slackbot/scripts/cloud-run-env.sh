@@ -70,6 +70,8 @@ ENV_FILE_VARS=(
   DATABASE_MAX_OVERFLOW
   DATABASE_POOL_TIMEOUT
   EMAIL_FROM
+  POSTHOG_KEY
+  POSTHOG_HOST
 )
 
 # Plain env vars (hardcoded, same across environments)
