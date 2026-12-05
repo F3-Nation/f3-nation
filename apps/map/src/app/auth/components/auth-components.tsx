@@ -82,7 +82,8 @@ const AuthForm = () => {
   const { control, formState, handleSubmit, getValues } = form;
 
   useEffect(() => {
-    form.setValue("email", email);
+    // `reset` rechecks validity after hydration without showing a field error.
+    form.reset({ email });
   }, [email, form]);
 
   const onSubmitEmailLinkAuth = useCallback(() => {

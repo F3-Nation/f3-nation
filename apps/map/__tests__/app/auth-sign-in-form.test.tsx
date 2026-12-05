@@ -1,5 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const signInMock = vi.hoisted(() => vi.fn());
 
@@ -53,6 +56,35 @@ describe("sign-in form email validation", () => {
     expect(screen.queryByText(ERROR_MESSAGE)).not.toBeInTheDocument();
     expect(linkButton).toBeEnabled();
     expect(codeButton).toBeEnabled();
+  });
+
+  it("enables both buttons for a remembered email on a server-rendered page", async () => {
+    // The server has no local storage, so it renders the form with no email.
+    const server = await import("~/app/auth/components/auth-components");
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(createElement(server.AuthContent));
+    document.body.appendChild(container);
+    onTestFinished(() => container.remove());
+
+    vi.resetModules();
+    localStorage.setItem(
+      "auth-store",
+      JSON.stringify({ state: { email: "pax@example.com" }, version: 1 }),
+    );
+    const client = await import("~/app/auth/components/auth-components");
+    const root = await act(async () =>
+      hydrateRoot(container, createElement(client.AuthContent)),
+    );
+    onTestFinished(() => act(() => root.unmount()));
+
+    expect(screen.getByLabelText("Email")).toHaveValue("pax@example.com");
+    expect(screen.queryByText(ERROR_MESSAGE)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Sign in with email link" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Sign in with code" }),
+    ).toBeEnabled();
   });
 
   it("keeps an invalid remembered email quiet, with both buttons disabled", async () => {
