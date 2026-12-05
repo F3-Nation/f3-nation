@@ -22,20 +22,21 @@ any organization level; ownership still controls who can edit it.
 ## 4. Acceptance criteria (testable, non-contradictory)
 
 - **AC-1** — Clearing Org Level displays All and saves `orgType: null`.
-- **AC-2** — Clearing the level preserves the selected Organization and its
+- **AC-2** — Clearing the level preserves the position’s saved Organization and its
   displayed name, including while organization options load.
 - **AC-3** — An editor on the owning organization can clear the level; an
   editor of another organization receives `UNAUTHORIZED` and changes no data.
-- **AC-4** — Clearing a national position requires editor access on Nation.
+- **AC-4** — Clearing a national position requires editor access on Nation through
+  the API; the editor UI requires a nation administrator.
 - **AC-5** — Only nation administrators see the Nation level and the
   Organization clear control.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                            | Allowed                            | Explicitly denied                  |
-| --------------------------------- | ---------------------------------- | ---------------------------------- |
-| Clear a scoped position's level   | Editor on its current organization | Editors of unrelated organizations |
-| Clear a national position's level | Editor on Nation                   | Editors without Nation access      |
+| Action                            | Allowed                                                          | Explicitly denied                  |
+| --------------------------------- | ---------------------------------------------------------------- | ---------------------------------- |
+| Clear a scoped position's level   | Editor on its current organization                               | Editors of unrelated organizations |
+| Clear a national position's level | Editor on Nation through the API; nation administrator in the UI | Editors without Nation access      |
 
 The `position.crupdate` current-organization check applies to level changes.
 Clearing a level does not rescope ownership or bypass destination checks.

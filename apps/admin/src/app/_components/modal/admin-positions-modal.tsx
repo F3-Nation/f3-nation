@@ -111,7 +111,7 @@ export default function AdminPositionsModal({
     queryKey: ["org.all.everyEditable", selectedOrgType],
     fetchPage: async ({ pageIndex, pageSize }) => {
       const { orgs, total } = await client.org.all({
-        orgTypes: selectedOrgType ? [selectedOrgType] : undefined,
+        orgTypes: selectedOrgType ? [selectedOrgType] : [...OrgType],
         onlyMine: true,
         pageIndex,
         pageSize,
@@ -276,7 +276,7 @@ export default function AdminPositionsModal({
                     form.setValue("orgType", null, { shouldDirty: true })
                   }
                 >
-                  All (clear level)
+                  Clear Org Level
                 </Button>
               )}
             </div>

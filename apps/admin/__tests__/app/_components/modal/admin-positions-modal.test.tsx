@@ -11,6 +11,8 @@ import type { ReactNode } from "react";
 import type { Control } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OrgType } from "@acme/shared/app/enums";
+
 import AdminPositionsModal from "~/app/_components/modal/admin-positions-modal";
 import type * as ModalStore from "~/utils/store/modal";
 
@@ -85,13 +87,16 @@ vi.mock("@acme/ui/virtualized-combobox", () => ({
     value,
     options,
     onSelect,
+    disabled,
   }: {
     value?: string;
+    disabled?: boolean;
     options: { value: string; label: string }[];
     onSelect: (value: string) => void;
   }) => (
     <select
       aria-label="Organization"
+      disabled={disabled}
       value={value ?? ""}
       onChange={(event) => onSelect(event.target.value)}
     >
@@ -312,6 +317,7 @@ describe("All org levels", () => {
     fireEvent.change(screen.getByLabelText("Org Level"), {
       target: { value: "ao" },
     });
+    await screen.findByRole("option", { name: "Example Territory" });
     expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
       "",
     );
@@ -321,6 +327,15 @@ describe("All org levels", () => {
     "clears the level without changing the existing organization (nation admin: %s)",
     async (nationAdmin) => {
       mocks.isNationAdmin = nationAdmin;
+      mocks.all.mockImplementation(async (input) => {
+        const { orgTypes } = input as { orgTypes?: string[] };
+        return {
+          orgs: orgTypes?.includes("ao")
+            ? [{ id: 99, name: "Example AO" }]
+            : [{ id: 42, name: "Example Region" }],
+          total: 1,
+        };
+      });
       mocks.byId.mockResolvedValue({
         position: {
           id: 7,
@@ -338,9 +353,18 @@ describe("All org levels", () => {
         ).toBe("region"),
       );
       fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+      await screen.findByRole("option", { name: "Example AO" });
+      await waitFor(() =>
+        expect(mocks.all).toHaveBeenCalledWith(
+          expect.objectContaining({ orgTypes: [...OrgType], onlyMine: true }),
+        ),
+      );
       expect(
         screen.getByLabelText<HTMLSelectElement>("Organization").value,
       ).toBe("42");
+      expect(
+        screen.getByLabelText<HTMLSelectElement>("Organization").disabled,
+      ).toBe(false);
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
       await waitFor(() =>
         expect(mocks.save).toHaveBeenCalledWith(
