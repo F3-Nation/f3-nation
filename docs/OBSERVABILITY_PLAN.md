@@ -37,6 +37,7 @@
 - [4. Phased rollout](#4-phased-rollout)
 - [5. Human-owned callouts](#5-human-owned-callouts)
 - [6. The `console.error` carve-out](#6-the-consoleerror-carve-out)
+- [7. Accepted errors](#7-accepted-errors)
 
 ---
 
@@ -427,3 +428,16 @@ and fail the lint job.
 
 **This list is exhaustive.** A new `console.*` outside these four files is a
 review reject, not a precedent.
+
+---
+
+## 7. Accepted errors
+
+Some PostHog errors are noise we have decided to live with (third-party and
+browser-injected scripts, failures we can't see into). Each one is recorded in
+[`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md), with why it's accepted, who
+decided, how it's hidden in PostHog, and what to re-check. High-volume noise
+gets a sampled suppression rule that keeps a sentinel, with the issue left
+active. Low-volume noise gets issue status `suppressed`, which drops all of the
+issue's exceptions, so it is re-checked on a date instead. Hiding an issue in the
+PostHog UI without an entry there is not how we accept an error.
