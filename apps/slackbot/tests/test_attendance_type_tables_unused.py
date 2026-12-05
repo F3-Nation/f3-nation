@@ -26,8 +26,9 @@ def _type_table_names(path: Path) -> list[str]:
 
 
 def test_no_bot_code_uses_the_attendance_type_tables():
-    offenders = {
-        str(path.relative_to(SLACKBOT_DIR)): names for path in _bot_sources() if (names := _type_table_names(path))
-    }
+    sources = list(_bot_sources())
+    # Proves the scan reached the bot's code: an empty scan would find no offenders and pass.
+    assert SLACKBOT_DIR / "features" / "calendar" / "home.py" in sources
+    offenders = {str(path.relative_to(SLACKBOT_DIR)): names for path in sources if (names := _type_table_names(path))}
 
     assert offenders == {}

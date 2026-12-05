@@ -83,14 +83,9 @@ def test_fill_backblast_button_opens_the_form_only_for_a_leader(db, region_recor
     assert build_form.called is allowed
 
 
-def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, region_record):
-    seed_event(db, start_date=date.today() - timedelta(days=1), leaders=False)
-    body = {
-        "user": {"id": SLACK_IDS[Q_USER]},
-        "actions": [{"action_id": actions.BACKBLAST_NOQ_SELECT, "selected_option": {"value": "100"}}],
-    }
-
-    form_settings = SimpleNamespace(
+def _form_settings(region_record):
+    """The region settings the backblast form reads, on top of the shared region record."""
+    return SimpleNamespace(
         **vars(region_record),
         backblast_moleskin_template=None,
         custom_fields={},
@@ -102,7 +97,35 @@ def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, regio
         backblast_weather_enabled=None,
     )
 
-    backblast.build_backblast_form(body, MagicMock(), MagicMock(), {}, form_settings)
+
+@pytest.mark.parametrize(
+    "event_fields",
+    [{"is_planned": True}, {"is_planned": False, "pax_count": 3}],
+    ids=["planned", "saved_backblast"],
+)
+def test_backblast_form_lists_attendees_typed_only_by_the_column(db, region_record, event_fields):
+    # The seeded records have no link rows, as every record the bot saves now.
+    seed_event(db, start_date=date.today() - timedelta(days=1), **event_fields)
+    client = MagicMock()
+    body = {"user": {"id": SLACK_IDS[Q_USER]}, "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}]}
+
+    backblast.build_backblast_form(body, client, MagicMock(), {}, _form_settings(region_record), event_instance_id=100)
+
+    view = (client.views_update.call_args or client.views_open.call_args).kwargs["view"]
+    elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
+    assert elements[actions.BACKBLAST_Q].get("initial_user") == SLACK_IDS[Q_USER]
+    assert elements[actions.BACKBLAST_COQ].get("initial_users") == [SLACK_IDS[CO_Q_USER]]
+    assert sorted(elements[actions.BACKBLAST_PAX].get("initial_users")) == sorted(SLACK_IDS.values())
+
+
+def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, region_record):
+    seed_event(db, start_date=date.today() - timedelta(days=1), leaders=False)
+    body = {
+        "user": {"id": SLACK_IDS[Q_USER]},
+        "actions": [{"action_id": actions.BACKBLAST_NOQ_SELECT, "selected_option": {"value": "100"}}],
+    }
+
+    backblast.build_backblast_form(body, MagicMock(), MagicMock(), {}, _form_settings(region_record))
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
     assert link_row_count(db) == 0
@@ -290,8 +313,10 @@ def test_home_take_q_after_another_q_was_saved_is_refused_by_the_database(db, re
         (CO_Q_USER, [CO_Q_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
     ],
 )
-def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected):
-    seed_event(db, start_date=date.today() + timedelta(days=1))
+@pytest.mark.parametrize("with_links", [False, True], ids=["column_only", "backfilled_links"])
+def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected, with_links):
+    # A backfilled leader's link rows go with their record through the foreign key's ON DELETE CASCADE.
+    seed_event(db, start_date=date.today() + timedelta(days=1), with_links=with_links)
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
         "view": {
@@ -319,7 +344,8 @@ def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_
     home.handle_assign_q_form(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == expected
-    assert link_row_count(db) == 0
+    # Only the kept PAX record's own backfilled link row is left; nothing new is linked.
+    assert link_row_count(db) == (1 if with_links else 0)
 
 
 def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):

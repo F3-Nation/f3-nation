@@ -99,7 +99,9 @@ region decides whether PAX from other regions may take its Qs this way.
   event WHEN the action completes THEN the attendance is recorded, the
   calendar redraws, and when that region is on Slack and the event has a
   preblast post, the post is updated in that region's workspace through that
-  workspace's bot.
+  workspace's bot. An Un-HC from a member who has become the event's Q or a
+  Co-Q since the menu was drawn changes nothing and updates no post; the
+  calendar only redraws.
 - **AC-12** — GIVEN an HC or Un-HC on another region's event WHEN that region
   announces HCs in its preblast thread THEN the announcement names the member
   by a mention of their account in that workspace, or by their F3 name when
