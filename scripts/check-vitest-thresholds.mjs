@@ -79,7 +79,15 @@ function problems(path) {
       (metric) => !new RegExp(`\\b${metric}\\s*:\\s*\\d`).test(block),
     );
     if (missing.length) {
-      found.push(`thresholds block has no number for ${missing.join(", ")}`);
+      // Vitest compares a missing threshold as if it were 100, so it never
+      // raises or enforces it: an empty block sets no floor at all.
+      found.push(
+        `thresholds block has no number for ${missing.join(", ")}: restore ` +
+          "any number removed from an existing config (see `git log -p`); " +
+          "for a new workspace, set each to 0, run this workspace's " +
+          "`pnpm test` once to raise them to the measured coverage, and " +
+          "commit the result",
+      );
     }
     if (!HAS_AUTO_UPDATE.test(block)) {
       found.push("thresholds block lacks `autoUpdate: true`");
