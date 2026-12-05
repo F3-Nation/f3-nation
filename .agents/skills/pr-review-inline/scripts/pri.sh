@@ -343,6 +343,19 @@ cmd_prepare() {
     : >"$run/conversation.jsonl"
     conversation=unavailable
   }
+  if [ -n "$at" ]; then
+    # A pinned run reviews the PR as it stood then: drop this skill's own comments and anything
+    # raised on a later commit, so the reviewers aren't told to skip what they should find.
+    local keep="" sha
+    for sha in $(jq -r .sha "$run/inline.jsonl" | sort -u); do
+      if git -C "$top" merge-base --is-ancestor "$sha" "$head_sha" 2>/dev/null; then keep="$keep $sha"; fi
+    done
+    jq -c --arg keep "$keep" --arg m "<!-- pr-review-inline" \
+      'select((.body | contains($m) | not) and (.sha as $s | $keep | split(" ") | index($s)))' \
+      "$run/inline.jsonl" >"$run/inline.pinned" && mv "$run/inline.pinned" "$run/inline.jsonl"
+    jq -c --arg m "<!-- pr-review-inline" 'select(.body | contains($m) | not)' \
+      "$run/conversation.jsonl" >"$run/conversation.pinned" && mv "$run/conversation.pinned" "$run/conversation.jsonl"
+  fi
   existing_lines >"$run/existing.txt"
 
   local diff_base="$merge_base" checkpoint_sha="" rereview_note=""

@@ -281,6 +281,15 @@ echo '[]' >"$run/findings.json"
 out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
 assert_contains "a pinned run never posts" "never posted" "$out"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
+{
+  jq -cn --arg s "$first_sha" '{path: "src/a.ts", line: 2, sha: $s, at: "2026-01-01T00:00:00Z", user: "bot", reply: false, body: "raised before the pin"}'
+  jq -cn --arg s "$first_sha" '{path: "src/a.ts", line: 2, sha: $s, at: "2026-01-02T00:00:00Z", user: "reviewer", reply: false, body: "the earlier review\n<!-- pr-review-inline -->"}'
+  jq -cn --arg s "$head_sha" '{path: "src/a.ts", line: 4, sha: $s, at: "2026-01-03T00:00:00Z", user: "bot", reply: false, body: "raised on a later commit"}'
+} >"$GH_STUB/inline.jsonl"
+out=$(bash "$pri" prepare 7 --at "$first_sha" 2>&1)
+assert_eq "a pinned run lists only comments that predate it and aren't this skill's" \
+  "src/a.ts:2 — @bot: raised before the pin" "$(cat "$(val "$out" EXISTING)")"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 
 # --rereview: only this account's marked comment inside the PR is a checkpoint.
 # The stub returns what gh's --jq would have produced.
