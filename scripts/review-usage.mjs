@@ -5,7 +5,7 @@
 // transcript text, and sends nothing anywhere: paste the table where it's wanted.
 //
 // Usage: node scripts/review-usage.mjs [--days N] [--dir PATH] [--json]
-//   --days N    Look at sessions changed in the last N days (default 30).
+//   --days N    Look at sessions started in the last N days (default 30).
 //   --dir PATH  Claude Code's config directory (default $CLAUDE_CONFIG_DIR,
 //               else ~/.claude).
 //   --json      Print the per-session rows as JSON instead of tables.
@@ -15,7 +15,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // One number per run, in input-token equivalents: each kind of token weighted by
@@ -92,7 +92,7 @@ function target(args) {
 export function readTranscript(text) {
   const seen = new Map();
   const runs = [];
-  const models = new Map();
+  const sideAgents = new Set();
   let first = null;
   for (const entry of parseLines(text)) {
     if (entry.type === "user" && !entry.isSidechain) {
@@ -117,20 +117,19 @@ export function readTranscript(text) {
     seen.set(message.id, {
       usage: message.usage,
       side: Boolean(entry.isSidechain),
+      model: message.model,
     });
     first ??= entry.timestamp ?? null;
-    if (
-      !entry.isSidechain &&
-      message.model &&
-      message.model !== "<synthetic>"
-    ) {
-      models.set(message.model, (models.get(message.model) ?? 0) + 1);
-    }
+    if (entry.isSidechain) sideAgents.add(entry.agentId ?? "");
   }
   const main = emptyTally();
   const side = emptyTally();
-  for (const { usage, side: isSide } of seen.values()) {
+  const models = new Map();
+  for (const { usage, side: isSide, model } of seen.values()) {
     const t = isSide ? side : main;
+    if (!isSide && model && model !== "<synthetic>") {
+      models.set(model, (models.get(model) ?? 0) + 1);
+    }
     const input = usage.input_tokens ?? 0;
     const cacheWrite = usage.cache_creation_input_tokens ?? 0;
     const cacheRead = usage.cache_read_input_tokens ?? 0;
@@ -145,7 +144,7 @@ export function readTranscript(text) {
   }
   const model =
     [...models.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  return { main, side, runs, model, first };
+  return { main, side, sideAgents: sideAgents.size, runs, model, first };
 }
 
 function add(a, b) {
@@ -160,31 +159,50 @@ function add(a, b) {
   };
 }
 
-// One row per session that ran a review skill. `subagents` holds the text of each
-// sub-agent transcript stored beside the session.
-export function sessionRow(text, subagents = []) {
+// The transcript's own strings reach the report only in these shapes, so nothing
+// else written in a transcript can ride along into a pasted table.
+const cleanDate = (value) =>
+  /^\d{4}-\d{2}-\d{2}/.test(String(value)) ? String(value).slice(0, 10) : null;
+const cleanModel = (value) =>
+  /^[A-Za-z0-9._-]{1,60}$/.test(String(value))
+    ? String(value).replace(/^claude-/, "")
+    : null;
+
+// One row per session that ran a review skill. `loadSubagents` returns the text of
+// each sub-agent transcript stored beside the session; it is called only for a
+// session that gets a row. `since` (ms) drops a session that started earlier.
+export function sessionRow(text, loadSubagents = () => [], since = 0) {
   const session = readTranscript(text);
   if (session.runs.length === 0 || session.main.calls < MIN_MAIN_CALLS)
     return null;
-  const subs = subagents.map((sub) => {
+  // An old session someone resumed carries its old reviews with it.
+  const started = Date.parse(session.first ?? "");
+  if (Number.isFinite(started) && started < since) return null;
+  const subs = loadSubagents().map((sub) => {
     const read = readTranscript(sub);
     return add(read.main, read.side);
   });
   const reviewers = subs.reduce(add, session.side);
+  // Sub-agents kept inside the main transcript count too; their turns aren't
+  // split per agent, so they share one starting context.
+  const starts = subs.map((s) => s.startContext);
+  if (session.sideAgents > 0) starts.push(session.side.startContext);
   const [run] = session.runs;
+  // A session that ran both skills belongs to neither one's median.
+  const skills = [...new Set(session.runs.map((r) => r.skill))].sort();
   return {
-    date: session.first ? String(session.first).slice(0, 10) : null,
-    skill: run.skill,
+    date: cleanDate(session.first),
+    skill: skills.join(" + "),
     pr: run.pr,
     dryRun: run.dryRun,
     // More than one means the session ran several reviews; its cost covers them all.
     runs: session.runs.length,
-    model: session.model ? session.model.replace(/^claude-/, "") : null,
-    subAgents: subs.length,
+    model: cleanModel(session.model),
+    subAgents: subs.length + session.sideAgents,
     mainCalls: session.main.calls,
     startContext: session.main.startContext,
-    subAgentStartContext: subs.length
-      ? Math.round(subs.reduce((n, s) => n + s.startContext, 0) / subs.length)
+    subAgentStartContext: starts.length
+      ? Math.round(starts.reduce((n, s) => n + s, 0) / starts.length)
       : 0,
     mainTokens: weighted(session.main),
     subAgentTokens: weighted(reviewers),
@@ -242,12 +260,15 @@ export function collect({ dir, days, now = Date.now() }) {
       const file = join(projectDir, name);
       if (statSync(file).mtimeMs < cutoff) continue;
       const subDir = join(file.slice(0, -".jsonl".length), "subagents");
-      const subagents = existsSync(subDir)
-        ? readdirSync(subDir)
-            .filter((sub) => sub.startsWith("agent-") && sub.endsWith(".jsonl"))
-            .map((sub) => readFileSync(join(subDir, sub), "utf8"))
-        : [];
-      const row = sessionRow(readFileSync(file, "utf8"), subagents);
+      const loadSubagents = () =>
+        existsSync(subDir)
+          ? readdirSync(subDir)
+              .filter(
+                (sub) => sub.startsWith("agent-") && sub.endsWith(".jsonl"),
+              )
+              .map((sub) => readFileSync(join(subDir, sub), "utf8"))
+          : [];
+      const row = sessionRow(readFileSync(file, "utf8"), loadSubagents, cutoff);
       if (row) rows.push(row);
     }
   }
@@ -343,7 +364,9 @@ export function parseArgs(argv, env = process.env) {
     else if (arg === "--days" || arg === "--dir") {
       const value = argv[++i];
       if (value === undefined) throw new Error(`${arg} needs a value`);
-      if (arg === "--dir") options.dir = value;
+      // pnpm runs the script from the repository root; a relative path is the caller's.
+      if (arg === "--dir")
+        options.dir = resolve(env.INIT_CWD || process.cwd(), value);
       else {
         options.days = Number(value);
         if (!Number.isFinite(options.days) || options.days <= 0) {

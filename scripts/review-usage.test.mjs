@@ -44,8 +44,8 @@ const reply = (id, use, extra = {}) => ({
 });
 const lines = (...entries) => entries.map((e) => JSON.stringify(e)).join("\n");
 // Four replies, the fewest a session needs to count as a run.
-const fourReplies = () =>
-  [1, 2, 3, 4].map((n) => reply(`m${n}`, usage(100, 0, 1000, 10)));
+const fourReplies = (extra = {}) =>
+  [1, 2, 3, 4].map((n) => reply(`m${n}`, usage(100, 0, 1000, 10), extra));
 
 test("weighted prices each kind of token against plain input", () => {
   assert.equal(
@@ -124,7 +124,7 @@ test("a session row adds sub-agent transcripts to the reviewers' share", () => {
   );
   const row = sessionRow(
     lines(command("pr-review-inline", "42"), ...fourReplies()),
-    [sub, sub],
+    () => [sub, sub],
   );
   assert.equal(row.skill, "pr-review-inline");
   assert.equal(row.pr, 42);
@@ -191,16 +191,100 @@ test("collect reads recent sessions and their sub-agents from the config directo
     join(project, "recent", "subagents", "agent-1.jsonl"),
     lines(reply("s1", usage(500, 0, 0, 0), { isSidechain: true })),
   );
-  writeFileSync(join(project, "old.jsonl"), session);
-  const now = Date.now();
-  const longAgo = new Date(now - 40 * 24 * 60 * 60 * 1000);
-  utimesSync(join(project, "old.jsonl"), longAgo, longAgo);
+  const earlier = lines(
+    command("pr-review-inline", "41"),
+    ...fourReplies({ timestamp: "2026-01-25T10:00:00Z" }),
+  );
+  writeFileSync(join(project, "old.jsonl"), earlier);
+  // Started before the window and written to again inside it.
+  writeFileSync(join(project, "resumed.jsonl"), earlier);
+  // A session that ran no review skill: its sub-agent file must never be opened.
+  mkdirSync(join(project, "other", "subagents"), { recursive: true });
+  writeFileSync(join(project, "other.jsonl"), lines(...fourReplies()));
+  mkdirSync(join(project, "other", "subagents", "agent-1.jsonl"));
+  const now = Date.parse("2026-03-10T00:00:00Z");
+  const day = 24 * 60 * 60 * 1000;
+  for (const name of ["recent.jsonl", "resumed.jsonl", "other.jsonl"]) {
+    utimesSync(join(project, name), new Date(now), new Date(now));
+  }
+  utimesSync(
+    join(project, "old.jsonl"),
+    new Date(now - 40 * day),
+    new Date(now - 40 * day),
+  );
 
   const rows = collect({ dir, days: 30, now });
-  assert.equal(rows.length, 1);
+  assert.deepEqual(
+    rows.map((row) => row.pr),
+    [42],
+  );
   assert.equal(rows[0].subAgents, 1);
   assert.equal(rows[0].subAgentTokens, 500);
-  assert.equal(collect({ dir, days: 60, now }).length, 2);
+  assert.equal(collect({ dir, days: 60, now }).length, 3);
+});
+
+test("the session's model is the one most responses used, however many blocks each had", () => {
+  const other = { message: { model: "claude-sonnet-5-5" } };
+  const blocks = (id) =>
+    [1, 2, 3, 4, 5].map(() => ({
+      ...reply(id, usage(1, 0, 0, 1)),
+      message: { ...reply(id, usage(1, 0, 0, 1)).message, ...other.message },
+    }));
+  const read = readTranscript(
+    lines(
+      ...blocks("x"),
+      reply("a", usage(1, 0, 0, 1)),
+      reply("b", usage(1, 0, 0, 1)),
+    ),
+  );
+  assert.equal(read.model, "claude-opus-5-5");
+});
+
+test("sub-agents kept inside the main transcript are counted, with their starting context", () => {
+  const side = (id, agentId, input) =>
+    reply(id, usage(input, 0, 0, 0), { isSidechain: true, agentId });
+  const row = sessionRow(
+    lines(
+      command("pr-review-inline", "42"),
+      ...fourReplies(),
+      side("s1", "one", 70000),
+      side("s2", "two", 100),
+      side("s3", "one", 100),
+    ),
+  );
+  assert.equal(row.subAgents, 2);
+  assert.equal(row.subAgentStartContext, 70000);
+  assert.equal(row.subAgentTokens, 70200);
+});
+
+test("a session that ran both skills is reported apart from either one", () => {
+  const row = sessionRow(
+    lines(
+      command("pr-review-inline", "42"),
+      command("pr-local-test", "42"),
+      ...fourReplies(),
+    ),
+  );
+  assert.equal(row.skill, "pr-local-test + pr-review-inline");
+  assert.equal(row.runs, 2);
+});
+
+test("a model or date that isn't shaped like one is left out of the row", () => {
+  const odd = fourReplies({ timestamp: "| pasted | text |" }).map((entry) => ({
+    ...entry,
+    message: { ...entry.message, model: "[click](https://example.com) | x" },
+  }));
+  const row = sessionRow(lines(command("pr-review-inline", "42"), ...odd));
+  assert.equal(row.model, null);
+  assert.equal(row.date, null);
+  assert.ok(!render([row], 30).includes("example.com"));
+});
+
+test("a relative --dir is the caller's, not the repository root's", () => {
+  assert.equal(
+    parseArgs(["--dir", "cfg"], { INIT_CWD: "/caller/sub" }).dir,
+    "/caller/sub/cfg",
+  );
 });
 
 test("collect says so when the directory holds no sessions", () => {
