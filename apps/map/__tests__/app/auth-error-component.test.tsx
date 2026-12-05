@@ -49,7 +49,7 @@ describe("auth error screen sign-in recovery link", () => {
     ["default", "Back to the map", "/"],
     ["AccessDenied", "Sign in", "/auth/sign-in"],
     ["Verification", "Sign in", "/auth/sign-in"],
-  ])("navigates client-side from the %s %s link", (error, name, href) => {
+  ])("renders the %s %s link through next/link", (error, name, href) => {
     searchParamsMock.error = error;
     render(<ErrorComponent />);
 
