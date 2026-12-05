@@ -20,6 +20,7 @@ from f3_data_models.models import (
     Org,
     Org_Type,
     Org_x_SlackSpace,
+    Series_Exception,
     SlackSpace,
     SlackUser,
     User,
@@ -439,6 +440,10 @@ def handle_missing_backblasts_overflow(
         event_record = DbManager.get(
             EventInstance, event_instance_id, joinedloads=[EventInstance.org, EventInstance.event_types]
         )
+        if event_record.series_exception == Series_Exception.closed:
+            # Closed after this list was drawn: there's no backblast to chase (#1888). Redraw without it.
+            build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id)
+            return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"
         event_type_str = " / ".join(t.name for t in event_record.event_types)
 

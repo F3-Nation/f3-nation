@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from f3_data_models import utils as data_model_utils
-from f3_data_models.models import Attendance_Type
+from f3_data_models.models import Attendance_Type, Series_Exception
 
 from features import backblast
 from features.calendar import event_preblast, home, nearby_events
@@ -109,6 +109,47 @@ def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record)
 
     channels = sorted(call.kwargs["channel"] for call in client.chat_postMessage.call_args_list)
     assert channels == [SLACK_IDS[Q_USER], SLACK_IDS[CO_Q_USER]]
+
+
+def test_missing_backblasts_modal_leaves_out_a_closed_event(db, region_record):
+    """#1888: a closed event has no backblast, so the list offers no row (and no Notify Q) for it."""
+    seed_event(db, start_date=date.today() - timedelta(days=1))
+    seed_event(db, start_date=date.today() - timedelta(days=2), event_id=101, series_exception=Series_Exception.closed)
+    client = MagicMock()
+    body = {"user": {"id": SLACK_IDS[PAX_USER]}, "view": {"id": "V1", "state": {"values": {}}, "blocks": []}}
+    admin = SimpleNamespace(id=PAX_USER)
+
+    with (
+        patch.object(backblast, "get_admin_users", return_value=[(admin,)]),
+        patch.object(backblast, "get_aoq_users", return_value=[]),
+    ):
+        backblast.build_missing_backblasts_form(body, client, MagicMock(), {}, region_record)
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    rows = [b["accessory"]["action_id"] for b in blocks if b.get("accessory", {}).get("type") == "overflow"]
+    assert rows == [f"{actions.MISSING_BACKBLASTS_EVENT}_100"]
+
+
+def test_missing_backblast_notify_q_does_not_message_the_q_of_an_event_closed_since(db, region_record):
+    """A list drawn before the event was closed still has its row; Notify Q sends nothing and redraws."""
+    seed_event(db, start_date=date.today() - timedelta(days=1), series_exception=Series_Exception.closed)
+    client = MagicMock()
+    body = {
+        "user": {"id": SLACK_IDS[PAX_USER]},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Notify Q"},
+            }
+        ],
+    }
+
+    with patch.object(backblast, "build_missing_backblasts_form") as redraw:
+        backblast.handle_missing_backblasts_overflow(body, client, MagicMock(), {}, region_record)
+
+    client.chat_postMessage.assert_not_called()
+    redraw.assert_called_once()
 
 
 @pytest.mark.parametrize(("user_id", "listed"), [(Q_USER, True), (CO_Q_USER, True), (PAX_USER, False)])
