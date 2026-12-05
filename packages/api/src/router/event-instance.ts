@@ -1656,6 +1656,12 @@ export const eventInstanceRouter = {
                 AND a.is_planned = true
                 AND a.attendance_type IN ('q', 'co_q')
             )`,
+            hasPlannedQ: sql<boolean>`EXISTS(
+              SELECT 1 FROM attendance a
+              WHERE a.event_instance_id = ${schema.eventInstances.id}
+                AND a.is_planned = true
+                AND a.attendance_type IN ('q', 'co_q')
+            )`,
             userAttending: sql<boolean>`EXISTS(
               SELECT 1 FROM attendance a
               WHERE a.event_instance_id = ${schema.eventInstances.id}
@@ -1714,7 +1720,7 @@ export const eventInstanceRouter = {
         let filteredEvents = events;
 
         if (input.openQOnly) {
-          filteredEvents = filteredEvents.filter((e) => !e.plannedQs);
+          filteredEvents = filteredEvents.filter((e) => !e.hasPlannedQ);
         }
 
         if (input.onlyUserEvents) {
@@ -1722,7 +1728,11 @@ export const eventInstanceRouter = {
         }
 
         // Apply limit after filtering
-        return { events: filteredEvents.slice(0, input.limit) };
+        return {
+          events: filteredEvents
+            .slice(0, input.limit)
+            .map(({ hasPlannedQ: _hasPlannedQ, ...event }) => event),
+        };
       }
     }),
 };
