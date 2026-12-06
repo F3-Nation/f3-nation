@@ -35,6 +35,7 @@ import {
   cleanup,
   createAdminSession,
   db,
+  ensureAttendanceTypes,
   getOrCreateF3NationOrg,
   getOrCreateRoles,
   mockAuthWithSession,
@@ -50,7 +51,6 @@ let nationId: number;
 let regionId: number;
 let aoId: number;
 let otherRegionAoId: number;
-let hcTypeId: number;
 
 const roleId = async (name: UserRole): Promise<number> => {
   const [existing] = await db
@@ -164,18 +164,7 @@ beforeAll(async () => {
   regionId = await createOrg("region", nationId);
   aoId = await createOrg("ao", regionId);
   otherRegionAoId = await createOrg("ao", await createOrg("region", nationId));
-  const [hc] = await db
-    .select({ id: schema.attendanceTypes.id })
-    .from(schema.attendanceTypes)
-    .where(eq(schema.attendanceTypes.type, "PAX"));
-  hcTypeId =
-    hc?.id ??
-    (
-      await db
-        .insert(schema.attendanceTypes)
-        .values({ type: "PAX", description: "Regular attendee" })
-        .returning({ id: schema.attendanceTypes.id })
-    )[0]!.id;
+  await ensureAttendanceTypes();
 });
 
 beforeEach(async () => {
@@ -222,7 +211,7 @@ describe("a delegated call to attendance.createPlanned", () => {
     await clientWith(delegatedHeaders(key, member)).attendance.createPlanned({
       eventInstanceId,
       userId: member,
-      attendanceTypeIds: [hcTypeId],
+      attendanceType: "pax",
     });
 
     const [attendance] = await plannedAttendance(eventInstanceId, member);
@@ -323,7 +312,7 @@ const hc = (
   clientWith(headers).attendance.createPlanned({
     eventInstanceId,
     userId,
-    attendanceTypeIds: [hcTypeId],
+    attendanceType: "pax",
   });
 
 describe("who a delegated call may act as", () => {

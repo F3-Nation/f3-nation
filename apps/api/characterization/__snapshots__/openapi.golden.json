@@ -2951,20 +2951,13 @@
               "schema": {
                 "properties": {
                   "attendanceType": {
-                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader). Wins over `attendanceTypeIds` when both are sent.",
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
                     "enum": [
                       "pax",
                       "q",
                       "co_q"
                     ],
                     "type": "string"
-                  },
-                  "attendanceTypeIds": {
-                    "description": "Deprecated: send `attendanceType` instead. Numeric type ids (1 = `pax`, 2 = `q`, 3 = `co_q`), collapsed to one type by the precedence `q`, `co_q`, `pax`; an empty list means `pax`.",
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
                   },
                   "eventInstanceId": {
                     "type": "number"
@@ -3030,20 +3023,13 @@
               "schema": {
                 "properties": {
                   "attendanceType": {
-                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader). Wins over `attendanceTypeIds` when both are sent.",
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
                     "enum": [
                       "pax",
                       "q",
                       "co_q"
                     ],
                     "type": "string"
-                  },
-                  "attendanceTypeIds": {
-                    "description": "Deprecated: send `attendanceType` instead. Numeric type ids (1 = `pax`, 2 = `q`, 3 = `co_q`), collapsed to one type by the precedence `q`, `co_q`, `pax`; an empty list means `pax`.",
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
                   },
                   "eventInstanceId": {
                     "type": "number"
@@ -3228,32 +3214,6 @@
                             ],
                             "type": "string"
                           },
-                          "attendanceTypes": {
-                            "description": "Deprecated: one entry naming `attendanceType` by its numeric type ID. Read `attendanceType` instead.",
-                            "items": {
-                              "properties": {
-                                "id": {
-                                  "description": "Attendance type ID",
-                                  "type": "number"
-                                },
-                                "type": {
-                                  "description": "Attendance type name",
-                                  "enum": [
-                                    "PAX",
-                                    "Q",
-                                    "Co-Q"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "type"
-                              ],
-                              "type": "object"
-                            },
-                            "type": "array"
-                          },
                           "created": {
                             "description": "When the record was created (UTC)",
                             "type": "string"
@@ -3330,8 +3290,7 @@
                           "meta",
                           "created",
                           "user",
-                          "attendanceType",
-                          "attendanceTypes"
+                          "attendanceType"
                         ],
                         "type": "object"
                       },
@@ -3574,7 +3533,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Set the type of an existing attendance record. Send `attendanceType` or `attendanceTypeIds`; a request with neither is rejected.",
+        "description": "Set the type of an existing attendance record.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {
@@ -3595,27 +3554,23 @@
               "schema": {
                 "properties": {
                   "attendanceType": {
-                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader). Wins over `attendanceTypeIds` when both are sent.",
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
                     "enum": [
                       "pax",
                       "q",
                       "co_q"
                     ],
                     "type": "string"
-                  },
-                  "attendanceTypeIds": {
-                    "description": "Deprecated: send `attendanceType` instead. Numeric type ids (1 = `pax`, 2 = `q`, 3 = `co_q`), collapsed to one type by the precedence `q`, `co_q`, `pax`; an empty list means `pax`.",
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
                   }
                 },
+                "required": [
+                  "attendanceType"
+                ],
                 "type": "object"
               }
             }
           },
-          "required": false
+          "required": true
         },
         "responses": {
           "200": {
