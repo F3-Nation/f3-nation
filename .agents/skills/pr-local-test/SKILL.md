@@ -60,12 +60,11 @@ every subcommand.
 The run doesn't wait for a "go" after the plan. It pauses only here, using `templates.md` →
 **Stop message** for the first two:
 
-| When                    | Why the run pauses                                                                                                                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phase 0 / `init`        | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
-| Phase 1, claim          | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
-| Phase 3, gated PRs only | A PR from a fork or from outside the team needs an explicit **"go, run it"** before any of its code runs.                                                |
-| Phase 5                 | 🙋 manual checks (only if there are any), then the proposed GitHub feedback: wait for "post", edits, or "skip".                                          |
+| When             | Why the run pauses                                                                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Phase 0 / `init` | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
+| Phase 1, claim   | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
+| Phase 5          | 🙋 manual checks (only if there are any), then the proposed GitHub feedback: wait for "post", edits, or "skip".                                          |
 
 The user can interrupt at any point; treat "stop" or "abort" as an exit, which means cleanup.
 
@@ -218,20 +217,32 @@ List only mismatches that change what the PR does or how risky it is:
 
 Leaving out tests, coverage, or formatting changes isn't a mismatch.
 
-### 2c. Safety gate
+### 2c. Safety check
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/<N> --jq '{assoc: .author_association, fork: .head.repo.fork}'
+jq .gated "$RUN/state.json"
 ```
 
-A PR is **gated** if it comes from a fork, or if `assoc` isn't `OWNER`, `MEMBER`, or
-`COLLABORATOR`. If the lookup fails, treat the PR as gated. For gated PRs, scan the diff for
-anything that runs code at install or start: `package.json` scripts, new or changed
-dependencies, `.npmrc`, `scripts/`, `turbo.json`, `docker-compose.yml`, Next.js or Docker
-config, and new or changed outbound URLs. Summarize what you find in the plan's safety box.
+`init` decides whether a PR is **gated** and `update` uses the same decision, so never look it up
+again here. A PR is gated if it comes from another repository, if GitHub reports an author
+association other than `OWNER`, `MEMBER`, or `COLLABORATOR`, or if `init` couldn't read the
+association. Treat anything but `false` (including a missing value or a failed read) as gated.
+
+For gated PRs, scan the whole diff at the commit `init` checked out for anything that runs code
+at install or start: `package.json` scripts, new or changed dependencies, `.npmrc`, `scripts/`,
+`turbo.json`, `docker-compose.yml`, Next.js or Docker config, and new or changed outbound URLs.
 Every step after `init` runs PR-controlled code or config (and `setup` copies the user's Maps
-key into the PR's folder), so a gated run does nothing past `init` until the user replies "go,
-run it".
+key into the PR's folder when one is set), so summarize what you find in the plan's safety box.
+The run doesn't wait for the user: starting the skill is the go-ahead. It goes on to setup only
+after a complete scan, though. Stop before `setup`, clean up, and report what you couldn't check
+if any of these happen:
+
+- the diff can't be read, or part of it can't be checked (a file too large to read, a binary
+  file, a generated or minified file you can't follow)
+- something looks built to do harm, such as sending secrets or environment variables to an
+  outside host, or downloading and running code at install or start
+
+Finding nothing in a diff you couldn't fully read isn't a pass.
 
 ## Phase 3 — Test plan (then keep going)
 
@@ -246,9 +257,7 @@ Write the plan using `templates.md` → **Test plan**. Classify each check in th
 
 Aim for zero 🙋 rows. List the test data each check needs; the agent creates all of it.
 
-**Show the plan and start Phase 4 in the same turn.** Don't ask for approval. The only exception
-is a gated PR: end the turn with the safety box and wait for "go, run it" (anything else means
-clean up).
+**Show the plan and start Phase 4 in the same turn.** Don't ask for approval, gated PR or not.
 
 ## Phase 4 — Build the sandbox and run the checks
 

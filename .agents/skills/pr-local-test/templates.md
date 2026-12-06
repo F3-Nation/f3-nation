@@ -38,9 +38,10 @@ Tell me when that's done and I'll check again.
 > Your GitHub login can't comment on this repo. I'll draft the feedback for you to paste.
 
 > 🛡️ **Safety check** _(only if gated)_
-> This PR comes from <outside the team / a fork>. Running it will <install N new packages /
-> run a new setup script / contact <host>>, with your Google Maps key in its settings.
-> Reply **"go, run it"** to allow that. Anything else and I'll clean up without running it.
+> This PR needs a safety check because <it comes from another repository / GitHub reports an
+> outside author / I couldn't verify the author's association>. <What changes what runs at
+> install or start: N new packages / a new setup script / contacts <host> / nothing beyond the
+> app changes.> If you have a Google Maps key set, setup copies it into the sandbox's settings.
 
 **What changed:** <1–2 sentences a volunteer would follow.>
 **Parts of F3 affected:** <Map · Admin · Sign-in · …>
@@ -56,8 +57,7 @@ Tell me when that's done and I'll check again.
 **Sandbox:** its own copy of the code, database, and ports (<first port>–<last port>), so your own work keeps running. <"Removed when we're done." / "Kept running afterwards, as you asked.">
 **Other test runs on this machine:** <only if any: "N running" / "N left over from closed sessions; say 'clean up pr-local-test' to remove them">
 
-<Not gated:> Starting now. Say **stop** at any time.
-<Gated:> Waiting for **"go, run it"**.
+Starting now. Say **stop** at any time.
 ```
 
 ## Results
