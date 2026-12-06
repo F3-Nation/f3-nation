@@ -5,8 +5,8 @@
 #
 #   bash pri.sh prepare [<pr-number|pr-url>] [--dry-run] [--rereview] [--at <commit>]
 #       pre-flight, claim the PR, fetch it into a detached worktree, save the diff and the
-#       existing comments, and pick how many reviewers the diff gets (from inside the repo)
-#   bash pri.sh briefs <run-dir> [--five "<reason>"]
+#       existing comments, and pick the reviewers the diff gets (from inside the repo)
+#   bash pri.sh briefs <run-dir>
 #       write one filled reviewer brief per seat from description.md (and the optional
 #       requirements.md and focus.md) in the run directory
 #   bash pri.sh post <run-dir> --signature "<model name>" [--open-existing <n>] [--incomplete]
@@ -30,8 +30,8 @@ MARK='<!-- pr-review-inline -->'
 MARK_INCOMPLETE='<!-- pr-review-inline-incomplete -->'
 LENSES="correctness access failure-paths tests docs-truth"
 
-# Seat tiers, in changed lines (insertions plus deletions, lockfiles excluded).
-TWO_SEAT_MAX_LINES=600
+# Above this many changed lines (insertions plus deletions, lockfiles excluded) correctness
+# gets two seats.
 SPLIT_CORRECTNESS_LINES=1000
 
 die() {
@@ -111,13 +111,12 @@ st_set() {
 # $1: gated reason ("" when not gated)   $2: "true" for a cross-repository target
 # $3: changed-line count to size by, when the caller counted it another way (optional)
 pick_depth() {
-  local gated="$1" cross="$2" adds dels path lower rel
-  local lines=0 files=0 nonprose=0 agent=0 auth=0 db=0 safety=0
+  local gated="$1" cross="$2" adds dels path lower
+  local lines=0 files=0 nonprose=0 agent=0
   while IFS=$'\t' read -r adds dels path; do
     [ -n "$path" ] || continue
     lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
     if [[ "$lower" =~ (^|/)(pnpm-lock\.yaml|uv\.lock|package-lock\.json)$ ]]; then
-      safety=1
       nonprose=1
       continue
     fi
@@ -133,39 +132,20 @@ pick_depth() {
       continue
     fi
     [[ "$lower" =~ \.(md|mdx|txt)$ ]] || nonprose=1
-    # The auth app's own name isn't a signal: its config files are no more sensitive than
-    # another app's. Its source is.
-    rel="${lower#apps/auth/}"
-    rel="${rel#packages/auth/}"
-    { [[ "$lower" =~ ^(apps|packages)/auth/src/ ]] ||
-      [[ "$rel" =~ (auth|session|permission|token|api[-_]?key|rbac|credential|password|secret|sso) ]]; } && auth=1
-    { [[ "$lower" =~ ^packages/db/drizzle/ ]] || [[ "$lower" =~ \.sql$ ]] ||
-      [[ "$lower" =~ (^|/)schema\.ts$ ]] || [[ "$lower" =~ migrat ]]; } && db=1
-    { [[ "$lower" =~ (^|/)(package\.json|pnpm-workspace\.yaml|pyproject\.toml|\.npmrc|turbo\.json|env\.ts)$ ]] ||
-      [[ "$lower" =~ ^scripts/ ]] || [[ "$lower" =~ (dockerfile|docker-compose|next\.config\.|\.env) ]]; } && safety=1
-    :
   done
   [ -z "${3:-}" ] || lines="$3"
 
-  local depth reason
+  local depth=five reason
   if [ "$nonprose" -eq 0 ] && [ -z "$gated" ] && [ "$files" -gt 0 ]; then
     depth=docs reason="prose only"
   elif [ "$cross" = "true" ]; then
-    depth=five reason="PR is in another repository"
-  elif [ "$auth" -eq 1 ]; then
-    depth=five reason="touches sign-in, session, permission, token or secret files"
-  elif [ "$db" -eq 1 ]; then
-    depth=five reason="touches database schema, migrations or SQL"
-  elif [ "$lines" -gt "$TWO_SEAT_MAX_LINES" ]; then
-    depth=five reason="$lines changed lines (more than $TWO_SEAT_MAX_LINES)"
+    reason="PR is in another repository"
   elif [ -n "$gated" ]; then
-    depth=two reason="gated PR ($gated)"
+    reason="gated PR ($gated)"
   elif [ "$agent" -eq 1 ]; then
-    depth=two reason="changes agent instructions"
-  elif [ "$safety" -eq 1 ]; then
-    depth=two reason="touches dependencies, scripts, env or build config"
+    reason="changes agent instructions"
   else
-    depth=two reason="$lines changed lines, none in a sensitive area"
+    reason="code change, $lines changed lines"
   fi
   echo "DEPTH=$depth"
   echo "DEPTH_REASON=$reason"
@@ -177,7 +157,6 @@ pick_depth() {
 seats_for() {
   case "$1" in
     docs) echo "docs-truth" ;;
-    two) echo "code tests-docs" ;;
     five)
       if [ "$2" -gt "$SPLIT_CORRECTNESS_LINES" ]; then
         echo "correctness-a correctness-b access failure-paths tests docs-truth"
@@ -191,8 +170,6 @@ seats_for() {
 # The lens files a seat reads, in order.
 seat_lenses() {
   case "$1" in
-    code) echo "correctness access failure-paths" ;;
-    tests-docs) echo "tests docs-truth" ;;
     correctness-a | correctness-b) echo "correctness" ;;
     *) echo "$1" ;;
   esac
@@ -580,23 +557,8 @@ unsplit() { # $1: the seats
 cmd_briefs() {
   use_run "${1:-}"
   shift
-  local escalate=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --five)
-        [ $# -ge 2 ] || die "--five needs the reason"
-        escalate="$2"
-        shift 2
-        ;;
-      *) die "unknown option: $1" ;;
-    esac
-  done
+  [ $# -eq 0 ] || die "unknown option: $1"
   [ -s "$RUN_DIR/description.md" ] || die "write $RUN_DIR/description.md first (what changed, and the change inventory)"
-  if [ -n "$escalate" ] && [ "$(st .depth)" != five ]; then
-    local lines
-    lines=$(sed -n 's/^LINES=//p' "$RUN_DIR/depth.env")
-    st_set --arg r "$escalate" --arg s "$(unsplit "$(seats_for five "$lines")")" '.depth = "five" | .depth_reason = $r | .seats = $s'
-  fi
   local template="$SKILL_DIR/reviewer-brief.md" lens_dir="$SKILL_DIR/lenses"
   [ -f "$template" ] || die "reviewer-brief.md is missing from $SKILL_DIR"
   local wt="$RUN_DIR/wt" head base merge gated seats seat

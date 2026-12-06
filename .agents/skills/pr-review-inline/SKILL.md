@@ -102,7 +102,7 @@ Read its output before going on:
 - **`ASSIGNEE=already assigned to <login>`:** another reviewer has the PR. Tell the user who,
   and ask whether to continue. Never remove an assignee.
 - **`GATED`** is anything but `no`: the PR is from a fork or an outside contributor, or the
-  lookup failed. It gets the characterize step's safety checklist and never fewer than two reviewers. That is a reason to look
+  lookup failed. It gets the characterize step's safety checklist, and one reviewer per lens even when it changes only docs. That is a reason to look
   closer, not a judgment of the author.
 - **`REREVIEW`** says which commit the diff starts from, or that no earlier review could be
   used and the whole PR is under review.
@@ -134,7 +134,7 @@ Save parts 1 and 2 as `$RUN/description.md`: the reviewers get exactly that text
 `docs/specs/` file clearly covers the changed behavior (search by feature and app names),
 write its path and the relevant requirements to `$RUN/requirements.md`; never the PR body. If
 the user named focus aspects, write them to `$RUN/focus.md`. Write these files in one command,
-and run `briefs` (the next step) in that same command when the depth needs no `--five`.
+and run `briefs` (the next step) in that same command.
 
 **Safety checklist** (gated PRs only). Check each item against the diff and record what you
 find for the report. These are the places a change can run code on a reviewer's machine or in
@@ -166,28 +166,21 @@ problem it was told to skip.
 
 ## Step 3 — Run the reviewers
 
-`prepare` picked the depth from the changed files, using the first row that matches:
+`prepare` picked the reviewers from the changed files, using the first row that matches:
 
-| Diff                                                                                                   | Reviewers                                                                  |
-| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Prose only, not gated                                                                                  | One, with the `docs-truth` lens                                            |
-| In another repository, or touching sign-in and permission files, a database schema, a migration or SQL | Five, one per lens in [`lenses/`](lenses/)                                 |
-| More than 600 changed lines                                                                            | Five; over 1,000 lines across several files, `correctness` is split in two |
-| Anything else                                                                                          | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
+| Diff                                               | Reviewers                                                                  |
+| -------------------------------------------------- | -------------------------------------------------------------------------- |
+| Prose only, not gated                              | One, with the `docs-truth` lens                                            |
+| More than 1,000 changed lines across several files | Six: one per lens in [`lenses/`](lenses/), with `correctness` split in two |
+| Anything else                                      | Five, one per lens                                                         |
 
 Prose is Markdown or plain text that no agent follows. Agent instructions are not prose,
 whatever their extension: anything under `.agents/`, `.claude/` or `.github/`, any `AGENTS.md`,
 `REVIEW.md` or `CLAUDE.md`, and `docs/AI_GUARDRAILS.md` and `docs/AI_DEVELOPMENT_GUIDE.md`.
 They decide what commands an agent runs and what a review lets through.
 
-The helper judges by file path, so it can miss sensitive code in a file whose name doesn't say
-so. If the characterize step found that the diff changes sign-in, session, permission, token or API-key
-handling, or a database schema or migration, and `DEPTH` isn't `five`, pass
-`--five "<what the diff touches>"` below. That is the only change this session makes to the
-depth, and it only ever adds reviewers.
-
 ```bash
-<P> briefs "$RUN" [--five "<reason>"]
+<P> briefs "$RUN"
 ```
 
 It writes one complete brief per reviewer seat, from [`reviewer-brief.md`](reviewer-brief.md)
@@ -370,16 +363,12 @@ the report to GitHub.
 A change to any file in this skill that shapes what reviewers look for or what gets posted
 changes what every later review finds, and nothing fails when it gets worse. The pull request that makes such
 a change says which findings it should add or stop producing, and why the change shouldn't
-cost the review a defect it catches today. That includes the tier thresholds and the path
-rules at the top of `scripts/pri.sh`.
+cost the review a defect it catches today. That includes the rules in `scripts/pri.sh` for what
+counts as prose and when `correctness` is split.
 
 Review knowledge that is about this codebase (a failure pattern, a critical check, something
 not to flag) belongs in [`REVIEW.md`](../../../REVIEW.md), where every seat and every hosted
 review bot reads it. A lens holds only its lane and its method.
-
-[`pr-review-inline-multi-agent`](../pr-review-inline-multi-agent/SKILL.md) is the same review
-with one reviewer per lens on every PR that isn't tiny, and no helper script. It posts the
-same marker, so triage and `--rereview` count a review from either.
 
 ## Harness notes
 

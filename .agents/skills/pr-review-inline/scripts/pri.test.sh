@@ -67,33 +67,24 @@ set +e
 depth_of() { printf '%b' "$1" | pick_depth "${2:-}" "${3:-false}" "${4:-}" | sed -n 's/^DEPTH=//p'; }
 seats_of() { printf '%b' "$1" | pick_depth "" false | sed -n 's/^SEATS=//p'; }
 
-assert_eq "a one-line code change gets two seats" two "$(depth_of '1\t0\tapps/map/src/page.tsx\n')"
-assert_eq "600 changed lines get two seats" two "$(depth_of '600\t0\tapps/map/src/page.tsx\n')"
-assert_eq "601 changed lines get five seats" five "$(depth_of '601\t0\tapps/map/src/page.tsx\n')"
-assert_eq "two seats split code from tests and docs" "code tests-docs" "$(seats_of '300\t0\tapps/map/src/a.ts\n')"
+assert_eq "a one-line code change gets five seats" five "$(depth_of '1\t0\tapps/map/src/page.tsx\n')"
 assert_eq "five seats are one per lens" "correctness access failure-paths tests docs-truth" "$(seats_of '700\t0\tapps/map/src/a.ts\n')"
-assert_eq "over 1000 lines splits correctness" "correctness-a correctness-b access failure-paths tests docs-truth" "$(seats_of '1001\t0\tapps/map/src/a.ts\n')"
-assert_eq "lockfile lines don't count toward the tier" two "$(depth_of '10\t0\tapps/map/src/a.ts\n5000\t4000\tpnpm-lock.yaml\n')"
-assert_eq "a dependency change gets two seats" two "$(depth_of '2\t2\tapps/map/package.json\n')"
+assert_eq "over 1,000 lines splits correctness" "correctness-a correctness-b access failure-paths tests docs-truth" "$(seats_of '1001\t0\tapps/map/src/a.ts\n')"
+assert_eq "exactly 1,000 lines does not split correctness" "correctness access failure-paths tests docs-truth" "$(seats_of '1000\t0\tapps/map/src/a.ts\n')"
+assert_eq "lockfile lines don't count toward the split" "correctness access failure-paths tests docs-truth" "$(seats_of '10\t0\tapps/map/src/a.ts\n5000\t4000\tpnpm-lock.yaml\n')"
 assert_eq "prose only gets the docs seat" docs "$(depth_of '900\t0\tdocs/testing.md\n3\t0\tREADME.md\n')"
-assert_eq "prose with a lockfile is not docs-only" two "$(depth_of '9\t0\tdocs/testing.md\n40\t2\tpnpm-lock.yaml\n')"
-assert_eq "a caller's line count sets the size" two "$(depth_of '400\t400\tsrc/a.ts\n' "" false 0)"
-assert_eq "prose with code is not docs-only" two "$(depth_of '9\t0\tdocs/testing.md\n3\t0\tapps/map/src/a.ts\n')"
-assert_eq "agent instructions get two seats" two "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
-assert_eq "agent instructions are never docs-only" two "$(depth_of '3\t1\tAGENTS.md\n')"
-assert_eq "large agent-instruction changes get five seats" five "$(depth_of '601\t0\t.agents/skills/tdd/SKILL.md\n')"
-assert_eq "a nested AGENTS.md is agent instructions" two "$(depth_of '3\t1\tpackages/api/AGENTS.md\n')"
-assert_eq "a workflow change gets two seats" two "$(depth_of '3\t1\t.github/workflows/ci.yml\n')"
-assert_eq "an auth file gets five seats" five "$(depth_of '3\t1\tapps/auth/src/lib/session.ts\n')"
-assert_eq "the auth app's config is not sign-in code" two "$(depth_of '3\t1\tapps/auth/vitest.config.ts\n')"
-assert_eq "an auth-named file in another app gets five seats" five "$(depth_of '3\t1\tapps/map/src/app/auth/error/page.tsx\n')"
-assert_eq "a migration gets five seats" five "$(depth_of '3\t0\tpackages/db/drizzle/0040_x.sql\n')"
-assert_eq "a gated small PR gets two seats" two "$(depth_of '3\t1\tapps/map/src/a.ts\n' fork)"
-assert_eq "a gated large PR gets five seats" five "$(depth_of '601\t0\tapps/map/src/a.ts\n' fork)"
-assert_eq "a gated PR touching sign-in gets five seats" five "$(depth_of '3\t1\tapps/auth/src/lib/session.ts\n' fork)"
-assert_eq "gated prose is not docs-only" two "$(depth_of '3\t1\tdocs/testing.md\n' fork)"
-assert_eq "another repository's PR gets five seats" five "$(depth_of '3\t1\tapps/map/src/a.ts\n' '' true)"
-assert_eq "a binary file counts as zero lines" two "$(depth_of '-\t-\tapps/map/public/a.png\n')"
+assert_eq "the docs seat has the docs lens alone" "docs-truth" "$(seats_of '9\t0\tdocs/testing.md\n')"
+assert_eq "prose with a lockfile is not docs-only" five "$(depth_of '9\t0\tdocs/testing.md\n40\t2\tpnpm-lock.yaml\n')"
+assert_eq "prose with code is not docs-only" five "$(depth_of '9\t0\tdocs/testing.md\n3\t0\tapps/map/src/a.ts\n')"
+assert_eq "prose added where code was removed is not docs-only" five "$(depth_of '0\t9\tscripts/a.sh\n9\t0\tdocs/a.md\n')"
+assert_eq "a skill file is never docs-only" five "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
+assert_eq "AGENTS.md is never docs-only" five "$(depth_of '3\t1\tAGENTS.md\n')"
+assert_eq "a nested AGENTS.md is never docs-only" five "$(depth_of '3\t1\tpackages/api/AGENTS.md\n')"
+assert_eq "the AI guardrails doc is never docs-only" five "$(depth_of '3\t1\tdocs/AI_GUARDRAILS.md\n')"
+assert_eq "gated prose is not docs-only" five "$(depth_of '3\t1\tdocs/testing.md\n' fork)"
+assert_eq "another repository's prose still gets the docs seat" docs "$(depth_of '3\t1\tdocs/testing.md\n' '' true)"
+assert_eq "a diff with no files is not docs-only" five "$(depth_of '')"
+assert_eq "a binary file is code" five "$(depth_of '-\t-\tapps/map/public/a.png\n')"
 
 ranges="$work/ranges.tsv"
 diff_ranges >"$ranges" <<'DIFF'
@@ -221,7 +212,7 @@ run=$(val "$out" RUN_DIR)
 assert_eq "prepare reviews the PR head" "$head_sha" "$(val "$out" HEAD_SHA)"
 assert_eq "prepare checks the worktree out at the head, detached" "$head_sha HEAD" \
   "$(git -C "$run/wt" rev-parse HEAD) $(git -C "$run/wt" rev-parse --abbrev-ref HEAD)"
-assert_eq "a member's small change gets two seats" "two code tests-docs" "$(val "$out" DEPTH) $(val "$out" SEATS)"
+assert_eq "a member's small change gets five seats" "five correctness access failure-paths tests docs-truth" "$(val "$out" DEPTH) $(val "$out" SEATS)"
 assert_eq "a member's PR is not gated" no "$(val "$out" GATED)"
 assert_eq "prepare claims the PR" "assigned to you" "$(val "$out" ASSIGNEE)"
 assert_contains "a posting run needs write access" "gh-check --require-write" "$(cat "$work/gh-check.log")"
@@ -233,14 +224,14 @@ out=$(bash "$pri" briefs "$run" 2>&1)
 assert_contains "briefs refuses without a description" "description.md first" "$out"
 echo "Uppercases two lines." >"$run/description.md"
 out=$(bash "$pri" briefs "$run" 2>&1)
-brief=$(cat "$run/brief-code.md")
+brief=$(cat "$run/brief-access.md")
 assert_contains "the brief carries the description" "Uppercases two lines." "$brief"
 assert_contains "the brief points at the worktree and head" "$run/wt, detached at $head_sha" "$brief"
-assert_eq "the code seat gets its three lenses" 3 "$(grep -c '^Lane: ' "$run/brief-code.md")"
-assert_contains "the code seat is told who covers the other lanes" "Other reviewers cover these lanes: tests, docs-truth." "$brief"
-assert_contains "the second seat gets the docs lens" "Lane: comment and doc truth" "$(cat "$run/brief-tests-docs.md")"
+assert_eq "a seat gets only its own lens" 1 "$(grep -c '^Lane: ' "$run/brief-access.md")"
+assert_contains "a seat is told who covers the other lanes" "Other reviewers cover these lanes: correctness, failure-paths, tests, docs-truth." "$brief"
+assert_contains "the docs seat gets the docs lens" "Lane: comment and doc truth" "$(cat "$run/brief-docs-truth.md")"
 assert_contains "standards come from the merge base" "git show \"$(jq -r .merge_base "$run/state.json"):<path>\"" "$brief"
-assert_eq "no placeholder is left unfilled" "" "$(grep -E '\[(DESCRIPTION|REQUIREMENTS|LENS|OTHER_LANES|EXISTING|FOCUS|GATED|WORKTREE_PATH|HEAD_SHA|BASE_SHA|STANDARDS_SOURCE)\]' "$run/brief-code.md" "$run/brief-tests-docs.md")"
+assert_eq "no placeholder is left unfilled" "" "$(grep -E '\[(DESCRIPTION|REQUIREMENTS|LENS|OTHER_LANES|EXISTING|FOCUS|GATED|WORKTREE_PATH|HEAD_SHA|BASE_SHA|STANDARDS_SOURCE)\]' "$run"/brief-*.md)"
 # A prose-only run has one seat.
 cp "$run/state.json" "$work/state.keep"
 jq '.depth = "docs" | .seats = "docs-truth"' "$work/state.keep" >"$run/state.json"
@@ -248,9 +239,9 @@ bash "$pri" briefs "$run" >/dev/null 2>&1
 assert_contains "a lone seat is told it is alone" "You are the only reviewer" "$(cat "$run/brief-docs-truth.md")"
 cp "$work/state.keep" "$run/state.json"
 out=$(bash "$pri" briefs "$run" --five "touches a permission check" 2>&1)
-assert_contains "briefs can raise the depth to five seats" "DEPTH=five" "$out"
-assert_contains "a lens seat is told who covers the other lanes" "Other reviewers cover these lanes: correctness, failure-paths, tests, docs-truth." "$(cat "$run/brief-access.md")"
-assert_eq "a lens seat gets only its own lens" 1 "$(grep -c '^Lane: ' "$run/brief-access.md")"
+assert_contains "briefs takes no options" "unknown option: --five" "$out"
+out=$(bash "$pri" briefs "$run" 2>&1)
+assert_contains "briefs prints the depth" "DEPTH=five" "$out"
 
 # post: validation, the 422 retry, and no double posting
 mkbody() { printf '**🟡 Suggestion** · correctness\n\nText.\n\n%s\n\n_written by Test Model_\n' "${2:-<!-- pr-review-inline -->}" >"$run/bodies/$1"; }
@@ -541,11 +532,11 @@ printf 'CONTRIBUTOR\tfalse\n' >"$GH_STUB/assoc"
 out=$(bash "$pri" prepare 7 --dry-run 2>&1)
 run=$(val "$out" RUN_DIR)
 assert_eq "an outside contributor's PR is gated" "author association CONTRIBUTOR" "$(val "$out" GATED)"
-assert_eq "a gated small PR gets two seats" two "$(val "$out" DEPTH)"
+assert_eq "a gated small PR gets five seats, and says why" "five gated PR (author association CONTRIBUTOR)" "$(val "$out" DEPTH) $(val "$out" DEPTH_REASON)"
 assert_eq "a dry run doesn't claim the PR" "skipped (dry run)" "$(val "$out" ASSIGNEE)"
 echo "Uppercases two lines." >"$run/description.md"
 bash "$pri" briefs "$run" >/dev/null 2>&1
-assert_contains "a gated brief says so" "This PR is gated (author association CONTRIBUTOR)" "$(cat "$run/brief-tests-docs.md")"
+assert_contains "a gated brief says so" "This PR is gated (author association CONTRIBUTOR)" "$(cat "$run/brief-tests.md")"
 mkbody 01.md
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
@@ -623,7 +614,7 @@ assert_eq "prepare succeeds with an incomplete run's marker on the PR" 0 "$?"
 assert_eq "an incomplete run is not a checkpoint" "$main_sha" "$(val "$out" DIFF_BASE)"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 
-# a renamed file is classified by both of its real paths
+# a renamed file is sized by its changed lines
 : >"$GH_STUB/inline.jsonl"
 git checkout -q -b moved main
 mkdir tools && git mv scripts/gh-check.sh tools/gh-check.sh
@@ -633,7 +624,7 @@ git checkout -q feature -- scripts/gh-check.sh 2>/dev/null
 git checkout -q main
 echo "$moved_sha" >"$GH_STUB/head"
 out=$(bash "$pri" prepare 7 --dry-run 2>&1)
-assert_eq "moving a script out of scripts/ is still a scripts change" two "$(val "$out" DEPTH)"
+assert_eq "a moved script is a code change" five "$(val "$out" DEPTH)"
 assert_eq "a moved file's unchanged lines don't count toward the size" 0 "$(sed -n "s/^LINES=//p" "$(val "$out" RUN_DIR)/depth.env")"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 

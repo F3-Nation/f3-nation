@@ -44,9 +44,6 @@ Read the standards below from this source, before anything else: [STANDARDS_SOUR
 
 [OTHER_LANES]
 
-If your lane text holds more than one lane, take them one at a time: finish a lane's "How to
-work" steps and write down its findings before you start the next lane.
-
 ## Rules
 - Read-only. Don't change the working tree, index, HEAD, or branches. Use git show, git diff,
   and git log for history.
