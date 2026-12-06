@@ -80,7 +80,8 @@ Stay in the user's checkout for the whole run. Read the PR's files by absolute p
 Omit the PR to use the current branch's. One command runs the GitHub pre-flight (read access
 for a dry run, write access otherwise), fetches the PR head and its base into refs of this
 run's own, checks the head out in a detached worktree, saves the diff and the comments already
-on the PR, picks the reviewers, and last of all claims the PR with the assignee field. A PR URL
+on the PR, picks the reviewers, saves the run, and last of all claims the PR with the assignee
+field. A PR URL
 in another repository (a private security-advisory fork, for example) works the same way.
 
 Read its output before going on:

@@ -81,6 +81,7 @@ claim_take() {
   dir=$(claim_dir "$1" "$2")
   if ! mkdir -m 700 "$dir" 2>/dev/null; then
     other=$(claim_holder "$1" "$2")
+    [ "$other" != "$3" ] || return 0
     if [ -n "$other" ] && [ ! -d "$other" ] && [ "$other" != "a run that is starting" ]; then
       rm -rf "$dir"
       mkdir -m 700 "$dir" 2>/dev/null || die "another run just claimed PR $2; run prepare again"
@@ -476,7 +477,16 @@ cmd_prepare() {
   lines=$(sed -n 's/^LINES=//p' "$run/depth.env")
   files=$(sed -n 's/^FILES=//p' "$run/depth.env")
 
-  # The claim on the PR is the last thing prepare does, so a run that never started leaves none.
+  jq -n --arg repo "$repo" --argjson pr "$n" --arg top "$top" --arg ref "$ref" --arg head "$head_sha" \
+    --arg merge_base "$merge_base" --arg diff_base "$diff_base" --arg gated "$gated" --arg depth "$depth" \
+    --arg reason "$reason" --arg seats "$seats" --argjson dry "$dry" --arg at "$at" --arg me "$me" \
+    '{repo: $repo, pr: $pr, top: $top, ref: $ref, head_sha: $head, merge_base: $merge_base, diff_base: $diff_base,
+      gated: $gated, depth: $depth, depth_reason: $reason, seats: $seats, dry_run: $dry, pinned: ($at != ""),
+      me: $me, posted: []}' >"$run/state.json" || die "couldn't save the run's state in $run"
+  mkdir "$run/bodies"
+
+  # Assigning the PR is the last thing prepare does, once the run is saved, so a run that
+  # never started leaves no assignee.
   local assign others
   others=$(jq -r --arg me "$me" --arg a "$author" '[.assignees[].login | select(. != $me and . != $a)] | join(",")' "$run/pr.json")
   if [ "$dry" = true ]; then
@@ -492,14 +502,6 @@ cmd_prepare() {
   else
     assign="failed"
   fi
-
-  jq -n --arg repo "$repo" --argjson pr "$n" --arg top "$top" --arg ref "$ref" --arg head "$head_sha" \
-    --arg merge_base "$merge_base" --arg diff_base "$diff_base" --arg gated "$gated" --arg depth "$depth" \
-    --arg reason "$reason" --arg seats "$seats" --argjson dry "$dry" --arg at "$at" --arg me "$me" \
-    '{repo: $repo, pr: $pr, top: $top, ref: $ref, head_sha: $head, merge_base: $merge_base, diff_base: $diff_base,
-      gated: $gated, depth: $depth, depth_reason: $reason, seats: $seats, dry_run: $dry, pinned: ($at != ""),
-      me: $me, posted: []}' >"$run/state.json"
-  mkdir "$run/bodies"
   trap - EXIT
 
   cat <<EOF
@@ -666,6 +668,12 @@ cmd_briefs() {
   for seat in $seats; do echo "SEAT=$seat BRIEF=$RUN_DIR/brief-$seat.md"; done
 }
 
+POST_CLAIM=""
+post_done() {
+  # shellcheck disable=SC2086 # two words on purpose: the repository and the PR number
+  [ -z "$POST_CLAIM" ] || claim_release $POST_CLAIM "$RUN_DIR"
+}
+
 post_one() { # file path line side start_line -> prints the comment URL
   local args=(-F "body=@$RUN_DIR/bodies/$1" -f "commit_id=$(st .head_sha)" -f "path=$2" -F "line=$3" -f "side=$4")
   [ -z "$5" ] || args+=(-F "start_line=$5" -f "start_side=$4")
@@ -716,9 +724,10 @@ cmd_post() {
       [ "$(st '.drafted // "none"')" != none ] ||
         die "run post --preview first, so the user approves exactly what would be posted"
       GH_REPO="$repo" bash "$(st .top)/scripts/gh-check.sh" --require-write >&2 || exit 2
-      local holder
-      holder=$(claim_holder "$repo" "$pr")
-      [ -z "$holder" ] || die "another run is reviewing PR $pr to post on it: $holder. Let it finish first."
+      # Posting is what the claim guards, so approved drafts hold it until this command ends.
+      claim_take "$repo" "$pr" "$RUN_DIR"
+      POST_CLAIM="$repo $pr"
+      trap post_done EXIT
     fi
     # The author may have pushed while the reviewers worked: a line can have moved or been fixed.
     local now_head

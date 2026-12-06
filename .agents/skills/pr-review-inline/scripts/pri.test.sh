@@ -160,6 +160,19 @@ fi
 exec "$REAL_GIT" "$@"
 STUB
 chmod +x "$work/bin/git"
+# With PRI_TEST_NO_STATE set, the jq call that writes a new run's state fails.
+REAL_JQ=$(command -v jq)
+export REAL_JQ
+cat >"$work/bin/jq" <<'STUB'
+#!/usr/bin/env bash
+if [ -n "${PRI_TEST_NO_STATE:-}" ]; then
+  for arg in "$@"; do
+    case "$arg" in *"posted: []"*) echo "jq: write error" >&2 && exit 2 ;; esac
+  done
+fi
+exec "$REAL_JQ" "$@"
+STUB
+chmod +x "$work/bin/jq"
 cat >"$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers only the calls pri.sh makes. State comes from files in $GH_STUB.
@@ -236,6 +249,7 @@ assert_eq "a lens seat gets only its own lens" 1 "$(grep -c '^Lane: ' "$run/brie
 # post: validation, the 422 retry, and no double posting
 mkbody() { printf '**🟡 Suggestion** · correctness\n\nText.\n\n%s\n\n_written by Test Model_\n' "${2:-<!-- pr-review-inline -->}" >"$run/bodies/$1"; }
 mkbody 01.md
+cp "$run/bodies/01.md" "$work/01.md"
 mkbody 02.md
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"},{"file":"02.md","path":"src/a.ts","line":30,"side":"RIGHT"}]' >"$run/findings.json"
 echo 30 >"$GH_STUB/reject-line"
@@ -354,7 +368,7 @@ cp "$run/bodies/01.md" "$dry_run/bodies/01.md"
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$dry_run/findings.json"
 bash "$pri" post "$dry_run" --signature "Test Model" --preview >/dev/null 2>&1
 out=$(bash "$pri" post "$dry_run" --signature "Test Model" --approved 2>&1)
-assert_contains "a dry run's drafts wait for the posting run to finish" "another run is reviewing PR 7" "$out"
+assert_contains "a dry run's drafts wait for the posting run to finish" "already reviewing PR 7 to post on it: $run" "$out"
 bash "$pri" cleanup "$dry_run" >/dev/null 2>&1
 assert_eq "another PR in the same repository can be claimed" ok "$(claim_take acme/app 8 "$work/other-run" && echo ok)"
 claim_release acme/app 8 "$work/other-run"
@@ -461,6 +475,36 @@ assert_contains "declining every finding is not a clean review" "NOTHING_APPROVE
 assert_eq "declining every finding posts nothing" "$posts_before" "$(posts)"
 assert_eq "declining every finding is not recorded as a review" false "$(jq -r .complete "$run/state.json")"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
+
+# two approved dry runs can't post at once: the first to start posting holds the PR
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+other_run=$(val "$out" RUN_DIR)
+for r in "$run" "$other_run"; do
+  cp "$work/01.md" "$r/bodies/01.md"
+  echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$r/findings.json"
+  bash "$pri" post "$r" --signature "Test Model" --preview >/dev/null 2>&1
+done
+# The first run is partway through posting.
+claim_take acme/app 7 "$run"
+posts_before=$(posts)
+out=$(bash "$pri" post "$other_run" --signature "Test Model" --approved 2>&1)
+assert_contains "a second approved dry run waits for the first" "already reviewing PR 7 to post on it: $run" "$out"
+assert_eq "the waiting run posts nothing" "$posts_before" "$(posts)"
+assert_eq "the waiting run leaves the first run's claim alone" "$run" "$(claim_holder acme/app 7)"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "the run holding the PR posts" "POSTED 01.md" "$out"
+assert_eq "the PR is free once the posting command ends" "" "$(claim_holder acme/app 7)"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+bash "$pri" cleanup "$other_run" >/dev/null 2>&1
+
+# a run whose state can't be saved is never assigned
+edits_before=$(grep -c '^pr edit' "$GH_STUB/calls.log")
+out=$(PRI_TEST_NO_STATE=1 bash "$pri" prepare 7 2>&1)
+assert_eq "prepare fails when the run's state can't be saved" 1 "$?"
+assert_eq "no assignee call is made when the state wasn't saved" "$edits_before" "$(grep -c '^pr edit' "$GH_STUB/calls.log")"
+assert_eq "that failed run leaves nothing behind" 0 "$(find "$PRI_ROOT" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
 
 # gating
 printf 'CONTRIBUTOR\tfalse\n' >"$GH_STUB/assoc"
