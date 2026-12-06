@@ -14,12 +14,14 @@ from features.calendar.event_type import (
     CALENDAR_ADD_EVENT_TYPE_LIST,
     CALENDAR_ADD_EVENT_TYPE_NEW,
     EVENT_TYPE_EDIT_DELETE,
+    EVENT_TYPE_FORM,
     EventTypeViews,
     _build_event_type_service,
     handle_event_type_add,
     handle_event_type_edit_delete,
     manage_event_types,
 )
+from infrastructure.api_client.exceptions import F3ApiError
 
 
 def _make_type(
@@ -264,29 +266,6 @@ class EventTypeHandlersTest(unittest.TestCase):
         mock_service.create_org_specific_type.assert_not_called()
 
     # ------------------------------------------------------------------
-    # handle_event_type_add — no-op when fields missing
-    # ------------------------------------------------------------------
-
-    @patch("features.calendar.event_type.EVENT_TYPE_FORM")
-    @patch("features.calendar.event_type._build_event_type_service")
-    def test_handle_event_type_add_noop_when_missing_fields(self, mock_build_service, mock_form):
-        mock_form.get_selected_values.return_value = {
-            CALENDAR_ADD_EVENT_TYPE_NEW: None,
-            CALENDAR_ADD_EVENT_TYPE_CATEGORY: None,
-            CALENDAR_ADD_EVENT_TYPE_ACRONYM: None,
-        }
-        body = {"view": {"private_metadata": "{}"}}
-        region_record = MagicMock()
-
-        mock_service = MagicMock()
-        mock_build_service.return_value = mock_service
-
-        handle_event_type_add(body, MagicMock(), MagicMock(), {}, region_record)
-
-        mock_service.create_org_specific_type.assert_not_called()
-        mock_service.update_org_specific_type.assert_not_called()
-
-    # ------------------------------------------------------------------
     # handle_event_type_edit_delete — edit
     # ------------------------------------------------------------------
 
@@ -355,6 +334,132 @@ class EventTypeHandlersTest(unittest.TestCase):
         handle_event_type_edit_delete(body, MagicMock(), MagicMock(), {}, region_record)
 
         mock_service.delete_org_specific_type.assert_not_called()
+
+
+def _submission_body(name=None, category=None, acronym=None, metadata="{}") -> dict:
+    """A raw view_submission payload shaped like Slack's ``view.state.values``."""
+    category_state: dict = {"type": "static_select", "selected_option": None}
+    if category is not None:
+        category_state["selected_option"] = {"value": category}
+    return {
+        "user": {"id": "U123"},
+        "view": {
+            "id": "V123",
+            "private_metadata": metadata,
+            "state": {
+                "values": {
+                    CALENDAR_ADD_EVENT_TYPE_NEW: {
+                        CALENDAR_ADD_EVENT_TYPE_NEW: {"type": "plain_text_input", "value": name}
+                    },
+                    CALENDAR_ADD_EVENT_TYPE_CATEGORY: {CALENDAR_ADD_EVENT_TYPE_CATEGORY: category_state},
+                    CALENDAR_ADD_EVENT_TYPE_ACRONYM: {
+                        CALENDAR_ADD_EVENT_TYPE_ACRONYM: {"type": "plain_text_input", "value": acronym}
+                    },
+                }
+            },
+        },
+    }
+
+
+class EventTypeOptionalFieldsTest(unittest.TestCase):
+    """Issue 1893: the form labelled name and category optional, then silently dropped the submission."""
+
+    def _block(self, block_id: str):
+        return next(b for b in EVENT_TYPE_FORM.blocks if getattr(b, "block_id", None) == block_id)
+
+    def test_name_and_category_are_required_in_the_form(self):
+        self.assertFalse(self._block(CALENDAR_ADD_EVENT_TYPE_NEW).optional)
+        self.assertFalse(self._block(CALENDAR_ADD_EVENT_TYPE_CATEGORY).optional)
+
+    def test_acronym_stays_optional(self):
+        self.assertTrue(self._block(CALENDAR_ADD_EVENT_TYPE_ACRONYM).optional)
+
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_with_only_name_and_category_saves(self, mock_build_service, mock_bot_log):
+        region_record = MagicMock()
+        region_record.org_id = 7
+
+        handle_event_type_add(
+            _submission_body(name="Bootcamp", category="first_f"), MagicMock(), MagicMock(), {}, region_record
+        )
+
+        mock_build_service.return_value.create_org_specific_type.assert_called_once_with("Bootcamp", "Bo", "first_f", 7)
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_missing_category_tells_the_admin(self, mock_build_service, mock_bot_log, mock_send_error):
+        body = _submission_body(name="Bootcamp", category=None)
+        client = MagicMock()
+
+        handle_event_type_add(body, client, MagicMock(), {}, MagicMock())
+
+        mock_build_service.return_value.create_org_specific_type.assert_not_called()
+        mock_bot_log.assert_not_called()
+        mock_send_error.assert_called_once()
+        self.assertIn("category", mock_send_error.call_args.kwargs["error"].lower())
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_missing_name_tells_the_admin(self, mock_build_service, mock_bot_log, mock_send_error):
+        handle_event_type_add(
+            _submission_body(name="  ", category="first_f"), MagicMock(), MagicMock(), {}, MagicMock()
+        )
+
+        mock_build_service.return_value.create_org_specific_type.assert_not_called()
+        mock_send_error.assert_called_once()
+        self.assertIn("name", mock_send_error.call_args.kwargs["error"].lower())
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_edit_with_cleared_name_tells_the_admin_instead_of_sending_blank(
+        self, mock_build_service, mock_bot_log, mock_send_error
+    ):
+        body = _submission_body(name=None, category="first_f", acronym="BC", metadata='{"edit_event_type_id": 42}')
+
+        handle_event_type_add(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+        mock_build_service.return_value.update_org_specific_type.assert_not_called()
+        mock_bot_log.assert_not_called()
+        mock_send_error.assert_called_once()
+        self.assertEqual(mock_send_error.call_args.kwargs["error"], "The event type wasn't saved: a name is required.")
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_missing_both_names_both_fields(self, mock_build_service, mock_bot_log, mock_send_error):
+        handle_event_type_add(_submission_body(), MagicMock(), MagicMock(), {}, MagicMock())
+
+        mock_build_service.return_value.create_org_specific_type.assert_not_called()
+        mock_bot_log.assert_not_called()
+        self.assertEqual(
+            mock_send_error.call_args.kwargs["error"],
+            "The event type wasn't saved: a name and a category are required.",
+        )
+
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_edit_with_cleared_acronym_uses_the_default(self, mock_build_service, mock_bot_log):
+        body = _submission_body(name="Ruck", category="second_f", acronym=None, metadata='{"edit_event_type_id": 42}')
+
+        handle_event_type_add(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+        mock_build_service.return_value.update_org_specific_type.assert_called_once_with(42, "Ruck", "Ru", "second_f")
+
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_api_failure_propagates_so_the_admin_sees_it(self, mock_build_service, mock_bot_log):
+        mock_build_service.return_value.create_org_specific_type.side_effect = F3ApiError(400, "bad")
+
+        with self.assertRaises(F3ApiError):
+            handle_event_type_add(
+                _submission_body(name="Ruck", category="second_f"), MagicMock(), MagicMock(), {}, MagicMock()
+            )
+
+        mock_bot_log.assert_not_called()
 
 
 class BuildEventTypeServiceTest(unittest.TestCase):
