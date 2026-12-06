@@ -508,8 +508,22 @@ assert_eq "the second command leaves the first one's claim alone" "$run" "$(clai
 assert_eq "the second command leaves the first one's lock alone" "$$" "$(cat "$run/.posting/pid")"
 # The first command was killed: its lock names a process that is gone.
 echo 99999999 >"$run/.posting/pid"
+# Another command is already replacing that lock.
+mkdir "$run/.posting.recover"
 out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "a dead lock that another command is replacing is left to it" "taking over this run's lock" "$out"
+assert_eq "that command posts nothing and leaves the lock and its guard" "$posts_before 99999999 yes" \
+  "$(posts) $(cat "$run/.posting/pid") $([ -d "$run/.posting.recover" ] && echo yes || echo no)"
+rmdir "$run/.posting.recover"
+# Two commands find the same dead lock at once: the comment is still posted once.
+bash "$pri" post "$run" --signature "Test Model" --approved >"$work/race1.out" 2>&1 &
+race1=$!
+bash "$pri" post "$run" --signature "Test Model" --approved >"$work/race2.out" 2>&1 &
+wait "$race1" "$!"
+out=$(cat "$work/race1.out" "$work/race2.out")
 assert_contains "the run holding the PR posts" "POSTED 01.md" "$out"
+assert_eq "two commands racing for a dead lock post the comment once" "$((posts_before + 1))" "$(posts)"
+assert_eq "the takeover guard is gone once the commands end" no "$([ -e "$run/.posting.recover" ] && echo yes || echo no)"
 assert_eq "the post lock is gone once the command ends" no "$([ -e "$run/.posting" ] && echo yes || echo no)"
 assert_eq "the PR is free once the posting command ends" "" "$(claim_holder acme/app 7)"
 bash "$pri" cleanup "$run" >/dev/null 2>&1

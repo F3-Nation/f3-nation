@@ -665,28 +665,38 @@ cmd_briefs() {
 
 POST_CLAIM=""
 POST_LOCK=""
+POST_RECOVER=""
 post_done() {
   # shellcheck disable=SC2086 # two words on purpose: the repository and the PR number
   [ -z "$POST_CLAIM" ] || claim_release $POST_CLAIM "$RUN_DIR"
   [ -z "$POST_LOCK" ] || rm -rf "$POST_LOCK"
+  [ -z "$POST_RECOVER" ] || rmdir "$POST_RECOVER" 2>/dev/null || true
 }
 
 # One post command at a time per run: two would both see a comment as not yet posted and
 # send it twice. The lock names its process, so one left by a command that was killed is
-# replaced.
+# replaced. Two commands can find the same dead lock, so replacing it has a guard of its own:
+# only its holder removes the lock, and only while the lock still names the dead process.
 post_lock() {
   local lock="$RUN_DIR/.posting" pid
   if ! mkdir "$lock" 2>/dev/null; then
     pid=$(cat "$lock/pid" 2>/dev/null) || pid=""
-    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
-      rm -rf "$lock"
-      mkdir "$lock" 2>/dev/null || die "another post command just started on this run; wait for it to finish"
-    else
+    { [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; } ||
       die "another post command is already posting this run's comments (process ${pid:-starting}); wait for it to finish"
-    fi
+    mkdir "$lock.recover" 2>/dev/null ||
+      die "another post command is taking over this run's lock; run this again once it finishes. If none is running, delete $lock.recover"
+    POST_RECOVER="$lock.recover"
+    [ "$(cat "$lock/pid" 2>/dev/null)" = "$pid" ] ||
+      die "another post command just started on this run; wait for it to finish"
+    rm -rf "$lock"
+    mkdir "$lock" 2>/dev/null || die "another post command just started on this run; wait for it to finish"
   fi
   echo $$ >"$lock/pid"
   POST_LOCK="$lock"
+  if [ -n "$POST_RECOVER" ]; then
+    rmdir "$POST_RECOVER"
+    POST_RECOVER=""
+  fi
 }
 
 post_one() { # file path line side start_line -> prints the comment URL
