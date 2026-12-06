@@ -173,7 +173,7 @@ answers with a 308 redirect, which plain `curl` reports in place of the real res
 
 - Results say the apps are still up, with `<S> info` URLs.
 - **New commits:** `<S> update $RUN` fetches the PR's newest commits, stops the servers, moves
-  the worktree, reinstalls, and applies new migrations. For a fork PR it stops at
+  the worktree, reinstalls, and applies new migrations. For a gated PR it stops at
   `NEEDS_SCAN <old> -> <new>` (exit code 6) before running anything: scan
   `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist, put what you find
   in the fresh results (stop as Phase 2c says if it looks built to do harm), then run

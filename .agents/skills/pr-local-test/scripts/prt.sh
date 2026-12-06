@@ -32,6 +32,15 @@ RUN_DIR_RE="^$ROOT/pr[0-9]+-[0-9a-f]{4}\$"
 die() { echo "ERROR: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# The SKILL.md Phase 2c rule: a fork, or an author outside the team, or an unknown author.
+is_gated() {
+  local cross="$1" assoc="$2"
+  case "$cross:$assoc" in
+    false:OWNER | false:MEMBER | false:COLLABORATOR) echo false ;;
+    *) echo true ;;
+  esac
+}
+
 # A run's state.json decides what load sources and down deletes, so the root must be ours alone.
 check_root() {
   [ -e "$ROOT" ] || mkdir -m 700 "$ROOT"
@@ -196,6 +205,9 @@ cmd_init() {
   info=$(cd "$MAIN" && gh pr view "$pr" --json state,headRefOid,baseRefName,isCrossRepository,url) || die "gh can't read PR #$pr"
   base_ref=$(jq -r .baseRefName <<<"$info")
   head_oid=$(jq -r .headRefOid <<<"$info")
+  local assoc gated
+  assoc=$(cd "$MAIN" && gh api "repos/{owner}/{repo}/pulls/$pr" --jq .author_association 2>/dev/null) || assoc=""
+  gated=$(is_gated "$(jq -r .isCrossRepository <<<"$info")" "$assoc")
 
   git -C "$MAIN" fetch -q origin "+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" \
     || git -C "$MAIN" fetch -q origin "+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" \
@@ -260,13 +272,13 @@ cmd_init() {
   jq -n \
     --arg run_id "$run_id" --argjson pr "$pr" --arg main "$MAIN" --arg wt "$RUN_DIR/wt" \
     --arg url "$(jq -r .url <<<"$info")" --arg pr_state "$(jq -r .state <<<"$info")" \
-    --argjson cross "$(jq .isCrossRepository <<<"$info")" \
+    --argjson cross "$(jq .isCrossRepository <<<"$info")" --argjson gated "$gated" \
     --arg pr_sha "$pr_sha" --arg base_ref "$base_ref" --arg base_sha "$base_sha" --arg merge_base "$merge_base" \
     --arg head_note "$head_note" --argjson slot "$slot" --argjson ports "$ports" \
     --arg project "$project" --argjson keep "$keep" --arg node_v "$node_v" --arg node_note "$node_note" \
     --arg path_prefix "$node_bin:$pnpm_dir" --arg owner_pid "$owner_pid" --arg owner_cmd "$owner_cmd" \
     --arg ref "$ref" --arg t "$(now)" \
-    '{run_id:$run_id, pr:$pr, url:$url, pr_state:$pr_state, cross_repo:$cross, main:$main, wt:$wt,
+    '{run_id:$run_id, pr:$pr, url:$url, pr_state:$pr_state, cross_repo:$cross, gated:$gated, main:$main, wt:$wt,
       pr_sha:$pr_sha, tested_sha:$pr_sha, base_ref:$base_ref, base_sha:$base_sha, merge_base:$merge_base,
       head_note:$head_note, git_ref:$ref, slot:$slot, ports:$ports,
       compose_project:$project, keep:$keep, node_version:$node_v, node_note:$node_note,
@@ -540,9 +552,10 @@ cmd_update() {
   # matching $old no longer means there is nothing to do.
   pending=$(st '.update_pending // empty')
   if [ "$new" = "$old" ] && [ -z "$pending" ]; then echo "NO_NEW_COMMITS ($old)"; return 0; fi
-  # A fork's new commits run nothing until the agent has scanned exactly this commit, so a push
-  # between the scan and the install can't slip an unscanned revision in.
-  if [ "$(st .cross_repo)" = true ]; then
+  # A gated PR's new commits run nothing until the agent has scanned exactly this commit, so a
+  # push between the scan and the install can't slip an unscanned revision in. A run without the
+  # field counts as gated.
+  if [ "$(st 'if .gated == false then false else true end')" = true ]; then
     local scanned_oid=""
     [ -z "$scanned_sha" ] || scanned_oid=$(git -C "$MAIN" rev-parse --verify -q "$scanned_sha^{commit}" 2>/dev/null || true)
     if [ "$scanned_oid" != "$new" ]; then

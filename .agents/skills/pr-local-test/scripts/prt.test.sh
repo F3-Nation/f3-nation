@@ -5,7 +5,8 @@
 #   - init never writes through a PR-tracked `.env` symlink
 #   - load() makes the run's env authoritative over inherited settings, commented template keys
 #     included, and update re-applies that for the new commit's templates
-#   - update --scanned is bound to the scanned commit, and a failed update is retried
+#   - update --scanned is bound to the scanned commit for every gated PR (a fork, an author outside
+#     the team, or a failed author lookup), and a failed update is retried
 #   - setup after a failed update rebuilds the pending revision, and the head returning to the
 #     tested commit still repairs it
 #   - init claims its run directory atomically, retrying a run-id collision
@@ -98,7 +99,12 @@ cat >"$bin/pnpm" <<EOF
 EOF
 cat >"$bin/gh" <<EOF
 #!/usr/bin/env bash
-echo '{"state":"OPEN","headRefOid":"$c1","baseRefName":"main","isCrossRepository":true,"url":"https://example.invalid/pull/1"}'
+if [ "\$1" = api ]; then
+  [ -z "\${PRT_TEST_ASSOC_FAIL-}" ] || exit 1
+  echo "\${PRT_TEST_ASSOC-CONTRIBUTOR}"
+  exit 0
+fi
+echo '{"state":"OPEN","headRefOid":"$c1","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"https://example.invalid/pull/1"}'
 EOF
 cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -302,6 +308,34 @@ assert_eq "setup clears the pending revision" "none" "$(jq -r '.update_pending /
 assert_eq "setup leaves the run ready" "ready" "$(jq -r .phase "$run/state.json")"
 out="$(bash "$prt" update "$run" --scanned "$c7" 2>&1)"
 assert_contains "a completed rebuild leaves nothing to update" "NO_NEW_COMMITS" "$out"
+
+# --- init/update: a PR that isn't a fork is still gated when its author is outside the team
+git -C "$origin" commit -q --allow-empty -m c8
+c8="$(git -C "$origin" rev-parse HEAD)"
+git -C "$origin" update-ref refs/pull/1/head "$c7"
+gated_run() {
+  local out
+  out="$(cd "$tmp_dir/main" && env "$@" bash "$prt" init 1 2>&1)" || {
+    echo "FAIL: init for the gating check failed: $out" >&2
+    exit 1
+  }
+  printf '%s\n' "$out" | sed -n 's/^RUN_DIR=//p'
+}
+run_outside="$(gated_run PRT_TEST_CROSS=false PRT_TEST_ASSOC=CONTRIBUTOR)"
+assert_eq "a non-fork PR from outside the team is gated" "true" "$(jq -r .gated "$run_outside/state.json")"
+run_unknown="$(gated_run PRT_TEST_CROSS=false PRT_TEST_ASSOC_FAIL=1)"
+assert_eq "a failed author lookup is gated" "true" "$(jq -r .gated "$run_unknown/state.json")"
+run_member="$(gated_run PRT_TEST_CROSS=false PRT_TEST_ASSOC=MEMBER)"
+assert_eq "a non-fork PR from a team member isn't gated" "false" "$(jq -r .gated "$run_member/state.json")"
+assert_eq "a fork PR is gated" "true" "$(jq -r .gated "$(gated_run PRT_TEST_ASSOC=MEMBER)/state.json")"
+git -C "$origin" update-ref refs/pull/1/head "$c8"
+out="$(bash "$prt" update "$run_outside" 2>&1)"
+assert_eq "a gated non-fork update without a scan exits 6" "6" "$?"
+assert_contains "it asks for a scan of the new head" "NEEDS_SCAN $c7 -> $c8" "$out"
+out="$(bash "$prt" update "$run_unknown" 2>&1)"
+assert_eq "an update after a failed author lookup without a scan exits 6" "6" "$?"
+out="$(bash "$prt" update "$run_member" 2>&1)"
+assert_contains "a team member's non-fork update needs no scan" "UPDATED $c7 -> $c8" "$out"
 
 # --- init: a run-id collision retries instead of reusing another run's directory
 git -C "$origin" update-ref refs/pull/1/head "$c7"
