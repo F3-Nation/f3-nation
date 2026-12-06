@@ -31,7 +31,6 @@ MARK_INCOMPLETE='<!-- pr-review-inline-incomplete -->'
 LENSES="correctness access failure-paths tests docs-truth"
 
 # Seat tiers, in changed lines (insertions plus deletions, lockfiles excluded).
-ONE_SEAT_MAX_LINES=200
 TWO_SEAT_MAX_LINES=600
 SPLIT_CORRECTNESS_LINES=1000
 
@@ -159,8 +158,6 @@ pick_depth() {
     depth=five reason="touches database schema, migrations or SQL"
   elif [ "$lines" -gt "$TWO_SEAT_MAX_LINES" ]; then
     depth=five reason="$lines changed lines (more than $TWO_SEAT_MAX_LINES)"
-  elif [ "$lines" -gt "$ONE_SEAT_MAX_LINES" ]; then
-    depth=two reason="$lines changed lines (more than $ONE_SEAT_MAX_LINES)"
   elif [ -n "$gated" ]; then
     depth=two reason="gated PR ($gated)"
   elif [ "$agent" -eq 1 ]; then
@@ -168,7 +165,7 @@ pick_depth() {
   elif [ "$safety" -eq 1 ]; then
     depth=two reason="touches dependencies, scripts, env or build config"
   else
-    depth=one reason="$lines changed lines, none in a sensitive area"
+    depth=two reason="$lines changed lines, none in a sensitive area"
   fi
   echo "DEPTH=$depth"
   echo "DEPTH_REASON=$reason"
@@ -180,7 +177,6 @@ pick_depth() {
 seats_for() {
   case "$1" in
     docs) echo "docs-truth" ;;
-    one) echo "all" ;;
     two) echo "code tests-docs" ;;
     five)
       if [ "$2" -gt "$SPLIT_CORRECTNESS_LINES" ]; then
@@ -195,7 +191,6 @@ seats_for() {
 # The lens files a seat reads, in order.
 seat_lenses() {
   case "$1" in
-    all) echo "$LENSES" ;;
     code) echo "correctness access failure-paths" ;;
     tests-docs) echo "tests docs-truth" ;;
     correctness-a | correctness-b) echo "correctness" ;;

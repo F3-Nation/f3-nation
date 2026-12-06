@@ -162,13 +162,12 @@ problem it was told to skip.
 
 `prepare` picked the depth from the changed files, using the first row that matches:
 
-| Diff                                                                                                           | Reviewers                                                                  |
-| -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Prose only, not gated                                                                                          | One, with the `docs-truth` lens                                            |
-| In another repository, or touching sign-in and permission files, a database schema, a migration or SQL         | Five, one per lens in [`lenses/`](lenses/)                                 |
-| More than 600 changed lines                                                                                    | Five; over 1,000 lines across several files, `correctness` is split in two |
-| More than 200 changed lines, gated, or touching agent instructions, dependencies, scripts, env or build config | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
-| Anything else                                                                                                  | One, with every lens                                                       |
+| Diff                                                                                                   | Reviewers                                                                  |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Prose only, not gated                                                                                  | One, with the `docs-truth` lens                                            |
+| In another repository, or touching sign-in and permission files, a database schema, a migration or SQL | Five, one per lens in [`lenses/`](lenses/)                                 |
+| More than 600 changed lines                                                                            | Five; over 1,000 lines across several files, `correctness` is split in two |
+| Anything else                                                                                          | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
 
 Prose is Markdown or plain text that no agent follows. Agent instructions are not prose,
 whatever their extension: anything under `.agents/`, `.claude/` or `.github/`, any `AGENTS.md`,
