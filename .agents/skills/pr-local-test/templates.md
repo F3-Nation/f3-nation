@@ -39,8 +39,8 @@ Tell me when that's done and I'll check again.
 
 > 🛡️ **Safety check** _(only if gated)_
 > This PR comes from <outside the team / a fork>. Running it will <install N new packages /
-> run a new setup script / contact <host>>, with your Google Maps key in its settings.
-> Reply **"go, run it"** to allow that. Anything else and I'll clean up without running it.
+> run a new setup script / contact <host> / nothing beyond the app changes>, with your Google
+> Maps key in its settings.
 
 **What changed:** <1–2 sentences a volunteer would follow.>
 **Parts of F3 affected:** <Map · Admin · Sign-in · …>
@@ -56,8 +56,7 @@ Tell me when that's done and I'll check again.
 **Sandbox:** its own copy of the code, database, and ports (<first port>–<last port>), so your own work keeps running. <"Removed when we're done." / "Kept running afterwards, as you asked.">
 **Other test runs on this machine:** <only if any: "N running" / "N left over from closed sessions; say 'clean up pr-local-test' to remove them">
 
-<Not gated:> Starting now. Say **stop** at any time.
-<Gated:> Waiting for **"go, run it"**.
+Starting now. Say **stop** at any time.
 ```
 
 ## Results

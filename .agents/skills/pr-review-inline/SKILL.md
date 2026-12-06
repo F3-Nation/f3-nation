@@ -86,7 +86,7 @@ view`'s (e.g. a private GHSA security-advisory collaboration repo, `<org>/<repo>
   skill — don't rely on the ambient repo context from `gh repo view`, which still points at the
   local checkout's origin.
 - **Gated PR:** the PR is **gated** if `fork` is true, or if `assoc` isn't `OWNER`, `MEMBER`, or
-  `COLLABORATOR` (the same rule as pr-local-test's safety gate). A gated PR gets Step 3's safety
+  `COLLABORATOR` (the same rule as pr-local-test's safety check). A gated PR gets Step 3's safety
   checklist and always gets the full review (Step 5). It's a reason to look closer, not a
   judgment of the author: most outside PRs are helpful. If the `gh api` lookup fails, treat the
   PR as gated and say so in the report.
