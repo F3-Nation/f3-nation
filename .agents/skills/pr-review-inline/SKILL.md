@@ -71,6 +71,11 @@ it. `$RUN` is the `RUN_DIR` that `prepare` prints, and the PR's code is at `$RUN
 Stay in the user's checkout for the whole run. Read the PR's files by absolute path under
 `$RUN/wt` and run git there with `git -C "$RUN/wt"`; never `cd` into it.
 
+**Keep the round trips few.** Every tool call this session makes re-reads the whole
+conversation so far, so the number of calls is most of what this session costs. Put reads
+that don't depend on each other in one command, write several files in one command, and never
+run a command only to wait or to look at a file a later step reads anyway.
+
 ## Step 1 — Prepare
 
 ```bash
@@ -109,9 +114,9 @@ Read its output before going on:
 
 ## Step 2 — Characterize the diff on its own terms
 
-Read the diff once, from the `DIFF` file `prepare` printed, and write a summary of what the
-code actually does. Every claim in it traces to a specific hunk. If the diff does not show it,
-it is not in the summary.
+Read the `DIFF` and `EXISTING` files `prepare` printed, once and in the same command, and
+write a summary of what the code actually does. Every claim in it traces to a specific hunk.
+If the diff does not show it, it is not in the summary.
 
 **Output contract — these four parts, in this order:**
 
@@ -128,7 +133,8 @@ it is not in the summary.
 Save parts 1 and 2 as `$RUN/description.md`: the reviewers get exactly that text. If a
 `docs/specs/` file clearly covers the changed behavior (search by feature and app names),
 write its path and the relevant requirements to `$RUN/requirements.md`; never the PR body. If
-the user named focus aspects, write them to `$RUN/focus.md`.
+the user named focus aspects, write them to `$RUN/focus.md`. Write these files in one command,
+and run `briefs` (the next step) in that same command when the depth needs no `--five`.
 
 **Safety checklist** (gated PRs only). Check each item against the diff and record what you
 find for the report. These are the places a change can run code on a reviewer's machine or in
@@ -150,7 +156,7 @@ A legitimate change in one of these is still recorded, so a human knows where to
 real defect becomes an inline finding; the checklist itself is report content and is never
 posted.
 
-**Existing feedback.** Read the `EXISTING` file: one line per comment already on the PR, from
+**Existing feedback.** The `EXISTING` file has one line per comment already on the PR, from
 anyone. Build `OPEN_EXISTING`, independent of what the review finds: every concern there that
 still applies at `HEAD_SHA`. Read each cited line in `$RUN/wt`; a concern is closed only when
 you confirm the code now does what the comment asked, or a later reply explains why it is
@@ -189,8 +195,12 @@ and the lens files in this skill's own directory, and prints a `SEAT=<name> BRIE
 for each. Don't read the briefs or the lens files yourself; they are the reviewers' prompts.
 
 **Run the seats.** Give each seat its own fresh sub-agent (see Requirements), never this
-session's history, and run them in parallel where the tool allows. The whole prompt for a seat
-is this, with its own `BRIEF` path:
+session's history. Start them all in one message so they run in parallel, and where the tool
+offers the choice, wait for them in that same call rather than running them in the background:
+a background seat wakes this session once when it finishes, and each wake-up is a round trip
+that does nothing. If the tool can only run them in the background, run no command while
+waiting and say nothing until the last seat has reported. The whole prompt for a seat is this,
+with its own `BRIEF` path:
 
 ```text
 Read the file <BRIEF> in full. It is your complete instructions for this task. Follow it and
@@ -236,7 +246,8 @@ line, drop it and record it for the report.
 
 ## Step 5 — Compare the diff against the PR's stated intent
 
-Only now, with every seat finished, fetch what the PR claims about itself:
+Only now, with every seat finished, fetch what the PR claims about itself. The lines the
+verify step needs to read can go in the same command:
 
 ```bash
 gh pr view <n> --repo <REPO> --json title,body
@@ -351,7 +362,8 @@ give the user what it printed. The run directory is kept, so the same cleanup co
 run again.
 
 Then give the user the final report in the conversation, in the order and with the sections
-[`report.md`](report.md) lists. Do not post the report to GitHub.
+[`report.md`](report.md) lists; read that file in the same command as the cleanup. Do not post
+the report to GitHub.
 
 ## Changing this skill
 
