@@ -497,6 +497,11 @@ assert_contains "a second post command on the same run is refused" "already post
 assert_eq "the second command posts nothing" "$posts_before" "$(posts)"
 assert_eq "the second command leaves the first one's claim alone" "$run" "$(claim_holder acme/app 7)"
 assert_eq "the second command leaves the first one's lock alone" "$$" "$(cat "$run/.posting/pid")"
+# A lock that names no process yet belongs to a command that is still starting.
+rm "$run/.posting/pid"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "a lock with no process yet is left to the command starting" "(process starting)" "$out"
+assert_eq "that command posts nothing and leaves the lock" "$posts_before yes" "$(posts) $([ -d "$run/.posting" ] && echo yes || echo no)"
 # The first command was killed: its lock names a process that is gone.
 echo 99999999 >"$run/.posting/pid"
 # Another command is already replacing that lock.
@@ -515,6 +520,19 @@ out=$(cat "$work/race1.out" "$work/race2.out")
 assert_contains "the run holding the PR posts" "POSTED 01.md" "$out"
 assert_eq "two commands racing for a dead lock post the comment once" "$((posts_before + 1))" "$(posts)"
 assert_eq "the takeover guard is gone once the commands end" no "$([ -e "$run/.posting.recover" ] && echo yes || echo no)"
+# A command killed before it wrote its process id leaves a lock that names nobody.
+mkdir "$run/.posting" && touch -t 202001010000 "$run/.posting"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "an old lock that names no process is replaced" "ALREADY_POSTED 01.md" "$out"
+assert_eq "and removed once the command ends" no "$([ -e "$run/.posting" ] && echo yes || echo no)"
+# A command killed while replacing a dead lock leaves its guard behind.
+mkdir "$run/.posting" "$run/.posting.recover" && echo 99999999 >"$run/.posting/pid"
+touch -t 202001010000 "$run/.posting.recover"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "an old takeover guard is replaced" "ALREADY_POSTED 01.md" "$out"
+assert_eq "the lock and the guard are gone afterwards" "no no" \
+  "$([ -e "$run/.posting" ] && echo yes || echo no) $([ -e "$run/.posting.recover" ] && echo yes || echo no)"
+assert_eq "none of those retries posted again" "$((posts_before + 1))" "$(posts)"
 assert_eq "the post lock is gone once the command ends" no "$([ -e "$run/.posting" ] && echo yes || echo no)"
 assert_eq "the PR is free once the posting command ends" "" "$(claim_holder acme/app 7)"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
