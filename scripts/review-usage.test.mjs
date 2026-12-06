@@ -328,3 +328,51 @@ test("parseArgs reads its flags and rejects bad ones", () => {
   assert.throws(() => parseArgs(["--days", "soon"], {}), /positive number/);
   assert.throws(() => parseArgs(["--nope"], {}), /unknown option/);
 });
+
+test("the session starts at the user's request, not at the first response", () => {
+  const session = lines(
+    { ...command("pr-review-inline", "42"), timestamp: "2026-01-01T00:00:00Z" },
+    ...fourReplies({ timestamp: "2026-03-04T10:00:00Z" }),
+  );
+  assert.equal(sessionRow(session).date, "2026-01-01");
+  assert.equal(
+    sessionRow(session, () => [], Date.parse("2026-02-01T00:00:00Z")),
+    null,
+  );
+});
+
+test("responses that name no model leave the row's model empty", () => {
+  const unnamed = fourReplies().map((entry) => ({
+    ...entry,
+    message: { ...entry.message, model: undefined },
+  }));
+  assert.equal(
+    sessionRow(lines(command("pr-review-inline", "42"), ...unnamed)).model,
+    null,
+  );
+});
+
+test("one unreadable transcript is reported and the rest are still read", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = join(dir, "projects", "some-project");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(
+    join(project, "good.jsonl"),
+    lines(command("pr-review-inline", "42"), ...fourReplies()),
+  );
+  // A directory with a transcript's name can't be read as a file.
+  mkdirSync(join(project, "broken.jsonl"));
+  const unreadable = [];
+  const rows = collect({
+    dir,
+    days: 30,
+    now: Date.parse("2026-03-10T00:00:00Z"),
+    onUnreadable: (file) => unreadable.push(file),
+  });
+  assert.deepEqual(
+    rows.map((row) => row.pr),
+    [42],
+  );
+  assert.deepEqual(unreadable, [join(project, "broken.jsonl")]);
+});

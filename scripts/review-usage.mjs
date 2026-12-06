@@ -95,6 +95,8 @@ export function readTranscript(text) {
   const sideAgents = new Set();
   let first = null;
   for (const entry of parseLines(text)) {
+    // The session started at its first event, which is the user's request.
+    if (!entry.isSidechain) first ??= entry.timestamp ?? null;
     if (entry.type === "user" && !entry.isSidechain) {
       const match = userText(entry).match(COMMAND_RE);
       if (match) runs.push({ skill: match[1], ...target(match[2]) });
@@ -119,7 +121,6 @@ export function readTranscript(text) {
       side: Boolean(entry.isSidechain),
       model: message.model,
     });
-    first ??= entry.timestamp ?? null;
     if (entry.isSidechain) sideAgents.add(entry.agentId ?? "");
   }
   const main = emptyTally();
@@ -162,10 +163,12 @@ function add(a, b) {
 // The transcript's own strings reach the report only in these shapes, so nothing
 // else written in a transcript can ride along into a pasted table.
 const cleanDate = (value) =>
-  /^\d{4}-\d{2}-\d{2}/.test(String(value)) ? String(value).slice(0, 10) : null;
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)
+    ? value.slice(0, 10)
+    : null;
 const cleanModel = (value) =>
-  /^[A-Za-z0-9._-]{1,60}$/.test(String(value))
-    ? String(value).replace(/^claude-/, "")
+  typeof value === "string" && /^[A-Za-z0-9._-]{1,60}$/.test(value)
+    ? value.replace(/^claude-/, "")
     : null;
 
 // One row per session that ran a review skill. `loadSubagents` returns the text of
@@ -245,7 +248,14 @@ export function summarize(rows) {
     });
 }
 
-export function collect({ dir, days, now = Date.now() }) {
+// `onUnreadable` is called with the path of each transcript that couldn't be read;
+// the rest are still reported.
+export function collect({
+  dir,
+  days,
+  now = Date.now(),
+  onUnreadable = () => {},
+}) {
   const projects = join(dir, "projects");
   if (!existsSync(projects)) {
     throw new Error(`no Claude Code sessions found: ${projects} doesn't exist`);
@@ -258,18 +268,26 @@ export function collect({ dir, days, now = Date.now() }) {
     for (const name of readdirSync(projectDir)) {
       if (!name.endsWith(".jsonl")) continue;
       const file = join(projectDir, name);
-      if (statSync(file).mtimeMs < cutoff) continue;
-      const subDir = join(file.slice(0, -".jsonl".length), "subagents");
-      const loadSubagents = () =>
-        existsSync(subDir)
-          ? readdirSync(subDir)
-              .filter(
-                (sub) => sub.startsWith("agent-") && sub.endsWith(".jsonl"),
-              )
-              .map((sub) => readFileSync(join(subDir, sub), "utf8"))
-          : [];
-      const row = sessionRow(readFileSync(file, "utf8"), loadSubagents, cutoff);
-      if (row) rows.push(row);
+      try {
+        if (statSync(file).mtimeMs < cutoff) continue;
+        const subDir = join(file.slice(0, -".jsonl".length), "subagents");
+        const loadSubagents = () =>
+          existsSync(subDir)
+            ? readdirSync(subDir)
+                .filter(
+                  (sub) => sub.startsWith("agent-") && sub.endsWith(".jsonl"),
+                )
+                .map((sub) => readFileSync(join(subDir, sub), "utf8"))
+            : [];
+        const row = sessionRow(
+          readFileSync(file, "utf8"),
+          loadSubagents,
+          cutoff,
+        );
+        if (row) rows.push(row);
+      } catch {
+        onUnreadable(file);
+      }
     }
   }
   return rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -395,8 +413,12 @@ function main() {
     return;
   }
   let rows;
+  const unreadable = [];
   try {
-    rows = collect(options);
+    rows = collect({
+      ...options,
+      onUnreadable: (file) => unreadable.push(file),
+    });
   } catch (error) {
     console.error(error.message);
     process.exit(1);
@@ -404,6 +426,12 @@ function main() {
   console.log(
     options.json ? JSON.stringify(rows, null, 2) : render(rows, options.days),
   );
+  if (unreadable.length > 0) {
+    console.error(
+      `Couldn't read ${unreadable.length} transcript(s); the report leaves them out:\n${unreadable.join("\n")}`,
+    );
+    process.exit(1);
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
