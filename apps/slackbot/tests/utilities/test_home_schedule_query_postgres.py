@@ -218,6 +218,29 @@ def test_attendance_filters_list_each_event_once(schedule, kwargs, expected_ids)
         assert (event_1.hc_count, event_1.planned_qs, event_1.user_attending) == (1, None, 0)
 
 
+def test_open_q_only_leaves_out_an_event_whose_only_q_has_no_f3_name(schedule):
+    # Event 4 gets a planned Q with no F3 name, so its Q list is empty but it already has a leader. Event 5 gets a
+    # nameless Co-Q who is not planned, which does not count.
+    with Session(schedule) as session:
+        session.add(User(id=7, f3_name=None, email="nameless@example.invalid"))
+        session.flush()
+        session.add_all(
+            [
+                Attendance(id=10, event_instance_id=4, user_id=7, is_planned=True, attendance_type=Attendance_Type.q),
+                Attendance(
+                    id=11, event_instance_id=5, user_id=7, is_planned=False, attendance_type=Attendance_Type.co_q
+                ),
+            ]
+        )
+        session.commit()
+
+    results = special_queries.home_schedule_query(1, _base_filters(), limit=10, open_q_only=True)
+
+    assert [r.event.id for r in results] == [5, 1, 2]
+    all_events = special_queries.home_schedule_query(1, _base_filters(), limit=10)
+    assert next(r for r in all_events if r.event.id == 4).planned_qs is None
+
+
 def test_attendance_filters_page_with_offset(schedule):
     first = special_queries.home_schedule_query(1, _base_filters(), limit=2, open_q_only=True)
     second = special_queries.home_schedule_query(1, _base_filters(), limit=2, offset=2, open_q_only=True)
