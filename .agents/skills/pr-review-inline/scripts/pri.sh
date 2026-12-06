@@ -669,9 +669,29 @@ cmd_briefs() {
 }
 
 POST_CLAIM=""
+POST_LOCK=""
 post_done() {
   # shellcheck disable=SC2086 # two words on purpose: the repository and the PR number
   [ -z "$POST_CLAIM" ] || claim_release $POST_CLAIM "$RUN_DIR"
+  [ -z "$POST_LOCK" ] || rm -rf "$POST_LOCK"
+}
+
+# One post command at a time per run: two would both see a comment as not yet posted and
+# send it twice. The lock names its process, so one left by a command that was killed is
+# replaced.
+post_lock() {
+  local lock="$RUN_DIR/.posting" pid
+  if ! mkdir "$lock" 2>/dev/null; then
+    pid=$(cat "$lock/pid" 2>/dev/null) || pid=""
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+      rm -rf "$lock"
+      mkdir "$lock" 2>/dev/null || die "another post command just started on this run; wait for it to finish"
+    else
+      die "another post command is already posting this run's comments (process ${pid:-starting}); wait for it to finish"
+    fi
+  fi
+  echo $$ >"$lock/pid"
+  POST_LOCK="$lock"
 }
 
 post_one() { # file path line side start_line -> prints the comment URL
@@ -719,6 +739,8 @@ cmd_post() {
   fi
   if [ "$preview" = false ]; then
     [ "$(st .pinned)" = false ] || die "this run reviewed a pinned commit (--at); its drafts are never posted"
+    trap post_done EXIT
+    post_lock
     if [ "$(st .dry_run)" = true ]; then
       [ "$approved" = true ] || die "this is a dry run; post only what the user approved, with --approved"
       [ "$(st '.drafted // "none"')" != none ] ||
@@ -727,7 +749,6 @@ cmd_post() {
       # Posting is what the claim guards, so approved drafts hold it until this command ends.
       claim_take "$repo" "$pr" "$RUN_DIR"
       POST_CLAIM="$repo $pr"
-      trap post_done EXIT
     fi
     # The author may have pushed while the reviewers worked: a line can have moved or been fixed.
     local now_head

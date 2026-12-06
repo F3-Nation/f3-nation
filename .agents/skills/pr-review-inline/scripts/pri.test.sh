@@ -493,8 +493,18 @@ out=$(bash "$pri" post "$other_run" --signature "Test Model" --approved 2>&1)
 assert_contains "a second approved dry run waits for the first" "already reviewing PR 7 to post on it: $run" "$out"
 assert_eq "the waiting run posts nothing" "$posts_before" "$(posts)"
 assert_eq "the waiting run leaves the first run's claim alone" "$run" "$(claim_holder acme/app 7)"
+# A second post command on the run that is already posting can't post or free the PR.
+mkdir "$run/.posting" && echo $$ >"$run/.posting/pid"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "a second post command on the same run is refused" "already posting this run's comments" "$out"
+assert_eq "the second command posts nothing" "$posts_before" "$(posts)"
+assert_eq "the second command leaves the first one's claim alone" "$run" "$(claim_holder acme/app 7)"
+assert_eq "the second command leaves the first one's lock alone" "$$" "$(cat "$run/.posting/pid")"
+# The first command was killed: its lock names a process that is gone.
+echo 99999999 >"$run/.posting/pid"
 out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
 assert_contains "the run holding the PR posts" "POSTED 01.md" "$out"
+assert_eq "the post lock is gone once the command ends" no "$([ -e "$run/.posting" ] && echo yes || echo no)"
 assert_eq "the PR is free once the posting command ends" "" "$(claim_holder acme/app 7)"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
 bash "$pri" cleanup "$other_run" >/dev/null 2>&1
