@@ -3648,6 +3648,37 @@ describe("Event Instance Router", () => {
       expect(openQ.events.map((e) => e.id)).toEqual([unstaffed.id]);
     });
 
+    it("calendarHomeSchedule excludes events whose only planned Q has a null f3_name when openQOnly is true", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { region, ao } = await createRegionWithAo();
+      const startDate = daysFromToday(5);
+      const ids = await ensureAttendanceTypes();
+      const unnamedQEvent = await createInstance(ao.id, startDate);
+      const unstaffed = await createInstance(ao.id, startDate);
+      const unnamedQ = await createUser({ f3Name: null });
+      await attend(unnamedQEvent.id, unnamedQ.id, [ids.Q]);
+      const client = createTestClient();
+
+      // Without onlyUserEvents
+      const openQ = await client.eventInstance.calendarHomeSchedule({
+        userId: unnamedQ.id,
+        regionOrgId: region.id,
+        startDate,
+        openQOnly: true,
+      });
+      expect(openQ.events.map((e) => e.id)).toEqual([unstaffed.id]);
+
+      // With onlyUserEvents=true
+      const openQMine = await client.eventInstance.calendarHomeSchedule({
+        userId: unnamedQ.id,
+        regionOrgId: region.id,
+        startDate,
+        openQOnly: true,
+        onlyUserEvents: true,
+      });
+      expect(openQMine.events).toEqual([]);
+    });
+
     // The lookups must read attendance_type, not the link rows: here the Q
     // and Co-Q have the type with no link rows, and the PAX has a Q link row
     // but type pax. Each test fails if its lookup reads the link rows instead.
