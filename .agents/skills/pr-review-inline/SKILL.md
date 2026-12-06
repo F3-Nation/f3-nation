@@ -188,12 +188,17 @@ and the lens files in this skill's own directory, and prints a `SEAT=<name> BRIE
 for each. Don't read the briefs or the lens files yourself; they are the reviewers' prompts.
 
 **Run the seats.** Give each seat its own fresh sub-agent (see Requirements), never this
-session's history. Start them all in one message so they run in parallel, and where the tool
-offers the choice, wait for them in that same call rather than running them in the background:
-a background seat wakes this session once when it finishes, and each wake-up is a round trip
-that does nothing. If the tool can only run them in the background, run no command while
-waiting and say nothing until the last seat has reported. The whole prompt for a seat is this,
-with its own `BRIEF` path:
+session's history, and run them in parallel. How to start them depends on the tool:
+
+- **It runs sub-agents in the background** (the call returns at once): start the first seat
+  alone, then all the others together in your next message. Every seat begins with the same
+  long context, and a seat that starts after another has begun reads it from the cache at a
+  fraction of the cost; seats that start at the same moment each pay for it in full. Then run
+  no command while waiting and say nothing until the last seat has reported.
+- **It waits for sub-agents** (the call returns when they finish): start them all in one
+  message.
+
+The whole prompt for a seat is this, with its own `BRIEF` path:
 
 ```text
 Read the file <BRIEF> in full. It is your complete instructions for this task. Follow it and
