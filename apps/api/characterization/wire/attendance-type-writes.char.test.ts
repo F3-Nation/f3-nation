@@ -15,8 +15,7 @@ import { req, target } from "../transport";
 /**
  * The attendance writes reject `attendanceTypeIds` in a preprocess step that
  * sees the REST input after the OpenAPI handler has merged the JSON body with
- * the path parameters. These requests go through that handler, which the
- * router-level tests in packages/api skip.
+ * the path parameters, so these requests go through that handler.
  *
  * Needs fixtures the server can see, so it runs in-process and on the CI
  * bundle leg (CHAR_TEST_SHARED_DB=1), never against Staging.
