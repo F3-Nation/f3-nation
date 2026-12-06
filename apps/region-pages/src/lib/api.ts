@@ -51,6 +51,12 @@ function getApiClient(): ApiClient {
         }
         return response;
       } catch (err) {
+        // logError, not logWarn, even though the error is rethrown: on a
+        // cache miss the rethrow reaches onRequestError and is reported twice
+        // (grouped in PostHog), but when unstable_cache refreshes a stale
+        // entry in the background (src/lib/data.ts), Next catches the error,
+        // serves the stale data and only console.errors it. This log is then
+        // the only report of an API outage.
         logError(
           "region_pages.api.upstream_request_failed",
           { endpointPath, durationMs: Date.now() - startedAt },

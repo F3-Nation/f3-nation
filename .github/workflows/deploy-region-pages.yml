@@ -40,3 +40,7 @@ jobs:
       staging_url: https://staging.regions.f3nation.com
       prod_url: https://regions.f3nation.com
       flags: "--max-instances=10"
+    # Inlined into the image at build time (see _deploy-cloudrun.yml) for
+    # PostHog error reporting; the same image is promoted to prod.
+    secrets:
+      posthog_key: ${{ secrets.POSTHOG_KEY }}
