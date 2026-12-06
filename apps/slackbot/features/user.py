@@ -164,7 +164,8 @@ PROFILE_FIELD_LABELS = {
 
 
 def _save_refusal(error: F3ApiError) -> tuple[str, str]:
-    return describe_refusal(error, PROFILE_FIELD_LABELS, PROFILE_SAVE_FAILED)
+    message, summary, _ = describe_refusal(error, PROFILE_FIELD_LABELS, PROFILE_SAVE_FAILED)
+    return message, summary
 
 
 def _save_or_explain(body: dict, client: WebClient, logger: Logger, user_id: int, fields: dict) -> dict | None:

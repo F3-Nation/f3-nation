@@ -231,7 +231,7 @@ def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
     )
     update = MagicMock()
     monkeypatch.setattr(db, "update_record", update)
-    save = MagicMock()
+    save = MagicMock(return_value={"user": {"id": 41, "homeRegionId": 300}})
     monkeypatch.setattr(home_region_nudge, "save_profile", save)
     client = MagicMock()
     client.chat_update.side_effect = log_privacy.slack_error("message_not_found")

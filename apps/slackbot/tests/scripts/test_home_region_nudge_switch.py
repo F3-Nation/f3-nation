@@ -153,9 +153,10 @@ def test_refusal_without_a_readable_reason_shows_a_generic_message(tap):
         F3ApiAuthError(401, "{}"),
         F3ApiAuthError(403, "{}"),
         F3ApiNotFoundError(404, "<html>Not Found</html>"),
+        F3ApiNotFoundError(404, json.dumps({"code": "NOT_FOUND_UPSTREAM", "message": "Synthetic upstream"})),
         F3ApiError(500, "{}"),
     ],
-    ids=["network", "401", "403", "404-not-the-api", "500"],
+    ids=["network", "401", "403", "404-not-the-api", "404-other-code", "500"],
 )
 def test_other_api_failures_reach_the_shared_error_handler(tap, error):
     tap.save.side_effect = error
@@ -166,3 +167,25 @@ def test_other_api_failures_reach_the_shared_error_handler(tap, error):
     assert raised.value is error
     tap.send_error.assert_not_called()
     tap.client.chat_update.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        ["not", "a", "profile"],
+        {"user": {"id": MEMBER_ID + 1, "homeRegionId": NEW_REGION_ID}},
+        {"user": {"id": MEMBER_ID, "homeRegionId": NEW_REGION_ID + 1}},
+    ],
+    ids=["empty", "non-object", "other-member", "other-region"],
+)
+def test_a_save_that_does_not_return_the_switched_profile_is_not_reported_as_done(tap, response):
+    tap.save.return_value = response
+
+    with pytest.raises(F3ApiError) as raised:
+        tap.run()
+
+    assert raised.value.status_code == 0
+    assert "other" not in str(raised.value.detail)
+    tap.client.chat_update.assert_not_called()
+    tap.send_error.assert_not_called()

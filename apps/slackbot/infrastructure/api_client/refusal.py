@@ -15,7 +15,7 @@ def _first(path) -> object:
 
 
 def _field_issue_messages(issues: list, field_labels: dict[str, str]) -> list[str]:
-    """One message per refused field, named by its form label, or none when any refused field has no label."""
+    """Describe each validation issue using its field label; return no messages if any issue has no label."""
     messages = []
     for issue in issues:
         field = _first(issue.get("path")) if isinstance(issue, dict) else None
@@ -29,17 +29,22 @@ def _field_issue_messages(issues: list, field_labels: dict[str, str]) -> list[st
     return messages
 
 
-def describe_refusal(error: F3ApiError, field_labels: dict[str, str], fallback: str) -> tuple[str, str]:
-    """For a refused write: the API's own reason for the member, or ``fallback`` when it gives none, and a log
-    summary that names fields and error codes but never an input value. ``field_labels`` maps the API's field
-    names to the labels the member sees."""
+def describe_refusal(error: F3ApiError, field_labels: dict[str, str], fallback: str) -> tuple[str, str, str | None]:
+    """For a refused write, return the message for the member, a log summary and the API's error code.
+
+    Explain validation issues using member-facing field labels (``field_labels`` maps the API's field names to
+    them), or use ``fallback`` if any issue cannot be explained. For other refusals, use the API's message when
+    available. Keep submitted values out of the log summary. The code is None when the response has no string
+    code."""
     try:
         payload = json.loads(error.detail)
     except ValueError:
         payload = None
     if not isinstance(payload, dict):
-        return fallback, "code=? fallback=true"
-    summary = f"code={_safe_token(payload.get('code'))}"
+        return fallback, "code=? fallback=true", None
+    raw_code = payload.get("code")
+    code = raw_code if isinstance(raw_code, str) else None
+    summary = f"code={_safe_token(raw_code)}"
     data = payload.get("data")
     issues = data.get("issues") if isinstance(data, dict) else None
     if isinstance(issues, list) and issues:
@@ -54,5 +59,5 @@ def describe_refusal(error: F3ApiError, field_labels: dict[str, str], fallback: 
         reason = payload.get("message")
         message = reason if isinstance(reason, str) else ""
     if not message:
-        return fallback, f"{summary} fallback=true"
-    return message, f"{summary} fallback=false"
+        return fallback, f"{summary} fallback=true", code
+    return message, f"{summary} fallback=false", code
