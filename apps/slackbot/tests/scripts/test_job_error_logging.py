@@ -200,23 +200,25 @@ def test_failed_automated_preblast_logs_privately_and_sends_the_next(monkeypatch
 
 
 @pytest.mark.parametrize(
-    "handler,event,expected_update",
+    "handler,event,expected_save,expected_update",
     [
         (
             home_region_nudge.handle_home_region_switch,
             "slack.home_region_nudge.switch_update_failed",
-            {home_region_nudge.User.home_region_id: 300},
+            {"homeRegionId": 300},
+            None,
         ),
-        (home_region_nudge.handle_home_region_dismiss, "slack.home_region_nudge.dismiss_update_failed", None),
+        (home_region_nudge.handle_home_region_dismiss, "slack.home_region_nudge.dismiss_update_failed", None, None),
         (
             home_region_nudge.handle_home_region_opt_out,
             "slack.home_region_nudge.opt_out_update_failed",
+            None,
             {home_region_nudge.User.meta: {home_region_nudge.USER_META_NUDGE_OPT_OUT: True}},
         ),
     ],
 )
 def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
-    monkeypatch, caplog, capsys, handler, event, expected_update
+    monkeypatch, caplog, capsys, handler, event, expected_save, expected_update
 ):
     db = home_region_nudge.DbManager
     monkeypatch.setattr(
@@ -229,6 +231,8 @@ def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
     )
     update = MagicMock()
     monkeypatch.setattr(db, "update_record", update)
+    save = MagicMock()
+    monkeypatch.setattr(home_region_nudge, "save_profile", save)
     client = MagicMock()
     client.chat_update.side_effect = log_privacy.slack_error("message_not_found")
     body = {
@@ -246,6 +250,11 @@ def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
     (record,) = log_privacy.error_events(caplog, event)
     assert record.json_fields["team_id"] == "T123"
     assert record.json_fields["slack_error"] == "message_not_found"
+    if expected_save is None:
+        save.assert_not_called()
+    else:
+        save.assert_called_once_with(41, expected_save)
+        assert record.json_fields["user_id"] == 41
     if expected_update is None:
         update.assert_not_called()
     else:
