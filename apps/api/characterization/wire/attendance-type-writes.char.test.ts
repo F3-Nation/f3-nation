@@ -28,9 +28,6 @@ describe.runIf(target.sharesDatabase)(
     let regionId: number | undefined;
     let apiKey: FixtureApiKey | undefined;
     let userId: number;
-    let createInstanceId: number;
-    let updateInstanceId: number;
-    let existingAttendanceId: number;
     let requestIndex = 0;
 
     const send = (method: string, path: string, body: unknown) =>
@@ -62,6 +59,35 @@ describe.runIf(target.sharesDatabase)(
           )
       ).map((row) => row.attendanceType);
 
+    const createInstance = async (label: string) => {
+      const [instance] = await db
+        .insert(schema.eventInstances)
+        .values({
+          name: `${prefix} ${label}`,
+          orgId: regionId!,
+          startDate: "2026-01-01",
+          isActive: true,
+          highlight: false,
+        })
+        .returning({ id: schema.eventInstances.id });
+      if (!instance) {
+        throw new Error("failed to insert attendance fixture instance");
+      }
+      eventInstanceIds.push(instance.id);
+      return instance.id;
+    };
+
+    const createPlannedAttendance = async (eventInstanceId: number) => {
+      const [attendance] = await db
+        .insert(schema.attendance)
+        .values({ eventInstanceId, userId, isPlanned: true })
+        .returning({ id: schema.attendance.id });
+      if (!attendance) {
+        throw new Error("failed to insert attendance fixture record");
+      }
+      return attendance.id;
+    };
+
     const expectTypeIdsRejected = async (res: Response) => {
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({
@@ -90,36 +116,6 @@ describe.runIf(target.sharesDatabase)(
         roles: [{ orgId: region.id, roleName: "editor" }],
       });
       userId = apiKey.ownerId;
-
-      for (const label of ["Create", "Update"]) {
-        const [instance] = await db
-          .insert(schema.eventInstances)
-          .values({
-            name: `${prefix} ${label}`,
-            orgId: region.id,
-            startDate: "2026-01-01",
-            isActive: true,
-            highlight: false,
-          })
-          .returning({ id: schema.eventInstances.id });
-        if (!instance) {
-          throw new Error("failed to insert attendance fixture instance");
-        }
-        eventInstanceIds.push(instance.id);
-      }
-      [createInstanceId, updateInstanceId] = eventInstanceIds as [
-        number,
-        number,
-      ];
-
-      const [attendance] = await db
-        .insert(schema.attendance)
-        .values({ eventInstanceId: updateInstanceId, userId, isPlanned: true })
-        .returning({ id: schema.attendance.id });
-      if (!attendance) {
-        throw new Error("failed to insert attendance fixture record");
-      }
-      existingAttendanceId = attendance.id;
     });
 
     afterAll(async () => {
@@ -142,16 +138,17 @@ describe.runIf(target.sharesDatabase)(
       ["POST /v1/attendance/actual", "/v1/attendance/actual", false],
     ] as const)(
       "%s rejects attendanceTypeIds and writes nothing",
-      async (_label, path, isPlanned) => {
+      async (label, path, isPlanned) => {
+        const instanceId = await createInstance(label);
         const res = await send("POST", path, {
-          eventInstanceId: createInstanceId,
+          eventInstanceId: instanceId,
           userId,
           attendanceType: "pax",
           attendanceTypeIds: [2],
         });
 
         await expectTypeIdsRejected(res);
-        expect(await storedTypes(createInstanceId, isPlanned)).toEqual([]);
+        expect(await storedTypes(instanceId, isPlanned)).toEqual([]);
       },
     );
 
@@ -160,40 +157,42 @@ describe.runIf(target.sharesDatabase)(
       ["POST /v1/attendance/actual", "/v1/attendance/actual", false, "co_q"],
     ] as const)(
       "%s stores a named attendanceType",
-      async (_label, path, isPlanned, attendanceType) => {
+      async (label, path, isPlanned, attendanceType) => {
+        const instanceId = await createInstance(label);
         const res = await send("POST", path, {
-          eventInstanceId: createInstanceId,
+          eventInstanceId: instanceId,
           userId,
           attendanceType,
         });
 
         expect(res.status).toBe(200);
-        expect(await storedTypes(createInstanceId, isPlanned)).toEqual([
+        expect(await storedTypes(instanceId, isPlanned)).toEqual([
           attendanceType,
         ]);
       },
     );
 
     it("PATCH /v1/attendance/{attendanceId}/types rejects attendanceTypeIds and leaves the record unchanged", async () => {
-      const res = await send(
-        "PATCH",
-        `/v1/attendance/${existingAttendanceId}/types`,
-        { attendanceType: "co_q", attendanceTypeIds: [3] },
-      );
+      const instanceId = await createInstance("PATCH rejected");
+      const attendanceId = await createPlannedAttendance(instanceId);
+      const res = await send("PATCH", `/v1/attendance/${attendanceId}/types`, {
+        attendanceType: "co_q",
+        attendanceTypeIds: [3],
+      });
 
       await expectTypeIdsRejected(res);
-      expect(await storedTypes(updateInstanceId, true)).toEqual(["pax"]);
+      expect(await storedTypes(instanceId, true)).toEqual(["pax"]);
     });
 
     it("PATCH /v1/attendance/{attendanceId}/types sets a named attendanceType", async () => {
-      const res = await send(
-        "PATCH",
-        `/v1/attendance/${existingAttendanceId}/types`,
-        { attendanceType: "co_q" },
-      );
+      const instanceId = await createInstance("PATCH named");
+      const attendanceId = await createPlannedAttendance(instanceId);
+      const res = await send("PATCH", `/v1/attendance/${attendanceId}/types`, {
+        attendanceType: "co_q",
+      });
 
       expect(res.status).toBe(200);
-      expect(await storedTypes(updateInstanceId, true)).toEqual(["co_q"]);
+      expect(await storedTypes(instanceId, true)).toEqual(["co_q"]);
     });
   },
 );
