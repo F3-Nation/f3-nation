@@ -10,8 +10,9 @@
 //               else ~/.claude).
 //   --json      Print the per-session rows as JSON instead of tables.
 //
-// Sessions run in other assistants aren't counted: only Claude Code transcripts
-// are read.
+// A session's whole cost is counted, whatever else it did besides the review, and
+// every project under the config directory is scanned. Sessions run in other
+// assistants aren't counted: only Claude Code transcripts are read.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,6 +25,8 @@ import { pathToFileURL } from "node:url";
 export const WEIGHTS = {
   input: 1,
   cacheWrite: 1.25,
+  // A cache entry kept for an hour costs more to write than the five-minute kind.
+  cacheWrite1h: 2,
   cacheRead: 0.1,
   output: 5,
 };
@@ -31,7 +34,8 @@ export const WEIGHTS = {
 // A session that stopped this early never ran the skill's work.
 const MIN_MAIN_CALLS = 4;
 
-const SKILL = "(pr-review-inline[\\w-]*|pr-local-test)";
+// Exact names only: the skill name is printed in the report.
+const SKILL = "(pr-review-inline-multi-agent|pr-review-inline|pr-local-test)";
 const COMMAND_RE = new RegExp(
   `<command-name>/?${SKILL}</command-name>(?:[\\s\\S]*?<command-args>([^<]*)</command-args>)?`,
 );
@@ -41,32 +45,62 @@ const emptyTally = () => ({
   calls: 0,
   input: 0,
   cacheWrite: 0,
+  cacheWrite1h: 0,
   cacheRead: 0,
   output: 0,
   startContext: 0,
   maxContext: 0,
 });
 
+// `cacheWrite` holds every cache write; `cacheWrite1h` is the part of it kept for an hour.
 export function weighted(t) {
+  const hour = t.cacheWrite1h ?? 0;
   return Math.round(
     t.input * WEIGHTS.input +
-      t.cacheWrite * WEIGHTS.cacheWrite +
+      (t.cacheWrite - hour) * WEIGHTS.cacheWrite +
+      hour * WEIGHTS.cacheWrite1h +
       t.cacheRead * WEIGHTS.cacheRead +
       t.output * WEIGHTS.output,
   );
 }
 
+// A transcript the report can't trust. The message names the line and never quotes it.
+function malformed(what, line) {
+  return Object.assign(new Error(`${what}, line ${line}`), {
+    code: `${what}, line ${line}`,
+  });
+}
+
+// Each record with its line number.
 function parseLines(text) {
   const out = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
+  const all = text.split("\n");
+  all.forEach((line, index) => {
+    if (!line.trim()) return;
+    let entry;
     try {
-      out.push(JSON.parse(line));
+      entry = JSON.parse(line);
     } catch {
-      // A session still being written can end in a partial line.
+      // A session still being written can end in a partial line. Anywhere else, a
+      // record that can't be read means the totals would be short.
+      if (index === all.length - 1) return;
+      throw malformed("malformed record", index + 1);
     }
-  }
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw malformed("malformed record", index + 1);
+    }
+    out.push([entry, index + 1]);
+  });
   return out;
+}
+
+// A token count: absent means none, and anything but a whole number isn't a count.
+function count(value, line) {
+  if (value === undefined || value === null) return 0;
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw malformed("malformed token count", line);
+  }
+  return value;
 }
 
 function userText(entry) {
@@ -77,6 +111,15 @@ function userText(entry) {
     .filter((part) => part?.type === "text")
     .map((part) => part.text ?? "")
     .join(" ");
+}
+
+// A run of a review skill, or null for a call that reviews nothing:
+// `pr-local-test cleanup` only removes what earlier runs left behind.
+function reviewRun(skill, args) {
+  if (skill === "pr-local-test" && /^\s*cleanup\b/.test(String(args ?? ""))) {
+    return null;
+  }
+  return { skill, ...target(args) };
 }
 
 // The PR number and whether it was a dry run: all a row says about the request.
@@ -94,12 +137,13 @@ export function readTranscript(text) {
   const runs = [];
   const sideAgents = new Set();
   let first = null;
-  for (const entry of parseLines(text)) {
+  for (const [entry, line] of parseLines(text)) {
     // The session started at its first event, which is the user's request.
     if (!entry.isSidechain) first ??= entry.timestamp ?? null;
     if (entry.type === "user" && !entry.isSidechain) {
       const match = userText(entry).match(COMMAND_RE);
-      if (match) runs.push({ skill: match[1], ...target(match[2]) });
+      const run = match && reviewRun(match[1], match[2]);
+      if (run) runs.push(run);
       continue;
     }
     if (entry.type !== "assistant") continue;
@@ -111,13 +155,31 @@ export function readTranscript(text) {
           part.name === "Skill" &&
           part.input?.skill;
         const match = typeof name === "string" && name.match(SKILL_NAME_RE);
-        if (match) runs.push({ skill: match[1], ...target(part.input.args) });
+        const run = match && reviewRun(match[1], part.input.args);
+        if (run) runs.push(run);
       }
     }
-    if (!message.id || !message.usage) continue;
+    // Claude Code writes a "<synthetic>" message itself; no model was called for it.
+    if (!message.id || !message.usage || message.model === "<synthetic>")
+      continue;
+    const { usage } = message;
+    if (typeof usage !== "object" || Array.isArray(usage)) {
+      throw malformed("malformed token count", line);
+    }
+    const cacheWrite = count(usage.cache_creation_input_tokens, line);
     // A response is written once per content block with the same usage; keep the last.
     seen.set(message.id, {
-      usage: message.usage,
+      usage: {
+        input: count(usage.input_tokens, line),
+        cacheWrite,
+        // Without the breakdown by lifetime, every write is priced as the short kind.
+        cacheWrite1h: Math.min(
+          cacheWrite,
+          count(usage.cache_creation?.ephemeral_1h_input_tokens, line),
+        ),
+        cacheRead: count(usage.cache_read_input_tokens, line),
+        output: count(usage.output_tokens, line),
+      },
       side: Boolean(entry.isSidechain),
       model: message.model,
     });
@@ -128,19 +190,17 @@ export function readTranscript(text) {
   const models = new Map();
   for (const { usage, side: isSide, model } of seen.values()) {
     const t = isSide ? side : main;
-    if (!isSide && model && model !== "<synthetic>") {
+    if (!isSide && typeof model === "string" && model) {
       models.set(model, (models.get(model) ?? 0) + 1);
     }
-    const input = usage.input_tokens ?? 0;
-    const cacheWrite = usage.cache_creation_input_tokens ?? 0;
-    const cacheRead = usage.cache_read_input_tokens ?? 0;
-    const context = input + cacheWrite + cacheRead;
+    const context = usage.input + usage.cacheWrite + usage.cacheRead;
     if (t.calls === 0) t.startContext = context;
     t.calls += 1;
-    t.input += input;
-    t.cacheWrite += cacheWrite;
-    t.cacheRead += cacheRead;
-    t.output += usage.output_tokens ?? 0;
+    t.input += usage.input;
+    t.cacheWrite += usage.cacheWrite;
+    t.cacheWrite1h += usage.cacheWrite1h;
+    t.cacheRead += usage.cacheRead;
+    t.output += usage.output;
     t.maxContext = Math.max(t.maxContext, context);
   }
   const model =
@@ -153,6 +213,7 @@ function add(a, b) {
     calls: a.calls + b.calls,
     input: a.input + b.input,
     cacheWrite: a.cacheWrite + b.cacheWrite,
+    cacheWrite1h: a.cacheWrite1h + b.cacheWrite1h,
     cacheRead: a.cacheRead + b.cacheRead,
     output: a.output + b.output,
     startContext: a.startContext || b.startContext,
@@ -171,18 +232,20 @@ const cleanModel = (value) =>
     ? value.replace(/^claude-/, "")
     : null;
 
-// One row per session that ran a review skill. `loadSubagents` returns the text of
-// each sub-agent transcript stored beside the session; it is called only for a
-// session that gets a row. `since` (ms) drops a session that started earlier.
-export function sessionRow(text, loadSubagents = () => [], since = 0) {
-  const session = readTranscript(text);
+// One row per session that ran a review skill. `loadSubagents` returns each
+// sub-agent transcript stored beside the session, as its text or already read by
+// `readTranscript`; it is called only for a session that gets a row. `since` (ms)
+// drops a session that started earlier.
+export function sessionRow(transcript, loadSubagents = () => [], since = 0) {
+  const session =
+    typeof transcript === "string" ? readTranscript(transcript) : transcript;
   if (session.runs.length === 0 || session.main.calls < MIN_MAIN_CALLS)
     return null;
   // An old session someone resumed carries its old reviews with it.
   const started = Date.parse(session.first ?? "");
   if (Number.isFinite(started) && started < since) return null;
   const subs = loadSubagents().map((sub) => {
-    const read = readTranscript(sub);
+    const read = typeof sub === "string" ? readTranscript(sub) : sub;
     return add(read.main, read.side);
   });
   const reviewers = subs.reduce(add, session.side);
@@ -248,19 +311,20 @@ export function summarize(rows) {
     });
 }
 
-// Some read errors don't say which file they were for, so the path is added here.
-function readText(path) {
+// Some errors don't say which file they were for, so the path is added here.
+function readFile(path) {
   try {
-    return readFileSync(path, "utf8");
+    return readTranscript(readFileSync(path, "utf8"));
   } catch (error) {
     error.path ??= path;
     throw error;
   }
 }
 
-// `onUnreadable` is called with the path and error code of each file that couldn't be
-// read, whether the session's transcript or one of its sub-agents'; that session is left out and
-// the rest are still reported.
+// `onUnreadable` is called with a path and what went wrong for each project folder
+// that couldn't be listed and each file that couldn't be read or holds a malformed
+// record, whether a session's transcript or one of its sub-agents'. That session
+// is left out and the rest are still reported.
 export function collect({
   dir,
   days,
@@ -276,7 +340,14 @@ export function collect({
   for (const project of readdirSync(projects, { withFileTypes: true })) {
     if (!project.isDirectory()) continue;
     const projectDir = join(projects, project.name);
-    for (const name of readdirSync(projectDir)) {
+    let names;
+    try {
+      names = readdirSync(projectDir);
+    } catch (error) {
+      onUnreadable(projectDir, error?.code ?? "unknown");
+      continue;
+    }
+    for (const name of names) {
       if (!name.endsWith(".jsonl")) continue;
       const file = join(projectDir, name);
       try {
@@ -288,9 +359,9 @@ export function collect({
                 .filter(
                   (sub) => sub.startsWith("agent-") && sub.endsWith(".jsonl"),
                 )
-                .map((sub) => readText(join(subDir, sub)))
+                .map((sub) => readFile(join(subDir, sub)))
             : [];
-        const row = sessionRow(readText(file), loadSubagents, cutoff);
+        const row = sessionRow(readFile(file), loadSubagents, cutoff);
         if (row) rows.push(row);
       } catch (error) {
         onUnreadable(error?.path ?? file, error?.code ?? "unknown");
@@ -363,7 +434,7 @@ export function render(rows, days) {
     ]),
   );
   return [
-    `Review skill token use, last ${days} days (${rows.length} sessions). Tokens are input-token equivalents: input ×${WEIGHTS.input}, cache write ×${WEIGHTS.cacheWrite}, cache read ×${WEIGHTS.cacheRead}, output ×${WEIGHTS.output}.`,
+    `Review skill token use, last ${days} days (${rows.length} sessions). Tokens are input-token equivalents: input ×${WEIGHTS.input}, cache write ×${WEIGHTS.cacheWrite} (×${WEIGHTS.cacheWrite1h} when kept for an hour), cache read ×${WEIGHTS.cacheRead}, output ×${WEIGHTS.output}.`,
     "",
     "Medians per skill and model:",
     "",
@@ -435,7 +506,7 @@ function main() {
   );
   if (unreadable.length > 0) {
     console.error(
-      `Couldn't read ${unreadable.length} transcript(s); the report leaves them out:\n${unreadable.join("\n")}`,
+      `Couldn't read ${unreadable.length} transcript(s) or project folder(s); the report leaves them out:\n${unreadable.join("\n")}`,
     );
     // Not process.exit: the report on stdout must finish writing first.
     process.exitCode = 1;

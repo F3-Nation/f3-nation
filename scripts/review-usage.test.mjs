@@ -2,7 +2,9 @@
 // their tokens are tallied and weighted, and what the report prints.
 // Run: node --test scripts/review-usage.test.mjs
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -12,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   collect,
@@ -213,14 +216,18 @@ test("collect reads recent sessions and their sub-agents from the config directo
     new Date(now - 40 * day),
   );
 
-  const rows = collect({ dir, days: 30, now });
+  const unreadable = [];
+  const onUnreadable = (file) => unreadable.push(file);
+  const rows = collect({ dir, days: 30, now, onUnreadable });
   assert.deepEqual(
     rows.map((row) => row.pr),
     [42],
   );
   assert.equal(rows[0].subAgents, 1);
   assert.equal(rows[0].subAgentTokens, 500);
-  assert.equal(collect({ dir, days: 60, now }).length, 3);
+  assert.equal(collect({ dir, days: 60, now, onUnreadable }).length, 3);
+  // Opening the other session's sub-agent file would have failed and been reported.
+  assert.deepEqual(unreadable, []);
 });
 
 test("the session's model is the one most responses used, however many blocks each had", () => {
@@ -396,4 +403,226 @@ test("an unreadable sub-agent transcript is the file reported", (t) => {
   });
   assert.deepEqual(rows, []);
   assert.deepEqual(unreadable, [[broken, "EISDIR"]]);
+});
+
+test("a pr-local-test cleanup is not a review run", () => {
+  assert.equal(
+    sessionRow(
+      lines(command("pr-local-test", "cleanup all"), ...fourReplies()),
+    ),
+    null,
+  );
+  const skillCall = {
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          name: "Skill",
+          input: { skill: "pr-local-test", args: "cleanup" },
+        },
+      ],
+    },
+  };
+  const row = sessionRow(
+    lines(command("pr-review-inline", "42"), skillCall, ...fourReplies()),
+  );
+  assert.equal(row.skill, "pr-review-inline");
+  assert.equal(row.runs, 1);
+  // With no argument the skill tests the current branch's PR.
+  assert.equal(
+    sessionRow(lines(command("pr-local-test", ""), ...fourReplies())).skill,
+    "pr-local-test",
+  );
+});
+
+test("messages Claude Code wrote itself aren't model calls", () => {
+  const placeholder = (id) => ({
+    ...reply(id, usage(0, 0, 0, 0)),
+    message: {
+      id,
+      model: "<synthetic>",
+      usage: usage(0, 0, 0, 0),
+      content: [],
+    },
+  });
+  const placeholders = ["p1", "p2", "p3"].map(placeholder);
+  assert.equal(
+    sessionRow(
+      lines(
+        command("pr-review-inline", "42"),
+        reply("m1", usage(100, 0, 0, 10)),
+        ...placeholders,
+      ),
+    ),
+    null,
+  );
+  assert.equal(
+    sessionRow(
+      lines(
+        command("pr-review-inline", "42"),
+        ...fourReplies(),
+        ...placeholders,
+      ),
+    ).mainCalls,
+    4,
+  );
+});
+
+test("only the review skills' exact names count, and only they are printed", () => {
+  assert.equal(
+    sessionRow(
+      lines(command("pr-review-inline-pasted-text", "42"), ...fourReplies()),
+    ),
+    null,
+  );
+  for (const skill of ["pr-review-inline", "pr-review-inline-multi-agent"]) {
+    assert.equal(
+      sessionRow(lines(command(skill, "42"), ...fourReplies())).skill,
+      skill,
+    );
+  }
+});
+
+test("a one-hour cache write is priced above a five-minute one", () => {
+  const mixed = {
+    ...usage(0, 200, 0, 0),
+    cache_creation: {
+      ephemeral_5m_input_tokens: 100,
+      ephemeral_1h_input_tokens: 100,
+    },
+  };
+  const read = readTranscript(lines(reply("a", mixed)));
+  assert.equal(weighted(read.main), 325);
+  assert.equal(read.main.startContext, 200);
+  // Without the breakdown, every write is the five-minute kind.
+  assert.equal(
+    weighted(readTranscript(lines(reply("a", usage(0, 200, 0, 0)))).main),
+    250,
+  );
+});
+
+test("a token count that isn't a number stops the transcript, unquoted", () => {
+  const secret = "pasted text";
+  for (const bad of [
+    usage(secret, 0, 0, 1),
+    usage(1, 0, 0, "7"),
+    usage(1, -5, 0, 1),
+    {
+      ...usage(1, 5, 0, 1),
+      cache_creation: { ephemeral_1h_input_tokens: secret },
+    },
+  ]) {
+    assert.throws(
+      () =>
+        readTranscript(lines(reply("a", usage(1, 0, 0, 1)), reply("b", bad))),
+      (error) =>
+        error.code === "malformed token count, line 2" &&
+        !error.message.includes(secret),
+    );
+  }
+  // A count left out is none at all.
+  const read = readTranscript(lines(reply("a", { input_tokens: 3 })));
+  assert.equal(read.main.input, 3);
+  assert.equal(read.main.output, 0);
+});
+
+test("a malformed record is reported with its line, and the other sessions are still read", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = join(dir, "projects", "some-project");
+  mkdirSync(project, { recursive: true });
+  const session = lines(command("pr-review-inline", "42"), ...fourReplies());
+  writeFileSync(join(project, "good.jsonl"), session);
+  // Still being written: the last line stops partway.
+  writeFileSync(
+    join(project, "writing.jsonl"),
+    `${lines(command("pr-review-inline", "43"), ...fourReplies())}\n{"type":"assis`,
+  );
+  writeFileSync(
+    join(project, "damaged.jsonl"),
+    `${lines(command("pr-review-inline", "44"))}\n{"type":"assis\n${lines(...fourReplies())}`,
+  );
+  writeFileSync(
+    join(project, "counts.jsonl"),
+    lines(
+      command("pr-review-inline", "45"),
+      ...fourReplies(),
+      reply("bad", usage("many", 0, 0, 1)),
+    ),
+  );
+  const unreadable = [];
+  const rows = collect({
+    dir,
+    days: 30,
+    now: Date.parse("2026-03-10T00:00:00Z"),
+    onUnreadable: (file, code) => unreadable.push([file, code]),
+  });
+  assert.deepEqual(rows.map((row) => row.pr).sort(), [42, 43]);
+  for (const row of rows) {
+    for (const field of ["startContext", "mainTokens", "totalTokens"]) {
+      assert.equal(typeof row[field], "number");
+    }
+  }
+  assert.deepEqual(unreadable.sort(), [
+    [join(project, "counts.jsonl"), "malformed token count, line 6"],
+    [join(project, "damaged.jsonl"), "malformed record, line 2"],
+  ]);
+});
+
+test("a project folder that can't be listed is reported and the rest are still read", (t) => {
+  // Nothing is unreadable to root, so there is no failure to report.
+  if (process.getuid?.() === 0) return t.skip("running as root");
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  const locked = join(dir, "projects", "locked-project");
+  t.after(() => {
+    chmodSync(locked, 0o700);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const project = join(dir, "projects", "some-project");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(locked);
+  writeFileSync(
+    join(project, "good.jsonl"),
+    lines(command("pr-review-inline", "42"), ...fourReplies()),
+  );
+  chmodSync(locked, 0o000);
+  const unreadable = [];
+  const rows = collect({
+    dir,
+    days: 30,
+    now: Date.parse("2026-03-10T00:00:00Z"),
+    onUnreadable: (file, code) => unreadable.push([file, code]),
+  });
+  assert.deepEqual(
+    rows.map((row) => row.pr),
+    [42],
+  );
+  assert.deepEqual(unreadable, [[locked, "EACCES"]]);
+});
+
+test("the command still prints its report, and fails, when a transcript can't be read", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = join(dir, "projects", "some-project");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(
+    join(project, "good.jsonl"),
+    lines(
+      command("pr-review-inline", "42"),
+      ...fourReplies({ timestamp: new Date().toISOString() }),
+    ),
+  );
+  const broken = join(project, "broken.jsonl");
+  mkdirSync(broken);
+  const script = fileURLToPath(new URL("./review-usage.mjs", import.meta.url));
+  const run = spawnSync(process.execPath, [script, "--json", "--dir", dir], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1);
+  assert.deepEqual(
+    JSON.parse(run.stdout).map((row) => row.pr),
+    [42],
+  );
+  assert.ok(run.stderr.includes(`${broken} (EISDIR)`));
 });

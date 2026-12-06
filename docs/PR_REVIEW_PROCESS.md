@@ -103,7 +103,11 @@ Run `pr-local-test` once every review thread is resolved, since it won't recomme
 
 ### See what your reviews cost
 
-`pnpm review:usage` reports how many tokens your `pr-review-inline` and `pr-local-test` runs used in the sessions you started over the last 30 days: a median per skill and model, then one line per session. It reads the session transcripts Claude Code keeps on your machine, prints only numbers (date, skill, PR number, model and token counts), and sends nothing anywhere, so the table is safe to paste into a PR or Slack when someone is comparing costs. `--days N` changes the window. Sessions run in other assistants aren't counted.
+`pnpm review:usage` estimates how many tokens the Claude Code sessions that ran `pr-review-inline` or `pr-local-test` used, for the sessions you started over the last 30 days: a median per skill and model, then one line per session. `--days N` changes the window. Sessions run in other assistants aren't counted.
+
+It counts the whole session, sub-agents and any unrelated work included, so run a review in a session of its own when you want the cost of that one review.
+
+It reads the session transcripts Claude Code keeps on your machine, prints only the date, skill, PR number, model and token counts, and sends nothing anywhere. It scans every project in your Claude Code directory, not only this repository, so the table can hold rows for reviews you ran elsewhere: check the rows before you paste it into a PR or Slack.
 
 The totals are input-token equivalents, each kind of token weighted by its API price relative to plain input. They rank one run against another; they aren't a count of your plan's limit.
 
