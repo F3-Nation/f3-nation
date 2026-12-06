@@ -21,8 +21,12 @@ How to work:
    say there is none.
 2. For each new condition, mentally delete it or flip it and ask which test fails. If none
    does, that is the finding, and the fix names the missing case.
-3. Check how the changed test files are run: whether CI collects them, and under which
+3. Do step 2 for each function the PR adds or changes, wrappers included. A test that calls a
+   different function sharing the same logic doesn't cover it. Before you call a function
+   tested, name one wrong change to its own body and the test that would fail. If you can't
+   name the test, that is a finding.
+4. Check how the changed test files are run: whether CI collects them, and under which
    environment switches.
-4. Rate a gap by what could break unnoticed. Don't ask for a test of trivial code, for
+5. Rate a gap by what could break unnoticed. Don't ask for a test of trivial code, for
    coverage for its own sake, or for a stronger assertion on a test that already fails when
    the line it guards is deleted.
