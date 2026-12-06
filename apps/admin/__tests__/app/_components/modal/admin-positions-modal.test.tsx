@@ -299,6 +299,190 @@ describe("Territory positions", () => {
 });
 
 describe("All org levels", () => {
+  it("keeps an organization selected before choosing its matching level on a new position", async () => {
+    mocks.all.mockResolvedValue({
+      orgs: [{ id: 42, name: "Selected Region", orgType: "region" }],
+      total: 1,
+    });
+    mount();
+    await screen.findByRole("option", { name: "Selected Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "42" },
+    });
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "region" },
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "42",
+    );
+    fireEvent.change(screen.getByPlaceholderText("Position name"), {
+      target: { value: "New Region Q" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "New Region Q",
+          orgType: "region",
+          orgId: 42,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("clears a saved All-level position's organization when its type differs from the chosen level", async () => {
+    mocks.isNationAdmin = true;
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "Region Q",
+        orgType: null,
+        orgId: 42,
+        orgName: "Saved Region",
+        isActive: true,
+      },
+    });
+    mocks.all.mockResolvedValue({
+      orgs: [{ id: 42, name: "Loaded Region", orgType: "region" }],
+      total: 1,
+    });
+    mount(7);
+    await screen.findByRole("option", { name: "Loaded Region" });
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "ao" },
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: "ao", orgId: null }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("does not discard ownership while the saved organization's type is unavailable", async () => {
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "Region Q",
+        orgType: null,
+        orgId: 42,
+        orgName: "Saved Region",
+        isActive: true,
+      },
+    });
+    let resolveOrgs!: (value: unknown) => void;
+    const orgLookup = new Promise((resolve) => {
+      resolveOrgs = resolve;
+    });
+    mocks.all.mockReturnValue(orgLookup);
+    mount(7);
+    await screen.findByRole("option", { name: "Saved Region" });
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "region" },
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "42",
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+      "",
+    );
+    expect(toast.error).toHaveBeenCalledWith(
+      "Select an available organization before setting Org Level.",
+    );
+    await act(async () => {
+      resolveOrgs({
+        orgs: [{ id: 42, name: "Loaded Region", orgType: "region" }],
+        total: 1,
+      });
+      await orgLookup;
+    });
+    await screen.findByRole("option", { name: "Loaded Region" });
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "region" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("keeps the national ownership label when clearing the level", async () => {
+    mocks.isNationAdmin = true;
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "National Q",
+        orgType: "nation",
+        orgId: null,
+        orgName: null,
+        isActive: true,
+      },
+    });
+    mount(7);
+    await screen.findByRole("button", { name: "Clear Org Level" });
+    fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "__national__",
+    );
+    expect(
+      screen.getByRole("option", { name: "National (no org)" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: null, orgId: undefined }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it.each([false, true])(
+    "keeps a saved All-level position's matching organization (nation admin: %s)",
+    async (nationAdmin) => {
+      mocks.isNationAdmin = nationAdmin;
+      mocks.byId.mockResolvedValue({
+        position: {
+          id: 7,
+          name: "Region Q",
+          orgType: null,
+          orgId: 42,
+          orgName: "Saved Region",
+          isActive: true,
+        },
+      });
+      mocks.all.mockResolvedValue({
+        orgs: [
+          { id: 42, name: "Saved Region", orgType: "region" },
+          { id: 43, name: "Available AO", orgType: "ao" },
+        ],
+        total: 2,
+      });
+      mount(7);
+      await screen.findByRole("option", { name: "Available AO" });
+      fireEvent.change(screen.getByLabelText("Org Level"), {
+        target: { value: "region" },
+      });
+      expect(
+        screen.getByLabelText<HTMLSelectElement>("Organization").value,
+      ).toBe("42");
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() =>
+        expect(mocks.save).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+          expect.anything(),
+        ),
+      );
+    },
+  );
+
   it.each([false, true])(
     "does not restore ownership after changing Organization (nation admin: %s)",
     async (nationAdmin) => {
@@ -418,6 +602,9 @@ describe("All org levels", () => {
             : [
                 { id: 42, name: "Saved Region" },
                 { id: 43, name: "Selected Region" },
+                ...(orgTypes.length > 1
+                  ? [{ id: 45, name: "All-level Org" }]
+                  : []),
               ],
         total: 2,
       };
@@ -443,6 +630,7 @@ describe("All org levels", () => {
       target: { value: "43" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+    await screen.findByRole("option", { name: "All-level Org" });
     fireEvent.change(screen.getByLabelText("Org Level"), {
       target: { value: "ao" },
     });

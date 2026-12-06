@@ -488,6 +488,7 @@ describe("Position Router", () => {
         id: position.id,
         name: position.name,
         orgType: null,
+        orgId: region.id,
       });
       const [stored] = await db
         .select()

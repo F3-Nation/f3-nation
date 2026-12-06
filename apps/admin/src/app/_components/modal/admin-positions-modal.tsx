@@ -133,6 +133,11 @@ export default function AdminPositionsModal({
     },
   });
 
+  const showNationalOption =
+    isNationAdmin &&
+    (selectedOrgType === "nation" ||
+      (selectedOrgType == null && isEditing && position.orgId == null));
+
   const orgOptions = useMemo(() => {
     const orgs = editableOrgs ?? [];
     const options: { value: string; label: string }[] = orgs.map((org) => ({
@@ -140,7 +145,7 @@ export default function AdminPositionsModal({
       label: org.name,
     }));
 
-    if (isNationAdmin && selectedOrgType === "nation") {
+    if (showNationalOption) {
       options.unshift({
         value: NATIONAL_ORG_VALUE,
         label: "National (no org)",
@@ -170,7 +175,7 @@ export default function AdminPositionsModal({
     return options;
   }, [
     editableOrgs,
-    isNationAdmin,
+    showNationalOption,
     selectedOrgType,
     position,
     selectedOrgId,
@@ -286,12 +291,34 @@ export default function AdminPositionsModal({
                       selectedOrgType == null &&
                       value === clearedSelection?.orgType &&
                       selectedOrgId === clearedSelection.orgId;
+                    const selectedOrg = editableOrgs?.find(
+                      (org) => org.id === selectedOrgId,
+                    );
+                    if (
+                      selectedOrgType == null &&
+                      selectedOrgId != null &&
+                      !isRestoringClearedLevel &&
+                      !selectedOrg
+                    ) {
+                      toast.error(
+                        "Select an available organization before setting Org Level.",
+                      );
+                      return;
+                    }
+                    const selectedOrgMatchesLevel =
+                      selectedOrgType == null && selectedOrg?.orgType === value;
+                    if (selectedOrgMatchesLevel) {
+                      setSelectedOrgOption({
+                        value: selectedOrg.id.toString(),
+                        label: selectedOrg.name,
+                      });
+                    }
                     form.setValue(
                       "orgType",
                       value as (typeof OrgType)[number],
                       { shouldDirty: true },
                     );
-                    if (!isRestoringClearedLevel) {
+                    if (!isRestoringClearedLevel && !selectedOrgMatchesLevel) {
                       form.setValue("orgId", null, { shouldDirty: true });
                     }
                     clearedSelectionRef.current = null;
@@ -327,7 +354,7 @@ export default function AdminPositionsModal({
                 render={({ field }) => {
                   const selectedValue =
                     field.value == null
-                      ? isNationAdmin && selectedOrgType === "nation"
+                      ? showNationalOption
                         ? NATIONAL_ORG_VALUE
                         : undefined
                       : field.value.toString();

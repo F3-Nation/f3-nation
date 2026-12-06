@@ -28,11 +28,16 @@ any organization level; ownership still controls who can edit it.
   editor of another organization receives `UNAUTHORIZED` and changes no data.
 - **AC-4** — Clearing a national position requires editor access on Nation through
   the API; the editor UI requires a nation administrator.
-- **AC-5** — Only nation administrators see the Nation level and the
-  Organization clear control.
+- **AC-5** — Only nation administrators see the Nation level option and the
+  Organization picker's clear button; every editor sees Clear Org Level when a
+  concrete level is selected.
 - **AC-6** — Restoring the concrete level selected immediately before clearing
-  preserves Organization only if it matches its value at clear time. Selecting a different
-  concrete level, or restoring after changing Organization, clears Organization.
+  preserves Organization if it matches its value at clear time. Choosing a
+  concrete level from All also preserves an Organization of that level. A
+  mismatched Organization, or a change between concrete levels, clears it.
+  Unless restoring the unchanged clear-time selection, an unavailable
+  Organization type prevents setting a level from All: both fields stay
+  unchanged and the editor is asked to select an available Organization.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -53,8 +58,14 @@ Clearing a level does not rescope ownership or bypass destination checks.
 - Clear a region position's level and save; its organization stays selected
   and persisted while the level becomes null.
 - Clear and restore the same level without changing Organization; ownership stays.
-- Change Organization while the level is All, then restore the old level;
-  Organization clears rather than retaining the new selection under that level.
+- Reopen a position saved as All, then choose its Organization's level;
+  ownership stays selected and persisted.
+- On a new position, select Organization before its matching level; ownership stays.
+- Change Organization while the level is All, then choose a mismatched level;
+  Organization clears rather than retaining an incompatible selection.
+- Choose a concrete level while the Organization's type is unavailable;
+  neither field changes. Retry after its details load and verify matching ownership stays.
+- Clear a national position's level; National (no org) stays displayed and persisted.
 - Select a different concrete level and verify Organization clears.
 - Reject unrelated-org and non-Nation edits without mutating the position.
 
