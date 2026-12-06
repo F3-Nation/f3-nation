@@ -45,6 +45,7 @@
     "pr:triage:html": "bash scripts/pr-triage.sh --with-advisories --html",
     "python:install": "uv sync --all-packages",
     "reset-test-db": "turbo run reset-test-db",
+    "review:usage": "node scripts/review-usage.mjs",
     "skills:check": "skills check",
     "skills:update": "skills update -y -p",
     "test": "turbo test",
