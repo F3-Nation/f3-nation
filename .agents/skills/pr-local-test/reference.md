@@ -175,9 +175,10 @@ answers with a 308 redirect, which plain `curl` reports in place of the real res
 - **New commits:** `<S> update $RUN` fetches the PR's newest commits, stops the servers, moves
   the worktree, reinstalls, and applies new migrations. For a gated PR it stops at
   `NEEDS_SCAN <old> -> <new>` (exit code 6) before running anything: scan
-  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist, put what you find
-  in the fresh results (stop as Phase 2c says if it looks built to do harm), then run
-  `<S> update $RUN --scanned <new>` with the exact commit you scanned, without asking the user.
+  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist and put what you
+  find in the fresh results. Pass `--scanned` only after a complete scan of that exact commit:
+  if the diff can't be read or fully checked, or something looks built to do harm, stop as
+  Phase 2c says. Otherwise run `<S> update $RUN --scanned <new>` without asking the user.
   If the PR moved again meanwhile, it prints `NEEDS_SCAN` for the newer head. If it prints
   `EXISTING_MIGRATIONS_CHANGED`, rebuild the database: `<S> down-db $RUN`, then `setup` (with
   `--at-base` if 2a called for it). Then restart the servers you need, re-run the checks

@@ -337,6 +337,34 @@ assert_eq "an update after a failed author lookup without a scan exits 6" "6" "$
 out="$(bash "$prt" update "$run_member" 2>&1)"
 assert_contains "a team member's non-fork update needs no scan" "UPDATED $c7 -> $c8" "$out"
 
+# --- update: a run with no recorded gating, or one whose gating can't be read, isn't trusted
+git -C "$origin" commit -q --allow-empty -m c9
+c9="$(git -C "$origin" rev-parse HEAD)"
+git -C "$origin" update-ref refs/pull/1/head "$c9"
+state_tmp="$(mktemp "$run_member/.state.XXXXXX")" || {
+  echo "FAIL: could not create the state temporary file" >&2
+  exit 1
+}
+jq 'del(.gated)' "$run_member/state.json" >"$state_tmp"
+mv "$state_tmp" "$run_member/state.json"
+out="$(bash "$prt" update "$run_member" 2>&1)"
+assert_eq "a run made before gating was recorded needs a scan" "6" "$?"
+assert_contains "it asks for a scan of the new head" "NEEDS_SCAN $c8 -> $c9" "$out"
+jq '.gated = false' "$run_member/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_member/state.json"
+real_jq="$(command -v jq)"
+mkdir -p "$tmp_dir/jqfail"
+cat >"$tmp_dir/jqfail/jq" <<EOF
+#!/usr/bin/env bash
+[ "\$2" != .gated ] || exit 1
+exec "$real_jq" "\$@"
+EOF
+chmod +x "$tmp_dir/jqfail/jq"
+out="$(PATH="$tmp_dir/jqfail:$PATH" bash "$prt" update "$run_member" 2>&1)"
+assert_eq "an update that can't read the gating state fails" "1" "$?"
+assert_contains "it says why" "can't read whether this run is gated" "$out"
+assert_eq "the checkout stays on the tested commit" "$c8" "$(git -C "$run_member/wt" rev-parse HEAD)"
+assert_eq "tested_sha is unchanged" "$c8" "$(jq -r .tested_sha "$run_member/state.json")"
+
 # --- init: a run-id collision retries instead of reusing another run's directory
 git -C "$origin" update-ref refs/pull/1/head "$c7"
 mkdir -p "$PRT_ROOT/pr1-aaaa"

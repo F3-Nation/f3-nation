@@ -553,9 +553,11 @@ cmd_update() {
   pending=$(st '.update_pending // empty')
   if [ "$new" = "$old" ] && [ -z "$pending" ]; then echo "NO_NEW_COMMITS ($old)"; return 0; fi
   # A gated PR's new commits run nothing until the agent has scanned exactly this commit, so a
-  # push between the scan and the install can't slip an unscanned revision in. A run without the
-  # field counts as gated.
-  if [ "$(st 'if .gated == false then false else true end')" = true ]; then
+  # push between the scan and the install can't slip an unscanned revision in. Only an explicit
+  # false skips the scan; a run made before the field existed counts as gated.
+  local gated
+  gated=$(st .gated) || die "can't read whether this run is gated; nothing was changed"
+  if [ "$gated" != false ]; then
     local scanned_oid=""
     [ -z "$scanned_sha" ] || scanned_oid=$(git -C "$MAIN" rev-parse --verify -q "$scanned_sha^{commit}" 2>/dev/null || true)
     if [ "$scanned_oid" != "$new" ]; then

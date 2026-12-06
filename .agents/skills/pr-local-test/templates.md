@@ -38,9 +38,10 @@ Tell me when that's done and I'll check again.
 > Your GitHub login can't comment on this repo. I'll draft the feedback for you to paste.
 
 > 🛡️ **Safety check** _(only if gated)_
-> This PR comes from <outside the team / a fork>. Running it will <install N new packages /
-> run a new setup script / contact <host> / nothing beyond the app changes>, with your Google
-> Maps key in its settings.
+> This PR needs a safety check because <it comes from another repository / GitHub reports an
+> outside author / I couldn't verify the author's association>. <What changes what runs at
+> install or start: N new packages / a new setup script / contacts <host> / nothing beyond the
+> app changes.> If you have a Google Maps key set, setup copies it into the sandbox's settings.
 
 **What changed:** <1–2 sentences a volunteer would follow.>
 **Parts of F3 affected:** <Map · Admin · Sign-in · …>

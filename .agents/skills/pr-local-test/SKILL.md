@@ -220,19 +220,29 @@ Leaving out tests, coverage, or formatting changes isn't a mismatch.
 ### 2c. Safety check
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/<N> --jq '{assoc: .author_association, fork: .head.repo.fork}'
+jq .gated "$RUN/state.json"
 ```
 
-A PR is **gated** if it comes from a fork, or if `assoc` isn't `OWNER`, `MEMBER`, or
-`COLLABORATOR`. If the lookup fails, treat the PR as gated. For gated PRs, scan the diff for
-anything that runs code at install or start: `package.json` scripts, new or changed
-dependencies, `.npmrc`, `scripts/`, `turbo.json`, `docker-compose.yml`, Next.js or Docker
-config, and new or changed outbound URLs. Every step after `init` runs PR-controlled code or
-config (and `setup` copies the user's Maps key into the PR's folder), so summarize what you find
-in the plan's safety box. The run doesn't wait for the user: starting the skill is the go-ahead.
-If something looks built to do harm, such as sending secrets or environment variables to an
-outside host, or downloading and running code at install or start, don't run it: clean up and
-report what you found.
+`init` decides whether a PR is **gated** and `update` uses the same decision, so never look it up
+again here. A PR is gated if it comes from another repository, if GitHub reports an author
+association other than `OWNER`, `MEMBER`, or `COLLABORATOR`, or if `init` couldn't read the
+association. Treat anything but `false` (including a missing value or a failed read) as gated.
+
+For gated PRs, scan the whole diff at the commit `init` checked out for anything that runs code
+at install or start: `package.json` scripts, new or changed dependencies, `.npmrc`, `scripts/`,
+`turbo.json`, `docker-compose.yml`, Next.js or Docker config, and new or changed outbound URLs.
+Every step after `init` runs PR-controlled code or config (and `setup` copies the user's Maps
+key into the PR's folder when one is set), so summarize what you find in the plan's safety box.
+The run doesn't wait for the user: starting the skill is the go-ahead. It goes on to setup only
+after a complete scan, though. Stop before `setup`, clean up, and report what you couldn't check
+if any of these happen:
+
+- the diff can't be read, or part of it can't be checked (a file too large to read, a binary
+  file, a generated or minified file you can't follow)
+- something looks built to do harm, such as sending secrets or environment variables to an
+  outside host, or downloading and running code at install or start
+
+Finding nothing in a diff you couldn't fully read isn't a pass.
 
 ## Phase 3 — Test plan (then keep going)
 
