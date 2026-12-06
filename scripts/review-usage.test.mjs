@@ -8,11 +8,12 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -625,4 +626,31 @@ test("the command still prints its report, and fails, when a transcript can't be
     [42],
   );
   assert.ok(run.stderr.includes(`${broken} (EISDIR)`));
+});
+
+test("the command runs when its path goes through a symlink", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = join(dir, "projects", "some-project");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(
+    join(project, "good.jsonl"),
+    lines(
+      command("pr-review-inline", "42"),
+      ...fourReplies({ timestamp: new Date().toISOString() }),
+    ),
+  );
+  const script = fileURLToPath(new URL("./review-usage.mjs", import.meta.url));
+  const link = join(dir, "scripts-link");
+  symlinkSync(dirname(script), link, "dir");
+  const run = spawnSync(
+    process.execPath,
+    [join(link, "review-usage.mjs"), "--json", "--dir", dir],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 0);
+  assert.deepEqual(
+    JSON.parse(run.stdout).map((row) => row.pr),
+    [42],
+  );
 });

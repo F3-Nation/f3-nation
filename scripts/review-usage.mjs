@@ -14,10 +14,16 @@
 // every project under the config directory is scanned. Sessions run in other
 // assistants aren't counted: only Claude Code transcripts are read.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 // One number per run, in input-token equivalents: each kind of token weighted by
 // its API price relative to plain input. Plan limits aren't published as a
@@ -513,4 +519,18 @@ function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
+// Node loads this file under its real path, so a path that reaches it through a
+// symlink is resolved before the two are compared.
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) main();
