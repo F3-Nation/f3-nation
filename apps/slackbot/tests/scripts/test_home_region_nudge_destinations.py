@@ -42,18 +42,41 @@ def run_nudge(monkeypatch):
     client = MagicMock()
     monkeypatch.setattr(nudge, "slack_client_for_team", lambda *a: client)
     api = MagicMock()
-    api.get.return_value = {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 1}
+
+    def api_response(path, params):
+        if params.get("statuses") == ["active", "inactive"]:
+            return {
+                "orgs": [
+                    {"id": 100, "name": "Former home"},
+                    {"id": 200, "name": "Eligible region"},
+                    {"id": 300, "name": "Inactive region"},
+                ],
+                "total": 3,
+            }
+        return {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 1}
+
+    api.get.side_effect = api_response
     monkeypatch.setattr(nudge, "get_f3_api_client", lambda: api)
 
-    def run(org_type="region", parent_id=None, org_id=200, eligible=True, pages=False, api_error=False):
+    def run(
+        org_type="region",
+        parent_id=None,
+        org_id=200,
+        eligible=True,
+        pages=False,
+        api_error=False,
+        extra_posts_region=None,
+    ):
         if pages:
             api.get.side_effect = [
                 {"orgs": [{"id": i, "name": "Other region"} for i in range(1000, 1100)], "total": 101},
                 {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 101},
+                {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 1},
             ]
         if api_error:
             api.get.side_effect = RuntimeError("Synthetic API failure")
         if not eligible:
+            api.get.side_effect = None
             api.get.return_value = {"orgs": [], "total": 0}
         with engine.begin() as connection:
             connection.execute(
@@ -66,6 +89,15 @@ def run_nudge(monkeypatch):
                     {"id": index, "org": org_id, "date": date.today().isoformat()},
                 )
                 connection.execute(text("INSERT INTO attendance VALUES (:id, 1, :id, 0)"), {"id": index})
+        if extra_posts_region is not None:
+            with engine.begin() as connection:
+                connection.execute(text("INSERT INTO orgs VALUES (500, :parent, 'ao')"), {"parent": extra_posts_region})
+                for index in range(4, 12):
+                    connection.execute(
+                        text("INSERT INTO event_instances VALUES (:id, 500, :date)"),
+                        {"id": index, "date": date.today().isoformat()},
+                    )
+                    connection.execute(text("INSERT INTO attendance VALUES (:id, 1, :id, 0)"), {"id": index})
         nudge.send_home_region_nudges(force=True)
         return client, api
 
@@ -77,7 +109,8 @@ def test_eligible_region_is_offered_using_api_filter(run_nudge):
     client, api = run_nudge()
     client.chat_postMessage.assert_called_once()
     assert "Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
-    api.get.assert_called_once_with(
+    assert api.get.call_count == 2
+    api.get.assert_any_call(
         "/v1/org",
         params={
             "orgTypes": ["region"],
@@ -110,7 +143,7 @@ def test_eligible_destination_on_later_api_page_is_offered(run_nudge):
     client, api = run_nudge(pages=True)
     client.chat_postMessage.assert_called_once()
     assert "Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
-    assert [call.kwargs["params"]["pageIndex"] for call in api.get.call_args_list] == [0, 1]
+    assert [call.kwargs["params"]["pageIndex"] for call in api.get.call_args_list] == [0, 1, 0]
 
 
 def test_api_failure_does_not_fall_back_to_database_destinations(run_nudge, monkeypatch):
@@ -118,4 +151,21 @@ def test_api_failure_does_not_fall_back_to_database_destinations(run_nudge, monk
     monkeypatch.setattr(nudge, "slack_client_for_team", lambda *a: client)
     with pytest.raises(RuntimeError, match="Synthetic API failure"):
         run_nudge(api_error=True)
+    client.chat_postMessage.assert_not_called()
+
+
+def test_ineligible_current_home_keeps_its_name(run_nudge):
+    client, _ = run_nudge()
+    assert "set to Former home" in client.chat_postMessage.call_args.kwargs["text"]
+    assert "post a lot in Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
+
+
+def test_named_but_ineligible_region_is_not_offered(run_nudge):
+    client, _ = run_nudge(org_id=300)
+    client.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize("region_id", [100, 400])
+def test_ineligible_region_activity_still_counts_in_attendance_totals(run_nudge, region_id):
+    client, _ = run_nudge(extra_posts_region=region_id)
     client.chat_postMessage.assert_not_called()

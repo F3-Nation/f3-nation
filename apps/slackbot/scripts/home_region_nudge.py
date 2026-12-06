@@ -141,10 +141,19 @@ def send_home_region_nudges(force: bool = False):
         org_to_team_id[oxss.org_id] = ss.team_id
 
     # The API owns destination eligibility, including the full active ancestor chain.
-    all_regions = fetch_all_pages(
+    eligible_regions = fetch_all_pages(
         get_f3_api_client(),
         "/v1/org",
         {"orgTypes": ["region"], "statuses": ["active"], "activeAncestorsOnly": "true"},
+        items_key="orgs",
+        total_key="total",
+    )
+    eligible_region_ids = {r["id"] for r in eligible_regions}
+    # Current homes remain recognizable even when they are not valid destinations.
+    all_regions = fetch_all_pages(
+        get_f3_api_client(),
+        "/v1/org",
+        {"orgTypes": ["region"], "statuses": ["active", "inactive"]},
         items_key="orgs",
         total_key="total",
     )
@@ -160,7 +169,7 @@ def send_home_region_nudges(force: bool = False):
         total_30 = sum(r.posts_30 for r in activity_rows)
 
         # Posts in regions other than the user's home region
-        other_rows = [r for r in activity_rows if r.region_id != home_region_id and r.region_id in region_names]
+        other_rows = [r for r in activity_rows if r.region_id != home_region_id and r.region_id in eligible_region_ids]
         if not other_rows:
             continue
 
