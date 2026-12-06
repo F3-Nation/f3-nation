@@ -1,0 +1,24 @@
+# Slack home-region nudge destinations
+
+The monthly home-region nudge offers a member a region based on their recent
+actual attendance. Activity at a region counts toward that region; activity
+at an AO counts toward its parent only when that parent is an eligible region.
+Activity at an area, sector or nation is excluded because it cannot identify
+a home region.
+
+The bot obtains destinations from the org API with `orgTypes=region`,
+`statuses=active` and `activeAncestorsOnly=true`, paging through every result.
+The API owns destination eligibility: an inactive region or a region with an
+inactive ancestor is not a destination. An API lookup failure stops the job
+before messages are sent rather than falling back to unvalidated destinations.
+Eligibility can change after the nudge is sent; the send-time filter does not
+guarantee that a later switch will be accepted.
+
+## Acceptance checks
+
+- Region activity and AO activity under an eligible region can produce a nudge
+  when the existing attendance thresholds are met.
+- Area-, sector- and nation-level activity cannot produce a destination, even
+  if the organization's parent happens to be a region.
+- A destination omitted by the API cannot be offered.
+- The API request includes the active-ancestor filter and follows pagination.

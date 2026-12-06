@@ -280,6 +280,8 @@ def test_failed_home_region_nudge_dm_logs_ids_privately_and_nudges_the_next_memb
         lambda *args, **kwargs: [(SimpleNamespace(team_id="T123"), SimpleNamespace(org_id=100))],
     )
     monkeypatch.setattr(db, "find_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(home_region_nudge, "get_f3_api_client", lambda: MagicMock())
+    monkeypatch.setattr(home_region_nudge, "fetch_all_pages", lambda *args, **kwargs: [{"id": 200, "name": "Region"}])
     monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(meta={}, f3_name="Synthetic Member Name"))
     monkeypatch.setattr(
         db,
