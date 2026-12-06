@@ -179,9 +179,11 @@ git diff --shortstat <DIFF_BASE> HEAD
 git diff <DIFF_BASE> HEAD
 ```
 
-Run Step 4's two fetches in the same command as this diff, so the diff and the existing
-comments arrive in one result. Neither depends on the other, and every separate command sends
-this session's whole context again. Still write the summary from the diff alone.
+Without `--rereview`, run Step 4's two fetches in the same command as this diff, so the diff
+and the existing comments arrive in one result: neither depends on the other, and every
+separate command sends this session's whole context again. With `--rereview` those fetches have
+already run, because they decide where the diff starts; don't repeat them. Either way, write
+the summary from the diff alone.
 
 Every claim in this summary traces to a specific hunk. If the diff does not show it, it is not
 in the summary.
@@ -507,8 +509,7 @@ reviewed, append one line, even when zero comments were posted:
 ```
 
 Then give the user the final report in the conversation, in the order and with the sections
-[`report.md`](report.md) lists. Read that file in the same command as the worktree removal
-(`cat` it from this skill's directory after `git worktree list`), not in a command of its own.
+[`report.md`](report.md) lists.
 
 ## Changing this skill
 
