@@ -368,11 +368,32 @@ test("one unreadable transcript is reported and the rest are still read", (t) =>
     dir,
     days: 30,
     now: Date.parse("2026-03-10T00:00:00Z"),
-    onUnreadable: (file) => unreadable.push(file),
+    onUnreadable: (file, code) => unreadable.push([file, code]),
   });
   assert.deepEqual(
     rows.map((row) => row.pr),
     [42],
   );
-  assert.deepEqual(unreadable, [join(project, "broken.jsonl")]);
+  assert.deepEqual(unreadable, [[join(project, "broken.jsonl"), "EISDIR"]]);
+});
+
+test("an unreadable sub-agent transcript is the file reported", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-usage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = join(dir, "projects", "some-project");
+  const broken = join(project, "run", "subagents", "agent-1.jsonl");
+  mkdirSync(broken, { recursive: true });
+  writeFileSync(
+    join(project, "run.jsonl"),
+    lines(command("pr-review-inline", "42"), ...fourReplies()),
+  );
+  const unreadable = [];
+  const rows = collect({
+    dir,
+    days: 30,
+    now: Date.parse("2026-03-10T00:00:00Z"),
+    onUnreadable: (file, code) => unreadable.push([file, code]),
+  });
+  assert.deepEqual(rows, []);
+  assert.deepEqual(unreadable, [[broken, "EISDIR"]]);
 });

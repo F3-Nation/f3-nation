@@ -248,7 +248,18 @@ export function summarize(rows) {
     });
 }
 
-// `onUnreadable` is called with the path of each transcript that couldn't be read;
+// Some read errors don't say which file they were for, so the path is added here.
+function readText(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    error.path ??= path;
+    throw error;
+  }
+}
+
+// `onUnreadable` is called with the path and error code of each file that couldn't be
+// read, whether the session's transcript or one of its sub-agents'; that session is left out and
 // the rest are still reported.
 export function collect({
   dir,
@@ -277,16 +288,12 @@ export function collect({
                 .filter(
                   (sub) => sub.startsWith("agent-") && sub.endsWith(".jsonl"),
                 )
-                .map((sub) => readFileSync(join(subDir, sub), "utf8"))
+                .map((sub) => readText(join(subDir, sub)))
             : [];
-        const row = sessionRow(
-          readFileSync(file, "utf8"),
-          loadSubagents,
-          cutoff,
-        );
+        const row = sessionRow(readText(file), loadSubagents, cutoff);
         if (row) rows.push(row);
-      } catch {
-        onUnreadable(file);
+      } catch (error) {
+        onUnreadable(error?.path ?? file, error?.code ?? "unknown");
       }
     }
   }
@@ -417,7 +424,7 @@ function main() {
   try {
     rows = collect({
       ...options,
-      onUnreadable: (file) => unreadable.push(file),
+      onUnreadable: (file, code) => unreadable.push(`${file} (${code})`),
     });
   } catch (error) {
     console.error(error.message);
@@ -430,7 +437,8 @@ function main() {
     console.error(
       `Couldn't read ${unreadable.length} transcript(s); the report leaves them out:\n${unreadable.join("\n")}`,
     );
-    process.exit(1);
+    // Not process.exit: the report on stdout must finish writing first.
+    process.exitCode = 1;
   }
 }
 
