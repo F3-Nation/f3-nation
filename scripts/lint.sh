@@ -15,6 +15,7 @@ pr_triage_status=0
 my_work_status=0
 github_scripts_status=0
 posthog_alerts_status=0
+review_usage_status=0
 prt_status=0
 issue_fields_status=0
 release_facts_status=0
@@ -47,6 +48,7 @@ bash scripts/pr-triage.test.sh || pr_triage_status=$?
 bash scripts/my-work.test.sh || my_work_status=$?
 node --test .github/scripts/ || github_scripts_status=$?
 node --test scripts/posthog/alerts.test.mjs || posthog_alerts_status=$?
+node --test scripts/review-usage.test.mjs || review_usage_status=$?
 bash .agents/skills/pr-local-test/scripts/prt.test.sh || prt_status=$?
 bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_status=$?
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
@@ -177,6 +179,10 @@ fi
 
 if [ "$posthog_alerts_status" -ne 0 ]; then
   exit "$posthog_alerts_status"
+fi
+
+if [ "$review_usage_status" -ne 0 ]; then
+  exit "$review_usage_status"
 fi
 
 if [ "$my_work_status" -ne 0 ]; then
