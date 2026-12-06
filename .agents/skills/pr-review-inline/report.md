@@ -23,8 +23,8 @@ Write these sections in this order:
    reason.
 7. **Provenance** — what actually ran and what didn't, so the user can judge how much the
    review covers:
-   - the agent tool and model that ran the review; the depth (full or light) and the "Pick the depth"
-     condition that decided it; which seats ran (by lens); whether each was a sub-agent or a
+   - the agent tool and model that ran the review; the depth and the reason for it (`DEPTH` and
+     `DEPTH_REASON`, as `briefs` last printed them); which seats ran; whether each was a sub-agent or a
      pass in this session; the sub-agents' model, or that the tool didn't show it; any lane
      that was not reviewed; and, for `--rereview`, the checkpoint commit the diff started from
    - whether the PR was assigned to you, skipped as a self-review, left with its existing
@@ -35,8 +35,9 @@ Write these sections in this order:
    - what was blocked: permission refusals, missing tools, comments dropped for
      line-not-in-diff, and the clean-review comment if it couldn't be posted
    - token usage or cost, only if the harness measured it
-8. **Worktree cleanup** — confirmation, from `git worktree list`, that the worktree was removed;
-   if it was not, the leftover path and the exact command for the user to run.
+8. **Worktree cleanup** — confirmation, from `cleanup`'s output, that the worktree was removed;
+   if it was not, the leftover path and the exact command for the user to run. For a
+   `--dry-run` awaiting approval, where the drafts are kept.
 
 Sections 1 and 2 are required and lead the report; they stand whether or not any comments were
 posted.

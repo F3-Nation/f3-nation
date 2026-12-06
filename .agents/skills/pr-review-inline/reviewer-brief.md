@@ -1,8 +1,11 @@
 # Reviewer brief
 
-The whole prompt for one reviewer seat in pr-review-inline's "Run the review" step. Fill every
-placeholder as that step describes, paste the seat's lens file where `[LENS]` is, and give the
-result to a fresh sub-agent with nothing else: no session history, no PR title or body.
+The whole prompt for one reviewer seat in pr-review-inline's "Run the reviewers" step.
+`scripts/pri.sh briefs` fills every placeholder and writes one brief per seat; the seat's
+sub-agent gets that file and nothing else: no session history, no PR title or body. The script
+copies the fenced block below line by line, so a placeholder that takes several lines
+(`[DESCRIPTION]`, `[REQUIREMENTS]`, `[LENS]`, `[OTHER_LANES]`, `[EXISTING]`, `[FOCUS]`,
+`[GATED]`) stays alone on its line.
 
 Every seat gets this same text, whichever agent tool runs the review, so that a review doesn't
 depend on what the person running it has installed. The rules and output format are adapted

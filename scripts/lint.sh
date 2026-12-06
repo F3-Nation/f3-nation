@@ -16,6 +16,7 @@ my_work_status=0
 github_scripts_status=0
 posthog_alerts_status=0
 prt_status=0
+pri_status=0
 issue_fields_status=0
 release_facts_status=0
 filed_plans_status=0
@@ -48,6 +49,7 @@ bash scripts/my-work.test.sh || my_work_status=$?
 node --test .github/scripts/ || github_scripts_status=$?
 node --test scripts/posthog/alerts.test.mjs || posthog_alerts_status=$?
 bash .agents/skills/pr-local-test/scripts/prt.test.sh || prt_status=$?
+bash .agents/skills/pr-review-inline/scripts/pri.test.sh || pri_status=$?
 bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_status=$?
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
 bash .agents/skills/release/scripts/check-filed-plans.test.sh || filed_plans_status=$?
@@ -109,6 +111,10 @@ fi
 
 if [ "$prt_status" -ne 0 ]; then
   exit "$prt_status"
+fi
+
+if [ "$pri_status" -ne 0 ]; then
+  exit "$pri_status"
 fi
 
 if [ "$issue_fields_status" -ne 0 ]; then

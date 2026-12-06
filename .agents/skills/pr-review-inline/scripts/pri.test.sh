@@ -1,0 +1,425 @@
+#!/usr/bin/env bash
+# Regression tests for pri.sh, the pr-review-inline helper. Runs it against a throwaway
+# origin/clone with a stubbed gh and PRI_ROOT pointed at a temp directory, so no real PR or
+# /tmp/pr-review-inline state is touched. Covers:
+#   - pick_depth: the seat tier each kind of diff gets, both sides of every threshold
+#   - diff_ranges and nearest_line: the changed lines a comment can move to
+#   - prepare: pinned refs, a detached worktree, gating, the claim, and the --rereview checkpoint
+#   - briefs: every placeholder filled from the skill's own files, lanes split across seats
+#   - post: dry-run and pinned runs refuse, a 422 moves to the nearest changed line, a rerun
+#     never double-posts, and an empty review posts the clean comment
+#   - cleanup: worktree, refs and run directory removed, ledger written once
+# Missing prerequisites (jq, git) fail the test.
+# Run directly: bash .agents/skills/pr-review-inline/scripts/pri.test.sh
+set -uo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pri="$script_dir/pri.sh"
+failures=0
+
+assert_eq() {
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" != "$actual" ]]; then
+    echo "FAIL: ${description}"
+    echo "  expected: ${expected}"
+    echo "  actual:   ${actual}"
+    failures=$((failures + 1))
+  else
+    echo "PASS: ${description}"
+  fi
+}
+
+assert_contains() {
+  local description="$1" needle="$2" haystack="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    echo "FAIL: ${description}"
+    echo "  expected to contain: ${needle}"
+    echo "  actual:              ${haystack}"
+    failures=$((failures + 1))
+  else
+    echo "PASS: ${description}"
+  fi
+}
+
+# A missing tool fails the test rather than skipping it, so the lint gate can't pass unchecked.
+for tool in jq git; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "FAIL: $tool is required to test pri.sh"
+    exit 1
+  fi
+done
+
+work="$(mktemp -d /tmp/pri-test.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+export PRI_ROOT="$work/runs"
+unset PR_TRIAGE_LEDGER GH_REPO
+# Hooks and config from the checkout running this test must not reach the throwaway repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+# --- pure functions ---------------------------------------------------------------------------
+# shellcheck source=/dev/null
+PRI_SOURCE_ONLY=1 source "$pri"
+set +e
+
+depth_of() { printf '%b' "$1" | pick_depth "${2:-}" "${3:-false}" "${4:-}" | sed -n 's/^DEPTH=//p'; }
+seats_of() { printf '%b' "$1" | pick_depth "" false | sed -n 's/^SEATS=//p'; }
+
+assert_eq "200 changed lines get one seat" one "$(depth_of '150\t50\tapps/map/src/page.tsx\n')"
+assert_eq "201 changed lines get two seats" two "$(depth_of '151\t50\tapps/map/src/page.tsx\n')"
+assert_eq "600 changed lines get two seats" two "$(depth_of '600\t0\tapps/map/src/page.tsx\n')"
+assert_eq "601 changed lines get five seats" five "$(depth_of '601\t0\tapps/map/src/page.tsx\n')"
+assert_eq "two seats split code from tests and docs" "code tests-docs" "$(seats_of '300\t0\tapps/map/src/a.ts\n')"
+assert_eq "five seats are one per lens" "correctness access failure-paths tests docs-truth" "$(seats_of '700\t0\tapps/map/src/a.ts\n')"
+assert_eq "over 1000 lines splits correctness" "correctness-a correctness-b access failure-paths tests docs-truth" "$(seats_of '1001\t0\tapps/map/src/a.ts\n')"
+assert_eq "lockfile lines don't count toward the tier" two "$(depth_of '10\t0\tapps/map/src/a.ts\n5000\t4000\tpnpm-lock.yaml\n')"
+assert_eq "a dependency change is never one seat" two "$(depth_of '2\t2\tapps/map/package.json\n')"
+assert_eq "prose only gets the docs seat" docs "$(depth_of '900\t0\tdocs/testing.md\n3\t0\tREADME.md\n')"
+assert_eq "prose with a lockfile is not docs-only" two "$(depth_of '9\t0\tdocs/testing.md\n40\t2\tpnpm-lock.yaml\n')"
+assert_eq "a caller's line count sets the size" one "$(depth_of '400\t400\tsrc/a.ts\n' "" false 0)"
+assert_eq "prose with code is not docs-only" one "$(depth_of '9\t0\tdocs/testing.md\n3\t0\tapps/map/src/a.ts\n')"
+assert_eq "agent instructions are never one seat" two "$(depth_of '3\t1\t.agents/skills/tdd/SKILL.md\n')"
+assert_eq "agent instructions are never docs-only" two "$(depth_of '3\t1\tAGENTS.md\n')"
+assert_eq "large agent-instruction changes get five seats" five "$(depth_of '601\t0\t.agents/skills/tdd/SKILL.md\n')"
+assert_eq "a nested AGENTS.md is agent instructions" two "$(depth_of '3\t1\tpackages/api/AGENTS.md\n')"
+assert_eq "a workflow change is never one seat" two "$(depth_of '3\t1\t.github/workflows/ci.yml\n')"
+assert_eq "an auth file gets five seats" five "$(depth_of '3\t1\tapps/auth/src/lib/session.ts\n')"
+assert_eq "the auth app's config is not sign-in code" one "$(depth_of '3\t1\tapps/auth/vitest.config.ts\n')"
+assert_eq "an auth-named file in another app gets five seats" five "$(depth_of '3\t1\tapps/map/src/app/auth/error/page.tsx\n')"
+assert_eq "a migration gets five seats" five "$(depth_of '3\t0\tpackages/db/drizzle/0040_x.sql\n')"
+assert_eq "a gated small PR is never one seat" two "$(depth_of '3\t1\tapps/map/src/a.ts\n' fork)"
+assert_eq "a gated large PR gets five seats" five "$(depth_of '601\t0\tapps/map/src/a.ts\n' fork)"
+assert_eq "a gated PR touching sign-in gets five seats" five "$(depth_of '3\t1\tapps/auth/src/lib/session.ts\n' fork)"
+assert_eq "gated prose is not docs-only" two "$(depth_of '3\t1\tdocs/testing.md\n' fork)"
+assert_eq "another repository's PR gets five seats" five "$(depth_of '3\t1\tapps/map/src/a.ts\n' '' true)"
+assert_eq "a binary file counts as zero lines" one "$(depth_of '-\t-\tapps/map/public/a.png\n')"
+
+ranges="$work/ranges.tsv"
+diff_ranges >"$ranges" <<'DIFF'
+diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -10,2 +10,3 @@ ctx
+@@ -40 +41,0 @@ ctx
+diff --git a/db/x.sql b/db/x.sql
+--- a/db/x.sql
++++ b/db/x.sql
+@@ -3 +3 @@
+--- a removed SQL comment
++++ an added line that starts with two plus signs
+@@ -9 +9 @@
+diff --git a/src/new.ts b/src/new.ts
+--- /dev/null
++++ b/src/new.ts
+@@ -0,0 +1,4 @@
+DIFF
+assert_eq "diff_ranges lists each side's changed lines" \
+  $'src/a.ts\tLEFT\t10\t11\nsrc/a.ts\tRIGHT\t10\t12\nsrc/a.ts\tLEFT\t40\t40\nsrc/new.ts\tRIGHT\t1\t4' "$(grep -v '^db/' "$ranges")"
+assert_eq "a removed or added line that looks like a file header keeps the file's path" \
+  $'db/x.sql\tLEFT\t3\t3\ndb/x.sql\tRIGHT\t3\t3\ndb/x.sql\tLEFT\t9\t9\ndb/x.sql\tRIGHT\t9\t9' "$(grep '^db/' "$ranges")"
+assert_eq "nearest_line keeps a changed line" 11 "$(nearest_line "$ranges" src/a.ts RIGHT 11)"
+assert_eq "nearest_line moves to the closest range" 12 "$(nearest_line "$ranges" src/a.ts RIGHT 30)"
+assert_eq "nearest_line respects the side" 40 "$(nearest_line "$ranges" src/a.ts LEFT 30)"
+assert_eq "nearest_line has nothing for an unchanged file" "" "$(nearest_line "$ranges" src/other.ts RIGHT 3)"
+
+# --- end to end against a throwaway repository and a stubbed gh ----------------------------------
+git init -q --bare "$work/origin.git"
+git clone -q "$work/origin.git" "$work/repo" 2>/dev/null
+cd "$work/repo" || exit 1
+git config user.email t@example.com
+git config user.name t
+git config commit.gpgsign false
+mkdir -p scripts src
+printf '#!/usr/bin/env bash\necho "gh-check $*" >>"%s/gh-check.log"\necho "gh-check" >>"%s/stub/calls.log"\n' "$work" "$work" >scripts/gh-check.sh
+printf 'one\ntwo\nthree\n' >src/a.ts
+git add . && git commit -qm base && git branch -M main && git push -q origin main
+git checkout -q -b feature
+printf 'one\nTWO\nthree\nfour\n' >src/a.ts
+git commit -qam first && first_sha=$(git rev-parse HEAD)
+printf 'one\nTWO\nthree\nFOUR\n' >src/a.ts
+git commit -qam second && head_sha=$(git rev-parse HEAD)
+git push -q origin "feature:refs/pull/7/head"
+git checkout -q main
+
+mkdir "$work/bin"
+cat >"$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+# Answers only the calls pri.sh makes. State comes from files in $GH_STUB.
+echo "$*" >>"$GH_STUB/calls.log"
+case "$1 $2" in
+  "repo view") echo "acme/app" ;;
+  "pr view")
+    if [[ "$*" == *"--jq .headRefOid"* ]]; then cat "$GH_STUB/head"; else
+      printf '{"number":7,"headRefOid":"%s","baseRefName":"main","state":"OPEN","url":"https://github.com/acme/app/pull/7","author":{"login":"%s"},"assignees":[%s]}\n' \
+        "$(cat "$GH_STUB/head")" "$(cat "$GH_STUB/author")" "$(cat "$GH_STUB/assignees")"
+    fi ;;
+  "pr edit") exit 0 ;;
+  "api user") echo "reviewer" ;;
+  "api repos/acme/app/pulls/7") cat "$GH_STUB/assoc" ;;
+  "api repos/acme/app/pulls/7/comments")
+    if [[ "$*" == *"body=@"* ]]; then
+      line=$(printf '%s\n' "$@" | sed -n 's/^line=//p')
+      reject=$(cat "$GH_STUB/reject-line" 2>/dev/null)
+      if [ "$line" = "$reject" ] || [ "$reject" = all ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+      echo "https://github.com/acme/app/pull/7#r$line"
+    else cat "$GH_STUB/inline.jsonl"; fi ;;
+  "api repos/acme/app/issues/7/comments")
+    if [[ "$*" == *"body=@"* ]]; then echo "https://github.com/acme/app/pull/7#clean"; else cat "$GH_STUB/conversation.jsonl"; fi ;;
+  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
+STUB
+chmod +x "$work/bin/gh"
+export GH_STUB="$work/stub" PATH="$work/bin:$PATH"
+mkdir "$GH_STUB"
+echo "$head_sha" >"$GH_STUB/head"
+echo author1 >"$GH_STUB/author"
+: >"$GH_STUB/assignees"
+printf 'MEMBER\tfalse\n' >"$GH_STUB/assoc"
+: >"$GH_STUB/inline.jsonl"
+: >"$GH_STUB/conversation.jsonl"
+val() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
+
+out=$(bash "$pri" prepare 7 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "prepare reviews the PR head" "$head_sha" "$(val "$out" HEAD_SHA)"
+assert_eq "prepare checks the worktree out at the head, detached" "$head_sha HEAD" \
+  "$(git -C "$run/wt" rev-parse HEAD) $(git -C "$run/wt" rev-parse --abbrev-ref HEAD)"
+assert_eq "a member's small change gets one seat" "one all" "$(val "$out" DEPTH) $(val "$out" SEATS)"
+assert_eq "a member's PR is not gated" no "$(val "$out" GATED)"
+assert_eq "prepare claims the PR" "assigned to you" "$(val "$out" ASSIGNEE)"
+assert_contains "a posting run needs write access" "gh-check --require-write" "$(cat "$work/gh-check.log")"
+assert_contains "the saved diff is the PR's" "+FOUR" "$(cat "$run/diff.patch")"
+assert_eq "prepare leaves the user's checkout on its branch" main "$(git rev-parse --abbrev-ref HEAD)"
+
+# briefs: every placeholder filled, from the skill's own files
+out=$(bash "$pri" briefs "$run" 2>&1)
+assert_contains "briefs refuses without a description" "description.md first" "$out"
+echo "Uppercases two lines." >"$run/description.md"
+out=$(bash "$pri" briefs "$run" 2>&1)
+brief=$(cat "$run/brief-all.md")
+assert_contains "the brief carries the description" "Uppercases two lines." "$brief"
+assert_contains "the brief points at the worktree and head" "$run/wt, detached at $head_sha" "$brief"
+assert_contains "a single seat gets every lens" "Lane: comment and doc truth" "$brief"
+assert_contains "a single seat is told it is alone" "You are the only reviewer" "$brief"
+assert_contains "standards come from the merge base" "git show \"$(jq -r .merge_base "$run/state.json"):<path>\"" "$brief"
+assert_eq "no placeholder is left unfilled" "" "$(grep -E '\[(DESCRIPTION|REQUIREMENTS|LENS|OTHER_LANES|EXISTING|FOCUS|GATED|WORKTREE_PATH|HEAD_SHA|BASE_SHA|STANDARDS_SOURCE)\]' "$run/brief-all.md")"
+out=$(bash "$pri" briefs "$run" --five "touches a permission check" 2>&1)
+assert_contains "briefs can raise the depth to five seats" "DEPTH=five" "$out"
+assert_contains "a lens seat is told who covers the other lanes" "Other reviewers cover these lanes: correctness, failure-paths, tests, docs-truth." "$(cat "$run/brief-access.md")"
+assert_eq "a lens seat gets only its own lens" 1 "$(grep -c '^Lane: ' "$run/brief-access.md")"
+
+# post: validation, the 422 retry, and no double posting
+mkbody() { printf '**🟡 Suggestion** · correctness\n\nText.\n\n%s\n\n_written by Test Model_\n' "${2:-<!-- pr-review-inline -->}" >"$run/bodies/$1"; }
+mkbody 01.md
+mkbody 02.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"},{"file":"02.md","path":"src/a.ts","line":30,"side":"RIGHT"}]' >"$run/findings.json"
+echo 30 >"$GH_STUB/reject-line"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a finding posts on its line" "POSTED 01.md https://github.com/acme/app/pull/7#r2" "$out"
+assert_contains "a 422 moves the comment to the nearest changed line" "POSTED 02.md https://github.com/acme/app/pull/7#r4 (moved from line 30 to 4" "$out"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a second post run doesn't post again" "ALREADY_POSTED 01.md" "$out"
+assert_eq "nothing is posted twice" "POSTED_COUNT=0" "$(printf '%s\n' "$out" | grep POSTED_COUNT)"
+printf 'no marker\n\n_written by Test Model_\n' >"$run/bodies/03.md"
+echo '[{"file":"03.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a body without the marker is refused" "lacks the marker" "$out"
+mkbody 04.md
+echo '[{"file":"04.md","path":"src/a.ts","line":2,"side":"BOTH"}]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a finding without a valid side is refused" "needs path, line and side" "$out"
+
+# cleanup: everything this run made is gone, and the ledger line is written
+export PR_TRIAGE_LEDGER="$work/ledger/reviews.tsv"
+out=$(bash "$pri" cleanup "$run" 2>&1)
+assert_contains "cleanup removes the worktree" "WORKTREE_REMOVED=yes" "$out"
+assert_eq "cleanup deletes the run directory" no "$([ -e "$run" ] && echo yes || echo no)"
+assert_eq "cleanup deletes the run's refs" "" "$(git for-each-ref refs/pr-review-inline)"
+assert_eq "cleanup unregisters the worktree" 1 "$(git worktree list | wc -l | tr -d ' ')"
+assert_eq "the ledger records the reviewed commit" "acme/app	7	pr-review-inline	$head_sha" "$(cut -f1-4 "$PR_TRIAGE_LEDGER")"
+
+# clean review, self-review, and an existing assignee
+echo reviewer >"$GH_STUB/author"
+out=$(bash "$pri" prepare 7 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "a self-review isn't assigned" "skipped (self-review)" "$(val "$out" ASSIGNEE)"
+echo '[]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" 2>&1)
+assert_contains "the clean comment needs a signature" "--signature" "$out"
+out=$(bash "$pri" post "$run" --signature "Test Model" --open-existing 2 2>&1)
+assert_contains "an empty review posts the clean comment" "CLEAN_COMMENT https://github.com/acme/app/pull/7#clean" "$out"
+assert_contains "open earlier comments change the clean comment's wording" "found no new issues** at commit \`$head_sha\` (2 already raised" "$(cat "$run/bodies/clean.md")"
+assert_eq "the clean comment ends with the signature" "_written by Test Model_" "$(tail -1 "$run/bodies/clean.md")"
+out=$(bash "$pri" post "$run" --signature "Test Model" --open-existing 2 2>&1)
+assert_contains "a second post run doesn't repeat the clean comment" "ALREADY_POSTED clean" "$out"
+assert_eq "GitHub gets one clean comment" 1 "$(grep -c '^api repos/acme/app/issues/7/comments .*body=@' "$GH_STUB/calls.log")"
+bash "$pri" cleanup "$run" --incomplete >/dev/null 2>&1
+assert_eq "an incomplete run adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+echo author1 >"$GH_STUB/author"
+out=$(bash "$pri" prepare 7 2>&1)
+run=$(val "$out" RUN_DIR)
+mkbody 01.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+echo all >"$GH_STUB/reject-line"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_eq "post fails when a finding didn't reach GitHub" 3 "$?"
+assert_contains "a finding GitHub rejects on every line is skipped" "SKIPPED 01.md src/a.ts:2" "$out"
+out=$(bash "$pri" cleanup "$run" 2>&1)
+assert_contains "cleanup says a finding was never delivered" "UNDELIVERED=1" "$out"
+assert_eq "cleanup keeps a draft GitHub never received" yes "$([ -f "$run/bodies/01.md" ] && echo yes || echo no)"
+assert_eq "a run with a skipped finding adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+rm -rf "$run"
+echo 30 >"$GH_STUB/reject-line"
+calls_before=$(wc -l <"$GH_STUB/calls.log" | tr -d ' ')
+bash "$pri" prepare https://github.com/acme/app/pull/7 --dry-run >"$work/url-run.txt" 2>&1
+assert_eq "the access check runs before any other gh call" gh-check "$(sed -n "$((calls_before + 1))p" "$GH_STUB/calls.log")"
+bash "$pri" cleanup "$(val "$(cat "$work/url-run.txt")" RUN_DIR)" >/dev/null 2>&1
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+mkbody 01.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+bash "$pri" cleanup "$run" --keep-drafts >/dev/null 2>&1
+assert_eq "a dry run nobody approved adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+bash "$pri" post "$run" --signature "Test Model" --approved >/dev/null 2>&1
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+assert_eq "an approved and posted dry run adds its ledger line" 2 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+unset PR_TRIAGE_LEDGER
+echo '{"login":"other-reviewer"}' >"$GH_STUB/assignees"
+edits_before=$(grep -c '^pr edit' "$GH_STUB/calls.log")
+out=$(bash "$pri" prepare 7 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "another reviewer's claim is reported, not replaced" "already assigned to other-reviewer" "$(val "$out" ASSIGNEE)"
+assert_eq "no assignee call is made over another reviewer" "$edits_before" "$(grep -c '^pr edit' "$GH_STUB/calls.log")"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+: >"$GH_STUB/assignees"
+
+# gating
+printf 'CONTRIBUTOR\tfalse\n' >"$GH_STUB/assoc"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "an outside contributor's PR is gated" "author association CONTRIBUTOR" "$(val "$out" GATED)"
+assert_eq "a gated small PR gets two seats" two "$(val "$out" DEPTH)"
+assert_eq "a dry run doesn't claim the PR" "skipped (dry run)" "$(val "$out" ASSIGNEE)"
+echo "Uppercases two lines." >"$run/description.md"
+bash "$pri" briefs "$run" >/dev/null 2>&1
+assert_contains "a gated brief says so" "This PR is gated (author association CONTRIBUTOR)" "$(cat "$run/brief-tests-docs.md")"
+mkbody 01.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a dry run posts nothing without approval" "dry run" "$out"
+echo "$first_sha" >"$GH_STUB/head"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "approved drafts stop when the author has pushed" "HEAD_MOVED=$first_sha" "$out"
+echo "$head_sha" >"$GH_STUB/head"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "approved drafts post" "POSTED 01.md" "$out"
+out=$(bash "$pri" cleanup "$run" --keep-drafts 2>&1)
+assert_eq "--keep-drafts keeps the bodies and drops the worktree" "yes no" "$([ -f "$run/bodies/01.md" ] && echo yes) $([ -e "$run/wt" ] && echo yes || echo no)"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+printf 'MEMBER\ttrue\n' >"$GH_STUB/assoc"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_eq "a fork PR is gated" fork "$(val "$out" GATED)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+printf 'MEMBER\tfalse\n' >"$GH_STUB/assoc"
+
+# --at pins a past commit and can never post
+out=$(bash "$pri" prepare 7 --at "$first_sha" 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "--at reviews the named commit" "$first_sha" "$(val "$out" HEAD_SHA)"
+assert_eq "--at is always a dry run" true "$(val "$out" DRY_RUN)"
+echo '[]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "a pinned run never posts" "never posted" "$out"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+{
+  jq -cn --arg s "$first_sha" '{path: "src/a.ts", line: 2, sha: $s, at: "2026-01-01T00:00:00Z", user: "bot", reply: false, body: "raised before the pin"}'
+  jq -cn --arg s "$first_sha" '{path: "src/a.ts", line: 2, sha: $s, at: "2026-01-02T00:00:00Z", user: "reviewer", reply: false, body: "the earlier review\n<!-- pr-review-inline -->"}'
+  jq -cn --arg s "$head_sha" '{path: "src/a.ts", line: 4, sha: $s, at: "2026-01-03T00:00:00Z", user: "bot", reply: false, body: "raised on a later commit"}'
+} >"$GH_STUB/inline.jsonl"
+{
+  jq -cn '{at: "2026-01-01T12:00:00Z", user: "human", body: "said before the review"}'
+  jq -cn '{at: "2026-01-05T00:00:00Z", user: "human", body: "said after the review"}'
+} >"$GH_STUB/conversation.jsonl"
+out=$(bash "$pri" prepare 7 --at "$first_sha" 2>&1)
+assert_eq "a pinned run lists only what was raised before that commit's review, and nothing of this skill's" \
+  $'src/a.ts:2 — @bot: raised before the pin\n(conversation) — @human: said before the review' "$(cat "$(val "$out" EXISTING)")"
+: >"$GH_STUB/conversation.jsonl"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+git checkout -q -b sibling main
+printf 'elsewhere\n' >src/b.ts
+git add . && git commit -qm sibling && sibling_sha=$(git rev-parse HEAD)
+git checkout -q main
+out=$(bash "$pri" prepare 7 --at "$sibling_sha" 2>&1)
+assert_contains "--at refuses a commit from another branch" "is not part of PR 7" "$out"
+out=$(bash "$pri" prepare 7 --at "$(git rev-parse main)" 2>&1)
+assert_contains "--at refuses a commit of the base branch" "on the base branch" "$out"
+
+# --rereview: only this account's marked comment inside the PR is a checkpoint.
+# The stub returns what gh's --jq would have produced.
+jq -cn --arg s "$first_sha" '{path: "src/a.ts", line: 2, sha: $s, at: "2026-01-02T00:00:00Z", user: "reviewer", reply: false, body: "x\n<!-- pr-review-inline -->"}' >"$GH_STUB/inline.jsonl"
+out=$(bash "$pri" prepare 7 --rereview --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "--rereview starts from this account's last reviewed commit" "$first_sha" "$(val "$out" DIFF_BASE)"
+assert_eq "the re-review diff holds only the newer commit" 1 "$(grep -c '^+[A-Za-z]' "$run/diff.patch")"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+jq -c '.user = "someone-else"' "$GH_STUB/inline.jsonl" >"$work/c2.jsonl" && cp "$work/c2.jsonl" "$GH_STUB/inline.jsonl"
+out=$(bash "$pri" prepare 7 --rereview --dry-run 2>&1)
+assert_eq "someone else's marker is not a checkpoint" "$(val "$out" MERGE_BASE)" "$(val "$out" DIFF_BASE)"
+assert_contains "existing comments are listed for the reviewers" "src/a.ts:2 — @someone-else: x" "$(cat "$(val "$out" EXISTING)")"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+jq -c '.user = "reviewer" | .body = "x\n<!-- pr-review-inline-incomplete -->"' "$GH_STUB/inline.jsonl" >"$work/c3.jsonl" && cp "$work/c3.jsonl" "$GH_STUB/inline.jsonl"
+out=$(bash "$pri" prepare 7 --rereview --dry-run 2>&1)
+assert_eq "an incomplete run is not a checkpoint" "$(val "$out" MERGE_BASE)" "$(val "$out" DIFF_BASE)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+# a renamed file is classified by both of its real paths
+: >"$GH_STUB/inline.jsonl"
+git checkout -q -b moved main
+mkdir tools && git mv scripts/gh-check.sh tools/gh-check.sh
+git commit -qm "move a script" && moved_sha=$(git rev-parse HEAD)
+git push -q origin "+moved:refs/pull/7/head"
+git checkout -q feature -- scripts/gh-check.sh 2>/dev/null
+git checkout -q main
+echo "$moved_sha" >"$GH_STUB/head"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_eq "moving a script out of scripts/ is still a scripts change" two "$(val "$out" DEPTH)"
+assert_eq "a moved file's unchanged lines don't count toward the size" 0 "$(sed -n "s/^LINES=//p" "$(val "$out" RUN_DIR)/depth.env")"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+# a pinned run with no earlier review cuts off at the next commit that follows the pinned one,
+# not at an older commit a merge brought in
+git checkout -q -b pinned main
+printf 'p\n' >src/p.ts && git add src/p.ts
+GIT_AUTHOR_DATE=2026-01-03T00:00:00Z GIT_COMMITTER_DATE=2026-01-03T00:00:00Z git commit -qm pinned
+pinned_sha=$(git rev-parse HEAD)
+git checkout -q -b side main
+printf 's\n' >src/s.ts && git add src/s.ts
+GIT_AUTHOR_DATE=2026-01-02T00:00:00Z GIT_COMMITTER_DATE=2026-01-02T00:00:00Z git commit -qm side
+git checkout -q pinned
+GIT_AUTHOR_DATE=2026-01-05T00:00:00Z GIT_COMMITTER_DATE=2026-01-05T00:00:00Z git merge -q --no-ff -m merge side
+git push -q origin "+pinned:refs/pull/7/head"
+git rev-parse HEAD >"$GH_STUB/head"
+git checkout -q main
+jq -cn --arg s "$pinned_sha" '{path: "src/p.ts", line: 1, sha: $s, at: "2026-01-04T00:00:00Z", user: "bot", reply: false, body: "raised before the next commit"}' >"$GH_STUB/inline.jsonl"
+out=$(bash "$pri" prepare 7 --at "$pinned_sha" 2>&1)
+assert_eq "a merged-in older commit doesn't move a pinned run's cutoff earlier" \
+  "src/p.ts:1 — @bot: raised before the next commit" "$(cat "$(val "$out" EXISTING)")"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+: >"$GH_STUB/inline.jsonl"
+
+# a failed prepare leaves nothing behind
+echo 0000000000000000000000000000000000000000 >"$GH_STUB/head"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_contains "prepare stops when the fetched head isn't the PR's" "head moved" "$out"
+assert_eq "a failed prepare leaves no run directory, ref or worktree" "0  1" \
+  "$(find "$PRI_ROOT" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ') $(git for-each-ref refs/pr-review-inline) $(git worktree list | wc -l | tr -d ' ')"
+out=$(bash "$pri" cleanup "$work/repo" 2>&1)
+assert_contains "cleanup refuses a directory that isn't a run" "not a pr-review-inline run directory" "$out"
+
+echo
+if [[ "$failures" -gt 0 ]]; then
+  echo "pri.sh tests: ${failures} failed"
+  exit 1
+fi
+echo "pri.sh tests: all passed"
