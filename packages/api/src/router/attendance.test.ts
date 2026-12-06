@@ -336,6 +336,33 @@ describe("Attendance Router", () => {
       expect(result.attendance[0]?.user?.f3Name).toBe(user.f3Name);
     });
 
+    it("should read the Python spelling False as actual attendance", async () => {
+      await mockAuthWithSession(await createAdminSession());
+
+      const { ao } = await createTestAO();
+      const eventInstance = await createTestEventInstance(ao!.id);
+      const plannedUser = await createTestUser();
+      const actualUser = await createTestUser();
+      await createPlannedAttendanceWithTypes(
+        eventInstance!.id,
+        plannedUser!.id,
+        [ATTENDANCE_TYPE_IDS!.PAX],
+      );
+      const actual = await createPlannedAttendanceWithTypes(
+        eventInstance!.id,
+        actualUser!.id,
+        [ATTENDANCE_TYPE_IDS!.PAX],
+        false,
+      );
+
+      const result = await createTestClient().attendance.getForEventInstance({
+        eventInstanceId: eventInstance!.id,
+        isPlanned: "False",
+      });
+
+      expect(result.attendance.map((record) => record.id)).toEqual([actual.id]);
+    });
+
     it("should filter by isPlanned flag", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
@@ -491,7 +518,6 @@ describe("Attendance Router", () => {
           created: attendance!.created,
           user: { id: user!.id, f3Name: user!.f3Name },
           attendanceType: "pax",
-          attendanceTypes: [{ id: ATTENDANCE_TYPE_IDS!.PAX, type: "PAX" }],
         },
       ]);
     });
@@ -541,22 +567,13 @@ describe("Attendance Router", () => {
       });
 
       const byId = new Map(result.attendance.map((r) => [r.id, r]));
-      expect(byId.get(pax.id)).toMatchObject({
-        attendanceType: "pax",
-        attendanceTypes: [{ id: ids.PAX, type: "PAX" }],
-      });
-      expect(byId.get(q.id)).toMatchObject({
-        attendanceType: "q",
-        attendanceTypes: [{ id: ids.Q, type: "Q" }],
-      });
-      expect(byId.get(coQ.id)).toMatchObject({
-        attendanceType: "co_q",
-        attendanceTypes: [{ id: ids.COQ, type: "Co-Q" }],
-      });
-      expect(byId.get(untyped!.id)).toMatchObject({
-        attendanceType: "pax",
-        attendanceTypes: [{ id: ids.PAX, type: "PAX" }],
-      });
+      expect(byId.get(pax.id)).toMatchObject({ attendanceType: "pax" });
+      expect(byId.get(q.id)).toMatchObject({ attendanceType: "q" });
+      expect(byId.get(coQ.id)).toMatchObject({ attendanceType: "co_q" });
+      expect(byId.get(untyped!.id)).toMatchObject({ attendanceType: "pax" });
+      for (const record of result.attendance) {
+        expect(record).not.toHaveProperty("attendanceTypes");
+      }
     });
   });
   describe("createPlanned", () => {
@@ -577,7 +594,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance.id,
         userId: user.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX], // PAX attendance type
+        attendanceType: "pax",
       });
 
       expect(result.success).toBe(true);
@@ -617,7 +634,7 @@ describe("Attendance Router", () => {
       const result1 = await client.attendance.createPlanned({
         eventInstanceId: eventInstance.id,
         userId: user.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX], // PAX
+        attendanceType: "pax",
       });
 
       if (result1.attendanceId) {
@@ -628,7 +645,7 @@ describe("Attendance Router", () => {
       const result2 = await client.attendance.createPlanned({
         eventInstanceId: eventInstance.id,
         userId: user.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q], // PAX + Q
+        attendanceType: "q",
       });
 
       // Should return same attendance ID
@@ -648,7 +665,7 @@ describe("Attendance Router", () => {
         client.attendance.createPlanned({
           eventInstanceId: 999999,
           userId: user.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+          attendanceType: "pax",
         }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
     });
@@ -674,7 +691,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance.id,
         userId: user.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+        attendanceType: "pax",
       });
 
       expect(result.success).toBe(true);
@@ -708,7 +725,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance.id,
         userId: user.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+        attendanceType: "pax",
       });
 
       expect(result.success).toBe(true);
@@ -735,7 +752,7 @@ describe("Attendance Router", () => {
         client.attendance.createPlanned({
           eventInstanceId: eventInstance!.id,
           userId: member!.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+          attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
 
@@ -774,7 +791,7 @@ describe("Attendance Router", () => {
         client.attendance.createPlanned({
           eventInstanceId: eventInstance!.id,
           userId: other!.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
+          attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
 
@@ -793,7 +810,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance!.id,
         userId: member!.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+        attendanceType: "q",
       });
       createdAttendanceIds.push(result.attendanceId);
 
@@ -815,7 +832,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance!.id,
         userId: q!.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+        attendanceType: "q",
       });
 
       expect(result.attendanceId).toBe(attendance.id);
@@ -838,7 +855,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance!.id,
         userId: member!.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+        attendanceType: "pax",
       });
       createdAttendanceIds.push(result.attendanceId);
 
@@ -864,7 +881,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createPlanned({
         eventInstanceId: eventInstance!.id,
         userId: member!.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
+        attendanceType: "q",
       });
       createdAttendanceIds.push(result.attendanceId);
 
@@ -889,7 +906,7 @@ describe("Attendance Router", () => {
         client.attendance.createPlanned({
           eventInstanceId: eventInstance.id,
           userId: targetUser.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+          attendanceType: "pax",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
@@ -913,7 +930,7 @@ describe("Attendance Router", () => {
       const result = await client.attendance.createActual({
         eventInstanceId: eventInstance.id,
         userId: user.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX], // PAX
+        attendanceType: "pax",
       });
 
       expect(result.success).toBe(true);
@@ -950,7 +967,7 @@ describe("Attendance Router", () => {
         client.attendance.createActual({
           eventInstanceId: eventInstance.id,
           userId: targetUser.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+          attendanceType: "pax",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
@@ -977,7 +994,7 @@ describe("Attendance Router", () => {
         client.attendance.createActual({
           eventInstanceId: eventInstance.id,
           userId: user.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+          attendanceType: "pax",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
@@ -1004,7 +1021,7 @@ describe("Attendance Router", () => {
         client.attendance.createActual({
           eventInstanceId: eventInstance.id,
           userId: targetUser.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+          attendanceType: "pax",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
@@ -1394,7 +1411,7 @@ describe("Attendance Router", () => {
       const client = createTestClient();
       const result = await client.attendance.updateAttendanceTypes({
         attendanceId: attendance!.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+        attendanceType: "pax",
       });
 
       expect(result.success).toBe(true);
@@ -1422,7 +1439,7 @@ describe("Attendance Router", () => {
       await expect(
         client.attendance.updateAttendanceTypes({
           attendanceId: memberAttendance.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+          attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
 
@@ -1457,7 +1474,7 @@ describe("Attendance Router", () => {
       const client = createTestClient();
       await client.attendance.updateAttendanceTypes({
         attendanceId: attendance.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
+        attendanceType: "q",
       });
 
       const types = await db
@@ -1491,7 +1508,7 @@ describe("Attendance Router", () => {
       const client = createTestClient();
       await client.attendance.updateAttendanceTypes({
         attendanceId: memberAttendance.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
+        attendanceType: "pax",
       });
 
       expect(await getTypeIds(memberAttendance.id)).toEqual([
@@ -1522,7 +1539,7 @@ describe("Attendance Router", () => {
       await expect(
         client.attendance.updateAttendanceTypes({
           attendanceId: memberAttendance.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+          attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
 
@@ -1550,7 +1567,7 @@ describe("Attendance Router", () => {
       const client = createTestClient();
       await client.attendance.updateAttendanceTypes({
         attendanceId: memberAttendance.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
+        attendanceType: "q",
       });
 
       expect(await getTypeIds(memberAttendance.id)).toEqual([
@@ -1591,7 +1608,7 @@ describe("Attendance Router", () => {
       await expect(
         client.attendance.updateAttendanceTypes({
           attendanceId: attendance!.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
+          attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
@@ -1968,7 +1985,7 @@ describe("Attendance Router", () => {
         client.attendance.createPlanned({
           eventInstanceId: eventInstance!.id,
           userId: member!.id,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
+          attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
     });
@@ -2046,6 +2063,13 @@ describe("Attendance Router", () => {
       attendanceType: type,
       linkTypeIds: [linkIdFor(type)],
     });
+
+    // Adds an `attendanceTypeIds` list to a request. The input types don't
+    // allow that field, hence the cast.
+    const withLegacyTypeIds = <T extends object>(
+      input: T,
+      attendanceTypeIds: number[],
+    ) => ({ ...input, attendanceTypeIds }) as T;
 
     const setUp = async () => {
       await mockAuthWithSession(await createAdminSession());
@@ -2155,42 +2179,31 @@ describe("Attendance Router", () => {
         expect(await getStored(existing.id)).toEqual(stored("co_q"));
       });
 
-      it.each([
-        { ids: ["PAX", "Q"], expected: "q" },
-        { ids: ["Q", "COQ"], expected: "q" },
-        { ids: ["PAX", "COQ"], expected: "co_q" },
-        { ids: ["PAX"], expected: "pax" },
-        { ids: [], expected: "pax" },
-      ] as const)(
-        "should collapse legacy attendanceTypeIds $ids to $expected",
-        async ({ ids, expected }) => {
-          const { eventInstanceId, userId } = await setUp();
-
-          const result = await createTestClient().attendance.createPlanned({
-            eventInstanceId,
-            userId,
-            attendanceTypeIds: ids.map((key) => ATTENDANCE_TYPE_IDS![key]),
-          });
-          createdAttendanceIds.push(result.attendanceId);
-
-          expect(await getStored(result.attendanceId)).toEqual(
-            stored(expected),
-          );
-        },
-      );
-
-      it("should prefer attendanceType over attendanceTypeIds when both are sent", async () => {
+      it("should reject legacy attendanceTypeIds without creating a record", async () => {
         const { eventInstanceId, userId } = await setUp();
 
-        const result = await createTestClient().attendance.createPlanned({
-          eventInstanceId,
-          userId,
-          attendanceType: "pax",
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.Q],
-        });
-        createdAttendanceIds.push(result.attendanceId);
+        await expect(
+          createTestClient().attendance.createPlanned(
+            withLegacyTypeIds({ eventInstanceId, userId }, [
+              ATTENDANCE_TYPE_IDS!.Q,
+            ]),
+          ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await countPlannedRecords(eventInstanceId)).toBe(0);
+      });
 
-        expect(await getStored(result.attendanceId)).toEqual(stored("pax"));
+      it("should reject legacy attendanceTypeIds sent alongside attendanceType", async () => {
+        const { eventInstanceId, userId } = await setUp();
+
+        await expect(
+          createTestClient().attendance.createPlanned(
+            withLegacyTypeIds(
+              { eventInstanceId, userId, attendanceType: "q" },
+              [ATTENDANCE_TYPE_IDS!.Q],
+            ),
+          ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await countPlannedRecords(eventInstanceId)).toBe(0);
       });
 
       it("should store pax when no type is sent", async () => {
@@ -2203,19 +2216,6 @@ describe("Attendance Router", () => {
         createdAttendanceIds.push(result.attendanceId);
 
         expect(await getStored(result.attendanceId)).toEqual(stored("pax"));
-      });
-
-      it("should reject an unknown attendance type id without creating a record", async () => {
-        const { eventInstanceId, userId } = await setUp();
-
-        await expect(
-          createTestClient().attendance.createPlanned({
-            eventInstanceId,
-            userId,
-            attendanceTypeIds: [999],
-          }),
-        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-        expect(await countPlannedRecords(eventInstanceId)).toBe(0);
       });
 
       it("should reject Q for a second user on a named attendanceType", async () => {
@@ -2265,7 +2265,7 @@ describe("Attendance Router", () => {
         expect(await getStored(result.attendanceId)).toEqual(stored("co_q"));
       });
 
-      it("should collapse legacy attendanceTypeIds on existing actual attendance", async () => {
+      it("should reject legacy attendanceTypeIds and leave existing actual attendance unchanged", async () => {
         const { eventInstanceId, userId } = await setUp();
         const existing = await createPlannedAttendanceWithTypes(
           eventInstanceId,
@@ -2274,14 +2274,14 @@ describe("Attendance Router", () => {
           false,
         );
 
-        const result = await createTestClient().attendance.createActual({
-          eventInstanceId,
-          userId,
-          attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q],
-        });
-
-        expect(result.attendanceId).toBe(existing.id);
-        expect(await getStored(existing.id)).toEqual(stored("q"));
+        await expect(
+          createTestClient().attendance.createActual(
+            withLegacyTypeIds({ eventInstanceId, userId }, [
+              ATTENDANCE_TYPE_IDS!.Q,
+            ]),
+          ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await getStored(existing.id)).toEqual(stored("pax"));
       });
     });
 
@@ -2302,25 +2302,6 @@ describe("Attendance Router", () => {
         expect(await getStored(existing.id)).toEqual(stored("pax"));
       });
 
-      it("should collapse a multi-id legacy attendanceTypeIds", async () => {
-        const { eventInstanceId, userId } = await setUp();
-        const existing = await createPlannedAttendanceWithTypes(
-          eventInstanceId,
-          userId,
-          [ATTENDANCE_TYPE_IDS!.PAX],
-        );
-
-        await createTestClient().attendance.updateAttendanceTypes({
-          attendanceId: existing.id,
-          attendanceTypeIds: [
-            ATTENDANCE_TYPE_IDS!.PAX,
-            ATTENDANCE_TYPE_IDS!.COQ,
-          ],
-        });
-
-        expect(await getStored(existing.id)).toEqual(stored("co_q"));
-      });
-
       it("should reject a request with no type and leave the record unchanged", async () => {
         const { eventInstanceId, userId } = await setUp();
         const existing = await createPlannedAttendanceWithTypes(
@@ -2330,6 +2311,7 @@ describe("Attendance Router", () => {
         );
 
         await expect(
+          // @ts-expect-error -- the request leaves out the required attendanceType
           createTestClient().attendance.updateAttendanceTypes({
             attendanceId: existing.id,
           }),
@@ -2337,7 +2319,7 @@ describe("Attendance Router", () => {
         expect(await getStored(existing.id)).toEqual(stored("q"));
       });
 
-      it("should reject an unknown attendance type id and leave the record unchanged", async () => {
+      it("should reject legacy attendanceTypeIds and leave the record unchanged", async () => {
         const { eventInstanceId, userId } = await setUp();
         const existing = await createPlannedAttendanceWithTypes(
           eventInstanceId,
@@ -2346,10 +2328,12 @@ describe("Attendance Router", () => {
         );
 
         await expect(
-          createTestClient().attendance.updateAttendanceTypes({
-            attendanceId: existing.id,
-            attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX, 999],
-          }),
+          createTestClient().attendance.updateAttendanceTypes(
+            withLegacyTypeIds(
+              { attendanceId: existing.id, attendanceType: "pax" as const },
+              [ATTENDANCE_TYPE_IDS!.PAX],
+            ),
+          ),
         ).rejects.toMatchObject({ code: "BAD_REQUEST" });
         expect(await getStored(existing.id)).toEqual(stored("q"));
       });
