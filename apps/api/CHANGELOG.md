@@ -1,5 +1,31 @@
 # Changelog
 
+## [7.0.0](https://github.com/F3-Nation/f3-nation/compare/api@6.15.1...api@7.0.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** `attendanceTypeIds` is rejected on POST /v1/attendance, POST /v1/attendance/actual and PATCH /v1/attendance/{attendanceId}/types; send `attendanceType` (`pax`, `q` or `co_q`). The attendance read no longer returns `attendanceTypes`; read `attendanceType`.
+
+### Features
+
+* **api,slackbot:** save Slack profile edits through the API as the member ([#1873](https://github.com/F3-Nation/f3-nation/issues/1873)) ([0755664](https://github.com/F3-Nation/f3-nation/commit/07556647a93e468b2277ae34aae0d4c2c05215be))
+* **api:** remove numeric attendance type ids from the attendance endpoints ([#2013](https://github.com/F3-Nation/f3-nation/issues/2013)) ([75fa2ab](https://github.com/F3-Nation/f3-nation/commit/75fa2ab00d96134b71bf86cd556a0cd302b55437))
+
+
+### Bug Fixes
+
+* **api,db:** reset the characterization suite's own test database ([#1977](https://github.com/F3-Nation/f3-nation/issues/1977)) ([b83801b](https://github.com/F3-Nation/f3-nation/commit/b83801b5ed25ecfa50b5ead3ef23763f38125919))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/db bumped to 0.13.1
+    * @acme/logger bumped to 0.4.0
+
 ## [6.15.1](https://github.com/F3-Nation/f3-nation/compare/api@6.15.0...api@6.15.1) (2026-12-01)
 
 

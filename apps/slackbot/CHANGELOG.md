@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## [2.16.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.15.0...slackbot@2.16.0) (2026-12-06)
+
+
+### Features
+
+* **api,slackbot:** save Slack profile edits through the API as the member ([#1873](https://github.com/F3-Nation/f3-nation/issues/1873)) ([0755664](https://github.com/F3-Nation/f3-nation/commit/07556647a93e468b2277ae34aae0d4c2c05215be))
+* **slackbot:** capture weather and Gloom Misery Index on backblasts ([#1946](https://github.com/F3-Nation/f3-nation/issues/1946)) ([304eaf9](https://github.com/F3-Nation/f3-nation/commit/304eaf95eb3c884232869eaa2a14050538587f54))
+* **slackbot:** edit another region's preblast from your own Slack ([#1973](https://github.com/F3-Nation/f3-nation/issues/1973)) ([672260c](https://github.com/F3-Nation/f3-nation/commit/672260c61da9c793886e6cc411366a3c4af52bc1))
+
+
+### Bug Fixes
+
+* **db,api,slackbot,db-python:** allow one planned Q per event instance ([#1991](https://github.com/F3-Nation/f3-nation/issues/1991)) ([ee1ceb7](https://github.com/F3-Nation/f3-nation/commit/ee1ceb734015ca708ac75d2e7dffd56442042eb1))
+* **slackbot:** alphabetize preblast and backblast dropdowns ([#1917](https://github.com/F3-Nation/f3-nation/issues/1917)) ([77ccac9](https://github.com/F3-Nation/f3-nation/commit/77ccac97050e9bc600277efa61981da52df94e64))
+* **slackbot:** clear explicitly emptied AO descriptions ([#1958](https://github.com/F3-Nation/f3-nation/issues/1958)) ([ee7aa87](https://github.com/F3-Nation/f3-nation/commit/ee7aa8771f78d5277bfd1e8662840453fd482275))
+* **slackbot:** record the replacement preblast Home posts when an update fails ([#1927](https://github.com/F3-Nation/f3-nation/issues/1927)) ([961e980](https://github.com/F3-Nation/f3-nation/commit/961e980bdc1f5ad540829d1c69a776547f7a9cc6))
+* **slackbot:** snapshot SLACK_USERS before iterating in Positions lookup ([#1926](https://github.com/F3-Nation/f3-nation/issues/1926)) ([7568467](https://github.com/F3-Nation/f3-nation/commit/75684678ce8baedaaa9fedb5a8a91355635afbfd))
+* **slackbot:** write a single attendance type per record ([#1990](https://github.com/F3-Nation/f3-nation/issues/1990)) ([4cc6053](https://github.com/F3-Nation/f3-nation/commit/4cc6053d02a93b92ebede3d67778edc9618f58b5))
+
 ## [2.15.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.14.0...slackbot@2.15.0) (2026-12-01)
 
 
