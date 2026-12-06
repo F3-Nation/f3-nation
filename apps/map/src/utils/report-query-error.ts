@@ -3,11 +3,13 @@ import posthog from "posthog-js";
 import { env } from "~/env";
 
 /**
- * Reported once per error object rather than once per subscriber: every caller
- * of a query shares a single cache entry, so they all observe the same `Error`
- * instance.
+ * Queries whose failure is already reported. A retry of a failed query produces
+ * a fresh `Error` each time, so the error object can't be the dedupe key: a
+ * banner that retries on a timer would report every failed attempt. The key
+ * names the query instead, and is released by `clearQueryErrorReport` when the
+ * query succeeds, so a later outage is reported again.
  */
-const reportedErrors = new WeakSet<object>();
+const reportedQueries = new Set<string>();
 
 /**
  * Captures the error of a query that opts out of the app-wide `throwOnError`
@@ -15,13 +17,24 @@ const reportedErrors = new WeakSet<object>();
  * which is where the exception would otherwise be captured, so the caller
  * reports it here. Call it from an effect, with a stable `event` name so triage
  * queries carry over.
+ *
+ * Reports once per query until `clearQueryErrorReport` is called for it. Every
+ * caller of a query shares one cache entry, so they all pass the same
+ * `queryKey`. It defaults to `event`, which is enough when the event name
+ * belongs to a single query; pass the query's own key when one event name
+ * covers queries with different inputs.
+ *
+ * A missing error is not a recovery: a refetch of a query that never had data
+ * resets it to pending and clears its error until it settles, so only a success
+ * releases the key.
  */
 export function reportQueryError(
   error: Error | null | undefined,
   event: string,
+  queryKey: string = event,
 ): void {
-  if (!error || reportedErrors.has(error)) return;
-  reportedErrors.add(error);
+  if (!error || reportedQueries.has(queryKey)) return;
+  reportedQueries.add(queryKey);
   // Gate on the env flag — the same stable signal instrumentation-client.ts
   // uses to decide whether to init posthog-js at all.
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
@@ -40,4 +53,13 @@ export function reportQueryError(
     // browser where @acme/logger (pino) does not. Dropping one decoration's
     // error report is the right trade against breaking the map.
   }
+}
+
+/**
+ * Marks a query as recovered, so its next failure is reported. Call it from an
+ * effect when the query succeeds, with the same `queryKey` passed to
+ * `reportQueryError`.
+ */
+export function clearQueryErrorReport(queryKey: string): void {
+  reportedQueries.delete(queryKey);
 }

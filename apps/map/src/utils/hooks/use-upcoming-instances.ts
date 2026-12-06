@@ -2,7 +2,12 @@
 
 import { useEffect } from "react";
 import { orpc, useQuery } from "~/orpc/react";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
+
+const UPCOMING_INSTANCES_FAILED = "map.upcoming_instances.fetch_failed";
 
 /**
  * The next 30 days of schedule exceptions — closures, time changes, one-off
@@ -15,7 +20,7 @@ import { reportQueryError } from "~/utils/report-query-error";
  * skips `global-error.tsx`, the exception capture happens here.
  */
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
-  const { data, isError, error } = useQuery(
+  const { data, isError, isSuccess, error } = useQuery(
     orpc.map.location.upcomingInstances.queryOptions({
       input: undefined,
       throwOnError: false,
@@ -24,8 +29,12 @@ export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
   );
 
   useEffect(() => {
-    reportQueryError(error, "map.upcoming_instances.fetch_failed");
+    reportQueryError(error, UPCOMING_INSTANCES_FAILED);
   }, [error]);
+
+  useEffect(() => {
+    if (isSuccess) clearQueryErrorReport(UPCOMING_INSTANCES_FAILED);
+  }, [isSuccess]);
 
   return { instances: data, isUnavailable: isError };
 }

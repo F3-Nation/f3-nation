@@ -22,7 +22,10 @@ import {
 import { getEndDateLabel } from "~/utils/get-end-date-label";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
 import { instanceNotes } from "~/utils/instance-notes";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
 import { useUpdateEventSearchParams } from "~/utils/hooks/use-update-event-search-params";
 import { ModalType, openModal } from "~/utils/store/modal";
 import textLink from "~/utils/text-link";
@@ -234,6 +237,7 @@ export const WorkoutDetailsContent = ({
   const {
     data: parentEventResponse,
     isError: isParentEventError,
+    isSuccess: isParentEventSuccess,
     error: parentEventError,
   } = useQuery(
     orpc.event.byId.queryOptions({
@@ -248,9 +252,20 @@ export const WorkoutDetailsContent = ({
     }),
   );
 
+  // One event name covers a different query for every series id.
+  const parentEventReportKey = `map.event_by_id.fetch_failed:${selectedSeriesId}`;
+
   useEffect(() => {
-    reportQueryError(parentEventError, "map.event_by_id.fetch_failed");
-  }, [parentEventError]);
+    reportQueryError(
+      parentEventError,
+      "map.event_by_id.fetch_failed",
+      parentEventReportKey,
+    );
+  }, [parentEventError, parentEventReportKey]);
+
+  useEffect(() => {
+    if (isParentEventSuccess) clearQueryErrorReport(parentEventReportKey);
+  }, [isParentEventSuccess, parentEventReportKey]);
 
   const event = useMemo<WorkoutDetailsEvent | undefined>(() => {
     const displayedEvent = displayedEvents.find(
