@@ -43,8 +43,10 @@ const attendanceTypeSchema = z
 /**
  * Wraps a write endpoint's input so a request that sends `attendanceTypeIds`,
  * a list of numeric type ids the API does not accept, fails with BAD_REQUEST.
- * Without this, the object schema would drop the unknown field and write the
- * default type in place of the one the caller meant.
+ * Without this, the object schema would drop the unknown field: where
+ * `attendanceType` is optional the endpoint would write `pax` in place of the
+ * type the caller meant, and elsewhere the caller would get no sign the field
+ * was ignored.
  */
 function rejectAttendanceTypeIds<T extends z.ZodObject>(schema: T) {
   // Typing the parameter as the schema's input keeps typed clients checked
