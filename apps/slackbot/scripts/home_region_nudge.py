@@ -16,6 +16,10 @@ from sqlalchemy import case, func
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+from features.user import save_profile
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import describe_refusal
+from utilities.builders import send_error_response
 from utilities.helper_functions import log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
@@ -37,6 +41,7 @@ MSG_TEMPLATE = (
 MSG_SWITCHED = "Done! Your home region has been switched to *{new_region_name}*. Enjoy posting there!"
 MSG_DISMISSED = "No problem! Your home region remains unchanged."
 MSG_OPT_OUT = "Got it! We won't send you reminders about this again."
+SWITCH_FAILED = "Your home region couldn't be switched. Please try again."
 
 
 def _build_dm_blocks(f3_name: str, home_region_name: str, other_region_name: str, new_region_id: int) -> list:
@@ -252,16 +257,28 @@ def _get_user_from_body(body: dict) -> tuple[Optional[User], Optional[SlackUser]
 
 
 def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
-    """Handle the 'Yes, switch!' button — update the user's home_region_id."""
+    """Handle the 'Yes, switch!' button: save the new home region through the API as the member who tapped it.
+
+    A refused save (400, 404, 409) tells the member the API's reason and leaves the DM's buttons in place; any
+    other API failure reaches the shared handler."""
     new_region_id = int(body["actions"][0]["value"])
     user_record, _ = _get_user_from_body(body)
     if not user_record:
         logger.error("Could not find user for home region switch action")
         return
 
+    try:
+        save_profile(user_record.id, {"homeRegionId": new_region_id})
+    except F3ApiError as error:
+        if error.status_code not in (400, 404, 409):
+            raise
+        message, summary = describe_refusal(error, {}, SWITCH_FAILED)
+        logger.warning(f"slackbot.home_region_nudge.switch_refused status={error.status_code} {summary}")
+        send_error_response(body, client, message)
+        return
+
     region = DbManager.get(Org, new_region_id)
     region_name = region.name if region else f"Region {new_region_id}"
-    DbManager.update_record(User, user_record.id, {User.home_region_id: new_region_id})
 
     msg = MSG_SWITCHED.format(new_region_name=region_name)
     try:
