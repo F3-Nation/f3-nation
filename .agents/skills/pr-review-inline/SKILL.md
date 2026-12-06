@@ -179,11 +179,12 @@ git diff --shortstat <DIFF_BASE> HEAD
 git diff <DIFF_BASE> HEAD
 ```
 
-Without `--rereview`, run Step 4's two fetches in the same command as this diff, so the diff
-and the existing comments arrive in one result: neither depends on the other, and every
-separate command sends this session's whole context again. With `--rereview` those fetches have
-already run, because they decide where the diff starts; don't repeat them. Either way, write
-the summary from the diff alone.
+Without `--rereview`, run the two existing-feedback fetches (the PR's inline comments and its
+conversation comments) in the same command as this diff, so the diff and the existing comments
+arrive in one result: neither depends on the other, and every separate command sends this
+session's whole context again. With `--rereview` those fetches have already run, because they
+decide where the diff starts; don't repeat them. Either way, write the summary from the diff
+alone.
 
 Every claim in this summary traces to a specific hunk. If the diff does not show it, it is not
 in the summary.
