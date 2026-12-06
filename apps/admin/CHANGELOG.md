@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.14.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.1...admin@2.14.0) (2026-12-06)
+
+
+### Features
+
+* **admin,auth,me:** report server errors to PostHog ([#1880](https://github.com/F3-Nation/f3-nation/issues/1880)) ([54421c8](https://github.com/F3-Nation/f3-nation/commit/54421c82892fd7ad86309d5ac2dc063daa1616f5))
+* **admin:** let editors clear position org level ([#2009](https://github.com/F3-Nation/f3-nation/issues/2009)) ([8475998](https://github.com/F3-Nation/f3-nation/commit/84759986bedb152bef35f30e20326dab45a08da5))
+* **admin:** show the API's reason in the user modal's not-authorized toast ([#1997](https://github.com/F3-Nation/f3-nation/issues/1997)) ([ecbe8ab](https://github.com/F3-Nation/f3-nation/commit/ecbe8abf94dcc1d745276fdd8cb1da108910d9c9))
+
+
+### Bug Fixes
+
+* **admin:** preserve organization drafts across background reloads ([#1975](https://github.com/F3-Nation/f3-nation/issues/1975)) ([8800098](https://github.com/F3-Nation/f3-nation/commit/88000988c725a901fd45784439567c70665658ef))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/validators bumped to 0.6.2
+
 ## [2.13.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.0...admin@2.13.1) (2026-12-01)
 
 

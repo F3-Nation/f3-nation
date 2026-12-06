@@ -1,5 +1,26 @@
 # Changelog
 
+## [7.12.2](https://github.com/F3-Nation/f3-nation/compare/map@7.12.1...map@7.12.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **map,observability:** upload PostHog source maps at build time ([#1886](https://github.com/F3-Nation/f3-nation/issues/1886)) ([8bbf438](https://github.com/F3-Nation/f3-nation/commit/8bbf4383513b215b735c98446f8d9d9685ec69b4))
+* **map:** don't show an email error on the sign-in page before the user types ([#1998](https://github.com/F3-Nation/f3-nation/issues/1998)) ([b6564da](https://github.com/F3-Nation/f3-nation/commit/b6564da4f1071a47dc6aebb66ba34c2a41d5b097))
+* **map:** stop search results borrowing another AO's logo ([#1850](https://github.com/F3-Nation/f3-nation/issues/1850)) ([47e8dfd](https://github.com/F3-Nation/f3-nation/commit/47e8dfdc7665c30f964afa9b8e524b455b07e14e))
+* **map:** use next/link for internal links on the auth error page ([#1995](https://github.com/F3-Nation/f3-nation/issues/1995)) ([a036a1d](https://github.com/F3-Nation/f3-nation/commit/a036a1d1cd4ac6e57c42af41054b3df5edcc4e76))
+* **slackbot:** clear explicitly emptied AO descriptions ([#1958](https://github.com/F3-Nation/f3-nation/issues/1958)) ([ee7aa87](https://github.com/F3-Nation/f3-nation/commit/ee7aa8771f78d5277bfd1e8662840453fd482275))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/auth bumped to 0.3.3
+    * @acme/logger bumped to 0.4.0
+    * @acme/validators bumped to 0.6.2
+
 ## [7.12.1](https://github.com/F3-Nation/f3-nation/compare/map@7.12.0...map@7.12.1) (2026-12-01)
 
 

@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.0.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.19.1...pkg-api@1.0.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** `attendanceTypeIds` is rejected on POST /v1/attendance, POST /v1/attendance/actual and PATCH /v1/attendance/{attendanceId}/types; send `attendanceType` (`pax`, `q` or `co_q`). The attendance read no longer returns `attendanceTypes`; read `attendanceType`.
+
+### Features
+
+* **admin:** let editors clear position org level ([#2009](https://github.com/F3-Nation/f3-nation/issues/2009)) ([8475998](https://github.com/F3-Nation/f3-nation/commit/84759986bedb152bef35f30e20326dab45a08da5))
+* **api,slackbot:** save Slack profile edits through the API as the member ([#1873](https://github.com/F3-Nation/f3-nation/issues/1873)) ([0755664](https://github.com/F3-Nation/f3-nation/commit/07556647a93e468b2277ae34aae0d4c2c05215be))
+* **api:** remove numeric attendance type ids from the attendance endpoints ([#2013](https://github.com/F3-Nation/f3-nation/issues/2013)) ([75fa2ab](https://github.com/F3-Nation/f3-nation/commit/75fa2ab00d96134b71bf86cd556a0cd302b55437))
+* **db:** add a CLI that repairs future dates that drifted from their series ([#1915](https://github.com/F3-Nation/f3-nation/issues/1915)) ([722e00f](https://github.com/F3-Nation/f3-nation/commit/722e00f3b138288f2aab70bf14f3d1575c6ecd7f))
+
+
+### Bug Fixes
+
+* **api,db:** reset the characterization suite's own test database ([#1977](https://github.com/F3-Nation/f3-nation/issues/1977)) ([b83801b](https://github.com/F3-Nation/f3-nation/commit/b83801b5ed25ecfa50b5ead3ef23763f38125919))
+* **api:** remove test:org-hierarchy script pointing at a missing file ([#1967](https://github.com/F3-Nation/f3-nation/issues/1967)) ([#1968](https://github.com/F3-Nation/f3-nation/issues/1968)) ([6cb4046](https://github.com/F3-Nation/f3-nation/commit/6cb40466224d0af1f340e6b23c56916e8cfccac7))
+* **db,api,slackbot,db-python:** allow one planned Q per event instance ([#1991](https://github.com/F3-Nation/f3-nation/issues/1991)) ([ee1ceb7](https://github.com/F3-Nation/f3-nation/commit/ee1ceb734015ca708ac75d2e7dffd56442042eb1))
+* **slackbot:** clear explicitly emptied AO descriptions ([#1958](https://github.com/F3-Nation/f3-nation/issues/1958)) ([ee7aa87](https://github.com/F3-Nation/f3-nation/commit/ee7aa8771f78d5277bfd1e8662840453fd482275))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.3
+    * @acme/db bumped to 0.13.1
+    * @acme/logger bumped to 0.4.0
+    * @acme/validators bumped to 0.6.2
+
 ## [0.19.1](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.19.0...pkg-api@0.19.1) (2026-12-01)
 
 
