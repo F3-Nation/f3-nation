@@ -5,7 +5,6 @@ import os
 import re
 import threading
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Callable, Tuple
@@ -26,6 +25,7 @@ from infrastructure.api_client.exceptions import (
     F3ApiError,
     F3ApiNotFoundError,
 )
+from infrastructure.error_tracking import install_error_tracking
 from infrastructure.strava_credentials import StravaNotConnectedError
 from utilities.builders import SUBMISSION_WAIT_VIEW, add_debug_form, add_loading_form, send_error_response
 from utilities.constants import ENABLE_DEBUGGING, LOCAL_DEVELOPMENT, SOCKET_MODE, is_production_deployment
@@ -85,6 +85,8 @@ if LOCAL_DEVELOPMENT:
 else:
     handler = StructuredLogHandler()
     setup_logging(handler, log_level=logging_level)
+# Sends ERROR records to PostHog; does nothing without POSTHOG_KEY or when SLACKBOT_ENV is local/test.
+install_error_tracking(app="slackbot")
 check_encryption_key()
 
 _app = None
@@ -217,7 +219,6 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             end_time = time.time()
             logger.info(f"Function {run_function.__name__} took {end_time - start_time:.2f} seconds to run.")
         except Exception as exc:
-            tb_str = "".join(traceback.format_exception(None, exc, exc.__traceback__))
             send_error_response(
                 body=body,
                 client=client,
@@ -235,7 +236,13 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                     exc.response.get("error"),
                 )
             else:
-                logger.error(tb_str)
+                # exc_info keeps the full traceback in Cloud Logging and gives PostHog the real stack.
+                logger.error(
+                    "slack.handler.failed type=%s handler=%s",
+                    request_type,
+                    getattr(run_function, "__name__", type(run_function).__name__),
+                    exc_info=exc,
+                )
     else:
         ack()
         logger.warning(
