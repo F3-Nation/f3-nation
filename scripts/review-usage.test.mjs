@@ -477,7 +477,7 @@ test("only the review skills' exact names count, and only they are printed", () 
     ),
     null,
   );
-  for (const skill of ["pr-review-inline", "pr-review-inline-multi-agent"]) {
+  for (const skill of ["pr-review-inline", "pr-local-test"]) {
     assert.equal(
       sessionRow(lines(command(skill, "42"), ...fourReplies())).skill,
       skill,

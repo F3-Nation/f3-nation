@@ -41,7 +41,7 @@ export const WEIGHTS = {
 const MIN_MAIN_CALLS = 4;
 
 // Exact names only: the skill name is printed in the report.
-const SKILL = "(pr-review-inline-multi-agent|pr-review-inline|pr-local-test)";
+const SKILL = "(pr-review-inline|pr-local-test)";
 const COMMAND_RE = new RegExp(
   `<command-name>/?${SKILL}</command-name>(?:[\\s\\S]*?<command-args>([^<]*)</command-args>)?`,
 );
