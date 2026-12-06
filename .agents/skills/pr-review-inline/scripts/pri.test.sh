@@ -4,10 +4,12 @@
 # /tmp/pr-review-inline state is touched. Covers:
 #   - pick_depth: the seat tier each kind of diff gets, both sides of every threshold
 #   - diff_ranges and nearest_line: the changed lines a comment can move to
-#   - prepare: pinned refs, a detached worktree, gating, the claim, and the --rereview checkpoint
+#   - prepare: pinned refs, a detached worktree, gating, the claim, and the --rereview checkpoint;
+#     one posting run per PR, and no assignee on a PR that is closed or whose setup failed
 #   - briefs: every placeholder filled from the skill's own files, lanes split across seats
-#   - post: dry-run and pinned runs refuse, a 422 moves to the nearest changed line, a rerun
-#     never double-posts, and an empty review posts the clean comment
+#   - post: dry-run and pinned runs refuse, a moved head stops it, a 422 moves prose to the
+#     nearest changed line and never a suggestion, a rerun never double-posts, and an empty
+#     review posts the clean comment the user was shown
 #   - cleanup: worktree, refs and run directory removed, ledger written once
 # Missing prerequisites (jq, git) fail the test.
 # Run directly: bash .agents/skills/pr-review-inline/scripts/pri.test.sh
@@ -142,6 +144,22 @@ git push -q origin "feature:refs/pull/7/head"
 git checkout -q main
 
 mkdir "$work/bin"
+# With PRI_TEST_OLD_GIT set, git behaves like a version that can't merge trees in memory.
+REAL_GIT=$(command -v git)
+export REAL_GIT
+cat >"$work/bin/git" <<'STUB'
+#!/usr/bin/env bash
+if [ -n "${PRI_TEST_OLD_GIT:-}" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = merge-tree ]; then
+      echo "usage: git merge-tree <base-tree> <branch1> <branch2>" >&2
+      exit 129
+    fi
+  done
+fi
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$work/bin/git"
 cat >"$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers only the calls pri.sh makes. State comes from files in $GH_STUB.
@@ -149,9 +167,10 @@ echo "$*" >>"$GH_STUB/calls.log"
 case "$1 $2" in
   "repo view") echo "acme/app" ;;
   "pr view")
-    if [[ "$*" == *"--jq .headRefOid"* ]]; then cat "$GH_STUB/head"; else
-      printf '{"number":7,"headRefOid":"%s","baseRefName":"main","state":"OPEN","url":"https://github.com/acme/app/pull/7","author":{"login":"%s"},"assignees":[%s]}\n' \
-        "$(cat "$GH_STUB/head")" "$(cat "$GH_STUB/author")" "$(cat "$GH_STUB/assignees")"
+    if [[ "$*" == *"--jq .headRefOid"* ]]; then cat "$GH_STUB/head"
+    elif [[ "$*" == *"--jq .mergeable"* ]]; then cat "$GH_STUB/mergeable"; else
+      printf '{"number":7,"headRefOid":"%s","baseRefName":"main","state":"%s","url":"https://github.com/acme/app/pull/7","author":{"login":"%s"},"assignees":[%s]}\n' \
+        "$(cat "$GH_STUB/head")" "$(cat "$GH_STUB/state")" "$(cat "$GH_STUB/author")" "$(cat "$GH_STUB/assignees")"
     fi ;;
   "pr edit") exit 0 ;;
   "api user") echo "reviewer" ;;
@@ -164,7 +183,9 @@ case "$1 $2" in
       echo "https://github.com/acme/app/pull/7#r$line"
     else cat "$GH_STUB/inline.jsonl"; fi ;;
   "api repos/acme/app/issues/7/comments")
-    if [[ "$*" == *"body=@"* ]]; then echo "https://github.com/acme/app/pull/7#clean"; else cat "$GH_STUB/conversation.jsonl"; fi ;;
+    if [[ "$*" == *"body=@"* ]]; then echo "https://github.com/acme/app/pull/7#clean"
+    elif [ -f "$GH_STUB/conversation-error" ]; then cat "$GH_STUB/conversation-error" >&2; exit 1
+    else cat "$GH_STUB/conversation.jsonl"; fi ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 STUB
@@ -173,11 +194,15 @@ export GH_STUB="$work/stub" PATH="$work/bin:$PATH"
 mkdir "$GH_STUB"
 echo "$head_sha" >"$GH_STUB/head"
 echo author1 >"$GH_STUB/author"
+echo OPEN >"$GH_STUB/state"
+echo MERGEABLE >"$GH_STUB/mergeable"
 : >"$GH_STUB/assignees"
 printf 'MEMBER\tfalse\n' >"$GH_STUB/assoc"
 : >"$GH_STUB/inline.jsonl"
 : >"$GH_STUB/conversation.jsonl"
 val() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
+# How many comments the stub was asked to post, inline and conversation together.
+posts() { grep -c 'body=@' "$GH_STUB/calls.log"; }
 
 out=$(bash "$pri" prepare 7 2>&1)
 run=$(val "$out" RUN_DIR)
@@ -217,9 +242,27 @@ echo 30 >"$GH_STUB/reject-line"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
 assert_contains "a finding posts on its line" "POSTED 01.md https://github.com/acme/app/pull/7#r2" "$out"
 assert_contains "a 422 moves the comment to the nearest changed line" "POSTED 02.md https://github.com/acme/app/pull/7#r4 (moved from line 30 to 4" "$out"
+assert_contains "a comment goes to the reviewed commit, file, line and side, with its own body" \
+  "-F body=@$run/bodies/01.md -f commit_id=$head_sha -f path=src/a.ts -F line=2 -f side=RIGHT --jq" "$(cat "$GH_STUB/calls.log")"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
 assert_contains "a second post run doesn't post again" "ALREADY_POSTED 01.md" "$out"
 assert_eq "nothing is posted twice" "POSTED_COUNT=0" "$(printf '%s\n' "$out" | grep POSTED_COUNT)"
+mkbody 05.md
+echo '[{"file":"05.md","path":"src/a.ts","line":2,"start_line":1,"side":"LEFT"}]' >"$run/findings.json"
+bash "$pri" post "$run" --signature "Test Model" >/dev/null 2>&1
+assert_contains "a multi-line comment on removed code keeps its range and side" \
+  "-F body=@$run/bodies/05.md -f commit_id=$head_sha -f path=src/a.ts -F line=2 -f side=LEFT -F start_line=1 -f start_side=LEFT" "$(cat "$GH_STUB/calls.log")"
+posts_before=$(posts)
+printf 'not a line number\n' >"$work/secret.txt"
+for bad in "\"@$work/secret.txt\"" 2 0 1.5; do
+  echo "[{\"file\":\"05.md\",\"path\":\"src/a.ts\",\"line\":2,\"start_line\":$bad,\"side\":\"LEFT\"}]" >"$run/findings.json"
+  out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+  assert_contains "start_line $bad is refused" "start_line, when given, a smaller one" "$out"
+done
+echo '[{"file":"05.md","path":"src/a.ts","line":"@x","side":"LEFT"}]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_contains "a line that isn't a number is refused" "needs path, line and side" "$out"
+assert_eq "a refused finding sends nothing to GitHub" "$posts_before" "$(posts)"
 printf 'no marker\n\n_written by Test Model_\n' >"$run/bodies/03.md"
 echo '[{"file":"03.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
@@ -280,6 +323,9 @@ mkbody 01.md
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
 bash "$pri" cleanup "$run" --keep-drafts >/dev/null 2>&1
 assert_eq "a dry run nobody approved adds no ledger line" 1 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "drafts nobody was shown can't be approved" "post --preview first" "$out"
+bash "$pri" post "$run" --signature "Test Model" --preview >/dev/null 2>&1
 bash "$pri" post "$run" --signature "Test Model" --approved >/dev/null 2>&1
 bash "$pri" cleanup "$run" >/dev/null 2>&1
 assert_eq "an approved and posted dry run adds its ledger line" 2 "$(wc -l <"$PR_TRIAGE_LEDGER" | tr -d ' ')"
@@ -292,6 +338,129 @@ assert_eq "another reviewer's claim is reported, not replaced" "already assigned
 assert_eq "no assignee call is made over another reviewer" "$edits_before" "$(grep -c '^pr edit' "$GH_STUB/calls.log")"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
 : >"$GH_STUB/assignees"
+
+# one posting run per PR
+out=$(bash "$pri" prepare 7 2>&1)
+run=$(val "$out" RUN_DIR)
+out=$(bash "$pri" prepare 7 2>&1)
+assert_eq "a second posting run on the same PR is refused" 1 "$?"
+assert_contains "the refusal names the run that has the PR" "already reviewing PR 7 to post on it: $run" "$out"
+assert_eq "the first run is left as it was" "yes yes" "$([ -d "$run/wt" ] && echo yes) $([ -f "$run/state.json" ] && echo yes)"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+dry_run=$(val "$out" RUN_DIR)
+assert_eq "a dry run can start beside a posting run" true "$(val "$out" DRY_RUN)"
+mkbody 01.md
+cp "$run/bodies/01.md" "$dry_run/bodies/01.md"
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$dry_run/findings.json"
+bash "$pri" post "$dry_run" --signature "Test Model" --preview >/dev/null 2>&1
+out=$(bash "$pri" post "$dry_run" --signature "Test Model" --approved 2>&1)
+assert_contains "a dry run's drafts wait for the posting run to finish" "another run is reviewing PR 7" "$out"
+bash "$pri" cleanup "$dry_run" >/dev/null 2>&1
+assert_eq "another PR in the same repository can be claimed" ok "$(claim_take acme/app 8 "$work/other-run" && echo ok)"
+claim_release acme/app 8 "$work/other-run"
+
+# the author pushes while the reviewers work
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+posts_before=$(posts)
+echo "$first_sha" >"$GH_STUB/head"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_eq "posting stops when the author has pushed" 4 "$?"
+assert_contains "posting says the head moved" "HEAD_MOVED=$first_sha" "$out"
+echo '[]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_eq "a clean review stops too when the author has pushed" 4 "$?"
+assert_eq "nothing is posted for a review of an older head" "$posts_before" "$(posts)"
+echo "$head_sha" >"$GH_STUB/head"
+
+# a suggestion is never moved to another line
+# shellcheck disable=SC2016 # the backticks are markdown, not a command
+printf '**🟡 Suggestion** · correctness\n\nText.\n\n```suggestion\nfour\n```\n\n<!-- pr-review-inline -->\n\n_written by Test Model_\n' >"$run/bodies/02.md"
+echo '[{"file":"02.md","path":"src/a.ts","line":30,"side":"RIGHT"}]' >"$run/findings.json"
+posts_before=$(posts)
+out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
+assert_eq "post fails when a suggestion's lines are rejected" 3 "$?"
+assert_contains "a rejected suggestion is skipped" "SKIPPED 02.md src/a.ts:30" "$out"
+assert_eq "a rejected suggestion is tried once, on its own lines" "$((posts_before + 1))" "$(posts)"
+
+# a ref git can't delete keeps the run for another cleanup
+ref=$(jq -r .ref "$run/state.json")
+: >"$work/repo/.git/$ref.lock"
+out=$(bash "$pri" cleanup "$run" 2>&1)
+assert_eq "cleanup fails when a ref can't be deleted" 1 "$?"
+assert_contains "cleanup says which ref is left" "REFS_REMOVED=no" "$out"
+assert_eq "the run's state is kept for a retry" yes "$([ -f "$run/state.json" ] && echo yes || echo no)"
+rm -f "$work/repo/.git/$ref.lock"
+out=$(bash "$pri" cleanup "$run" 2>&1)
+assert_contains "the retry keeps the undelivered draft" "UNDELIVERED=1" "$out"
+assert_eq "the retry deletes both refs" "" "$(git for-each-ref refs/pr-review-inline)"
+rm -rf "$run"
+out=$(bash "$pri" prepare 7 2>&1)
+assert_eq "cleanup frees the PR for the next posting run" 0 "$?"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+# a PR that isn't open, or a prepare that fails, is never assigned
+edits_before=$(grep -c '^pr edit' "$GH_STUB/calls.log")
+echo MERGED >"$GH_STUB/state"
+out=$(bash "$pri" prepare 7 2>&1)
+assert_eq "a merged PR isn't assigned" "skipped (the PR is MERGED)" "$(val "$out" ASSIGNEE)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+echo OPEN >"$GH_STUB/state"
+echo 0000000000000000000000000000000000000000 >"$GH_STUB/head"
+out=$(bash "$pri" prepare 7 2>&1)
+assert_contains "a posting run stops when the fetched head isn't the PR's" "head moved" "$out"
+echo "$head_sha" >"$GH_STUB/head"
+echo "gh: API rate limit exceeded (HTTP 403)" >"$GH_STUB/conversation-error"
+out=$(bash "$pri" prepare 7 2>&1)
+assert_eq "prepare fails when the conversation can't be read" 1 "$?"
+assert_contains "the failure carries GitHub's own message" "couldn't read the PR's conversation: gh: API rate limit exceeded" "$out"
+assert_eq "no assignee call is made for a closed PR or a failed prepare" "$edits_before" "$(grep -c '^pr edit' "$GH_STUB/calls.log")"
+assert_eq "a failed posting run leaves nothing behind, its claim included" "0 " \
+  "$(find "$PRI_ROOT" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ') $(git for-each-ref refs/pr-review-inline)"
+echo "gh: Not Found (HTTP 404)" >"$GH_STUB/conversation-error"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_eq "a repository with no conversation endpoint is reviewed without it" unavailable "$(val "$out" CONVERSATION_COMMENTS)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+rm -f "$GH_STUB/conversation-error"
+
+# a git that can't check for conflicts itself asks GitHub, for the current head only
+export PRI_TEST_OLD_GIT=1
+echo CONFLICTING >"$GH_STUB/mergeable"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_eq "GitHub's answer stands in for the local conflict check" conflicting "$(val "$out" CONFLICTS)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+echo UNKNOWN >"$GH_STUB/mergeable"
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+assert_eq "no answer from either is unknown, not clean" unknown "$(val "$out" CONFLICTS)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+echo MERGEABLE >"$GH_STUB/mergeable"
+out=$(bash "$pri" prepare 7 --at "$first_sha" 2>&1)
+assert_eq "GitHub's answer isn't used for an earlier commit" unknown "$(val "$out" CONFLICTS)"
+bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+unset PRI_TEST_OLD_GIT
+
+# a dry run's clean comment is shown before it is approved, and declining every finding posts nothing
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+echo '[]' >"$run/findings.json"
+out=$(bash "$pri" post "$run" --signature "Test Model" --preview 2>&1)
+assert_contains "a clean dry run shows the comment it would post" "**pr-review-inline found no issues** at commit \`$head_sha\`." "$out"
+posts_before=$(posts)
+out=$(bash "$pri" post "$run" --approved 2>&1)
+assert_contains "the approved clean comment is posted" "CLEAN_COMMENT https://github.com/acme/app/pull/7#clean" "$out"
+assert_eq "it is the comment that was shown" "_written by Test Model_" "$(tail -1 "$run/bodies/clean.md")"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+mkbody 01.md
+echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
+bash "$pri" post "$run" --signature "Test Model" --preview >/dev/null 2>&1
+echo '[]' >"$run/findings.json"
+posts_before=$(posts)
+out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
+assert_contains "declining every finding is not a clean review" "NOTHING_APPROVED" "$out"
+assert_eq "declining every finding posts nothing" "$posts_before" "$(posts)"
+assert_eq "declining every finding is not recorded as a review" false "$(jq -r .complete "$run/state.json")"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
 
 # gating
 printf 'CONTRIBUTOR\tfalse\n' >"$GH_STUB/assoc"
@@ -307,6 +476,8 @@ mkbody 01.md
 echo '[{"file":"01.md","path":"src/a.ts","line":2,"side":"RIGHT"}]' >"$run/findings.json"
 out=$(bash "$pri" post "$run" --signature "Test Model" 2>&1)
 assert_contains "a dry run posts nothing without approval" "dry run" "$out"
+out=$(bash "$pri" post "$run" --signature "Test Model" --preview 2>&1)
+assert_eq "a preview counts the drafts and posts nothing" "DRAFTS=1" "$out"
 echo "$first_sha" >"$GH_STUB/head"
 out=$(bash "$pri" post "$run" --signature "Test Model" --approved 2>&1)
 assert_contains "approved drafts stop when the author has pushed" "HEAD_MOVED=$first_sha" "$out"
@@ -364,13 +535,18 @@ assert_eq "--rereview starts from this account's last reviewed commit" "$first_s
 assert_eq "the re-review diff holds only the newer commit" 1 "$(grep -c '^+[A-Za-z]' "$run/diff.patch")"
 bash "$pri" cleanup "$run" >/dev/null 2>&1
 jq -c '.user = "someone-else"' "$GH_STUB/inline.jsonl" >"$work/c2.jsonl" && cp "$work/c2.jsonl" "$GH_STUB/inline.jsonl"
+main_sha=$(git rev-parse main)
+out=$(bash "$pri" prepare 7 --at "$first_sha" --rereview 2>&1)
+assert_contains "--at and --rereview can't be combined" "--at can't be combined with --rereview" "$out"
 out=$(bash "$pri" prepare 7 --rereview --dry-run 2>&1)
-assert_eq "someone else's marker is not a checkpoint" "$(val "$out" MERGE_BASE)" "$(val "$out" DIFF_BASE)"
+assert_eq "prepare succeeds with someone else's marker on the PR" 0 "$?"
+assert_eq "someone else's marker is not a checkpoint" "$main_sha" "$(val "$out" DIFF_BASE)"
 assert_contains "existing comments are listed for the reviewers" "src/a.ts:2 — @someone-else: x" "$(cat "$(val "$out" EXISTING)")"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 jq -c '.user = "reviewer" | .body = "x\n<!-- pr-review-inline-incomplete -->"' "$GH_STUB/inline.jsonl" >"$work/c3.jsonl" && cp "$work/c3.jsonl" "$GH_STUB/inline.jsonl"
 out=$(bash "$pri" prepare 7 --rereview --dry-run 2>&1)
-assert_eq "an incomplete run is not a checkpoint" "$(val "$out" MERGE_BASE)" "$(val "$out" DIFF_BASE)"
+assert_eq "prepare succeeds with an incomplete run's marker on the PR" 0 "$?"
+assert_eq "an incomplete run is not a checkpoint" "$main_sha" "$(val "$out" DIFF_BASE)"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
 
 # a renamed file is classified by both of its real paths
@@ -386,6 +562,36 @@ out=$(bash "$pri" prepare 7 --dry-run 2>&1)
 assert_eq "moving a script out of scripts/ is still a scripts change" two "$(val "$out" DEPTH)"
 assert_eq "a moved file's unchanged lines don't count toward the size" 0 "$(sed -n "s/^LINES=//p" "$(val "$out" RUN_DIR)/depth.env")"
 bash "$pri" cleanup "$(val "$out" RUN_DIR)" >/dev/null 2>&1
+
+# two correctness seats each get real work, or correctness stays one seat
+git checkout -q -b big main
+seq 1 1100 >src/big.ts && git add src/big.ts && git commit -qm "one big file"
+git push -q origin "+big:refs/pull/7/head"
+git rev-parse HEAD >"$GH_STUB/head"
+git checkout -q main
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "one file holding the whole diff keeps correctness as one seat" \
+  "correctness access failure-paths tests docs-truth" "$(val "$out" SEATS)"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
+git checkout -q big
+seq 1 700 >src/x.ts && seq 1 600 >src/y.ts && seq 1 5000 >pnpm-lock.yaml
+git rm -q src/big.ts && git mv src/a.ts src/renamed.ts
+git add . && git commit -qm "two files, a lockfile and a move"
+git push -q origin "+big:refs/pull/7/head"
+git rev-parse HEAD >"$GH_STUB/head"
+git checkout -q main
+out=$(bash "$pri" prepare 7 --dry-run 2>&1)
+run=$(val "$out" RUN_DIR)
+assert_eq "a large diff across files splits correctness" \
+  "correctness-a correctness-b access failure-paths tests docs-truth" "$(val "$out" SEATS)"
+echo "Adds numbered files." >"$run/description.md"
+bash "$pri" briefs "$run" >/dev/null 2>&1
+assert_eq "the first correctness seat gets the lockfile, the moved file and half the real lines" \
+  $'- pnpm-lock.yaml\n- src/renamed.ts\n- src/x.ts' "$(grep -E '^- (src/|pnpm-lock)' "$run/brief-correctness-a.md")"
+assert_eq "the second correctness seat gets the rest, not an empty list" \
+  "- src/y.ts" "$(grep -E '^- (src/|pnpm-lock)' "$run/brief-correctness-b.md")"
+bash "$pri" cleanup "$run" >/dev/null 2>&1
 
 # a pinned run with no earlier review cuts off at the next commit that follows the pinned one,
 # not at an older commit a merge brought in

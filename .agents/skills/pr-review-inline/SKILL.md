@@ -41,7 +41,7 @@ Options the user may pass:
   user then approves.
 - `--rereview`: review only the commits since this account's last review of the PR.
 - `--at <commit>`: review the PR as it stood at an earlier commit. Always a dry run, and its
-  drafts can never be posted.
+  drafts can never be posted. It can't be combined with `--rereview`.
 - Review aspects to focus on.
 
 How deep the review goes is not an option. If the request asks for a deep, full, quick or
@@ -53,6 +53,9 @@ shallow review, say that the skill picks the depth from the diff, and carry on.
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `git`, `gh` (`gh auth status`), `jq` | The helper stops and names the tool. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux).                                                                                         |
 | A sub-agent tool                     | Continue, and tell the user now that each reviewer will run as a pass in this session rather than in its own context. "Run the reviewers" says how to keep those passes independent; the report says it happened. |
+
+The helper checks for merge conflicts with Git 2.38 or newer. With an older Git it asks GitHub
+instead, which answers only for the PR's current head and doesn't name the conflicting files.
 
 A sub-agent tool is any tool that starts a new agent with its own empty context and only the
 prompt you give it. Claude Code calls it the Agent tool; other agents name it differently, and
@@ -75,15 +78,21 @@ Stay in the user's checkout for the whole run. Read the PR's files by absolute p
 ```
 
 Omit the PR to use the current branch's. One command runs the GitHub pre-flight (read access
-for a dry run, write access otherwise), claims the PR with the assignee field, fetches the PR
-head and its base into refs of this run's own, checks the head out in a detached worktree,
-saves the diff and the comments already on the PR, and picks the reviewers. A PR URL in another
-repository (a private security-advisory fork, for example) works the same way.
+for a dry run, write access otherwise), fetches the PR head and its base into refs of this
+run's own, checks the head out in a detached worktree, saves the diff and the comments already
+on the PR, picks the reviewers, and last of all claims the PR with the assignee field. A PR URL
+in another repository (a private security-advisory fork, for example) works the same way.
 
 Read its output before going on:
 
-- **It failed.** Show the user its message and stop. Nothing is left behind.
-- **`PR_STATE` isn't `OPEN`:** say so and ask whether to continue.
+- **It failed.** Show the user its message and stop. Nothing is left behind, and the PR isn't
+  assigned. If it says another run is already reviewing the PR to post on it, that run is
+  another session's: leave it alone, and offer a `--dry-run` or to wait.
+- **`PR_STATE` isn't `OPEN`:** say so and ask whether to continue. The helper doesn't assign a
+  PR that isn't open.
+- **`CONVERSATION_COMMENTS=unavailable`:** the repository has no conversation comments to read
+  (Issues are turned off on some advisory forks), so only the inline comments were checked for
+  existing feedback. Say so in the report.
 - **`ASSIGNEE=already assigned to <login>`:** another reviewer has the PR. Tell the user who,
   and ask whether to continue. Never remove an assignee.
 - **`GATED`** is anything but `no`: the PR is from a fork or an outside contributor, or the
@@ -92,7 +101,8 @@ Read its output before going on:
 - **`REREVIEW`** says which commit the diff starts from, or that no earlier review could be
   used and the whole PR is under review.
 - **`BEHIND`, `CONFLICTS`, `CONFLICT_FILES`** go in the report. Neither stops the review, and
-  the branch is the author's to update.
+  the branch is the author's to update. `CONFLICTS=unknown` means nobody checked: report it as
+  unknown, never as a clean merge.
 
 `prepare` doesn't fetch the PR's title or body. Don't fetch or open them before the stated-intent step.
 
@@ -155,7 +165,7 @@ problem it was told to skip.
 | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Prose only, not gated                                                                                          | One, with the `docs-truth` lens                                            |
 | In another repository, or touching sign-in and permission files, a database schema, a migration or SQL         | Five, one per lens in [`lenses/`](lenses/)                                 |
-| More than 600 changed lines                                                                                    | Five; over 1,000 lines, `correctness` is split across two                  |
+| More than 600 changed lines                                                                                    | Five; over 1,000 lines across several files, `correctness` is split in two |
 | More than 200 changed lines, gated, or touching agent instructions, dependencies, scripts, env or build config | Two: `correctness`, `access` and `failure-paths`; `tests` and `docs-truth` |
 | Anything else                                                                                                  | One, with every lens                                                       |
 
@@ -290,12 +300,21 @@ or `[]` when nothing survived:
 <P> post "$RUN" --signature "<model name>" [--open-existing <N>] [--incomplete]
 ```
 
-It posts one comment per finding, each on its own file and line at `HEAD_SHA`, and prints a
-`POSTED` or `SKIPPED` line for each. A line GitHub rejects as outside the diff is moved to the
-nearest changed line in that file; if that fails too, the finding is skipped and goes in the
-report. When any comment didn't reach GitHub it exits 3: tell the user which ones and why, and
-don't treat the review as posted. Running it again posts only what hasn't been posted. Never post a review-summary
-comment.
+Always post with this command, never with another tool: it records which comments reached
+GitHub, and cleanup and a second `post` rely on that record.
+
+It first checks that the PR's head is still `HEAD_SHA`. If it prints `HEAD_MOVED` and exits 4,
+the author pushed while the review ran and nothing was posted: tell the user a line may have
+moved or been fixed, offer a `--rereview`, and add `--stale-ok` only if they still want these
+comments posted.
+
+Then it posts one comment per finding, each on its own file and line at `HEAD_SHA`, and prints
+a `POSTED` or `SKIPPED` line for each. A line GitHub rejects as outside the diff is moved to
+the nearest changed line in that file, unless the comment holds a `suggestion` block: a
+suggestion replaces exactly the lines it sits on, so it is skipped instead. A skipped finding
+goes in the report. When any comment didn't reach GitHub it exits 3: tell the user which ones
+and why, and don't treat the review as posted. Running it again posts only what hasn't been
+posted. Never post a review-summary comment.
 
 - **Clean review:** with an empty `findings.json`, it posts the one conversation comment that
   lets the author and `scripts/pr-triage.sh` see the review happened. Pass
@@ -307,16 +326,14 @@ comment.
   that [`comment-format.md`](comment-format.md#marker-and-signature) describes and pass
   `--incomplete`. No clean-review comment is posted, and neither `--rereview` nor
   `scripts/pr-triage.sh` counts the run. Say in the report which lanes still need reviewing.
-- **`--dry-run`:** don't run `post` yet. Show each drafted comment in full with its `path:line`
-  in the report, and run cleanup with `--keep-drafts` ("Cleanup and report"). When the user approves some or
-  all of them, trim `findings.json` to the approved ones and run `<P> post "$RUN" --approved`
-  with the same flags, then `<P> cleanup "$RUN"`. If it prints `HEAD_MOVED`, the author has
-  pushed since the review: tell the user a line may have moved or been fixed, offer a
-  `--rereview`, and post with `--stale-ok` only if they still want these comments. A run made
-  with `--at` refuses to post.
-
-If the agent has a dedicated inline-comment tool, it may replace `post` for the findings, with
-the same one-call-per-finding rule.
+- **`--dry-run`:** run `post` with `--preview` added. It checks the drafts and posts nothing;
+  for a clean review it prints the exact comment it would post. Show each drafted comment in
+  full with its `path:line` in the report, or the clean-review comment, and run cleanup with
+  `--keep-drafts` ("Cleanup and report"). When the user approves some or all of them, trim
+  `findings.json` to the approved ones and run `<P> post "$RUN" --approved` with the same
+  flags, then `<P> cleanup "$RUN"`. If the user approves none of a review's findings, nothing
+  is posted, the clean-review comment included: the review did find problems. A run made with
+  `--at` refuses to post.
 
 ## Step 8 — Cleanup and report
 
@@ -329,8 +346,9 @@ drafted bodies for a dry run awaiting approval, and it keeps them on its own, pr
 `UNDELIVERED=<n>`, when `post` left a comment unposted). When `PR_TRIAGE_LEDGER` is set, it appends the
 run only if `post` delivered every comment: a dry run nobody approved, or a run with a
 `SKIPPED` finding, is not recorded as a review. Pass `--incomplete` when a lane went unreviewed, so the run isn't recorded
-as a review. If it prints `WORKTREE_REMOVED=no`, don't work around it: give the user the path
-and the command it printed.
+as a review. If it prints `WORKTREE_REMOVED=no` or `REFS_REMOVED=no`, don't work around it:
+give the user what it printed. The run directory is kept, so the same cleanup command can be
+run again.
 
 Then give the user the final report in the conversation, in the order and with the sections
 [`report.md`](report.md) lists. Do not post the report to GitHub.

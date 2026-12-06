@@ -10,8 +10,9 @@
 #       write one filled reviewer brief per seat from description.md (and the optional
 #       requirements.md and focus.md) in the run directory
 #   bash pri.sh post <run-dir> --signature "<model name>" [--open-existing <n>] [--incomplete]
-#                    [--approved [--stale-ok]]
-#       post findings.json's comments one by one, or the clean-review comment when it is empty
+#                    [--preview | --approved] [--stale-ok]
+#       post findings.json's comments one by one, or the clean-review comment when it is empty;
+#       --preview checks the drafts of a dry run and shows the clean-review comment, posting nothing
 #   bash pri.sh cleanup <run-dir> [--keep-drafts] [--incomplete]
 #       remove the worktree and refs, delete the run directory, and write the triage ledger
 #       line when post delivered every comment
@@ -56,6 +57,46 @@ use_run() {
   [[ "$RUN_DIR" =~ $RUN_DIR_RE ]] || die "$RUN_DIR is not a pr-review-inline run directory"
   { [ ! -L "$RUN_DIR" ] && [ -d "$RUN_DIR" ] && [ -O "$RUN_DIR" ] && [ -f "$RUN_DIR/state.json" ]; } ||
     die "$RUN_DIR is missing or not yours"
+}
+
+# One run at a time may post to a PR: two would read the same existing comments and both
+# post the same findings. The claim is a directory, so taking it is atomic.
+claim_dir() { printf '%s/.claim-%s-%s' "$ROOT" "$(printf '%s' "$1" | tr '/' '_')" "$2"; } # repo pr
+
+# Prints the run directory holding the claim on $1 (repo) $2 (pr), or nothing.
+claim_holder() {
+  local dir other
+  dir=$(claim_dir "$1" "$2")
+  [ -d "$dir" ] || return 0
+  other=$(cat "$dir/run" 2>/dev/null) || other=""
+  # A claim with no run recorded yet belongs to a prepare that is starting right now.
+  [ -n "$other" ] || other="a run that is starting"
+  printf '%s\n' "$other"
+}
+
+# Takes the claim for run $3, or dies naming the run that has it. A claim whose run directory
+# is gone was left by a run that ended without cleanup, and is replaced.
+claim_take() {
+  local dir other
+  dir=$(claim_dir "$1" "$2")
+  if ! mkdir -m 700 "$dir" 2>/dev/null; then
+    other=$(claim_holder "$1" "$2")
+    if [ -n "$other" ] && [ ! -d "$other" ] && [ "$other" != "a run that is starting" ]; then
+      rm -rf "$dir"
+      mkdir -m 700 "$dir" 2>/dev/null || die "another run just claimed PR $2; run prepare again"
+    else
+      die "another run is already reviewing PR $2 to post on it: ${other:-unknown}. Finish or clean up that run first, or use --dry-run."
+    fi
+  fi
+  printf '%s\n' "$3" >"$dir/run"
+}
+
+# Releases the claim if run $3 holds it.
+claim_release() {
+  local dir
+  dir=$(claim_dir "$1" "$2")
+  [ "$(cat "$dir/run" 2>/dev/null)" = "$3" ] || return 0
+  rm -rf "$dir"
 }
 
 st() { jq -r "$1" "$RUN_DIR/state.json"; }
@@ -216,9 +257,12 @@ checkpoint() {
 PREPARE_RUN=""
 PREPARE_TOP=""
 PREPARE_REF=""
+PREPARE_CLAIM=""
 prepare_failed() {
   local rc=$?
   [ "$rc" -ne 0 ] && [ -n "$PREPARE_RUN" ] || return 0
+  # shellcheck disable=SC2086 # two words on purpose: the repository and the PR number
+  [ -z "$PREPARE_CLAIM" ] || claim_release $PREPARE_CLAIM "$PREPARE_RUN"
   git -C "$PREPARE_TOP" worktree remove --force "$PREPARE_RUN/wt" >/dev/null 2>&1 || true
   if [ -n "$PREPARE_REF" ]; then
     git -C "$PREPARE_TOP" update-ref -d "$PREPARE_REF" >/dev/null 2>&1 || true
@@ -247,6 +291,8 @@ cmd_prepare() {
         ;;
     esac
   done
+  # A pinned run hides this skill's earlier comments, which are what --rereview starts from.
+  { [ -z "$at" ] || [ "$rereview" = false ]; } || die "--at can't be combined with --rereview"
   need git gh jq
   local top here repo n rest
   top=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this from inside the repository"
@@ -294,6 +340,10 @@ cmd_prepare() {
     [ "$tries" -lt 20 ] || die "couldn't claim a run directory under $ROOT"
   done
   PREPARE_RUN="$run" PREPARE_TOP="$top" RUN_DIR="$run"
+  if [ "$dry" = false ]; then
+    claim_take "$repo" "$n" "$run"
+    PREPARE_CLAIM="$repo $n"
+  fi
 
   gh pr view "$n" --repo "$repo" --json number,headRefOid,baseRefName,state,url,author,assignees >"$run/pr.json" ||
     die "PR $n not found in $repo"
@@ -313,20 +363,6 @@ cmd_prepare() {
     esac
   else
     gated="author lookup failed"
-  fi
-
-  local assign others
-  others=$(jq -r --arg me "$me" --arg a "$author" '[.assignees[].login | select(. != $me and . != $a)] | join(",")' "$run/pr.json")
-  if [ "$dry" = true ]; then
-    assign="skipped (dry run)"
-  elif [ "$author" = "$me" ]; then
-    assign="skipped (self-review)"
-  elif [ -n "$others" ]; then
-    assign="already assigned to $others"
-  elif gh pr edit "$n" --repo "$repo" --add-assignee @me >/dev/null 2>&1; then
-    assign="assigned to you"
-  else
-    assign="failed"
   fi
 
   local ref="refs/pr-review-inline/$n-$id" src=origin
@@ -353,7 +389,17 @@ cmd_prepare() {
   case "$rc" in
     0) conflicts=none ;;
     1) conflicts=conflicting conflict_files=$(printf '%s\n' "$out" | sed -e 1d -e '/^$/,$d' | tr '\n' ' ') ;;
-    *) conflicts=unknown ;;
+    *)
+      # Git older than 2.38 can't do that merge. GitHub knows the answer for the PR's current
+      # head, though not which files conflict; for a pinned commit nothing does.
+      conflicts=unknown
+      if [ -z "$at" ]; then
+        case "$(gh pr view "$n" --repo "$repo" --json mergeable --jq .mergeable 2>/dev/null)" in
+          MERGEABLE) conflicts=none ;;
+          CONFLICTING) conflicts=conflicting ;;
+        esac
+      fi
+      ;;
   esac
   git -C "$top" worktree add -q --detach "$run/wt" "$ref"
 
@@ -361,11 +407,15 @@ cmd_prepare() {
     sha: .original_commit_id, at: .created_at, user: .user.login, reply: (.in_reply_to_id != null), body}' \
     >"$run/inline.jsonl" || die "couldn't read the PR's review comments"
   local conversation=ok
-  gh api "repos/$repo/issues/$n/comments" --paginate --jq '.[] | {at: .created_at, user: .user.login, body}' \
-    >"$run/conversation.jsonl" 2>/dev/null || {
+  if ! gh api "repos/$repo/issues/$n/comments" --paginate --jq '.[] | {at: .created_at, user: .user.login, body}' \
+    >"$run/conversation.jsonl" 2>"$run/.conversation-err"; then
+    # A repository with Issues turned off has no conversation endpoint. Any other failure
+    # (a rate limit, a dropped connection) would hide feedback the review must not repeat.
+    grep -qE 'HTTP (404|410)' "$run/.conversation-err" ||
+      die "couldn't read the PR's conversation: $(tr '\n' ' ' <"$run/.conversation-err" | cut -c1-200)"
     : >"$run/conversation.jsonl"
     conversation=unavailable
-  }
+  fi
   if [ -n "$at" ]; then
     # A pinned run reviews the PR as it stood then: drop this skill's own comments and anything
     # raised on a later commit, so the reviewers aren't told to skip what they should find.
@@ -418,12 +468,30 @@ cmd_prepare() {
     tolower($3) !~ /(^|\/)(pnpm-lock\.yaml|uv\.lock|package-lock\.json)}?$/ { n += ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2) }
     END { print n + 0 }')
   pick_depth "$gated" "$cross" "$sized" <"$run/numstat.tsv" >"$run/depth.env"
+  git -C "$top" -c core.quotepath=off diff --numstat -M "$diff_base" "$ref" | split_weights >"$run/split.tsv"
   local depth reason seats lines files
   depth=$(sed -n 's/^DEPTH=//p' "$run/depth.env")
   reason=$(sed -n 's/^DEPTH_REASON=//p' "$run/depth.env")
-  seats=$(sed -n 's/^SEATS=//p' "$run/depth.env")
+  seats=$(unsplit "$(sed -n 's/^SEATS=//p' "$run/depth.env")")
   lines=$(sed -n 's/^LINES=//p' "$run/depth.env")
   files=$(sed -n 's/^FILES=//p' "$run/depth.env")
+
+  # The claim on the PR is the last thing prepare does, so a run that never started leaves none.
+  local assign others
+  others=$(jq -r --arg me "$me" --arg a "$author" '[.assignees[].login | select(. != $me and . != $a)] | join(",")' "$run/pr.json")
+  if [ "$dry" = true ]; then
+    assign="skipped (dry run)"
+  elif [ "$state" != OPEN ]; then
+    assign="skipped (the PR is $state)"
+  elif [ "$author" = "$me" ]; then
+    assign="skipped (self-review)"
+  elif [ -n "$others" ]; then
+    assign="already assigned to $others"
+  elif gh pr edit "$n" --repo "$repo" --add-assignee @me >/dev/null 2>&1; then
+    assign="assigned to you"
+  else
+    assign="failed"
+  fi
 
   jq -n --arg repo "$repo" --argjson pr "$n" --arg top "$top" --arg ref "$ref" --arg head "$head_sha" \
     --arg merge_base "$merge_base" --arg diff_base "$diff_base" --arg gated "$gated" --arg depth "$depth" \
@@ -467,16 +535,49 @@ EOF
   cat "$run/numstat.tsv"
 }
 
-# Splits the changed files into two halves by changed lines, for the two correctness seats.
+# Reads `git diff --numstat -M` on stdin; prints weight<TAB>path per changed file, the weight
+# being the lines that size the review: a moved file counts only what changed in it, and a
+# lockfile counts nothing. A moved file is listed under its new path.
+split_weights() {
+  awk -F'\t' '
+    {
+      path = $3
+      if (match(path, /\{.* => .*\}/)) {
+        inner = substr(path, RSTART + 1, RLENGTH - 2); sub(/^.* => /, "", inner)
+        path = substr(path, 1, RSTART - 1) inner substr(path, RSTART + RLENGTH)
+        gsub(/\/\//, "/", path)
+      } else sub(/^.* => /, "", path)
+      n = ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2)
+      if (tolower(path) ~ /(^|\/)(pnpm-lock\.yaml|uv\.lock|package-lock\.json)$/) n = 0
+      printf "%d\t%s\n", n, path
+    }'
+}
+
+# Splits the changed files into two halves by weight, for the two correctness seats. A file
+# with no weight goes to the first half, so the second is empty unless it has real changes.
 split_files() { # $1: a|b
   awk -F'\t' -v want="$1" '
-    { n[NR] = ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2); p[NR] = $3; total += n[NR] }
+    { n[NR] = $1; p[NR] = $2; total += $1 }
     END {
       for (i = 1; i <= NR; i++) {
-        half = (acc * 2 < total ? "a" : "b"); acc += n[i]
+        half = (n[i] == 0 || acc * 2 < total ? "a" : "b"); acc += n[i]
         if (half == want) print "- " p[i]
       }
-    }' "$RUN_DIR/numstat.tsv"
+    }' "$RUN_DIR/split.tsv"
+}
+
+# One file can hold nearly all of a large diff. With nothing for a second correctness seat to
+# take, correctness stays one seat.
+unsplit() { # $1: the seats
+  case " $1 " in
+    *" correctness-b "*)
+      if [ -z "$(split_files b)" ]; then
+        printf '%s\n' "$1" | sed 's/correctness-a correctness-b/correctness/'
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s\n' "$1"
 }
 
 cmd_briefs() {
@@ -497,7 +598,7 @@ cmd_briefs() {
   if [ -n "$escalate" ] && [ "$(st .depth)" != five ]; then
     local lines
     lines=$(sed -n 's/^LINES=//p' "$RUN_DIR/depth.env")
-    st_set --arg r "$escalate" --arg s "$(seats_for five "$lines")" '.depth = "five" | .depth_reason = $r | .seats = $s'
+    st_set --arg r "$escalate" --arg s "$(unsplit "$(seats_for five "$lines")")" '.depth = "five" | .depth_reason = $r | .seats = $s'
   fi
   local template="$SKILL_DIR/reviewer-brief.md" lens_dir="$SKILL_DIR/lenses"
   [ -f "$template" ] || die "reviewer-brief.md is missing from $SKILL_DIR"
@@ -574,10 +675,11 @@ post_one() { # file path line side start_line -> prints the comment URL
 cmd_post() {
   use_run "${1:-}"
   shift
-  local approved=false stale_ok=false incomplete=false signature="" open_existing=0
+  local approved=false preview=false stale_ok=false incomplete=false signature="" open_existing=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --approved) approved=true && shift ;;
+      --preview) preview=true && shift ;;
       --stale-ok) stale_ok=true && shift ;;
       --incomplete) incomplete=true && shift ;;
       --signature)
@@ -599,12 +701,28 @@ cmd_post() {
   jq -e 'type == "array"' "$RUN_DIR/findings.json" >/dev/null || die "findings.json must be a JSON array"
   local repo pr head
   repo=$(st .repo) pr=$(st .pr) head=$(st .head_sha)
-  [ "$(st .pinned)" = false ] || die "this run reviewed a pinned commit (--at); its drafts are never posted"
-  if [ "$(st .dry_run)" = true ]; then
-    [ "$approved" = true ] || die "this is a dry run; post only what the user approved, with --approved"
-    GH_REPO="$repo" bash "$(st .top)/scripts/gh-check.sh" --require-write >&2 || exit 2
+  { [ "$preview" = false ] || [ "$approved" = false ]; } || die "--preview and --approved can't be combined"
+  local count clean_first=""
+  count=$(jq length "$RUN_DIR/findings.json")
+  if [ "$count" -eq 0 ] && [ "$incomplete" = false ]; then
+    clean_first="**pr-review-inline found no issues** at commit \`$head\`."
+    [ "$open_existing" -eq 0 ] ||
+      clean_first="**pr-review-inline found no new issues** at commit \`$head\` ($open_existing already raised on this PR and still open)."
+  fi
+  if [ "$preview" = false ]; then
+    [ "$(st .pinned)" = false ] || die "this run reviewed a pinned commit (--at); its drafts are never posted"
+    if [ "$(st .dry_run)" = true ]; then
+      [ "$approved" = true ] || die "this is a dry run; post only what the user approved, with --approved"
+      [ "$(st '.drafted // "none"')" != none ] ||
+        die "run post --preview first, so the user approves exactly what would be posted"
+      GH_REPO="$repo" bash "$(st .top)/scripts/gh-check.sh" --require-write >&2 || exit 2
+      local holder
+      holder=$(claim_holder "$repo" "$pr")
+      [ -z "$holder" ] || die "another run is reviewing PR $pr to post on it: $holder. Let it finish first."
+    fi
+    # The author may have pushed while the reviewers worked: a line can have moved or been fixed.
     local now_head
-    now_head=$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid)
+    now_head=$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid) || die "couldn't read PR $pr's current head"
     if [ "$now_head" != "$head" ] && [ "$stale_ok" != true ]; then
       echo "HEAD_MOVED=$now_head"
       echo "The author pushed since this review ($head). Offer a --rereview, or post anyway with --stale-ok."
@@ -614,8 +732,7 @@ cmd_post() {
 
   local mark="$MARK"
   [ "$incomplete" = false ] || mark="$MARK_INCOMPLETE"
-  local count i file path line side start url near
-  count=$(jq length "$RUN_DIR/findings.json")
+  local i file path line side start url near
   # Check every body before posting any, so a malformed one can't leave a half-posted review.
   for ((i = 0; i < count; i++)); do
     file=$(jq -r ".[$i].file" "$RUN_DIR/findings.json")
@@ -625,7 +742,24 @@ cmd_post() {
       die "bodies/$file must end with the signature line"
     jq -e ".[$i] | (.path | type == \"string\") and (.line | type == \"number\") and (.side == \"RIGHT\" or .side == \"LEFT\")" \
       "$RUN_DIR/findings.json" >/dev/null || die "finding $i needs path, line and side (RIGHT or LEFT)"
+    # gh reads a field value that starts with @ from a file, so only whole numbers get through.
+    jq -e ".[$i] | def whole: type == \"number\" and . >= 1 and . == floor;
+        (.line | whole) and (.start_line == null or ((.start_line | whole) and .start_line < .line))" \
+      "$RUN_DIR/findings.json" >/dev/null ||
+      die "finding $i: line must be a whole number of 1 or more, and start_line, when given, a smaller one"
   done
+
+  if [ "$preview" = true ]; then
+    st_set --argjson n "$count" '.drafted = $n'
+    echo "DRAFTS=$count"
+    if [ -n "$clean_first" ]; then
+      [ -n "$signature" ] || die "--signature \"<model name>\" is required for the clean-review comment"
+      printf '%s\n\n%s\n\n_written by %s_\n' "$clean_first" "$MARK" "$signature" >"$RUN_DIR/bodies/clean.md"
+      echo "CLEAN_PREVIEW=$RUN_DIR/bodies/clean.md"
+      cat "$RUN_DIR/bodies/clean.md"
+    fi
+    return 0
+  fi
 
   local posted=0 skipped=0
   for ((i = 0; i < count; i++)); do
@@ -640,6 +774,11 @@ cmd_post() {
     start=$(jq -r ".[$i].start_line // empty" "$RUN_DIR/findings.json")
     if url=$(post_one "$file" "$path" "$line" "$side" "$start"); then
       echo "POSTED $file $url"
+    elif grep -q 422 "$RUN_DIR/.post-err" && grep -qE '^[[:space:]]*(```|~~~)suggestion' "$RUN_DIR/bodies/$file"; then
+      # A suggestion replaces exactly the lines it is posted on, so it is never moved.
+      echo "SKIPPED $file $path:$line GitHub rejected the lines of a suggestion; it was not moved to another line"
+      skipped=$((skipped + 1))
+      continue
     elif grep -q 422 "$RUN_DIR/.post-err" && near=$(nearest_line "$RUN_DIR/ranges.tsv" "$path" "$side" "$line") &&
       [ -n "$near" ] && url=$(post_one "$file" "$path" "$near" "$side" ""); then
       echo "POSTED $file $url (moved from line $line to $near, the nearest changed line)"
@@ -652,12 +791,19 @@ cmd_post() {
     st_set --arg f "$file" '.posted += [$f]'
   done
 
-  if [ "$count" -eq 0 ] && [ "$incomplete" = false ]; then
-    [ -n "$signature" ] || die "--signature \"<model name>\" is required for the clean-review comment"
-    local first="**pr-review-inline found no issues** at commit \`$head\`."
-    [ "$open_existing" -eq 0 ] ||
-      first="**pr-review-inline found no new issues** at commit \`$head\` ($open_existing already raised on this PR and still open)."
-    printf '%s\n\n%s\n\n_written by %s_\n' "$first" "$MARK" "$signature" >"$RUN_DIR/bodies/clean.md"
+  local nothing_approved=false
+  if [ -n "$clean_first" ] && [ "$approved" = true ] && [ "$(st '.drafted // 0')" -gt 0 ]; then
+    # The review found problems and the user approved none of them: that is not a clean review.
+    echo "NOTHING_APPROVED the review drafted $(st .drafted) finding(s) and none was approved; nothing is posted"
+    nothing_approved=true
+  elif [ -n "$clean_first" ]; then
+    if [ "$approved" = true ]; then
+      # Post the comment the user was shown, not one rebuilt from this call's flags.
+      [ -f "$RUN_DIR/bodies/clean.md" ] || die "bodies/clean.md is missing; run post --preview again"
+    else
+      [ -n "$signature" ] || die "--signature \"<model name>\" is required for the clean-review comment"
+      printf '%s\n\n%s\n\n_written by %s_\n' "$clean_first" "$MARK" "$signature" >"$RUN_DIR/bodies/clean.md"
+    fi
     if [ "$(st '.clean_posted // false')" = true ]; then
       echo "ALREADY_POSTED clean"
     elif url=$(gh api "repos/$repo/issues/$pr/comments" -F "body=@$RUN_DIR/bodies/clean.md" --jq .html_url 2>"$RUN_DIR/.post-err"); then
@@ -669,7 +815,11 @@ cmd_post() {
     fi
   fi
   # Only a review whose every comment reached GitHub is a checkpoint for the triage ledger.
-  if [ "$skipped" -eq 0 ] && [ "$incomplete" = false ]; then st_set '.complete = true'; else st_set '.complete = false'; fi
+  if [ "$skipped" -eq 0 ] && [ "$incomplete" = false ] && [ "$nothing_approved" = false ]; then
+    st_set '.complete = true'
+  else
+    st_set '.complete = false'
+  fi
   st_set --argjson n "$skipped" '.undelivered = $n'
   echo "POSTED_COUNT=$posted"
   echo "SKIPPED_COUNT=$skipped"
@@ -693,8 +843,25 @@ cmd_cleanup() {
     git -C "$top" worktree remove --force "$RUN_DIR/wt" >/dev/null 2>&1 || rm -rf "$RUN_DIR/wt"
   fi
   git -C "$top" worktree prune
-  git -C "$top" update-ref -d "$ref" 2>/dev/null || true
-  git -C "$top" update-ref -d "$ref-base" 2>/dev/null || true
+  if [ -d "$RUN_DIR/wt" ]; then
+    echo "WORKTREE_REMOVED=no"
+    echo "Left behind: $RUN_DIR/wt — run: git worktree remove --force $RUN_DIR/wt"
+    exit 1
+  fi
+  echo "WORKTREE_REMOVED=yes"
+  # A ref that is already gone is cleaned up. One git can't delete stays, with the run
+  # directory, so cleanup can be run again.
+  local r refs_left=""
+  for r in "$ref" "$ref-base"; do
+    git -C "$top" show-ref --verify -q "$r" || continue
+    git -C "$top" update-ref -d "$r" || refs_left="$refs_left $r"
+  done
+  if [ -n "$refs_left" ]; then
+    echo "REFS_REMOVED=no"
+    echo "Left behind:$refs_left — fix what git reported above and run cleanup again"
+    exit 1
+  fi
+  claim_release "$(st .repo)" "$(st .pr)" "$RUN_DIR"
   if [ -n "${PR_TRIAGE_LEDGER:-}" ] && [ "$incomplete" = false ] && [ "$(st .pinned)" = false ] &&
     [ "$(st '.complete // false')" = true ] && [ "$(st '.ledger // false')" = false ]; then
     mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")"
@@ -703,12 +870,6 @@ cmd_cleanup() {
     st_set '.ledger = true'
     echo "LEDGER=written"
   fi
-  if [ -d "$RUN_DIR/wt" ]; then
-    echo "WORKTREE_REMOVED=no"
-    echo "Left behind: $RUN_DIR/wt — run: git worktree remove --force $RUN_DIR/wt"
-    exit 1
-  fi
-  echo "WORKTREE_REMOVED=yes"
   # Drafts GitHub never received are the only copy of those findings.
   local undelivered
   undelivered=$(st '.undelivered // 0')

@@ -17,7 +17,8 @@ Write these sections in this order:
    line to attach to.
 5. **Branch currency** — how many commits the PR is behind its base (`BEHIND`), and any
    conflicting files. Never call the PR ready to merge while it is behind or conflicting; say
-   the author should update the branch first.
+   the author should update the branch first. When `CONFLICTS` is `unknown`, say the conflict
+   check couldn't run; that is not a clean merge.
 6. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
    or "none touched". If the gated lookup failed, say the PR was treated as gated for that
    reason.
@@ -33,7 +34,8 @@ Write these sections in this order:
    - the reviewers' "Declined to judge" lists in one line each (pre-existing problems there
      may deserve an issue)
    - what was blocked: permission refusals, missing tools, comments dropped for
-     line-not-in-diff, and the clean-review comment if it couldn't be posted
+     line-not-in-diff, the clean-review comment if it couldn't be posted, and the PR's
+     conversation comments if `prepare` reported them unavailable
    - token usage or cost, only if the harness measured it
 8. **Worktree cleanup** — confirmation, from `cleanup`'s output, that the worktree was removed;
    if it was not, the leftover path and the exact command for the user to run. For a
