@@ -41,7 +41,7 @@ MSG_TEMPLATE = (
 MSG_SWITCHED = "Done! Your home region has been switched to *{new_region_name}*. Enjoy posting there!"
 MSG_DISMISSED = "No problem! Your home region remains unchanged."
 MSG_OPT_OUT = "Got it! We won't send you reminders about this again."
-SWITCH_FAILED = "Your home region couldn't be switched. Please try again."
+SWITCH_FAILED = "Your home region couldn't be switched."
 
 
 def _build_dm_blocks(f3_name: str, home_region_name: str, other_region_name: str, new_region_id: int) -> list:
@@ -259,13 +259,16 @@ def _get_user_from_body(body: dict) -> tuple[Optional[User], Optional[SlackUser]
 def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
     """Handle the 'Yes, switch!' button: save the new home region through the API as the member who tapped it.
 
-    A refused save (400, 404, 409) tells the member the API's reason and leaves the DM's buttons in place; any
-    other API failure reaches the shared handler."""
+    A refused save (400, 409, or the API's own 404) tells the member the API's reason and leaves the DM's
+    buttons in place; any other API failure reaches the shared handler."""
     new_region_id = int(body["actions"][0]["value"])
     user_record, _ = _get_user_from_body(body)
     if not user_record:
         logger.error("Could not find user for home region switch action")
         return
+
+    region = DbManager.get(Org, new_region_id)
+    region_name = region.name if region else f"Region {new_region_id}"
 
     try:
         save_profile(user_record.id, {"homeRegionId": new_region_id})
@@ -273,12 +276,15 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
         if error.status_code not in (400, 404, 409):
             raise
         message, summary = describe_refusal(error, {}, SWITCH_FAILED)
-        logger.warning(f"slackbot.home_region_nudge.switch_refused status={error.status_code} {summary}")
+        # Only the API's own NOT_FOUND is a refusal; any other 404 (wrong base URL, missing route) is a fault.
+        if error.status_code == 404 and "code=NOT_FOUND" not in summary:
+            raise
+        logger.warning(
+            f"slackbot.home_region_nudge.switch_refused status={error.status_code} {summary} "
+            f"team_id={_team_id_from_body(body)} user_id={user_record.id}"
+        )
         send_error_response(body, client, message)
         return
-
-    region = DbManager.get(Org, new_region_id)
-    region_name = region.name if region else f"Region {new_region_id}"
 
     msg = MSG_SWITCHED.format(new_region_name=region_name)
     try:

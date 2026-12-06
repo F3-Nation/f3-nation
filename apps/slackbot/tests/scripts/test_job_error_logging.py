@@ -106,8 +106,6 @@ def test_failed_backblast_dismiss_message_update_logs_privately_and_keeps_dismis
     monkeypatch.setattr(db, "get", lambda cls, event_id: SimpleNamespace(meta={"other": 1}))
     update = MagicMock()
     monkeypatch.setattr(db, "update_record", update)
-    save = MagicMock()
-    monkeypatch.setattr(home_region_nudge, "save_profile", save)
     client = MagicMock()
     client.chat_update.side_effect = log_privacy.slack_error("message_not_found")
 

@@ -46,7 +46,8 @@ class _FakeDb:
     def find_first_record(self, model, filters):
         assert model is SlackUser
         self.slack_lookups.append(filters)
-        if not self.linked:
+        clauses = {str(f.left.key): f.right.value for f in filters}
+        if not self.linked or clauses != {"slack_id": "U_SYNTHETIC", "slack_team_id": "T_SYNTHETIC"}:
             return None
         return SimpleNamespace(user_id=MEMBER_ID, slack_id="U_SYNTHETIC")
 
@@ -86,13 +87,19 @@ def test_switch_saves_the_buttons_region_as_the_member_who_tapped(tap):
     tap.run()
 
     tap.save.assert_called_once_with(MEMBER_ID, {"homeRegionId": NEW_REGION_ID})
-    assert tap.db.slack_lookups, "the acting member comes from the Slack account on the request"
     tap.client.chat_update.assert_called_once()
     update = tap.client.chat_update.call_args.kwargs
     assert update["channel"] == "D_SYNTHETIC"
     assert update["ts"] == "1700000000.000100"
     assert update["text"] == "Done! Your home region has been switched to *Synthetic Region*. Enjoy posting there!"
     tap.send_error.assert_not_called()
+
+
+def test_switch_from_another_workspace_saves_nothing(tap):
+    tap.run(_switch_body(team_id="T_OTHER"))
+
+    tap.save.assert_not_called()
+    tap.client.chat_update.assert_not_called()
 
 
 def test_switch_without_a_linked_member_calls_nothing(tap, monkeypatch):
@@ -125,6 +132,8 @@ def test_refused_switch_tells_the_member_why_and_keeps_the_dm(tap, error):
     logged = tap.logger.warning.call_args.args[0]
     assert logged.startswith("slackbot.home_region_nudge.switch_refused")
     assert f"status={error.status_code}" in logged
+    assert f"user_id={MEMBER_ID}" in logged
+    assert "team_id=T_SYNTHETIC" in logged
     assert "active region" not in logged
 
 
@@ -139,8 +148,14 @@ def test_refusal_without_a_readable_reason_shows_a_generic_message(tap):
 
 @pytest.mark.parametrize(
     "error",
-    [F3ApiError(0, "network"), F3ApiAuthError(401, "{}"), F3ApiAuthError(403, "{}"), F3ApiError(500, "{}")],
-    ids=["network", "401", "403", "500"],
+    [
+        F3ApiError(0, "network"),
+        F3ApiAuthError(401, "{}"),
+        F3ApiAuthError(403, "{}"),
+        F3ApiNotFoundError(404, "<html>Not Found</html>"),
+        F3ApiError(500, "{}"),
+    ],
+    ids=["network", "401", "403", "404-not-the-api", "500"],
 )
 def test_other_api_failures_reach_the_shared_error_handler(tap, error):
     tap.save.side_effect = error
