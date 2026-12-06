@@ -5,7 +5,7 @@
 #   - init never writes through a PR-tracked `.env` symlink
 #   - load() makes the run's env authoritative over inherited settings, commented template keys
 #     included, and update re-applies that for the new commit's templates
-#   - update runs a fork's new commits without an approval step, and a failed update is retried
+#   - update --scanned is bound to the scanned commit, and a failed update is retried
 #   - setup after a failed update rebuilds the pending revision, and the head returning to the
 #     tested commit still repairs it
 #   - init claims its run directory atomically, retrying a run-id collision
@@ -144,23 +144,31 @@ pass_out="$(PRT_PASS=DATABASE_HOST bash -c '. "$1"; load "$2"' _ "$prt" "$run" 2
 assert_eq "PRT_PASS refuses a connection setting" "1" "$?"
 assert_contains "the refusal names the variable" "DATABASE_HOST is a connection setting" "$pass_out"
 
-# --- update: a fork's commits run with no approval step, and a failed install keeps the run
-# incomplete so the retry repeats it
+# --- update: a fork's commits run only once the agent has scanned exactly that commit
 echo change >"$origin/README"
 git -C "$origin" add -A
 git -C "$origin" commit -q -m c2
 c2="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c2"
 
-touch "$tmp_dir/pnpm_fail"
 out="$(bash "$prt" update "$run" 2>&1)"
+assert_eq "fork update without a scan exits 6" "6" "$?"
+assert_contains "NEEDS_SCAN names the sha to scan" "update --scanned $c2" "$out"
+
+out="$(bash "$prt" update "$run" --scanned "$c1" 2>&1)"
+assert_eq "a scan of a stale sha exits 6" "6" "$?"
+assert_contains "a stale scan asks for the new head" "NEEDS_SCAN $c1 -> $c2" "$out"
+
+# --- update: a failed install keeps the run incomplete so the retry repeats it
+touch "$tmp_dir/pnpm_fail"
+out="$(bash "$prt" update "$run" --scanned "$c2" 2>&1)"
 assert_eq "update fails when install fails" "1" "$?"
 assert_eq "failed update does not advance tested_sha" "$c1" "$(jq -r .tested_sha "$run/state.json")"
 assert_eq "failed update records the pending revision" "$c2" "$(jq -r .update_pending "$run/state.json")"
 assert_eq "failed update marks the phase incomplete" "update_incomplete" "$(jq -r .phase "$run/state.json")"
 
 rm "$tmp_dir/pnpm_fail"
-out="$(bash "$prt" update "$run" 2>&1)"
+out="$(bash "$prt" update "$run" --scanned "$c2" 2>&1)"
 assert_eq "same-head retry repeats the preparation and succeeds" "0" "$?"
 assert_contains "retry reports the update" "UPDATED $c1 -> $c2" "$out"
 assert_eq "successful retry advances tested_sha" "$c2" "$(jq -r .tested_sha "$run/state.json")"
@@ -174,7 +182,7 @@ git -C "$origin" add -A
 git -C "$origin" commit -q -m c3
 c3="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c3"
-out="$(bash "$prt" update "$run" 2>&1)"
+out="$(bash "$prt" update "$run" --scanned "$c3" 2>&1)"
 assert_eq "update stops when the new Node isn't installed" "3" "$?"
 assert_contains "it names the missing Node" "NODE_MISSING=99.0.0" "$out"
 assert_eq "the worktree stays on the tested commit" "$c2" "$(git -C "$run/wt" rev-parse HEAD)"
@@ -188,7 +196,7 @@ git -C "$origin" add -A
 git -C "$origin" commit -q -m c4
 c4="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c4"
-out="$(bash "$prt" update "$run" 2>&1)"
+out="$(bash "$prt" update "$run" --scanned "$c4" 2>&1)"
 assert_eq "update with a new template key succeeds" "0" "$?"
 assert_contains "it reports the added key" "ENV_KEYS_ADDED=apps/auth/.env:NEW_KEY" "$out"
 assert_contains "it appends the key without touching existing ones" "EMAIL_SERVER=smtp://local
@@ -209,7 +217,7 @@ git -C "$origin" commit -q -m c5
 c5="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c5"
 : >"$tmp_dir/pnpm_probe"
-out="$(PROBE_KEY=leak bash "$prt" update "$run" 2>&1)"
+out="$(PROBE_KEY=leak bash "$prt" update "$run" --scanned "$c5" 2>&1)"
 assert_eq "update with an inherited new-template variable succeeds" "0" "$?"
 assert_eq "install sees the new template's variable unset" "unset" "$(sort -u "$tmp_dir/pnpm_probe")"
 rm "$tmp_dir/pnpm_probe"
@@ -221,11 +229,11 @@ git -C "$origin" commit -q -m c6
 c6="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c6"
 touch "$tmp_dir/pnpm_fail"
-out="$(bash "$prt" update "$run" 2>&1)"
+out="$(bash "$prt" update "$run" --scanned "$c6" 2>&1)"
 assert_eq "an update that fails during install exits 1" "1" "$?"
 rm "$tmp_dir/pnpm_fail"
 git -C "$origin" update-ref refs/pull/1/head "$c5"
-out="$(bash "$prt" update "$run" 2>&1)"
+out="$(bash "$prt" update "$run" --scanned "$c5" 2>&1)"
 assert_eq "update after the head returns to the tested commit succeeds" "0" "$?"
 assert_eq "it is not reported as nothing to do" "no" "$([[ "$out" == *NO_NEW_COMMITS* ]] && echo yes || echo no)"
 assert_eq "the checkout moves back to the tested commit" "$c5" "$(git -C "$run/wt" rev-parse HEAD)"
@@ -283,7 +291,7 @@ git -C "$origin" commit -q --allow-empty -m c7
 c7="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c7"
 touch "$tmp_dir/pnpm_fail"
-bash "$prt" update "$run" >/dev/null 2>&1
+bash "$prt" update "$run" --scanned "$c7" >/dev/null 2>&1
 rm "$tmp_dir/pnpm_fail"
 assert_eq "a second failed update records its pending revision" "$c7" "$(jq -r .update_pending "$run/state.json")"
 echo 3 >"$tmp_dir/applied"
@@ -292,7 +300,7 @@ assert_eq "setup rebuilds the pending revision" "0" "$?"
 assert_eq "the rebuilt revision becomes the tested commit" "$c7" "$(jq -r .tested_sha "$run/state.json")"
 assert_eq "setup clears the pending revision" "none" "$(jq -r '.update_pending // "none"' "$run/state.json")"
 assert_eq "setup leaves the run ready" "ready" "$(jq -r .phase "$run/state.json")"
-out="$(bash "$prt" update "$run" 2>&1)"
+out="$(bash "$prt" update "$run" --scanned "$c7" 2>&1)"
 assert_contains "a completed rebuild leaves nothing to update" "NO_NEW_COMMITS" "$out"
 
 # --- init: a run-id collision retries instead of reusing another run's directory

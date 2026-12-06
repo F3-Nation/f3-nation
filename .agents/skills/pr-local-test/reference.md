@@ -173,10 +173,12 @@ answers with a 308 redirect, which plain `curl` reports in place of the real res
 
 - Results say the apps are still up, with `<S> info` URLs.
 - **New commits:** `<S> update $RUN` fetches the PR's newest commits, stops the servers, moves
-  the worktree, reinstalls, and applies new migrations. For a gated PR, first fetch the new
-  head (`git -C "$RUN/wt" fetch -q origin "pull/<N>/head"`), scan
-  `git -C "$RUN/wt" diff HEAD FETCH_HEAD` with the `SKILL.md` Phase 2c checklist, and put what
-  you find in the fresh results; stop as Phase 2c says if it looks built to do harm. If `update` prints
+  the worktree, reinstalls, and applies new migrations. For a fork PR it stops at
+  `NEEDS_SCAN <old> -> <new>` (exit code 6) before running anything: scan
+  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist, put what you find
+  in the fresh results (stop as Phase 2c says if it looks built to do harm), then run
+  `<S> update $RUN --scanned <new>` with the exact commit you scanned, without asking the user.
+  If the PR moved again meanwhile, it prints `NEEDS_SCAN` for the newer head. If it prints
   `EXISTING_MIGRATIONS_CHANGED`, rebuild the database: `<S> down-db $RUN`, then `setup` (with
   `--at-base` if 2a called for it). Then restart the servers you need, re-run the checks
   touched by the new diff (`git -C "$RUN/wt" diff <old> <new>`), re-run every `SKILL.md` Phase 2a

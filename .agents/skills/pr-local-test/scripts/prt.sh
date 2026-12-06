@@ -12,7 +12,7 @@
 #     (inherited settings the env files define are dropped; PRT_PASS="NAME ..." keeps chosen overrides)
 #   bash prt.sh psql <run-dir> [psql args]  psql into this run's database (stdin ok)
 #   bash prt.sh info <run-dir>              ports, URLs, server status
-#   bash prt.sh update <run-dir>            pull the PR's newest commits (keep-running)
+#   bash prt.sh update <run-dir> [--scanned <sha>]  pull the PR's newest commits (keep-running)
 #   bash prt.sh down-db <run-dir>           delete this run's containers + data (then setup)
 #   bash prt.sh down <run-dir> [--keep-drafts]
 #   bash prt.sh list                        every run on this machine, with liveness
@@ -525,8 +525,13 @@ refresh_env() {
 
 cmd_update() {
   load "$1"; shift
-  [ $# -eq 0 ] || die "unknown flag $1"
-  local a
+  local scanned_sha="" a
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --scanned) scanned_sha="${2:-}"; [ -n "$scanned_sha" ] || die "--scanned needs the scanned commit sha"; shift 2 ;;
+      *) die "unknown flag $1" ;;
+    esac
+  done
   local ref old new apps base_ref base_sha merge_base pending
   ref=$(st .git_ref); old=$(st .tested_sha); base_ref=$(st .base_ref)
   git -C "$MAIN" fetch -q origin "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" || die "fetch failed"
@@ -535,6 +540,16 @@ cmd_update() {
   # matching $old no longer means there is nothing to do.
   pending=$(st '.update_pending // empty')
   if [ "$new" = "$old" ] && [ -z "$pending" ]; then echo "NO_NEW_COMMITS ($old)"; return 0; fi
+  # A fork's new commits run nothing until the agent has scanned exactly this commit, so a push
+  # between the scan and the install can't slip an unscanned revision in.
+  if [ "$(st .cross_repo)" = true ]; then
+    local scanned_oid=""
+    [ -z "$scanned_sha" ] || scanned_oid=$(git -C "$MAIN" rev-parse --verify -q "$scanned_sha^{commit}" 2>/dev/null || true)
+    if [ "$scanned_oid" != "$new" ]; then
+      echo "NEEDS_SCAN $old -> $new (scan git -C $WT diff $old $new, then run update --scanned $new)"
+      exit 6
+    fi
+  fi
   base_sha=$(git -C "$MAIN" rev-parse "$ref-base")
   merge_base=$(git -C "$MAIN" merge-base "$new" "$base_sha")
   # The new commit may need another Node; stop before touching the run if it isn't installed.
