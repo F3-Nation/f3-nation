@@ -179,6 +179,10 @@ git diff --shortstat <DIFF_BASE> HEAD
 git diff <DIFF_BASE> HEAD
 ```
 
+Run Step 4's two fetches in the same command as this diff, so the diff and the existing
+comments arrive in one result. Neither depends on the other, and every separate command sends
+this session's whole context again. Still write the summary from the diff alone.
+
 Every claim in this summary traces to a specific hunk. If the diff does not show it, it is not
 in the summary.
 
@@ -309,6 +313,15 @@ than against the author's own description:
 filled brief, never this session's history, and run them in parallel where the tool allows.
 This holds for a light review too: a fresh reviewer carries none of this session's context, so
 it judges only the code.
+
+How to start more than one seat depends on how the tool runs sub-agents:
+
+- **It runs them in the background** (the call returns at once): start the first seat alone,
+  then all the others together in your next message. Every seat begins with the same long
+  context, and a seat that starts after another has begun reads part of it from the cache at a
+  fraction of the cost; seats that start at the same moment each pay for it in full. Then run
+  no command while waiting, and say nothing until the last seat has reported.
+- **It waits for them** (the call returns when they finish): start them all in one message.
 
 - **Model:** seats run on this session's model or a stronger one, never a cheaper one. Reviewer
   quality is what this step is for. If the tool picks the sub-agent's model itself and won't
@@ -494,7 +507,8 @@ reviewed, append one line, even when zero comments were posted:
 ```
 
 Then give the user the final report in the conversation, in the order and with the sections
-[`report.md`](report.md) lists.
+[`report.md`](report.md) lists. Read that file in the same command as the worktree removal
+(`cat` it from this skill's directory after `git worktree list`), not in a command of its own.
 
 ## Changing this skill
 
