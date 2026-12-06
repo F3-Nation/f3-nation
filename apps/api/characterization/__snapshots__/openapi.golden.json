@@ -13141,13 +13141,14 @@
                     "type": "array"
                   },
                   "scopes": {
-                    "description": "Scopes the client may request. Each must be one of openid, profile, email, offline_access, and openid is required.",
+                    "description": "Scopes the client may request. Each must be one of openid, profile, email, offline_access, f3:act_as_user, and openid is required.",
                     "items": {
                       "enum": [
                         "openid",
                         "profile",
                         "email",
-                        "offline_access"
+                        "offline_access",
+                        "f3:act_as_user"
                       ],
                       "type": "string"
                     },

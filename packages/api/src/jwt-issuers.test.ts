@@ -44,6 +44,7 @@ vi.mock("./logger", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiLogger>()),
   logWarn: vi.fn(),
   logError: vi.fn(),
+  logInfo: vi.fn(),
 }));
 vi.mock("jose", async (importOriginal) => ({
   ...(await importOriginal<typeof Jose>()),
@@ -115,8 +116,13 @@ describe("JWT verification across trusted issuers", () => {
     tokenUse = "access",
     subject = userId,
     clientId: unknown = FIRST_PARTY,
+    scope?: string,
   ) =>
-    new SignJWT({ token_use: tokenUse, client_id: clientId })
+    new SignJWT({
+      token_use: tokenUse,
+      client_id: clientId,
+      ...(scope === undefined ? {} : { scope }),
+    })
       .setProtectedHeader({ alg: "RS256" })
       .setIssuer(issuer)
       .setSubject(String(subject))
@@ -435,6 +441,73 @@ describe("JWT verification across trusted issuers", () => {
         "api.auth.no_trusted_client_ids",
         expect.anything(),
       );
+    });
+  });
+
+  describe("scope-based client trust (f3:act_as_user, #1630)", () => {
+    it("accepts a client outside the allowlist that holds the scope, logging the scope path", async () => {
+      const { logInfo } = await import("./logger");
+      const call = await loadClient({ list: PRIMARY, clients: FIRST_PARTY });
+      vi.mocked(logInfo).mockClear();
+      await expect(
+        call(
+          await sign(
+            PRIMARY,
+            primaryKey,
+            "access",
+            userId,
+            "f3-not-on-the-allowlist",
+            "openid profile f3:act_as_user",
+          ),
+        ),
+      ).resolves.toEqual({ id: userId, auditActor: userId });
+      expect(logInfo).toHaveBeenCalledWith("api.auth.client_trusted", {
+        via: "scope",
+      });
+    });
+
+    it("still accepts an allowlisted client with no scope claim, logging the allowlist path", async () => {
+      const { logInfo } = await import("./logger");
+      const call = await loadClient({ list: PRIMARY, clients: FIRST_PARTY });
+      vi.mocked(logInfo).mockClear();
+      await expect(
+        call(await sign(PRIMARY, primaryKey, "access", userId, FIRST_PARTY)),
+      ).resolves.toEqual({ id: userId, auditActor: userId });
+      expect(logInfo).toHaveBeenCalledWith("api.auth.client_trusted", {
+        via: "allowlist",
+      });
+    });
+
+    it("rejects a client with neither the scope nor the allowlist", async () => {
+      const call = await loadClient({ list: PRIMARY, clients: FIRST_PARTY });
+      await expect(
+        call(
+          await sign(
+            PRIMARY,
+            primaryKey,
+            "access",
+            userId,
+            "third-party-app",
+            "openid profile",
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
+    it("does not match the scope as a substring of another scope", async () => {
+      const call = await loadClient({ list: PRIMARY, clients: FIRST_PARTY });
+      await expect(
+        call(
+          await sign(
+            PRIMARY,
+            primaryKey,
+            "access",
+            userId,
+            "third-party-app",
+            "f3:act_as_user:readonly",
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
   });
 
