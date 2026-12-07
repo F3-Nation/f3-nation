@@ -48,9 +48,11 @@ const BLOCK_TAGS = new Set([
   "hgroup",
 ]);
 
-const blockBoundary = Symbol("block boundary");
+const blockStart = Symbol("block start");
+const blockEndBoundary = Symbol("block end");
+type BlockBoundary = typeof blockStart | typeof blockEndBoundary;
 type ContentNode = string | ReactElement;
-type Part = ContentNode | typeof blockBoundary;
+type Part = ContentNode | BlockBoundary;
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
@@ -199,15 +201,22 @@ const decodeEntities = (value: string): string =>
  * never rescanned, so removing a tag can't join its neighbours into a new
  * one. An unterminated tag or comment, or a script or style element without
  * an end tag, consumes the rest of the input.
- * `hrefs` holds each `<a>` start tag's first `href`, entities decoded.
+ * An empty safe link displays its URL after mount and counts as visible content.
  */
-const readHtml = (value: string): { text: string; hrefs: string[] } => {
-  const hrefs: string[] = [];
-  const parts: (string | typeof blockBoundary)[] = [];
+const readHtml = (value: string) => {
+  let emptyLinkHref: string | undefined;
+  let hasEmptyLink = false;
+  const finishLink = () => {
+    if (emptyLinkHref !== undefined && isSafeHref(emptyLinkHref))
+      hasEmptyLink = true;
+    emptyLinkHref = undefined;
+  };
+  const parts: (string | BlockBoundary)[] = [];
   let text = "";
   let i = 0;
   while (i < value.length) {
     const open = value.indexOf("<", i);
+    if (open !== i) emptyLinkHref = undefined;
     if (open < 0) {
       text += value.slice(i);
       break;
@@ -238,14 +247,19 @@ const readHtml = (value: string): { text: string; hrefs: string[] } => {
             }
           : undefined,
       );
-      if (next >= 0 && href !== undefined) hrefs.push(decodeEntities(href));
+      if (next >= 0 && name === "a") {
+        finishLink();
+        if (href !== undefined) emptyLinkHref = decodeEntities(href);
+      }
       const endTag = BLOCK_END.get(name);
       if (next >= 0 && !isEndTag && endTag) {
         next = blockEnd(value, next, endTag);
       } else if (next >= 0 && (name === "br" || BLOCK_TAGS.has(name))) {
+        emptyLinkHref = undefined;
+        const boundary = isEndTag ? blockEndBoundary : blockStart;
         parts.push(
           ...splitTextEdges(decodeEntities(text)),
-          name === "br" ? "\n" : blockBoundary,
+          name === "br" ? "\n" : boundary,
         );
         text = "";
       }
@@ -266,7 +280,8 @@ const readHtml = (value: string): { text: string; hrefs: string[] } => {
     i = next;
   }
   parts.push(...splitTextEdges(decodeEntities(text)));
-  return { text: normalizeNodes(parts).join(""), hrefs };
+  finishLink();
+  return { text: normalizeNodes(parts).join(""), hasEmptyLink };
 };
 
 const stripHtml = (value: string): string => readHtml(value).text;
@@ -323,20 +338,24 @@ const isSafeHref = (href: string): boolean => {
 const isBreak = (node: Part) => isValidElement(node) && node.type === "br";
 
 const isContent = (part: Part): part is ContentNode =>
-  part !== blockBoundary &&
+  typeof part !== "symbol" &&
   !isBreak(part) &&
   (typeof part !== "string" || !!part.trim());
 
-// Keep authored breaks on either side of a block boundary. The longer run
-// supplies the spacing between the blocks, so touching boundaries add no blank line.
+// Breaks in separate empty blocks accumulate. Breaks at the edges of
+// neighboring content can describe the same spacing, so keep the longer run.
 function normalizeGap(gap: Part[]): ContentNode[] {
+  const emptyBlockBreaks: ContentNode[] = [];
+  let previousBoundary: BlockBoundary | undefined;
   let longest: ContentNode[] = [];
   let current: ContentNode[] = [];
-  let hasBoundary = false;
   for (const part of gap) {
-    if (part === blockBoundary) {
-      hasBoundary = true;
+    if (typeof part === "symbol") {
+      if (previousBoundary === blockStart) {
+        for (const node of current) emptyBlockBreaks.push(node);
+      }
       if (current.length > longest.length) longest = current;
+      previousBoundary = part;
       current = [];
     } else if (typeof part === "string") {
       for (const char of part) if (char === "\n") current.push("\n");
@@ -344,8 +363,9 @@ function normalizeGap(gap: Part[]): ContentNode[] {
       current.push(part);
     }
   }
-  if (!hasBoundary) return gap.filter((part) => part !== blockBoundary);
+  if (!previousBoundary) return gap.filter((part) => typeof part !== "symbol");
   if (current.length > longest.length) longest = current;
+  if (emptyBlockBreaks.length > longest.length) return emptyBlockBreaks;
   return longest.length ? longest : ["\n"];
 }
 
@@ -363,7 +383,7 @@ function splitTextEdges(text: string): string[] {
   ].filter(Boolean);
 }
 
-function normalizeNodes(nodes: (string | typeof blockBoundary)[]): string[];
+function normalizeNodes(nodes: (string | BlockBoundary)[]): string[];
 function normalizeNodes(nodes: Part[]): ContentNode[];
 function normalizeNodes(nodes: Part[]): ContentNode[] {
   const result: ContentNode[] = [];
@@ -412,6 +432,7 @@ const sanitizeNode = (node: ChildNode, key: string): Part[] => {
       let end = parts.length;
       while (start < end && !isContent(parts[start]!)) start++;
       while (end > start && !isContent(parts[end - 1]!)) end--;
+      if (parts.length && start === end) return parts;
       const before = parts.slice(0, start);
       const after = parts.slice(end);
       const childContent = normalizeNodes(parts.slice(start, end));
@@ -428,7 +449,7 @@ const sanitizeNode = (node: ChildNode, key: string): Part[] => {
 
     const children = sanitizeChildNodes(element.childNodes, `${key}-child`);
     return BLOCK_TAGS.has(tag)
-      ? [blockBoundary, ...children, blockBoundary]
+      ? [blockStart, ...children, blockEndBoundary]
       : children;
   }
 
@@ -437,13 +458,13 @@ const sanitizeNode = (node: ChildNode, key: string): Part[] => {
 
 /**
  * Whether `html` renders anything a visitor can see: text, or a link the
- * sanitizer keeps. An empty-text link still shows, because the sanitizer
+ * sanitizer keeps. An empty link still shows, because the sanitizer
  * falls back to the URL as its text.
  */
 export const hasVisibleContent = (html: string | null | undefined): boolean => {
   if (!html) return false;
-  const { text, hrefs } = readHtml(html);
-  return text.length > 0 || hrefs.some(isSafeHref);
+  const { text, hasEmptyLink } = readHtml(html);
+  return text.length > 0 || hasEmptyLink;
 };
 
 export const sanitizeHtmlToReactNodes = (

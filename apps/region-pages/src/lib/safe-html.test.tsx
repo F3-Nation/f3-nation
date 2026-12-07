@@ -182,6 +182,11 @@ describe("server text decoding", () => {
     ["<p>A</p><p>&#160;</p><p>B</p>", "A\nB"],
     ["A&nbsp;B", "A\u00a0B"],
     ["<p>A<br><br></p><p>B</p>", "A\n\nB"],
+    ["<p>A</p><p><br></p><p><br></p><p>B</p>", "A\n\nB"],
+    ["<p>A<p><br><p><br><p>B", "A\n\nB"],
+    ["<p>A<br></p><p><br>B</p>", "A\nB"],
+    ['<p>A</p><a href="/join"><br></a><p>B</p>', "A\nB"],
+    ['<p>A</p><a href="/join"> </a><p>B</p>', "A\nB"],
     ["<p>A<hr>B", "A\nB"],
     ["<table><tr><td>A</table>B", "A\nB"],
     ['<p><a href="/join">A<br></a></p><p>B</p>', "A\nB"],
@@ -343,6 +348,7 @@ describe("hasVisibleContent", () => {
   it.each([
     "<a href=https://f3boone.com></a>",
     "<A HREF = 'https://f3boone.com'></A>",
+    '<a href="&#x2f;join"><!--></a>',
   ])("counts a kept link with no text: %j", (html) => {
     expect(hasVisibleContent(html)).toBe(true);
   });
