@@ -98,7 +98,9 @@ export function OrphanedRegionContent({ region }: OrphanedRegionContentProps) {
         <h1 className="mb-2 flex items-center text-4xl font-bold">
           F3 {region.name}
         </h1>
-        <p className="mb-4 text-gray-600 dark:text-gray-400">{description}</p>
+        <p className="mb-4 whitespace-pre-line text-gray-600 dark:text-gray-400">
+          {description}
+        </p>
       </div>
 
       <RegionHeader
@@ -264,7 +266,9 @@ export function RegionContent({
           )}
           F3 {regionName}
         </h1>
-        <p className="mb-4 text-gray-600 dark:text-gray-400">{description}</p>
+        <p className="mb-4 whitespace-pre-line text-gray-600 dark:text-gray-400">
+          {description}
+        </p>
       </div>
 
       <RegionHeader

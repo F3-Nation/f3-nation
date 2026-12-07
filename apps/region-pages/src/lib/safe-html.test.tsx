@@ -51,6 +51,12 @@ describe("sanitizeHtmlToReactNodes", () => {
     expect(container.querySelector("br")).not.toBeNull();
   });
 
+  it("renders one internal break when paragraphs and explicit breaks meet", () => {
+    const { container } = renderHtml("<br><p>A<br></p><br><p>B</p><br>");
+
+    expect(container.innerHTML).toBe("A<br>B");
+  });
+
   it("drops elements that are not on the allowlist, such as images with handlers", () => {
     const { container } = renderHtml('<img src="x" onerror="alert(1)">Text');
 
@@ -150,6 +156,37 @@ describe("server text decoding", () => {
   function Text({ html }: { html: string }) {
     return <p>{useSanitizedHtml(html)}</p>;
   }
+
+  it.each([
+    ["<p>A</p><p>B</p>", "A\nB"],
+    ["<div><h2>A</h2>\n  <ul><li>B</li><li>C</li></ul></div>", "A\nB\nC"],
+    ["before<blockquote>quote</blockquote>after", "before\nquote\nafter"],
+    ['<div><a href="/join"><p>A</p></a></div><p>B</p>', "A\nB"],
+    ["<table><tr><td>A</td></tr><tr><td>B</td></tr></table>", "A\nB"],
+    ['<p>A <a href="/join">link</a></p><p>B</p>', "A link\nB"],
+  ])(
+    "preserves block boundaries before and after hydration in %s",
+    async (html, expected) => {
+      const content = <Text html={html} />;
+      const container = document.createElement("div");
+      container.innerHTML = renderToString(content);
+      expect(container.textContent).toBe(expected);
+
+      const errors: unknown[] = [];
+      let root: Root | undefined;
+      await act(async () => {
+        root = hydrateRoot(container, content, {
+          onRecoverableError: (error) => errors.push(error),
+        });
+      });
+      try {
+        expect(errors).toEqual([]);
+        expect(container.textContent).toBe(expected);
+      } finally {
+        act(() => root?.unmount());
+      }
+    },
+  );
 
   it("decodes numeric and common named entities, leaving unknown ones", () => {
     expect(

@@ -1,9 +1,27 @@
 import type { ReactNode } from "react";
-import { useMemo, useSyncExternalStore } from "react";
+import { isValidElement, useMemo, useSyncExternalStore } from "react";
 
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
 const TEXT_NODE_TYPE = 3;
 const ELEMENT_NODE_TYPE = 1;
+const BLOCK_TAGS = new Set([
+  "p",
+  "div",
+  "li",
+  "ul",
+  "ol",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "tr",
+]);
+
+const collapseLineBreaks = (text: string): string =>
+  text.replace(/[ \t\r\n]+/g, (space) => (/[\r\n]/.test(space) ? "\n" : space));
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
@@ -147,10 +165,10 @@ const decodeEntities = (value: string): string =>
 
 /**
  * Plain text of `value`, read in one pass the way a browser tokenizes HTML:
- * tags and comments drop out, `<br>` becomes a newline, and script and style
- * content is skipped up to its end tag. Text is never rescanned, so removing
- * a tag can't join its neighbours into a new one. A tag, comment or block the
- * input never closes takes the rest of the input with it, as in a browser.
+ * block boundaries and `<br>` become newlines, other tags and comments drop
+ * out, and script and style content is skipped up to its end tag. Text is
+ * never rescanned, so removing a tag can't join its neighbours into a new
+ * one. An unclosed tag, comment or block consumes the rest of the input.
  * `hrefs` holds each `<a>` start tag's first `href`, entities decoded.
  */
 const readHtml = (value: string): { text: string; hrefs: string[] } => {
@@ -193,7 +211,7 @@ const readHtml = (value: string): { text: string; hrefs: string[] } => {
       const endTag = BLOCK_END.get(name);
       if (next >= 0 && !isEndTag && endTag) {
         next = blockEnd(value, next, endTag);
-      } else if (next >= 0 && name === "br") {
+      } else if (next >= 0 && (name === "br" || BLOCK_TAGS.has(name))) {
         text += "\n";
       }
     } else if (isEndTag && nameStart === value.length) {
@@ -212,7 +230,7 @@ const readHtml = (value: string): { text: string; hrefs: string[] } => {
     if (next < 0) break;
     i = next;
   }
-  return { text: decodeEntities(text).trim(), hrefs };
+  return { text: collapseLineBreaks(decodeEntities(text)).trim(), hrefs };
 };
 
 const stripHtml = (value: string): string => readHtml(value).text;
@@ -265,6 +283,42 @@ const isSafeHref = (href: string): boolean => {
   }
 };
 
+const isBreak = (node: ReactNode) => isValidElement(node) && node.type === "br";
+
+// A text run can span several unwrapped elements. Normalize it as a whole so
+// nested blocks and indented HTML produce a single break between paragraphs.
+const normalizeNodes = (
+  nodes: ReactNode[],
+  trimEdges: boolean,
+): ReactNode[] => {
+  const result: ReactNode[] = [];
+  let text = "";
+  const flush = (next?: ReactNode) => {
+    let run = collapseLineBreaks(text);
+    if ((trimEdges && !result.length) || isBreak(result.at(-1)))
+      run = run.trimStart();
+    if ((trimEdges && next === undefined) || isBreak(next)) run = run.trimEnd();
+    for (const part of run.split(/(^\n|\n$)/)) {
+      if (part) result.push(part);
+    }
+    text = "";
+  };
+  for (const node of nodes) {
+    if (typeof node === "string") {
+      text += node;
+    } else {
+      flush(node);
+      if (!isBreak(node) || !isBreak(result.at(-1))) result.push(node);
+    }
+  }
+  flush();
+  if (!trimEdges) return result;
+  return result.slice(
+    isBreak(result[0]) ? 1 : 0,
+    isBreak(result.at(-1)) ? -1 : undefined,
+  );
+};
+
 const sanitizeNode = (node: ChildNode, key: string): ReactNode[] => {
   if (node.nodeType === TEXT_NODE_TYPE) {
     const text = node.textContent ?? "";
@@ -289,20 +343,27 @@ const sanitizeNode = (node: ChildNode, key: string): ReactNode[] => {
         return sanitizeChildNodes(element.childNodes, key);
       }
 
-      const childContent = sanitizeChildNodes(
-        element.childNodes,
-        `${key}-child`,
+      const childContent = normalizeNodes(
+        sanitizeChildNodes(element.childNodes, `${key}-child`),
+        false,
       );
+      // A link can wrap a whole block. Its edge breaks belong to the surrounding
+      // text so they can collapse with the neighboring block's breaks.
+      const before = childContent[0] === "\n" ? childContent.shift() : "";
+      const after = childContent.at(-1) === "\n" ? childContent.pop() : "";
       const safeHref = href.trim();
 
       return [
+        before,
         <a key={key} href={safeHref} target="_blank" rel="noopener noreferrer">
           {childContent.length > 0 ? childContent : safeHref}
         </a>,
+        after,
       ];
     }
 
-    return sanitizeChildNodes(element.childNodes, `${key}-child`);
+    const children = sanitizeChildNodes(element.childNodes, `${key}-child`);
+    return BLOCK_TAGS.has(tag) ? ["\n", ...children, "\n"] : children;
   }
 
   return [];
@@ -337,7 +398,10 @@ export const sanitizeHtmlToReactNodes = (
     return stripped ? [stripped] : [];
   }
 
-  return sanitizeChildNodes(doc.body.childNodes, "safe-html");
+  return normalizeNodes(
+    sanitizeChildNodes(doc.body.childNodes, "safe-html"),
+    true,
+  );
 };
 
 const subscribeNoop = () => () => undefined;

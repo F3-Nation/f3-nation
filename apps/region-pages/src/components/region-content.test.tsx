@@ -40,11 +40,17 @@ describe("RegionContent server HTML", () => {
       <RegionContent
         regionSlug="charlotte"
         regionName="Charlotte"
+        regionDescription="<p>First paragraph.</p><p>Second paragraph.</p>"
         sortedWorkouts={[workout]}
         mapParams={{ center: { lat: 35.2, lng: -80.8 }, zoom: 11 }}
       />,
     );
 
+    const document = new DOMParser().parseFromString(html, "text/html");
+    const description = Array.from(document.querySelectorAll("p")).find(
+      (p) => p.textContent === "First paragraph.\nSecond paragraph.",
+    );
+    expect(description?.classList.contains("whitespace-pre-line")).toBe(true);
     expect(html).toContain("South End Station Bootcamp");
     expect(html).toContain("5:30 AM - 6:15 AM");
     expect(html).not.toContain("Loading");
