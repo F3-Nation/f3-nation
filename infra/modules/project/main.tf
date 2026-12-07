@@ -59,6 +59,8 @@ data "google_service_accounts" "live" {
 
 }
 
+# Listing needs the API enabled, and with it disabled the project can hold
+# none, so the check runs only when the API is declared.
 data "google_secret_manager_secrets" "live" {
   project = var.project_id
   count   = contains(var.services, "secretmanager.googleapis.com") ? 1 : 0
@@ -67,6 +69,7 @@ data "google_secret_manager_secrets" "live" {
 
 data "google_storage_buckets" "live" {
   project = var.project_id
+  count   = contains(var.services, "storage.googleapis.com") ? 1 : 0
 
 }
 
@@ -113,7 +116,7 @@ locals {
   )))
 
   untracked_buckets = sort(tolist(setsubtract(
-    [for b in data.google_storage_buckets.live.buckets : b.name],
+    flatten([for d in data.google_storage_buckets.live : [for b in d.buckets : b.name]]),
     var.buckets,
   )))
 }

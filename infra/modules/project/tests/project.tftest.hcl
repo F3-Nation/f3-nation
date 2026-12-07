@@ -108,7 +108,16 @@ run "fails_on_a_bucket_not_declared" {
   command = plan
 
   override_data {
-    target = data.google_storage_buckets.live
+    target = data.http.enabled_services
+    values = { status_code = 200, response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}},{\"config\":{\"name\":\"secretmanager.googleapis.com\"}},{\"config\":{\"name\":\"storage.googleapis.com\"}}]}" }
+  }
+
+  variables {
+    services = ["run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
+  }
+
+  override_data {
+    target = data.google_storage_buckets.live[0]
     values = { buckets = [{ name = "stray-bucket", labels = null, location = null, self_link = null, storage_class = null }] }
   }
 
