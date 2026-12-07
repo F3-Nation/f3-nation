@@ -41,6 +41,9 @@
 #
 #   coderabbitai      a review, or its CodeRabbit check run completing. Its first
 #                     conversation comment is posted while it is still working.
+#                     While its check run on the head commit is still running,
+#                     it is pending, whatever it reviewed before and however
+#                     long ago the PR was marked ready.
 #   greptile-apps     a review, or its summary comment (marked greptile_summary),
 #                     which it posts when done. Its other comments don't count.
 #   qodo-code-review  a review, or its "Code Review by Qodo" comment. Its "PR
@@ -219,17 +222,20 @@ classify() {
       | def reviewed($bot): any($p.reviews.nodes[]; .author.login == $bot and (.submittedAt | after));
         def commented($bot; $text): any($p.comments.nodes[];
           .author.login == $bot and (.createdAt | after) and ((.body // "") | contains($text)));
-        def status($bot; $done; $skip):
-          if $skip then "skipped" elif $done then "done"
+        def status($done; $running; $skip):
+          if $skip then "skipped" elif $running then "pending" elif $done then "done"
           elif ($now | epoch) - ($ready | epoch) >= $grace then "silent" else "pending" end;
-      [ {login: "coderabbitai", status: status("coderabbitai";
+      [ {login: "coderabbitai", status: status(
           reviewed("coderabbitai") or any($checks[]; .name == "CodeRabbit" and .status == "COMPLETED" and (.completedAt | after));
+          any($checks[]; .name == "CodeRabbit" and .status != "COMPLETED");
           $labels | index("skip-ai-review"))},
-        {login: "greptile-apps", status: status("greptile-apps";
+        {login: "greptile-apps", status: status(
           reviewed("greptile-apps") or commented("greptile-apps"; "<!-- greptile_summary -->");
+          false;
           $labels | index("skip-ai-review"))},
-        {login: "qodo-code-review", status: status("qodo-code-review";
+        {login: "qodo-code-review", status: status(
           reviewed("qodo-code-review") or commented("qodo-code-review"; "Code Review by Qodo");
+          false;
           false)} ] as $bots
       | ([$p.latestOpinionatedReviews.nodes[]
           | select(.state == "CHANGES_REQUESTED" and .commit.oid == $p.headRefOid) | .author.login // "ghost"]) as $changes
