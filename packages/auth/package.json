@@ -24,11 +24,13 @@
     "dayjs": "catalog:",
     "drizzle-orm": "catalog:",
     "lodash": "catalog:",
-    "next": "catalog:",
     "next-auth": "catalog:",
-    "nodemailer": "catalog:",
-    "react": "catalog:",
-    "react-dom": "catalog:"
+    "nodemailer": "catalog:"
+  },
+  "peerDependencies": {
+    "next": ">= 15",
+    "react": ">=18 <20",
+    "react-dom": ">=18 <20"
   },
   "devDependencies": {
     "@acme/eslint-config": "workspace:*",
