@@ -76,6 +76,7 @@ case "$path" in
   repos/*/*/*/*/*)
     f="$(awk -F/ '{print $(NF-2) "-" $NF}' <<<"$path")"
     [ "$(cat "$FX/$f")" != FAIL ] || exit 1
+    if [ "$(cat "$FX/$f")" = 404 ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
     answer "$FX/$f"
     ;;
   *) exit 1 ;;
@@ -308,6 +309,14 @@ jq -n --arg h "$HEAD" '[{user: {login: "me"}, created_at: "2026-11-09T00:00:00Z"
 assert_eq "checkpoints: a clean-review comment counts, with the commit it names" \
   "inline_reviewed: $HEAD 2026-11-09T00:00:00Z" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1)"
+echo 404 >"$FX/issues-comments"
+assert_eq "checkpoints: a repository without Issues reads as no clean-review comments" \
+  "inline_reviewed: none|exit=0" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1 | tr '\n' '|')exit=$?"
+echo FAIL >"$FX/issues-comments"
+assert_eq "checkpoints: any other failed conversation-comment read exits 1" "1" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
+echo '[]' >"$FX/issues-comments"
 echo FAIL >"$FX/pulls-reviews"
 assert_eq "checkpoints: a failed read exits 1" "1" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"

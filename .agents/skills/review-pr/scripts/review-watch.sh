@@ -129,11 +129,21 @@ if [ "$mode" = checkpoints ]; then
     | "\(.created_at) \(.original_commit_id)"')" ||
     { echo "review-watch: can't read ${repo}#${pr} review comments" >&2; exit 1; }
   # A clean run leaves one conversation comment naming the commit it reviewed.
-  # Issues can be disabled (a private advisory fork), so a failed read here is
-  # not fatal.
-  clean="$(gh api "repos/${repo}/issues/${pr}/comments" --paginate 2>/dev/null | jq -r --arg me "$me" '
-    .[] | select(.user.login == $me and (.body | contains("<!-- pr-review-inline -->")))
-    | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "")"')" || clean=""
+  # A repository with Issues disabled (a private advisory fork) answers 404,
+  # which means no such comments; any other failed read is an error.
+  err_file="$(mktemp "${TMPDIR:-/tmp}/review-watch.XXXXXX")" || exit 1
+  trap 'rm -f "$err_file"' EXIT
+  if raw="$(gh api "repos/${repo}/issues/${pr}/comments" --paginate 2>"$err_file")"; then
+    clean="$(jq -r --arg me "$me" '
+      .[] | select(.user.login == $me and (.body | contains("<!-- pr-review-inline -->")))
+      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "")"' <<<"$raw")" ||
+      { echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2; exit 1; }
+  elif grep -q 'HTTP 404' "$err_file"; then
+    clean=""
+  else
+    echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2
+    exit 1
+  fi
   local_runs="$(gh api "repos/${repo}/pulls/${pr}/reviews" --paginate | jq -r --arg me "$me" '
     .[] | select(.user.login == $me and ((.body // "") | contains("<!-- pr-local-test -->")))
     | (.body | if startswith("✅") then "pass" elif startswith("❌") then "fail" else "hold" end) as $verdict
