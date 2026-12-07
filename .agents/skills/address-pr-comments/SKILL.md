@@ -195,7 +195,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
           id
           comments(first: 100) {
             pageInfo { hasNextPage endCursor }
-            nodes { id author { login } createdAt body }
+            nodes { id author { login } createdAt lastEditedAt body }
           }
         }
       }
@@ -207,11 +207,11 @@ query($owner: String!, $name: String!, $pr: Int!) {
            threads: [.nodes[] | select(.isResolved | not)
              | {nodeId: .id, path, line: (.line // .originalLine), isOutdated,
                 moreComments: .comments.pageInfo.hasNextPage, commentsCursor: .comments.pageInfo.endCursor,
-                comments: [.comments.nodes[] | {id, author: .author.login, createdAt, body}]}]}'
+                comments: [.comments.nodes[] | {id, author: .author.login, createdAt, lastEditedAt, body}]}]}'
 # If hasNextPage is true, re-run with `reviewThreads(first: 100, after: "<endCursor>")` using the
 # printed endCursor, until hasNextPage is false.
 # If a thread shows moreComments: true, fetch the rest before choosing its latest comment:
-#   node(id: "<nodeId>") { ... on PullRequestReviewThread { comments(first: 100, after: "<commentsCursor>") { nodes { ... } } } }
+#   node(id: "<nodeId>") { ... on PullRequestReviewThread { comments(first: 100, after: "<commentsCursor>") { nodes { id author { login } createdAt lastEditedAt body } } } }
 
 # 2. Review bodies — formal review submissions (APPROVED, CHANGES_REQUESTED, COMMENTED)
 # Compact on purpose: one line per review, body capped. Dumping full bodies (bots post 10KB+)
