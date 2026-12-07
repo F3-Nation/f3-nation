@@ -1126,7 +1126,6 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         attendance = mock_create_record.call_args.args[0]
         self.assertEqual(attendance.user_id, 99)
         self.assertEqual(attendance.attendance_type, Attendance_Type.q)
-        self.assertEqual(attendance.attendance_x_attendance_types, [])
         mock_send_preblast.assert_called_once()
 
         service.reset_mock()

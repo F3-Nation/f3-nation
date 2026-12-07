@@ -263,6 +263,60 @@ describe("assertColumns", () => {
       /public\.orgs has no local column name; public\.users does not exist locally/,
     );
   });
+
+  it("refuses attendance without attendance_type, which would load every record as pax", () => {
+    // Every snapshot from before the column also carries the link table.
+    const old = manifest({
+      tables: {
+        "public.attendance": { rows: 3, columns: ["id", "user_id"] },
+        "public.attendance_x_attendance_types": {
+          rows: 3,
+          columns: ["attendance_id", "attendance_type_id"],
+        },
+      },
+    });
+    const withColumn = {
+      "public.attendance": ["id", "user_id", "attendance_type"],
+    };
+    expect(() => assertColumns(old, withColumn)).toThrow(
+      /predates attendance\.attendance_type/,
+    );
+    expect(() =>
+      assertColumns(
+        manifest({
+          tables: {
+            "public.attendance": {
+              rows: 3,
+              columns: ["id", "user_id", "attendance_type"],
+            },
+          },
+        }),
+        withColumn,
+      ),
+    ).not.toThrow();
+  });
+
+  it("names the retired tables, instead of asking for a migration, for a snapshot that still lists them", () => {
+    const beforeDrop = manifest({
+      tables: {
+        "public.attendance": {
+          rows: 3,
+          columns: ["id", "user_id", "attendance_type"],
+        },
+        "public.attendance_types": { rows: 3, columns: ["id", "type"] },
+        "public.attendance_x_attendance_types": {
+          rows: 3,
+          columns: ["attendance_id", "attendance_type_id"],
+        },
+      },
+    });
+    const migrated = {
+      "public.attendance": ["id", "user_id", "attendance_type"],
+    };
+    expect(() => assertColumns(beforeDrop, migrated)).toThrow(
+      "The snapshot predates the removal of public.attendance_types, public.attendance_x_attendance_types. Load a newer snapshot.",
+    );
+  });
 });
 
 describe("assertMigration", () => {
@@ -428,11 +482,7 @@ function harness(over: Partial<LoadDeps> = {}) {
       ),
       newestMigration: rec("newestMigration", () => Promise.resolve(1000)),
       analyze: rec("analyze", () => Promise.resolve()),
-      hasAttendanceTypeBackfill: rec("hasBackfill", () =>
-        Promise.resolve(true),
-      ),
       recomputeAoCounts: rec("aoCounts", () => Promise.resolve()),
-      recomputeAttendanceTypes: rec("attendanceTypes", () => Promise.resolve()),
       resetAllSequences: rec("sequences", () => Promise.resolve(3)),
       nationIds: rec("nationIds", () => Promise.resolve([1])),
       regionIdsByName: rec("regionIds", () => Promise.resolve({ Boone: 9 })),
@@ -475,12 +525,10 @@ describe("runLoad", () => {
       "docker:list",
       "localColumns",
       "newestMigration",
-      "hasBackfill",
       "confirm",
       "docker:restore",
       "analyze",
       "aoCounts",
-      "attendanceTypes",
       "sequences",
       "nationIds",
       "regionIds",
@@ -715,13 +763,6 @@ describe("runLoad", () => {
           d.db.newestMigration = () => Promise.resolve(null);
         },
         /no migration history/,
-      ],
-      [
-        "a local database without the attendance-type procedure",
-        (d) => {
-          d.db.hasAttendanceTypeBackfill = () => Promise.resolve(false);
-        },
-        /missing the attendance-type migration/,
       ],
       [
         "no terminal and no --yes",
@@ -975,22 +1016,6 @@ describe("createLoadDb", () => {
     ).resolves.toBeNull();
   });
 
-  it("reports whether the attendance-type procedure exists", async () => {
-    const present = make([{ present: true }]);
-    await expect(present.loadDb.hasAttendanceTypeBackfill()).resolves.toBe(
-      true,
-    );
-    expect(render(present.fake.execute.mock.calls[0]?.[0]).sql).toContain(
-      "to_regprocedure('public.backfill_attendance_type(integer)')",
-    );
-    await expect(
-      make([{ present: false }]).loadDb.hasAttendanceTypeBackfill(),
-    ).resolves.toBe(false);
-    await expect(make([]).loadDb.hasAttendanceTypeBackfill()).resolves.toBe(
-      false,
-    );
-  });
-
   it("analyzes, recomputes ao_count over the whole tree, and resets sequences", async () => {
     const { fake, loadDb } = make();
     await loadDb.analyze();
@@ -999,10 +1024,6 @@ describe("createLoadDb", () => {
     expect(fake.execute).toHaveBeenCalledTimes(2);
     expect(render(fake.execute.mock.calls[1]?.[0]).sql).toBe(
       "SELECT public.recount_org_ao_counts()",
-    );
-    await loadDb.recomputeAttendanceTypes();
-    expect(render(fake.execute.mock.calls[2]?.[0]).sql).toBe(
-      "CALL public.backfill_attendance_type()",
     );
     await expect(loadDb.resetAllSequences()).resolves.toBe(0);
   });
