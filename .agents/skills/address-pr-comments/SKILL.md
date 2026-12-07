@@ -226,8 +226,8 @@ gh pr view <number> --repo <BASE_REPO> --json comments \
   --jq '.comments[] | {id, author: .author.login, createdAt, body}'
 ```
 
-Note the time you ran fetch #1 (`date -u +%Y-%m-%dT%H:%M:%SZ`): Step 5d compares comment edit
-times against it. Run the three fetches as separate commands, not one chained block, and print section separators
+Right before fetch #1, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`): Step 5d compares comment
+edit times against it. Run the three fetches as separate commands, not one chained block, and print section separators
 with `printf '%s\n' '--- name'` (an `echo ===` aborts under zsh). If any output is reported as
 saved to a file or truncated, read the saved file in full before continuing — never plan from a
 preview.
@@ -235,7 +235,9 @@ preview.
 Resolved threads are already excluded by #1 — on long-running PRs that is most of them. Within an
 unresolved thread, plan against the **latest** comment from someone other than us, not just the
 first; if the last comment in a thread is our own reply, the thread is awaiting the reviewer and
-needs no new action. A reviewer who disagrees with a thread this skill resolved reopens it and
+needs no new action, unless the comment just above that reply, or one edited after it, raises
+something the reply doesn't answer. A reviewer can write while a run is replying, and Step 5d
+leaves the thread open for that case, so read the reply against the comments before it. A reviewer who disagrees with a thread this skill resolved reopens it and
 replies with what is still missing; the reply is what brings it back as work. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
@@ -551,14 +553,19 @@ gh api graphql -f query='
 query($thread: ID!) {
   node(id: $thread) { ... on PullRequestReviewThread {
     isResolved
-    comments(last: 100) { nodes { id author { login } createdAt lastEditedAt } }
+    comments(first: 100) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id author { login } createdAt lastEditedAt }
+    }
   } }
 }' -F thread=<nodeId> --jq '.data.node'
 ```
 
-Leave the thread open, for the next plan, if it holds any comment other than the ones Step 3
-fetched and this run's own reply, or a comment whose `lastEditedAt` is later than Step 3's fetch.
-Say so in 6b.
+If `hasNextPage` is true, fetch the rest with `comments(first: 100, after: "<endCursor>")` until
+it is false: an edit to any comment counts. Call a comment **unchecked** when it is neither one
+Step 3 fetched nor this run's own reply, or when its `lastEditedAt` is at or after the time noted
+before Step 3's fetch #1. Leave a thread with an unchecked comment open, and list it in 6b with
+the comment's link, since its last comment may now be this run's reply.
 
 Then resolve it with its `nodeId` from Step 3 #1:
 
@@ -571,6 +578,20 @@ mutation($thread: ID!) {
 
 It prints `true`. If it prints anything else or fails, keep going: the reply is already posted.
 List the thread in 6b as one the user must resolve by hand.
+
+A comment can still land between the re-read and the mutation. After it prints `true`, run the
+re-read once more. If it finds an unchecked comment, reopen the thread and list it in 6b as
+reopened, with the comment's link:
+
+```bash
+gh api graphql -f query='
+mutation($thread: ID!) {
+  unresolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}' -F thread=<nodeId> --jq '.data.unresolveReviewThread.thread.isResolved'
+```
+
+It prints `false`. If the second re-read or the reopen fails, list the thread in 6b for the user
+to check by hand.
 
 ## Step 6 — Clean Up and Report
 
