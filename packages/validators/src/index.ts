@@ -52,9 +52,18 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
+// The `last_annual_review` date on location and event inputs. drizzle-zod
+// adds `.nullable()` around a refined nullable column; `.optional()` keeps
+// the field omittable, as it is for the unrefined columns.
+const lastAnnualReview = () =>
+  z.iso
+    .date({ error: "Last annual review must be in ISO format (YYYY-MM-DD)" })
+    .optional();
+
 // LOCATION SCHEMA
 export const LocationInsertSchema = createInsertSchema(locations, {
   name: (s: z.ZodString) => s.min(1, { error: "Name is required" }),
+  lastAnnualReview,
 });
 export const LocationSelectSchema = createSelectSchema(locations);
 
@@ -100,6 +109,7 @@ export const EventInsertSchema = createInsertSchema(events, {
     z.iso
       .date({ error: "End date must be in ISO format (YYYY-MM-DD)" })
       .optional(),
+  lastAnnualReview,
 })
   .extend({
     regionId: z.number(),

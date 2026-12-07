@@ -4246,6 +4246,7 @@
                   "lastAnnualReview": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -8683,6 +8684,7 @@
                   "lastAnnualReview": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {

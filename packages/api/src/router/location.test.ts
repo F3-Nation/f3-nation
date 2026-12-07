@@ -558,6 +558,67 @@ describe("Location Router", () => {
       expect(result.location?.name).toBe(updatedName);
     });
 
+    describe("lastAnnualReview", () => {
+      const createEditableLocation = async () => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
+        const region = await createTestRegion();
+        if (!region) throw new Error("test region not created");
+        const [location] = await db
+          .insert(schema.locations)
+          .values({
+            name: `Review Location ${uniqueId()}`,
+            orgId: region.id,
+            isActive: true,
+          })
+          .returning();
+        if (!location) throw new Error("test location not created");
+        createdLocationIds.push(location.id);
+        await mockAuthWithSession(
+          createEditorSession({ orgId: region.id, orgName: region.name }),
+        );
+        return location;
+      };
+
+      const storedReview = async (id: number) => {
+        const [row] = await db
+          .select({ lastAnnualReview: schema.locations.lastAnnualReview })
+          .from(schema.locations)
+          .where(eq(schema.locations.id, id));
+        return row?.lastAnnualReview;
+      };
+
+      it("stores an ISO date", async () => {
+        const location = await createEditableLocation();
+
+        await createTestClient().location.crupdate({
+          id: location.id,
+          name: location.name,
+          orgId: location.orgId,
+          isActive: true,
+          lastAnnualReview: "2026-06-01",
+        });
+
+        expect(await storedReview(location.id)).toBe("2026-06-01");
+      });
+
+      it("rejects a value that is not an ISO date and leaves the row unchanged", async () => {
+        const location = await createEditableLocation();
+
+        await expect(
+          createTestClient().location.crupdate({
+            id: location.id,
+            name: location.name,
+            orgId: location.orgId,
+            isActive: true,
+            lastAnnualReview: "next week",
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        expect(await storedReview(location.id)).toBeNull();
+      });
+    });
+
     it("should enforce editor permissions", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
