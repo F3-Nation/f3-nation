@@ -4,8 +4,8 @@ The monthly home-region nudge offers a member a region based on their recent
 actual attendance. Activity at a region counts toward that region; activity
 at an AO is attributed to its parent. Only API-eligible regions can be suggested
 as destinations.
-Activity at an area, sector or nation is excluded because it cannot identify
-a home region.
+Activity at any organization above the region level is excluded because it
+cannot identify a home region.
 
 Attendance totals retain activity attributed to an ineligible region, including
 an inactive current home. Destination filtering does not reweight the share of
@@ -19,15 +19,18 @@ before messages are sent rather than falling back to unvalidated destinations.
 Eligibility can change after the nudge is sent; the send-time filter does not
 guarantee that a later switch will be accepted.
 
-Current-home display names are loaded separately through the authenticated org
-API, including inactive regions. A region having a display name does not make it
-an eligible destination.
+Current-home display names are loaded first through `GET /v1/me/regions`,
+which requires an authenticated bot API key with an editor or admin grant. The
+unpaginated response includes active and inactive regions regardless of ancestor
+status. A rejected credential stops the job before the public destination lookup
+or any message delivery. A region having a display name does not make it an
+eligible destination.
 
 ## Acceptance checks
 
 - Region activity and AO activity under an eligible region can produce a nudge
   when the existing attendance thresholds are met.
-- Area-, sector- and nation-level activity cannot produce a destination, even
-  if the organization's parent happens to be a region.
+- Activity at any organization above the region level cannot produce a
+  destination, even if the organization's parent happens to be a region.
 - A destination omitted by the API cannot be offered.
 - The API request includes the active-ancestor filter and follows pagination.

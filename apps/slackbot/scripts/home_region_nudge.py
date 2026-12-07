@@ -140,24 +140,19 @@ def send_home_region_nudges(force: bool = False):
     for ss, oxss in slack_space_records:
         org_to_team_id[oxss.org_id] = ss.team_id
 
+    api_client = get_f3_api_client()
+    # The protected lookup fails closed and preserves names for inactive current homes.
+    all_regions = api_client.get("/v1/me/regions")["orgs"]
+    region_names: dict[int, str] = {r["id"]: r["name"] for r in all_regions}
     # The API owns destination eligibility, including the full active ancestor chain.
     eligible_regions = fetch_all_pages(
-        get_f3_api_client(),
+        api_client,
         "/v1/org",
         {"orgTypes": ["region"], "statuses": ["active"], "activeAncestorsOnly": "true"},
         items_key="orgs",
         total_key="total",
     )
     eligible_region_ids = {r["id"] for r in eligible_regions}
-    # Current homes remain recognizable even when they are not valid destinations.
-    all_regions = fetch_all_pages(
-        get_f3_api_client(),
-        "/v1/org",
-        {"orgTypes": ["region"], "statuses": ["active", "inactive"]},
-        items_key="orgs",
-        total_key="total",
-    )
-    region_names: dict[int, str] = {r["id"]: r["name"] for r in all_regions}
 
     print(f"Found {len(user_rows)} users with recent activity. Checking qualification...")
     sent_count = 0

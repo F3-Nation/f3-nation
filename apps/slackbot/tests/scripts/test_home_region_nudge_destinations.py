@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
+from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError
 from scripts import home_region_nudge as nudge
 
 
@@ -43,8 +44,8 @@ def run_nudge(monkeypatch):
     monkeypatch.setattr(nudge, "slack_client_for_team", lambda *a: client)
     api = MagicMock()
 
-    def api_response(path, params):
-        if params.get("statuses") == ["active", "inactive"]:
+    def api_response(path, params=None):
+        if path == "/v1/me/regions" and params is None:
             return {
                 "orgs": [
                     {"id": 100, "name": "Former home"},
@@ -64,17 +65,23 @@ def run_nudge(monkeypatch):
         org_id=200,
         eligible=True,
         pages=False,
-        api_error=False,
+        api_error=None,
         extra_posts_region=None,
     ):
         if pages:
             api.get.side_effect = [
+                {"orgs": [{"id": 100, "name": "Former home"}, {"id": 200, "name": "Eligible region"}]},
                 {"orgs": [{"id": i, "name": "Other region"} for i in range(1000, 1100)], "total": 101},
                 {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 101},
-                {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 1},
             ]
         if api_error:
-            api.get.side_effect = RuntimeError("Synthetic API failure")
+
+            def failed_destination_response(path, params=None):
+                if path == "/v1/org":
+                    raise api_error
+                return api_response(path, params)
+
+            api.get.side_effect = failed_destination_response
         if not eligible:
             api.get.side_effect = None
             api.get.return_value = {"orgs": [], "total": 0}
@@ -110,6 +117,8 @@ def test_eligible_region_is_offered_using_api_filter(run_nudge):
     client.chat_postMessage.assert_called_once()
     assert "Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
     assert api.get.call_count == 2
+    assert api.get.call_args_list[0].args == ("/v1/me/regions",)
+    api.get.assert_any_call("/v1/me/regions")
     api.get.assert_any_call(
         "/v1/org",
         params={
@@ -122,7 +131,7 @@ def test_eligible_region_is_offered_using_api_filter(run_nudge):
     )
 
 
-@pytest.mark.parametrize("org_type", ["area", "sector", "nation"])
+@pytest.mark.parametrize("org_type", ["area", "territory", "sector", "nation"])
 def test_above_region_activity_is_not_attributed_to_parent(run_nudge, org_type):
     client, _ = run_nudge(org_type=org_type, parent_id=200, org_id=300)
     client.chat_postMessage.assert_not_called()
@@ -143,14 +152,18 @@ def test_eligible_destination_on_later_api_page_is_offered(run_nudge):
     client, api = run_nudge(pages=True)
     client.chat_postMessage.assert_called_once()
     assert "Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
-    assert [call.kwargs["params"]["pageIndex"] for call in api.get.call_args_list] == [0, 1, 0]
+    assert "set to Former home" in client.chat_postMessage.call_args.kwargs["text"]
+    assert [call.kwargs["params"]["pageIndex"] for call in api.get.call_args_list if call.args == ("/v1/org",)] == [
+        0,
+        1,
+    ]
 
 
 def test_api_failure_does_not_fall_back_to_database_destinations(run_nudge, monkeypatch):
     client = MagicMock()
     monkeypatch.setattr(nudge, "slack_client_for_team", lambda *a: client)
-    with pytest.raises(RuntimeError, match="Synthetic API failure"):
-        run_nudge(api_error=True)
+    with pytest.raises(F3ApiError, match="status 503"):
+        run_nudge(api_error=F3ApiError(503, "Synthetic API failure"))
     client.chat_postMessage.assert_not_called()
 
 
@@ -169,3 +182,15 @@ def test_named_but_ineligible_region_is_not_offered(run_nudge):
 def test_ineligible_region_activity_still_counts_in_attendance_totals(run_nudge, region_id):
     client, _ = run_nudge(extra_posts_region=region_id)
     client.chat_postMessage.assert_not_called()
+
+
+def test_invalid_credentials_stop_before_public_lookup_or_slack(run_nudge, monkeypatch):
+    api = MagicMock()
+    api.get.side_effect = F3ApiAuthError(401, "Synthetic rejected credential")
+    monkeypatch.setattr(nudge, "get_f3_api_client", lambda: api)
+    slack = MagicMock()
+    monkeypatch.setattr(nudge, "slack_client_for_team", slack)
+    with pytest.raises(F3ApiAuthError, match="status 401"):
+        run_nudge()
+    api.get.assert_called_once_with("/v1/me/regions")
+    slack.assert_not_called()
