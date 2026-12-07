@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# Regression tests for review-watch.sh, run against a fake `gh` that answers from
+# fixtures and logs every call, so the tests can assert the script never writes
+# to GitHub, and a no-op `sleep`, so the wait loops run instantly.
+# Run directly: bash .agents/skills/review-pr/scripts/review-watch.test.sh
+set -uo pipefail
+
+if ! command -v jq >/dev/null 2>&1; then
+  if [ -n "${CI:-}" ]; then
+    echo "FAIL: review-watch tests need jq, which CI must provide"
+    exit 1
+  fi
+  echo "SKIP: review-watch tests need jq, which isn't installed"
+  exit 0
+fi
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+watch="${script_dir}/review-watch.sh"
+failures=0
+
+assert_eq() {
+  local description="$1" expected="$2" actual="$3"
+  if [ "$expected" != "$actual" ]; then
+    echo "FAIL: ${description}"
+    echo "  expected: ${expected}"
+    echo "  actual:   ${actual}"
+    failures=$((failures + 1))
+  else
+    echo "PASS: ${description}"
+  fi
+}
+
+tmp_dir=""
+trap 'if [ -n "$tmp_dir" ]; then rm -rf "$tmp_dir"; fi' EXIT
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/review-watch-test.XXXXXX")" || exit 1
+mkdir "$tmp_dir/bin" "$tmp_dir/fx" || exit 1
+export FX="$tmp_dir/fx"
+export CALL_LOG="$tmp_dir/calls.log"
+export POLL_COUNT="$tmp_dir/polls"
+
+# Fake gh. The PR query answers poll N with $FX/pr.N, or the highest-numbered
+# one once the sequence runs out; a file holding FAIL fails the call. The thread
+# query answers with $FX/threads, a REST read of repos/<o>/<r>/pulls/<n>/reviews
+# with $FX/pulls-reviews (and likewise for the other lists), and
+# `api user` with $FX/user. --jq is applied the way gh applies it.
+cat >"$tmp_dir/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" | tr '\n' ' ' >>"$CALL_LOG"
+echo >>"$CALL_LOG"
+[ "$1" = api ] || exit 1
+filter="" query="" path="$2"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jq) filter="$2"; shift 2 ;;
+    -f | -F) case "$2" in query=*) query="${2#query=}" ;; esac; shift 2 ;;
+    -X | --method | --input) exit 1 ;;
+    *) shift ;;
+  esac
+done
+answer() { if [ -n "$filter" ]; then jq -r "$filter" "$1"; else cat "$1"; fi; }
+case "$path" in
+  user) answer "$FX/user" ;;
+  graphql)
+    case "$query" in
+      *reviewThreads*) answer "$FX/threads" ;;
+      *)
+        n=$(($(cat "$POLL_COUNT" 2>/dev/null || echo 0) + 1))
+        echo "$n" >"$POLL_COUNT"
+        last="$(ls "$FX" | sed -n 's/^pr\.//p' | sort -n | tail -1)"
+        [ "$n" -le "$last" ] || n="$last"
+        [ "$(cat "$FX/pr.$n")" != FAIL ] || exit 1
+        answer "$FX/pr.$n"
+        ;;
+    esac
+    ;;
+  repos/*/*/*/*/*)
+    f="$(awk -F/ '{print $(NF-2) "-" $NF}' <<<"$path")"
+    [ "$(cat "$FX/$f")" != FAIL ] || exit 1
+    answer "$FX/$f"
+    ;;
+  *) exit 1 ;;
+esac
+GH
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp_dir/bin/sleep"
+chmod +x "$tmp_dir/bin/gh" "$tmp_dir/bin/sleep"
+export PATH="$tmp_dir/bin:$PATH"
+
+ago() { jq -rn --argjson s "$1" 'now - $s | floor | todate'; }
+READY="$(ago 600)"   # marked ready ten minutes ago: inside the bot grace period
+LATER="$(ago 300)"
+BEFORE="$(ago 900)"
+HEAD="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+OTHER="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+review() { jq -n --arg a "$1" --arg t "$2" '{author: {login: $a}, submittedAt: $t}'; }
+comment() { jq -n --arg a "$1" --arg t "$2" --arg b "$3" '{author: {login: $a}, createdAt: $t, body: $b}'; }
+checkrun() { jq -n --arg n "$1" --arg s "$2" --arg t "$3" '{name: $n, status: $s, completedAt: $t}'; }
+BOTS_DONE_REVIEWS="[$(review coderabbitai "$LATER"),$(review greptile-apps "$LATER"),$(review qodo-code-review "$LATER")]"
+
+# pr [key=json]...: a PR query response. Defaults: open, ready at $READY, every
+# bot done by review, updated at $LATER. Keys: state isDraft ready reviews
+# comments checks labels changes updated head.
+pr() {
+  local ready="$READY" head="$HEAD" updated="$LATER"
+  local state='"OPEN"' draft=false reviews="$BOTS_DONE_REVIEWS" comments='[]' checks='[]' labels='[]' changes='[]'
+  local kv
+  for kv in "$@"; do
+    case "$kv" in
+      state=*) state="${kv#*=}" ;;
+      isDraft=*) draft="${kv#*=}" ;;
+      ready=*) ready="${kv#*=}" ;;
+      reviews=*) reviews="${kv#*=}" ;;
+      comments=*) comments="${kv#*=}" ;;
+      checks=*) checks="${kv#*=}" ;;
+      labels=*) labels="${kv#*=}" ;;
+      changes=*) changes="${kv#*=}" ;;
+      updated=*) updated="${kv#*=}" ;;
+      head=*) head="${kv#*=}" ;;
+    esac
+  done
+  jq -n --arg ready "$ready" --arg head "$head" --arg updated "$updated" --argjson state "$state" --argjson draft "$draft" --argjson reviews "$reviews" \
+    --argjson comments "$comments" --argjson checks "$checks" --argjson labels "$labels" --argjson changes "$changes" '
+    {data: {repository: {pullRequest: {
+      state: $state, isDraft: $draft, createdAt: "2020-01-01T00:00:00Z", updatedAt: $updated, headRefOid: $head,
+      author: {login: "author"},
+      labels: {nodes: [$labels[] | {name: .}]},
+      timelineItems: {nodes: [{createdAt: $ready}]},
+      latestOpinionatedReviews: {nodes: [$changes[] | {author: {login: .}, state: "CHANGES_REQUESTED"}]},
+      reviews: {nodes: $reviews}, comments: {nodes: $comments},
+      commits: {nodes: [{commit: {statusCheckRollup: {contexts: {nodes: $checks}}}}]}}}}}'
+}
+# threads '[[<resolved>, "<last commenter>"], ...]': a thread query response.
+threads() { jq -n --argjson r "$1" '{data: {repository: {pullRequest: {reviewThreads: {
+  nodes: [$r[] | {isResolved: .[0], comments: {nodes: [{author: {login: .[1]}}]}}],
+  pageInfo: {hasNextPage: false, endCursor: null}}}}}}'; }
+
+# set_prs <response>...: the fake answers poll 1 with the first, and so on.
+set_prs() {
+  rm -f "$FX"/pr.* "$POLL_COUNT"
+  local i=1 r
+  for r in "$@"; do
+    printf '%s\n' "$r" >"$FX/pr.$i"
+    i=$((i + 1))
+  done
+}
+threads '[]' >"$FX/threads"
+
+# run [args]: output without the as_of and updated_at lines (live clock times),
+# newlines shown as |, then the exit status.
+run() {
+  local out status
+  out="$(bash "$watch" --repo Org/repo --pr 7 "$@" 2>/dev/null)"
+  status=$?
+  printf '%s|exit=%s' "$(grep -vE '^  (as_of|updated_at|ready_at|head):' <<<"$out" | tr '\n' '|' | sed 's/|$//')" "$status"
+}
+state() { run "$@" | cut -d'|' -f1; }
+bot() { run | tr '|' '\n' | sed -n "s/^  bot: $1 //p"; }
+ALL_DONE="  bot: coderabbitai done|  bot: greptile-apps done|  bot: qodo-code-review done"
+
+# States, in priority order.
+set_prs "$(pr state='"MERGED"' isDraft=true)"
+assert_eq "a merged PR is merged" "merged" "$(state)"
+set_prs "$(pr state='"CLOSED"')"
+assert_eq "a closed PR is closed" "closed" "$(state)"
+set_prs "$(pr isDraft=true)"
+assert_eq "a draft is draft, whatever the bots did" "draft" "$(state)"
+set_prs "$(pr)"
+assert_eq "bots done, no threads, nothing requested: ready" \
+  "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|exit=0" "$(run)"
+
+# Each bot's own signal that it finished.
+set_prs "$(pr reviews='[]')"
+assert_eq "with no bot output inside the grace period, the PR waits on the bots" "bots_pending" "$(state)"
+assert_eq "a bot that hasn't posted is pending" "pending" "$(bot coderabbitai)"
+set_prs "$(pr reviews="[$(review coderabbitai "$BEFORE")]")"
+assert_eq "a review from before the PR was marked ready doesn't count" "pending" "$(bot coderabbitai)"
+set_prs "$(pr reviews='[]' comments="[$(comment coderabbitai "$LATER" "summary in progress")]")"
+assert_eq "CodeRabbit's first comment doesn't mean it finished" "pending" "$(bot coderabbitai)"
+set_prs "$(pr reviews='[]' checks="[$(checkrun CodeRabbit COMPLETED "$LATER")]")"
+assert_eq "CodeRabbit's completed check run means it finished" "done" "$(bot coderabbitai)"
+set_prs "$(pr reviews='[]' checks="[$(checkrun CodeRabbit IN_PROGRESS "")]")"
+assert_eq "CodeRabbit's running check run means it is still working" "pending" "$(bot coderabbitai)"
+set_prs "$(pr reviews='[]' comments="[$(comment greptile-apps "$LATER" "<!-- greptile_summary -->")]")"
+assert_eq "Greptile's summary comment means it finished" "done" "$(bot greptile-apps)"
+set_prs "$(pr reviews='[]' comments="[$(comment qodo-code-review "$LATER" "<h3>PR Summary by Qodo</h3>")]")"
+assert_eq "Qodo's summary comment alone doesn't mean it finished" "pending" "$(bot qodo-code-review)"
+set_prs "$(pr reviews='[]' comments="[$(comment qodo-code-review "$LATER" "<h3>Code Review by Qodo</h3>")]")"
+assert_eq "Qodo's code review comment means it finished" "done" "$(bot qodo-code-review)"
+set_prs "$(pr reviews='[]' labels='["skip-ai-review"]')"
+assert_eq "skip-ai-review turns CodeRabbit off" "skipped" "$(bot coderabbitai)"
+assert_eq "skip-ai-review turns Greptile off" "skipped" "$(bot greptile-apps)"
+assert_eq "skip-ai-review doesn't turn Qodo off" "pending" "$(bot qodo-code-review)"
+set_prs "$(pr reviews='[]' ready="$(ago 3600)")"
+assert_eq "a bot with nothing after the grace period is silent" "silent" "$(bot greptile-apps)"
+assert_eq "silent bots don't hold the PR" "ready" "$(state)"
+assert_eq "--bot-grace sets the grace period" "pending" \
+  "$(run --bot-grace 7200 | tr '|' '\n' | sed -n 's/^  bot: greptile-apps //p')"
+
+# What keeps the PR on the author's side.
+set_prs "$(pr)"
+threads '[[true, "author"], [false, "author"], [false, "me"]]' >"$FX/threads"
+assert_eq "unresolved threads make the PR wait, and are counted" \
+  "waiting|$ALL_DONE|  open_threads: 2|  changes_requested: none|exit=0" "$(run)"
+threads '[[true, "me"], [true, "coderabbitai"]]' >"$FX/threads"
+assert_eq "resolved threads don't hold the PR" "ready" "$(state)"
+threads '[[false, "author"], [false, "author"], [true, "me"]]' >"$FX/threads"
+assert_eq "when the author has the last word in every open thread, a reviewer owes a reply" \
+  "reply_needed" "$(state)"
+set_prs "$(pr changes='["alice"]')"
+assert_eq "--wait ready returns when a reviewer owes a reply" "reply_needed" "$(state --wait ready)"
+set_prs "$(pr)"
+threads '[[false, "author"], [false, "coderabbitai"]]' >"$FX/threads"
+assert_eq "a thread the author hasn't answered keeps it the author's turn" "waiting" "$(state)"
+threads '[]' >"$FX/threads"
+set_prs "$(pr changes='["alice"]')"
+assert_eq "a review requesting changes makes the PR wait" \
+  "waiting|$ALL_DONE|  open_threads: 0|  changes_requested: alice|exit=0" "$(run)"
+
+# Waiting.
+set_prs "$(pr reviews='[]')" "$(pr reviews='[]')" "$(pr)"
+assert_eq "--wait bots returns once the bots are done" "ready" "$(state --wait bots)"
+assert_eq "--wait bots polled until then" "3" "$(cat "$POLL_COUNT")"
+threads '[[false, "me"]]' >"$FX/threads"
+set_prs "$(pr reviews='[]')" "$(pr)"
+assert_eq "--wait bots returns on waiting too" "waiting" "$(state --wait bots)"
+threads '[]' >"$FX/threads"
+set_prs "$(pr isDraft=true)" "$(pr changes='["alice"]')" "$(pr)"
+assert_eq "--wait ready waits through draft and waiting" "ready" "$(state --wait ready)"
+assert_eq "--wait ready polled until ready" "3" "$(cat "$POLL_COUNT")"
+set_prs "$(pr)" "$(pr head="$OTHER")"
+assert_eq "--head-not holds a ready PR until the head moves" "ready" "$(state --wait ready --head-not "$HEAD")"
+assert_eq "--head-not polled until the head moved" "2" "$(cat "$POLL_COUNT")"
+set_prs "$(pr changes='["alice"]')" "$(pr state='"MERGED"')"
+assert_eq "--wait ready returns on merged" "merged" "$(state --wait ready)"
+set_prs "$(pr changes='["alice"]' updated="$(ago 7200)")"
+assert_eq "--wait returns idle when nothing changed for --idle seconds" "idle" "$(state --wait ready --idle 0)"
+set_prs "$(pr changes='["alice"]')"
+assert_eq "--timeout ends a wait that found nothing" "timeout" "$(state --wait ready --timeout 0)"
+set_prs "FAIL" "$(pr)"
+assert_eq "one failed read is retried" "ready" "$(state --wait ready)"
+set_prs "FAIL"
+assert_eq "five failed reads in a row exit 1" "|exit=1" "$(run --wait ready)"
+set_prs "FAIL"
+assert_eq "a failed single read exits 1" "|exit=1" "$(run)"
+
+# Checkpoints.
+echo '{"login": "me"}' >"$FX/user"
+jq -n --arg h "$HEAD" --arg o "$OTHER" '[
+  {user: {login: "me"}, created_at: "2026-11-01T00:00:00Z", original_commit_id: $o, body: "x\n<!-- pr-review-inline -->\n_w_"},
+  {user: {login: "me"}, created_at: "2026-11-03T00:00:00Z", original_commit_id: $h, body: "x\n<!-- pr-review-inline-incomplete -->\n_w_"},
+  {user: {login: "bob"}, created_at: "2026-11-04T00:00:00Z", original_commit_id: $h, body: "<!-- pr-review-inline -->"}]' >"$FX/pulls-comments"
+echo '[]' >"$FX/issues-comments"
+jq -n --arg h "$HEAD" '[
+  {user: {login: "me"}, submitted_at: "2026-11-02T00:00:00Z", commit_id: $h, body: "❌ **Needs changes**\n<!-- pr-local-test -->"},
+  {user: {login: "me"}, submitted_at: "2026-11-01T00:00:00Z", commit_id: $h, body: "✅ ok\n<!-- pr-local-test -->"},
+  {user: {login: "me"}, submitted_at: "2026-11-05T00:00:00Z", commit_id: $h, body: ""},
+  {user: {login: "bob"}, submitted_at: "2026-11-06T00:00:00Z", commit_id: $h, body: "✅\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
+assert_eq "checkpoints: newest complete inline run and newest local test of mine" \
+  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z|exit=0" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
+echo '[]' >"$FX/pulls-reviews"
+echo '[]' >"$FX/pulls-comments"
+assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|local_tested: none|exit=0" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
+jq -n --arg h "$HEAD" '[{user: {login: "me"}, created_at: "2026-11-09T00:00:00Z",
+  body: ("**pr-review-inline found no issues** at commit `" + $h + "`.\n\n<!-- pr-review-inline -->")}]' >"$FX/issues-comments"
+assert_eq "checkpoints: a clean-review comment counts, with the commit it names" \
+  "inline_reviewed: $HEAD 2026-11-09T00:00:00Z" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1)"
+echo FAIL >"$FX/pulls-reviews"
+assert_eq "checkpoints: a failed read exits 1" "1" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
+
+# Usage errors.
+assert_eq "--wait takes bots or ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ci >/dev/null 2>&1; echo $?)"
+assert_eq "--head-not needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --head-not "$HEAD" >/dev/null 2>&1; echo $?)"
+assert_eq "--head-not takes a full SHA" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --head-not abc >/dev/null 2>&1; echo $?)"
+assert_eq "--repo must be owner/name" "2" "$(bash "$watch" --repo 'a;b' --pr 7 >/dev/null 2>&1; echo $?)"
+
+# The script only reads.
+assert_eq "no call ever writes to GitHub" "" "$(grep -E -- '(-X|--method|--input|POST|PATCH|DELETE)' "$CALL_LOG" || true)"
+
+if [ "$failures" -gt 0 ]; then
+  echo "${failures} review-watch test(s) failed"
+  exit 1
+fi
+echo "All review-watch tests passed"
