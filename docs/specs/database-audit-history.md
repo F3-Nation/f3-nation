@@ -95,8 +95,9 @@ across primary-key changes.
 ### Independently verifiable criteria
 
 - **AC-1** — GIVEN the approved source schema WHEN the migration runs THEN
-  exactly the 24 listed tables have same-named history tables and one capture
-  trigger each, with no activation outside the allowlist.
+  exactly the 24 listed tables have a same-named history table and one capture
+  trigger each, with no activation outside the allowlist; `public_history`
+  holds only those and the two retained history tables.
 - **AC-2** — GIVEN existing source rows WHEN tracking is enabled THEN no
   history is backfilled for those rows.
 - **AC-3** — GIVEN a tracked table WHEN a row is inserted THEN one I record

@@ -1156,7 +1156,7 @@ async function verifySnapshotMode(
     const [attTotal] = await snap<{ n: number }[]>`
       SELECT count(*)::int AS n FROM attendance`;
     check(
-      "snapshot trim keeps attendance only on kept instances, with its types",
+      "snapshot trim keeps attendance only on kept instances, with its type",
       attSurvivors.length === 2 &&
         attSurvivors.every((r, i) => r.id === keptAtt[i] && r.type === "q") &&
         attTotal?.n === 2,

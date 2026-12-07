@@ -265,9 +265,14 @@ describe("assertColumns", () => {
   });
 
   it("refuses attendance without attendance_type, which would load every record as pax", () => {
+    // Every snapshot from before the column also carries the link table.
     const old = manifest({
       tables: {
         "public.attendance": { rows: 3, columns: ["id", "user_id"] },
+        "public.attendance_x_attendance_types": {
+          rows: 3,
+          columns: ["attendance_id", "attendance_type_id"],
+        },
       },
     });
     const withColumn = {
@@ -289,6 +294,28 @@ describe("assertColumns", () => {
         withColumn,
       ),
     ).not.toThrow();
+  });
+
+  it("names the retired tables, instead of asking for a migration, for a snapshot that still lists them", () => {
+    const beforeDrop = manifest({
+      tables: {
+        "public.attendance": {
+          rows: 3,
+          columns: ["id", "user_id", "attendance_type"],
+        },
+        "public.attendance_types": { rows: 3, columns: ["id", "type"] },
+        "public.attendance_x_attendance_types": {
+          rows: 3,
+          columns: ["attendance_id", "attendance_type_id"],
+        },
+      },
+    });
+    const migrated = {
+      "public.attendance": ["id", "user_id", "attendance_type"],
+    };
+    expect(() => assertColumns(beforeDrop, migrated)).toThrow(
+      "The snapshot predates the removal of public.attendance_types, public.attendance_x_attendance_types. Load a newer snapshot.",
+    );
   });
 });
 

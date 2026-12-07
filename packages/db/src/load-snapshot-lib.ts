@@ -207,6 +207,12 @@ export function assertDumpMatchesManifest(
   }
 }
 
+/** Tables a migration dropped. A snapshot that still lists them is too old to load. */
+const RETIRED_TABLES = new Set([
+  "public.attendance_types",
+  "public.attendance_x_attendance_types",
+]);
+
 /**
  * Every manifest column must exist locally. A local database that is ahead of
  * the snapshot (extra columns) still loads: the dump names its columns.
@@ -215,11 +221,22 @@ export function assertColumns(
   manifest: SnapshotManifest,
   local: Record<string, string[]>,
 ): void {
+  // Attendance from a snapshot without the column would take its `pax`
+  // default, so every Q and Co-Q would load as a regular attendee. Such a
+  // snapshot also lists retired tables, so this is checked first.
+  const attendance = manifest.tables["public.attendance"];
+  if (attendance && !attendance.columns.includes("attendance_type")) {
+    throw new Error(
+      "The snapshot predates attendance.attendance_type, so its Qs and Co-Qs would load as PAX. Load a newer snapshot.",
+    );
+  }
   const problems: string[] = [];
+  const retired: string[] = [];
   for (const [table, { columns }] of Object.entries(manifest.tables)) {
     const have = local[table];
     if (!have || have.length === 0) {
-      problems.push(`${table} does not exist locally`);
+      if (RETIRED_TABLES.has(table)) retired.push(table);
+      else problems.push(`${table} does not exist locally`);
       continue;
     }
     const missing = columns.filter((c) => !have.includes(c));
@@ -232,12 +249,9 @@ export function assertColumns(
       `The snapshot does not fit your local schema (${problems.join("; ")}). Update your checkout and run \`pnpm db:migrate:local\`.`,
     );
   }
-  // Attendance from a snapshot without the column would take its `pax`
-  // default, so every Q and Co-Q would load as a regular attendee.
-  const attendance = manifest.tables["public.attendance"];
-  if (attendance && !attendance.columns.includes("attendance_type")) {
+  if (retired.length > 0) {
     throw new Error(
-      "The snapshot predates attendance.attendance_type, so its Qs and Co-Qs would load as PAX. Load a newer snapshot.",
+      `The snapshot predates the removal of ${retired.join(", ")}. Load a newer snapshot.`,
     );
   }
 }
