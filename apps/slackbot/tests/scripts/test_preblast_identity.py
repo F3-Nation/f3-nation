@@ -71,12 +71,6 @@ def query_data(monkeypatch):
             Column("created", DateTime),
             Column("attendance_type", Enum(Attendance_Type), default=Attendance_Type.pax),
         ),
-        "Attendance_x_AttendanceType": Table(
-            "attendance_type_links",
-            metadata,
-            Column("attendance_id", Integer, primary_key=True),
-            Column("attendance_type_id", Integer, primary_key=True),
-        ),
         "User": Table(
             "users",
             metadata,

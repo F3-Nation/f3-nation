@@ -45,17 +45,6 @@ export async function resetSequences(db: AppDb): Promise<void> {
     );
   }
 
-  const [maxAttendanceTypeId] = await db
-    .select({
-      max: sql<number>`coalesce(max(${schema.attendanceTypes.id}), 0)`,
-    })
-    .from(schema.attendanceTypes);
-  if (maxAttendanceTypeId?.max !== undefined && maxAttendanceTypeId.max > 0) {
-    await db.execute(
-      sql`SELECT setval('attendance_types_id_seq', ${maxAttendanceTypeId.max + 1})`,
-    );
-  }
-
   const [maxEventTagId] = await db
     .select({ max: sql<number>`coalesce(max(${schema.eventTags.id}), 0)` })
     .from(schema.eventTags);
