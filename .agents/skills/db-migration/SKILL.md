@@ -119,9 +119,9 @@ The merge queue tests the PR against the latest `main`, so the branch doesn't
 need updating just to merge. A migration that lands on `main` first shows up
 as a conflict in `packages/db/drizzle/meta/`: GitHub marks the PR as
 conflicting, or the queue drops it. Never resolve that conflict by hand:
-keeping both journal rows leaves yours with an older `when` than the one
-already on `main`, which Drizzle skips without an error. Merge `main` and
-regenerate instead:
+keeping both journal rows can leave yours with an older `when`. Drizzle skips
+it without an error on databases that have already applied the newer
+migration. Fetch `<remote>`, merge `<remote>/main`, and regenerate instead:
 
 1. Save your custom SQL. Then reset only the migration files to main's,
    keeping your `schema.ts` and `relations.ts` edits:

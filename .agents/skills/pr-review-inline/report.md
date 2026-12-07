@@ -16,8 +16,8 @@ Write these sections in this order:
    downgraded in verification, and any dropped for line-not-in-diff or for having no changed
    line to attach to.
 5. **Merge conflicts** — any files that conflict with the base branch, or that the conflict
-   state is unknown. Never call the PR ready to merge while it conflicts: the merge queue
-   rejects it until the author resolves them.
+   state is unknown. Never call the PR ready to merge while it conflicts: it can't merge until
+   the author resolves them.
 6. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
    or "none touched". If the gated lookup failed, say the PR was treated as gated for that
    reason.

@@ -112,7 +112,8 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
 - Exit code 5 with `NEEDS_UPDATE_BRANCH`: the PR's branch predates the repo's per-checkout
   ports (`pnpm local:setup --slot`), so it needs **Update branch** before it can be tested.
   This is the one case where a branch's age matters: the sandbox can't start without those
-  ports, even though the merge queue would merge the branch as it is. Stop. If the user is the PR's author, ask them to press it; otherwise ask the author to
+  ports, even though the merge queue doesn't need the branch updated just because it's behind.
+  Stop. If the user is the PR's author, ask them to press it; otherwise ask the author to
   (ground rules: authors fix). Then run `init` again.
 - Exit code 3 with `NODE_MISSING=<v>`: the PR needs a Node version that isn't installed. Stop
   and give the install command for the user's version manager from `reference.md` → **Node**.
@@ -169,8 +170,10 @@ other non-zero exit means the conflict state is unknown. The file list is best e
 be empty on exit 1; report it as conflicting anyway. On git older than 2.38, use
 `gh pr view <N> --json mergeable` for conflicts instead; `UNKNOWN` there means conflict status
 is unknown, the same as an unexpected `merge-tree` exit. Conflicts don't stop the run: test the
-PR as it is, and don't update its branch (ground rules). How far the PR is behind its base
-doesn't matter: the merge queue tests every PR against the latest base branch before merging it.
+PR as it is, and don't update its branch (ground rules). For PRs into this repository's
+`main`, how far the PR is behind doesn't matter: the merge queue tests it against the latest
+`main` before merging it ([CI pipeline](../../../docs/CI_PIPELINE.md)). For any other base,
+don't assume a queue: report only the checks you saw run.
 
 Build an inventory:
 
@@ -347,7 +350,7 @@ the verdict (for open conversations: "The author resolves the <OPEN_THREADS> ope
 conversations."; if the count is unknown: "Couldn't check for open review conversations;
 re-run once GitHub answers."; if conflict status is unknown: "Couldn't check for conflicts;
 re-run once git or GitHub can answer."). If the PR has conflicts, add one more line:
-"Conflicts with <base> in <files>; the merge queue rejects the PR until they're resolved." If
+"Conflicts with <base> in <files>; the PR can't merge until they're resolved." If
 the conflict file list is empty, write "in files git didn't name" instead of "in <files>".
 Don't say the PR must be re-tested: whether this skill runs again after a ❌ or ⏸️ is the
 reviewer's call, so name what would change the verdict and stop there. Never call the PR

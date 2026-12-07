@@ -148,8 +148,10 @@ cd "$WORKTREE_PATH"
   fallback can't name the conflicting files, so the report says they weren't collected.
 - Conflicts don't stop the review. Review the PR as it is, and don't update the branch
   yourself (Overview: authors fix).
-- How far the PR is behind its base doesn't matter: the merge queue tests every PR against the
-  latest base branch before merging it.
+- For PRs into this repository's `main`, how far the PR is behind doesn't matter: the merge
+  queue tests it against the latest `main` before merging it
+  ([CI pipeline](../../../docs/CI_PIPELINE.md)). For other repositories or base branches,
+  don't assume a queue: report only the checks you saw run.
 - Stay in `$WORKTREE_PATH` until Step 10. Reviewers started in Step 5 must be given the absolute
   worktree path and `HEAD_SHA` so they can't drift to the main checkout.
 
