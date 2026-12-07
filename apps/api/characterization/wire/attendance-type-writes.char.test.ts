@@ -1,11 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import {
-  db,
-  ensureAttendanceTypes,
-  getOrCreateF3NationOrg,
-  uniqueId,
-} from "@acme/api/testing";
+import { db, getOrCreateF3NationOrg, uniqueId } from "@acme/api/testing";
 import { and, eq, inArray, schema } from "@acme/db";
 
 import type { FixtureApiKey } from "../fixtures/api-keys";
@@ -97,7 +92,6 @@ describe.runIf(target.sharesDatabase)(
     };
 
     beforeAll(async () => {
-      await ensureAttendanceTypes();
       const nation = await getOrCreateF3NationOrg();
       const [region] = await db
         .insert(schema.orgs)

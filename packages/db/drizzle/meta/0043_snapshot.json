@@ -1,5 +1,5 @@
 {
-  "id": "a7fae682-c5d3-4fe0-b8d3-7c50dca7d986",
+  "id": "826b1070-a111-4cf6-87ee-216042868c27",
   "prevId": "7a53e796-2cae-4f5f-8783-36c5ec5b6508",
   "version": "7",
   "dialect": "postgresql",
@@ -456,128 +456,6 @@
           ]
         }
       },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.attendance_types": {
-      "name": "attendance_types",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "type": {
-          "name": "type",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created": {
-          "name": "created",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
-        },
-        "updated": {
-          "name": "updated",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.attendance_x_attendance_types": {
-      "name": "attendance_x_attendance_types",
-      "schema": "",
-      "columns": {
-        "attendance_id": {
-          "name": "attendance_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attendance_type_id": {
-          "name": "attendance_type_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "idx_attendance_x_types_type_id": {
-          "name": "idx_attendance_x_types_type_id",
-          "columns": [
-            {
-              "expression": "attendance_type_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last",
-              "opclass": "int4_ops"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "attendance_x_attendance_types_attendance_id_fkey": {
-          "name": "attendance_x_attendance_types_attendance_id_fkey",
-          "tableFrom": "attendance_x_attendance_types",
-          "tableTo": "attendance",
-          "columnsFrom": [
-            "attendance_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "attendance_x_attendance_types_attendance_type_id_fkey": {
-          "name": "attendance_x_attendance_types_attendance_type_id_fkey",
-          "tableFrom": "attendance_x_attendance_types",
-          "tableTo": "attendance_types",
-          "columnsFrom": [
-            "attendance_type_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "attendance_x_attendance_types_pkey": {
-          "name": "attendance_x_attendance_types_pkey",
-          "columns": [
-            "attendance_id",
-            "attendance_type_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -2993,12 +2871,6 @@
           "type": "varchar",
           "primaryKey": false,
           "notNull": false
-        },
-        "last_annual_review": {
-          "name": "last_annual_review",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -3767,12 +3639,6 @@
         "address_street2": {
           "name": "address_street2",
           "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_annual_review": {
-          "name": "last_annual_review",
-          "type": "date",
           "primaryKey": false,
           "notNull": false
         }

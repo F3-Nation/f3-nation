@@ -35,7 +35,6 @@ import {
   cleanup,
   createAdminSession,
   db,
-  ensureAttendanceTypes,
   getOrCreateF3NationOrg,
   getOrCreateRoles,
   mockAuthWithSession,
@@ -164,7 +163,6 @@ beforeAll(async () => {
   regionId = await createOrg("region", nationId);
   aoId = await createOrg("ao", regionId);
   otherRegionAoId = await createOrg("ao", await createOrg("region", nationId));
-  await ensureAttendanceTypes();
 });
 
 beforeEach(async () => {
@@ -185,9 +183,6 @@ afterAll(async () => {
       .from(schema.attendance)
       .where(eq(schema.attendance.eventInstanceId, eventInstanceId));
     for (const { id } of rows) {
-      await db
-        .delete(schema.attendanceXAttendanceTypes)
-        .where(eq(schema.attendanceXAttendanceTypes.attendanceId, id));
       await db.delete(schema.attendance).where(eq(schema.attendance.id, id));
     }
     await db

@@ -1,8 +1,6 @@
 import {
   apiKeys,
   attendance,
-  attendanceTypes,
-  attendanceXAttendanceTypes,
   authAccounts,
   authSessions,
   authVerificationSends,
@@ -42,8 +40,6 @@ import {
 
 export const schema = {
   attendance,
-  attendanceTypes,
-  attendanceXAttendanceTypes,
   apiKeys,
   authAccounts,
   authSessions,

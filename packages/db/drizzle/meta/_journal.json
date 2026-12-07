@@ -306,8 +306,15 @@
     {
       "idx": 43,
       "version": "7",
-      "when": 1796654848310,
-      "tag": "0043_add_last_annual_review_to_locations_and_events",
+      "when": 1796644804578,
+      "tag": "0043_drop_attendance_type_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796664397106,
+      "tag": "0044_add_last_annual_review_to_locations_and_events",
       "breakpoints": true
     }
   ]

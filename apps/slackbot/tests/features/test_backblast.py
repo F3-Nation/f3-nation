@@ -992,9 +992,8 @@ def _with_q_co_q_and_pax(submission_body, posting_context):
 
 
 def _saved_attendance_types(posting_context):
-    """{user_id: attendance_type} of the actual attendance the backblast saved, checking no record names link rows."""
+    """{user_id: attendance_type} of the actual attendance the backblast saved."""
     [records] = [call.args[0] for call in posting_context.db_manager.create_records.call_args_list]
-    assert all(record.attendance_x_attendance_types == [] for record in records)
     assert all(record.is_planned is False for record in records)
     return {record.user_id: record.attendance_type for record in records}
 
@@ -1028,7 +1027,6 @@ def test_new_unscheduled_backblast_signs_the_q_up_as_its_planned_q(region_record
     ]
     assert (planned.event_instance_id, planned.user_id, planned.is_planned) == (42, 1, True)
     assert planned.attendance_type == Attendance_Type.q
-    assert planned.attendance_x_attendance_types == []
     assert _saved_attendance_types(posting_context) == {
         1: Attendance_Type.q,
         2: Attendance_Type.co_q,
