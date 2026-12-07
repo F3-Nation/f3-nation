@@ -66,7 +66,15 @@ the service it belongs to.
 [`modules/project/`](modules/project/) fails the plan, naming each offender,
 while a project has an enabled API, a service account, a Secret Manager secret
 or a Cloud Storage bucket that its stack doesn't declare. Either import it
-into the stack or delete it. The daily drift run (the `drift` job in
+into the stack or delete it.
+
+The names the check allows (`service_accounts`, `secrets`, `buckets`) are kept
+apart from the resources a stack manages, so deleting a managed one takes two
+changes. First remove its resource block and apply, leaving its name in the
+list: the account, secret or bucket still exists while that plan is made, and
+a name already gone from the list would fail it. Then remove the name.
+
+The daily drift run (the `drift` job in
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml)) plans every
 stack and opens an issue on any difference or failure.
 

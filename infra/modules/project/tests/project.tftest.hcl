@@ -76,6 +76,19 @@ run "fails_on_a_service_account_not_declared" {
   expect_failures = [terraform_data.untracked_check]
 }
 
+# Removing a managed resource takes two applies (infra/README.md): the first
+# deletes it while its name is still declared, so a declared name with nothing
+# live must pass.
+run "passes_when_a_declared_resource_is_already_gone" {
+  command = plan
+
+  variables {
+    service_accounts = ["app@p.iam.gserviceaccount.com", "retired@p.iam.gserviceaccount.com"]
+    secrets          = ["oauth-client-secret", "retired-secret"]
+    buckets          = ["retired-bucket"]
+  }
+}
+
 run "fails_on_a_secret_not_declared" {
   command = plan
 
