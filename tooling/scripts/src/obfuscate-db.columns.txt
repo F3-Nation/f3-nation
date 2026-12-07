@@ -299,13 +299,6 @@ public.attendance.is_planned:boolean
 public.attendance.meta:jsonb
 public.attendance.updated:timestamp without time zone
 public.attendance.user_id:integer
-public.attendance_types.created:timestamp without time zone
-public.attendance_types.description:character varying
-public.attendance_types.id:integer
-public.attendance_types.type:character varying
-public.attendance_types.updated:timestamp without time zone
-public.attendance_x_attendance_types.attendance_id:integer
-public.attendance_x_attendance_types.attendance_type_id:integer
 public.auth_accounts.access_token:character varying
 public.auth_accounts.created:timestamp without time zone
 public.auth_accounts.expires_at:timestamp without time zone
@@ -392,6 +385,7 @@ public.events.id:integer
 public.events.index_within_interval:integer
 public.events.is_active:boolean
 public.events.is_private:boolean
+public.events.last_annual_review:date
 public.events.location_id:integer
 public.events.meta:jsonb
 public.events.name:character varying
@@ -428,6 +422,7 @@ public.locations.description:character varying
 public.locations.email:character varying
 public.locations.id:integer
 public.locations.is_active:boolean
+public.locations.last_annual_review:date
 public.locations.latitude:double precision
 public.locations.longitude:double precision
 public.locations.meta:jsonb
