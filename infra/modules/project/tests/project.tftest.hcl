@@ -15,13 +15,13 @@ mock_provider "google" {
 
 mock_provider "external" {
   mock_data "external" {
-    defaults = { result = { services = "run.googleapis.com,secretmanager.googleapis.com" } }
+    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
   }
 }
 
 variables {
   project_id       = "p"
-  services         = ["run.googleapis.com", "secretmanager.googleapis.com"]
+  services         = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
   iam_bindings     = { "roles/owner" = ["user:a@example.com"] }
   service_accounts = ["app@p.iam.gserviceaccount.com"]
   secrets          = ["oauth-client-secret"]
@@ -38,7 +38,7 @@ run "passes_when_everything_live_is_declared" {
   }
 
   assert {
-    condition     = toset(keys(google_project_service.this)) == toset(["run.googleapis.com", "secretmanager.googleapis.com"])
+    condition     = toset(keys(google_project_service.this)) == toset(["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"])
     error_message = "Every declared API should be managed."
   }
 
@@ -60,7 +60,7 @@ run "fails_on_an_enabled_api_not_declared" {
   command = plan
 
   variables {
-    services = ["run.googleapis.com"]
+    services = ["iam.googleapis.com", "run.googleapis.com"]
   }
 
   expect_failures = [terraform_data.untracked_check]
@@ -104,11 +104,11 @@ run "skips_the_secret_check_without_secret_manager" {
 
   override_data {
     target = data.external.enabled_services
-    values = { result = { services = "run.googleapis.com" } }
+    values = { result = { services = "iam.googleapis.com,run.googleapis.com" } }
   }
 
   variables {
-    services = ["run.googleapis.com"]
+    services = ["iam.googleapis.com", "run.googleapis.com"]
     secrets  = []
   }
 
@@ -118,7 +118,25 @@ run "skips_the_secret_check_without_secret_manager" {
   }
 }
 
-run "passes_for_a_project_with_no_enabled_apis" {
+run "passes_while_the_plan_enables_iam" {
+  command = plan
+
+  override_data {
+    target = data.external.enabled_services
+    values = { result = { services = "" } }
+  }
+
+  variables {
+    services = ["iam.googleapis.com"]
+  }
+
+  assert {
+    condition     = length(data.google_service_accounts.live) == 0
+    error_message = "Accounts can't be listed while the IAM API is disabled, so the check must not try."
+  }
+}
+
+run "fails_while_iam_is_neither_enabled_nor_declared" {
   command = plan
 
   override_data {
@@ -129,6 +147,8 @@ run "passes_for_a_project_with_no_enabled_apis" {
   variables {
     services = []
   }
+
+  expect_failures = [terraform_data.untracked_check]
 }
 
 run "fails_on_a_bucket_not_declared" {
@@ -136,11 +156,11 @@ run "fails_on_a_bucket_not_declared" {
 
   override_data {
     target = data.external.enabled_services
-    values = { result = { services = "run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
+    values = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
   }
 
   variables {
-    services = ["run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
+    services = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
   }
 
   override_data {

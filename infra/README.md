@@ -66,7 +66,9 @@ the service it belongs to.
 [`modules/project/`](modules/project/) fails the plan, naming each offender,
 while a project has an enabled API, a service account, a Secret Manager secret
 or a Cloud Storage bucket that its stack doesn't declare. Either import it
-into the stack or delete it.
+into the stack or delete it. Listing service accounts needs the IAM API, so every
+stack declares `iam.googleapis.com` in its services; the plan fails while it is
+neither enabled nor declared.
 
 The names the check allows (`service_accounts`, `secrets`, `buckets`) are kept
 apart from the resources a stack manages, so deleting a managed one takes two

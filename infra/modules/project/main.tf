@@ -39,9 +39,13 @@ data "external" "enabled_services" {
   query   = { project = var.project_id }
 }
 
+# Listing accounts needs the IAM API. Unlike secrets and buckets, accounts
+# outlive it being disabled, so a disabled IAM API can't mean "none": the
+# check below fails unless the config enables it, and the plan whose apply
+# enables it is the only one that skips the account check.
 data "google_service_accounts" "live" {
   project = var.project_id
-
+  count   = contains(local.live_services, "iam.googleapis.com") ? 1 : 0
 }
 
 # Listing needs the API enabled, and with it disabled the project can hold
@@ -71,6 +75,10 @@ resource "terraform_data" "untracked_check" {
       error_message = "APIs enabled in ${var.project_id} but not in var.services: ${join(", ", local.untracked_services)}. Add each to the config or disable it."
     }
     precondition {
+      condition     = contains(local.live_services, "iam.googleapis.com") || contains(var.services, "iam.googleapis.com")
+      error_message = "iam.googleapis.com is disabled in ${var.project_id}, so its service accounts can't be checked. Add it to var.services."
+    }
+    precondition {
       condition     = length(local.untracked_service_accounts) == 0
       error_message = "Service accounts in ${var.project_id} not in var.service_accounts: ${join(", ", local.untracked_service_accounts)}. Import each into tofu or delete it."
     }
@@ -90,7 +98,7 @@ locals {
   untracked_services = sort(tolist(setsubtract(local.live_services, var.services)))
 
   untracked_service_accounts = sort(tolist(setsubtract(
-    [for a in data.google_service_accounts.live.accounts : a.email],
+    flatten([for d in data.google_service_accounts.live : [for a in d.accounts : a.email]]),
     var.service_accounts,
   )))
 
