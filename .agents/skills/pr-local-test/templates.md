@@ -102,7 +102,7 @@ The apps are still running. Please:
 
 ### 💬 GitHub feedback for PR #<N> _(final results only; leave it out while 🙋 checks wait)_
 
-**Review:** <"Posted: <link>" / "Not posted: <draft-only / can't post from this machine / the PR changed since the test / held, as you asked>; the draft is below"> · <2–4 line preview of the summary>
+**Review:** <"Posted: <link>" / "Not posted: <draft-only / can't post from this machine / the PR changed since the test / held, as you asked>; the full draft is at the end"> · <2–4 line preview of the summary>
 **Line comments (<count>):**
 
 - <plain one-liner> → `<path>:<line>`
@@ -110,4 +110,6 @@ The apps are still running. Please:
 **New issues (<count>)** _(only if any)_:
 
 - <#<n> / Drafted, not filed: <reason>> "<title>": <one plain line on what it's about>
+
+<Only for what wasn't posted, its full text, ready to paste: the review summary, each line comment with its `path:line`, and each issue's title and body.>
 ```

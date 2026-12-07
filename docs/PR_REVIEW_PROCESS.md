@@ -97,7 +97,7 @@ For Codex, add the Playwright MCP server with `codex mcp add playwright -- npx @
 
    In Codex, start the command with `$` instead of `/`. In any assistant, you can also ask in plain words: "Run the pr-review-inline skill on PR 1234."
 
-3. **Let it work.** `pr-review-inline` posts its findings as line-level comments on the PR. `pr-local-test` posts its results as a review on the PR without asking first, files an issue for each bug it finds that the PR didn't cause, and then shows you the results.
+3. **Let it work.** `pr-review-inline` posts its findings as line-level comments on the PR. `pr-local-test` posts its results as a review on the PR without asking first, files an issue for each untracked bug it finds that the PR didn't cause, and then shows you the results. It waits for any checks only you can do, asks first if the PR changed after the test, sends a possible security bug the PR didn't cause to private vulnerability reporting, and posts nothing when you tell it not to.
 
 Run `pr-local-test` once every review thread is resolved, since it won't recommend approval while any is still open. Each skill file explains its options and verdicts: [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md), [`pr-local-test`](../.agents/skills/pr-local-test/SKILL.md).
 
