@@ -226,8 +226,7 @@ gh pr view <number> --repo <BASE_REPO> --json comments \
   --jq '.comments[] | {id, author: .author.login, createdAt, body}'
 ```
 
-Right before fetch #1, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`): Step 5d compares comment
-edit times against it. Run the three fetches as separate commands, not one chained block, and print section separators
+Run the three fetches as separate commands, not one chained block, and print section separators
 with `printf '%s\n' '--- name'` (an `echo ===` aborts under zsh). If any output is reported as
 saved to a file or truncated, read the saved file in full before continuing — never plan from a
 preview.
@@ -555,7 +554,7 @@ query($thread: ID!) {
     isResolved
     comments(first: 100) {
       pageInfo { hasNextPage endCursor }
-      nodes { id author { login } createdAt lastEditedAt }
+      nodes { id url author { login } createdAt lastEditedAt }
     }
   } }
 }' -F thread=<nodeId> --jq '.data.node'
@@ -563,9 +562,11 @@ query($thread: ID!) {
 
 If `hasNextPage` is true, fetch the rest with `comments(first: 100, after: "<endCursor>")` until
 it is false: an edit to any comment counts. Call a comment **unchecked** when it is neither one
-Step 3 fetched nor this run's own reply, or when its `lastEditedAt` is at or after the time noted
-before Step 3's fetch #1. Leave a thread with an unchecked comment open, and list it in 6b with
-the comment's link, since its last comment may now be this run's reply.
+Step 3 fetched nor this run's own reply, or when its `lastEditedAt` differs from the value Step 3
+fetched for it. Compare GitHub's own values, never the local clock. Leave a thread with an
+unchecked comment open, and list it in 6b with the comment's `url`, since its last comment may
+now be this run's reply. If the re-read or any page of it fails, or returns no thread, leave the
+thread open too, and list it in 6b as unchecked.
 
 Then resolve it with its `nodeId` from Step 3 #1:
 
