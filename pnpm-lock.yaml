@@ -1775,21 +1775,12 @@ importers:
       lodash:
         specifier: 'catalog:'
         version: 4.18.1
-      next:
-        specifier: 16.4.6
-        version: 16.4.6(@babel/core@7.29.16(supports-color@7.2.0))(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       next-auth:
         specifier: 'catalog:'
         version: 5.0.0-beta.32(next@16.4.6(@babel/core@7.29.16(supports-color@7.2.0))(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(nodemailer@10.6.2)(react@19.3.1)
       nodemailer:
         specifier: 'catalog:'
         version: 10.6.2
-      react:
-        specifier: ^18.2.0 || ^19.0.0
-        version: 19.3.1
-      react-dom:
-        specifier: ^18.2.0 || ^19.0.0
-        version: 19.3.1(react@19.3.1)
     devDependencies:
       '@acme/eslint-config':
         specifier: workspace:*
@@ -1809,9 +1800,18 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.15.0(jiti@2.7.0)(supports-color@7.2.0)
+      next:
+        specifier: 'catalog:'
+        version: 16.4.6(@babel/core@7.29.16(supports-color@7.2.0))(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       prettier:
         specifier: 'catalog:'
         version: 3.10.1
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

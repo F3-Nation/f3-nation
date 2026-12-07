@@ -39,7 +39,10 @@
     "@types/lodash": "catalog:",
     "@types/nodemailer": "catalog:",
     "eslint": "catalog:",
+    "next": "catalog:",
     "prettier": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "typescript": "catalog:"
   },
   "prettier": "@acme/prettier-config"
