@@ -63,7 +63,7 @@ type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
 
 /**
  * Sets a record's type in `attendance.attendance_type`, writing only when it
- * changes, so an unchanged type gets no audit-history entry.
+ * changes, so an unchanged type keeps its row and `updated` timestamp.
  *
  * Call it inside a transaction. It locks the attendance row FOR UPDATE, so
  * the record can't be deleted before the transaction ends. Returns false,

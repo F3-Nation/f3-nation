@@ -2057,7 +2057,17 @@ describe("Attendance Router", () => {
             );
             return rows[0]!.count;
           };
+          // The audit trigger skips an update that changes only `updated`,
+          // so the row's own timestamp shows whether it was rewritten.
+          const readUpdated = async () => {
+            const [row] = await db
+              .select({ updated: schema.attendance.updated })
+              .from(schema.attendance)
+              .where(eq(schema.attendance.id, existing.id));
+            return row!.updated;
+          };
           const before = await countUpdates();
+          const updatedBefore = await readUpdated();
 
           await createTestClient().attendance.updateAttendanceTypes({
             attendanceId: existing.id,
@@ -2066,6 +2076,11 @@ describe("Attendance Router", () => {
 
           expect(await getAttendanceType(existing.id)).toBe("q");
           expect(await countUpdates()).toBe(before + updates);
+          if (updates === 0) {
+            expect(await readUpdated()).toBe(updatedBefore);
+          } else {
+            expect(await readUpdated()).not.toBe(updatedBefore);
+          }
         },
       );
     });

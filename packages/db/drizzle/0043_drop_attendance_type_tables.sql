@@ -5,8 +5,10 @@ SET LOCAL lock_timeout = '3s';--> statement-breakpoint
 -- routines that derived the column from link rows. The audit history of both
 -- tables stays in public_history.
 --
--- No CASCADE: a view or function outside the migrations that still reads
--- either table makes this migration fail instead of being dropped with it.
+-- No CASCADE: a view outside the migrations that still reads either table
+-- makes this migration fail instead of being dropped with it. Postgres does
+-- not track tables named in a function body, so a function that reads them
+-- is not caught here and fails only when called.
 
 SELECT audit.disable_tracking('public.attendance_x_attendance_types');--> statement-breakpoint
 SELECT audit.disable_tracking('public.attendance_types');--> statement-breakpoint
