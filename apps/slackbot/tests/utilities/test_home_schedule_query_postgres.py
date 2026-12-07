@@ -241,6 +241,18 @@ def test_open_q_only_leaves_out_an_event_whose_only_q_has_no_f3_name(schedule):
     assert next(r for r in all_events if r.event.id == 4).planned_qs is None
 
 
+def test_open_q_only_leaves_out_an_event_led_only_by_a_planned_co_q(schedule):
+    with Session(schedule) as session:
+        session.add(
+            Attendance(id=12, event_instance_id=2, user_id=4, is_planned=True, attendance_type=Attendance_Type.co_q)
+        )
+        session.commit()
+
+    results = special_queries.home_schedule_query(1, _base_filters(), limit=10, open_q_only=True)
+
+    assert [r.event.id for r in results] == [5, 4, 1]
+
+
 def test_attendance_filters_page_with_offset(schedule):
     first = special_queries.home_schedule_query(1, _base_filters(), limit=2, open_q_only=True)
     second = special_queries.home_schedule_query(1, _base_filters(), limit=2, offset=2, open_q_only=True)
