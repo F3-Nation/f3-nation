@@ -73,7 +73,8 @@ resource "google_storage_bucket" "state" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
-  # Every write keeps the previous state, so a bad apply can be rolled back.
+  # Every write keeps the previous state object, so a corrupted or lost
+  # state file can be restored.
   versioning {
     enabled = true
   }
@@ -94,8 +95,20 @@ resource "google_storage_bucket" "state" {
 }
 
 data "google_iam_policy" "state" {
+  # roles/owner holds no storage permissions, so without this a project owner
+  # could neither run tofu against this state nor repair the policy.
+  binding {
+    role    = "roles/storage.admin"
+    members = ["projectOwner:${local.project_id}"]
+  }
   binding {
     role    = "roles/storage.objectViewer"
+    members = [google_service_account.tofu_plan.member]
+  }
+  # Refreshing the bucket itself needs storage.buckets.get; its IAM policy is
+  # readable through the project-level iam.securityReviewer role.
+  binding {
+    role    = "roles/storage.bucketViewer"
     members = [google_service_account.tofu_plan.member]
   }
   binding {
@@ -104,22 +117,22 @@ data "google_iam_policy" "state" {
   }
 }
 
-# Project owners reach the bucket through their project role.
 resource "google_storage_bucket_iam_policy" "state" {
   bucket      = google_storage_bucket.state.name
   policy_data = data.google_iam_policy.state.policy_data
 }
 
-# Reads every stack: used by the plan before each apply and by the daily
-# drift run. Each app stack grants it read access to its own projects.
+# Read-only account the daily drift run plans as. Only jobs in the tofu-plan
+# GitHub environment, which deploys only from main, can act as it.
 resource "google_service_account" "tofu_plan" {
   project      = local.project_id
   account_id   = "tofu-plan"
   display_name = "OpenTofu plan (read-only)"
 }
 
-# Applies the app stacks after a reviewer approves. Each app stack grants it
-# owner on its own projects.
+# Account for applying stacks from CI. Only jobs in the tofu-apply GitHub
+# environment, which deploys only from main after a reviewer approves, can
+# act as it.
 resource "google_service_account" "tofu_apply" {
   project      = local.project_id
   account_id   = "tofu-apply"

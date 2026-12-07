@@ -2,7 +2,7 @@ terraform {
   required_version = ">= 1.10"
 
   # The bucket is created once with gcloud before the first init (see
-  # infra/README.md) and is then managed below like everything else.
+  # infra/README.md) and is then managed in main.tf like everything else.
   backend "gcs" {
     bucket = "f3-tofu-state"
     prefix = "bootstrap"

@@ -111,7 +111,11 @@ jobs:
 
       # Exit code 0 means no changes, 2 means drift, anything else means the
       # plan failed: an untracked API, account, secret or bucket fails it on
-      # purpose. Only 0 counts as clean.
+      # purpose. Only 0 counts as clean, and anything else fails the job.
+      #
+      # The repository is public, and so are run logs and summaries: they get
+      # only each change's action and resource address, never plan text,
+      # which would print IAM members and attribute values.
       - name: Plan
         id: plan
         shell: bash
@@ -119,27 +123,35 @@ jobs:
           ROOT: ${{ matrix.root }}
         run: |
           set -uo pipefail
-          if ! tofu -chdir="infra/${ROOT}" init -input=false -lockfile=readonly; then
+          if ! tofu -chdir="infra/${ROOT}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
             echo "${ROOT}=error" >>"$GITHUB_OUTPUT"
+            echo "::error::tofu init failed for ${ROOT}; run it locally to see why"
             exit 1
           fi
-          tofu -chdir="infra/${ROOT}" plan -lock=false -input=false -no-color -detailed-exitcode >plan.txt 2>&1
+          tofu -chdir="infra/${ROOT}" plan -lock=false -input=false -no-color -detailed-exitcode -out=tfplan >/dev/null 2>&1
           code=$?
           {
             echo "### ${ROOT}"
-            echo '```'
-            tail -c 60000 plan.txt
-            echo '```'
+            if [[ "${code}" == 2 ]]; then
+              echo '```'
+              tofu -chdir="infra/${ROOT}" show -json tfplan |
+                jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) | "\(.change.actions | join(",")) \(.address)"'
+              echo '```'
+            elif [[ "${code}" != 0 ]]; then
+              echo "The plan failed. Run \`tofu plan\` in \`infra/${ROOT}\` locally to see the error."
+            else
+              echo "No changes."
+            fi
           } >>"$GITHUB_STEP_SUMMARY"
           case "${code}" in
             0) echo "${ROOT}=clean" >>"$GITHUB_OUTPUT" ;;
-            2) echo "${ROOT}=drift" >>"$GITHUB_OUTPUT" ;;
-            *) echo "${ROOT}=error" >>"$GITHUB_OUTPUT" ;;
+            2) echo "${ROOT}=drift" >>"$GITHUB_OUTPUT"; exit 1 ;;
+            *) echo "${ROOT}=error" >>"$GITHUB_OUTPUT"; exit 1 ;;
           esac
 
   drift-issue:
     needs: drift
-    if: always() && needs.drift.result != 'skipped'
+    if: ${{ !cancelled() && needs.drift.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -157,8 +169,9 @@ jobs:
           set -euo pipefail
           title="Infrastructure drift: live state differs from infra/"
           bad="$(jq -r 'to_entries[] | select(.value != "clean") | "- `\(.key)`: \(.value)"' <<<"${RESULTS}")"
-          # A matrix leg that failed before writing its output reports nothing.
-          if [[ "${JOB_RESULT}" != "success" ]]; then
+          # Every leg writes its result before failing, so a failure with no
+          # result means a leg died before its plan step ran.
+          if [[ "${JOB_RESULT}" != "success" && -z "${bad}" ]]; then
             bad="$(printf '%s\n- a drift job ended with `%s`' "${bad}" "${JOB_RESULT}")"
           fi
           existing="$(gh issue list --state open --search "\"${title}\" in:title" --json number,title \
@@ -167,7 +180,7 @@ jobs:
             echo "Every root matches live state."
             exit 0
           fi
-          body="$(printf 'The daily plan found differences between `infra/` and live:\n\n%s\n\n`drift` means something changed outside tofu; `error` means the plan failed, which includes an API, service account, secret or bucket that no config declares. The plan output is in the run summary: %s\n\nImport the change into tofu, or apply to put live back. See infra/README.md.\n' "${bad}" "${RUN_URL}")"
+          body="$(printf 'The daily plan found differences between `infra/` and live:\n\n%s\n\n`drift` means something changed outside tofu; `error` means the plan failed, which includes an API, service account, secret or bucket that no config declares. The changed resources are in the run summary: %s\n\nImport the change into tofu, or apply to put live back. See infra/README.md.\n' "${bad}" "${RUN_URL}")"
           if [[ -n "${existing}" ]]; then
             gh issue comment "${existing}" --body "${body}"
           else

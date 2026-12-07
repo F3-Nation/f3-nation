@@ -20,13 +20,13 @@ variable "service_accounts" {
 }
 
 variable "secrets" {
-  description = "IDs of every Secret Manager secret the project may hold. The plan fails while the project has any other. Checked only while Secret Manager is in var.services."
+  description = "IDs of every Secret Manager secret the project may hold. The plan fails while the project has any other. Checked while Secret Manager is enabled."
   type        = set(string)
   default     = []
 }
 
 variable "buckets" {
-  description = "Names of every Cloud Storage bucket the project may hold. The plan fails while the project has any other. Checked only while storage.googleapis.com is in var.services."
+  description = "Names of every Cloud Storage bucket the project may hold. The plan fails while the project has any other. Checked while storage.googleapis.com is enabled."
   type        = set(string)
   default     = []
 }

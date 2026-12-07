@@ -4,8 +4,9 @@ These rules apply to files under `infra/`. How the stacks fit together and how
 to run them: [`README.md`](README.md).
 
 - Declare everything a stack owns, IAM included. Never ask for a change by
-  hand (`gcloud`, the console) that a stack could make; a resource the config
-  doesn't declare fails the plan on purpose.
+  hand (`gcloud`, the console) that a stack could make; a resource of a kind
+  [`modules/project`](modules/project/main.tf)'s untracked-resource checks
+  cover fails the plan on purpose.
 - Set whole IAM policies (`*_iam_policy` with a `google_iam_policy` data
   source) on resources the stack owns, and list Google's service agents in
   them. Use `*_iam_member` only on a resource another stack or project owns.

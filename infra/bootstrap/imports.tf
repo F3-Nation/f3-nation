@@ -17,6 +17,16 @@ import {
 }
 
 import {
+  to = google_service_account.tofu_plan
+  id = "projects/f3-github/serviceAccounts/tofu-plan@f3-github.iam.gserviceaccount.com"
+}
+
+import {
+  to = google_service_account.tofu_apply
+  id = "projects/f3-github/serviceAccounts/tofu-apply@f3-github.iam.gserviceaccount.com"
+}
+
+import {
   to = module.project.google_project_iam_policy.this
   id = "f3-github"
 }

@@ -60,16 +60,18 @@ data "google_service_accounts" "live" {
 }
 
 # Listing needs the API enabled, and with it disabled the project can hold
-# none, so the check runs only when the API is declared.
+# none, so each list is read only while its API is enabled live. Keying on
+# live state rather than var.services keeps the check at plan time and lets
+# the plan that first enables the API succeed.
 data "google_secret_manager_secrets" "live" {
   project = var.project_id
-  count   = contains(var.services, "secretmanager.googleapis.com") ? 1 : 0
+  count   = contains(local.live_services, "secretmanager.googleapis.com") ? 1 : 0
 
 }
 
 data "google_storage_buckets" "live" {
   project = var.project_id
-  count   = contains(var.services, "storage.googleapis.com") ? 1 : 0
+  count   = contains(local.live_services, "storage.googleapis.com") ? 1 : 0
 
 }
 

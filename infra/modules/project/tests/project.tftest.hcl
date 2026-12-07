@@ -36,9 +36,29 @@ variables {
 run "passes_when_everything_live_is_declared" {
   command = plan
 
+  variables {
+    iam_bindings = {
+      "roles/owner"  = ["user:a@example.com"]
+      "roles/viewer" = ["user:b@example.com", "serviceAccount:c@p.iam.gserviceaccount.com"]
+    }
+  }
+
   assert {
     condition     = toset(keys(google_project_service.this)) == toset(["run.googleapis.com", "secretmanager.googleapis.com"])
     error_message = "Every declared API should be managed."
+  }
+
+  assert {
+    condition = { for b in data.google_iam_policy.project.binding : b.role => toset(b.members) } == {
+      "roles/owner"  = toset(["user:a@example.com"])
+      "roles/viewer" = toset(["user:b@example.com", "serviceAccount:c@p.iam.gserviceaccount.com"])
+    }
+    error_message = "The project policy must hold exactly the declared bindings."
+  }
+
+  assert {
+    condition     = alltrue([for s in google_project_service.this : s.disable_on_destroy == false])
+    error_message = "Removing an API from the config must not disable it (or its dependents) from tofu."
   }
 }
 
@@ -122,6 +142,26 @@ run "fails_on_a_bucket_not_declared" {
   }
 
   expect_failures = [terraform_data.untracked_check]
+}
+
+run "skips_the_bucket_check_without_the_storage_api" {
+  command = plan
+
+  assert {
+    condition     = length(data.google_storage_buckets.live) == 0
+    error_message = "Buckets can't be listed while the storage API is disabled, so the check must not try."
+  }
+}
+
+run "fails_when_the_api_list_has_a_second_page" {
+  command = plan
+
+  override_data {
+    target = data.http.enabled_services
+    values = { status_code = 200, response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}},{\"config\":{\"name\":\"secretmanager.googleapis.com\"}}],\"nextPageToken\":\"t\"}" }
+  }
+
+  expect_failures = [data.http.enabled_services]
 }
 
 run "fails_when_the_api_list_cannot_be_read" {

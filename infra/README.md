@@ -3,7 +3,8 @@
 Every piece of F3's cloud infrastructure that a stack here owns, from APIs to
 IAM, is declared in this directory and changed only through
 [OpenTofu](https://opentofu.org). A resource that exists but isn't declared is
-a bug: the plan fails on it (see [Untracked resources](#untracked-resources)).
+a bug, and for the kinds of resource [Untracked resources](#untracked-resources)
+lists, the plan fails on it.
 
 ## Layout
 
@@ -13,8 +14,9 @@ a bug: the plan fails on it (see [Untracked resources](#untracked-resources)).
 | [`modules/project/`](modules/project/) | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                           | Used by every stack                     |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
-stack. The bucket keeps old versions, so a bad apply can be rolled back by
-restoring the previous object.
+stack. The bucket keeps old versions of each state file, so a corrupted or
+lost one can be restored; restoring state doesn't undo changes an apply made
+to live resources.
 
 `bootstrap/` is applied by a person because it grants the accounts CI runs
 as: if CI could apply it, CI could grant itself anything.
@@ -63,7 +65,9 @@ stack and opens an issue on any difference or failure.
 ## Bootstrapping a new state bucket
 
 The state bucket has to exist before `bootstrap/` can store its own state in
-it. To rebuild from nothing, as a project owner on `f3-github`:
+it. To rebuild the state after the bucket is lost (the `f3-github` project and
+its Workload Identity pool and provider must still exist), as a project owner
+on `f3-github`:
 
 ```bash
 gcloud storage buckets create gs://f3-tofu-state \
@@ -74,8 +78,8 @@ cd infra/bootstrap && tofu init && tofu apply
 ```
 
 The `import` blocks in [`bootstrap/imports.tf`](bootstrap/imports.tf) adopt
-the bucket, the Workload Identity pool and provider, and the project's APIs
-and IAM policy.
+the bucket, the Workload Identity pool and provider, the `tofu-plan` and
+`tofu-apply` accounts, and the project's APIs and IAM policy.
 
 ## CI
 
