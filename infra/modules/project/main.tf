@@ -74,11 +74,15 @@ check "untracked_apis" {
   }
 }
 
-check "untracked_service_accounts" {
+# Not an untracked resource: without the IAM API the account check can't run.
+check "iam_api_enabled" {
   assert {
     condition     = contains(local.live_services, "iam.googleapis.com") || contains(var.services, "iam.googleapis.com")
     error_message = "iam.googleapis.com is disabled in ${var.project_id}, so its service accounts can't be checked. Add it to var.services."
   }
+}
+
+check "untracked_service_accounts" {
   assert {
     condition     = length(local.untracked_service_accounts) == 0
     error_message = "Service accounts in ${var.project_id} not in var.service_accounts: ${join(", ", local.untracked_service_accounts)}. Import each into tofu or delete it."

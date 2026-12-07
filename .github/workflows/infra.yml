@@ -119,15 +119,10 @@ jobs:
       # The untracked-API check lists APIs through gcloud.
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
-      # The plan's exit code is 0 for no changes, 2 for changes (drift), and
-      # anything else for a failed plan. Untracked APIs, accounts, secrets and
-      # buckets are failed check blocks, which only warn, so they're read from
-      # the saved plan. Anything but a clean result fails the job.
-      #
-      # The repository is public, and so are run logs and summaries: they get
-      # only each change's action and resource address, and each untracked
-      # kind, never plan text or names, which would print IAM members,
-      # account emails and attribute values.
+      # infra/scripts/drift-result.sh classifies the plan and writes the run
+      # summary. The repository is public, and so are run logs: tofu's own
+      # output goes to /dev/null, since plan text prints IAM members and
+      # attribute values.
       - name: Plan
         id: plan
         shell: bash
@@ -136,53 +131,18 @@ jobs:
         run: |
           set -uo pipefail
           dir="infra/${ROOT}"
-          result=error
-          untracked=""
-          # Writes the result and the summary whatever happens below.
-          report() {
-            echo "${ROOT}=${result}" >>"$GITHUB_OUTPUT"
-            {
-              echo "### ${ROOT}: ${result}"
-              case "${result}" in
-                error) echo "The plan failed. Run \`tofu plan\` in \`${dir}\` locally to see the error." ;;
-                clean) echo "No changes." ;;
-              esac
-              if [[ -f changes.txt ]]; then echo '```'; cat changes.txt; echo '```'; fi
-              if [[ -n "${untracked}" ]]; then
-                echo "Untracked: ${untracked}. Run \`tofu plan\` in \`${dir}\` locally to see their names."
-              fi
-            } >>"$GITHUB_STEP_SUMMARY"
-          }
-          trap report EXIT
-
-          tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1 || exit 1
-          # The step's shell runs with errexit, so the exit code is captured
-          # on the same line or bash would stop before classifying it.
+          # The step's shell runs with errexit, so each exit code is captured
+          # on the same line or bash would stop before recording a result.
           code=0
-          tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -out=tfplan >/dev/null 2>&1 || code=$?
-          case "${code}" in
-            0 | 2) ;;
-            *) exit 1 ;;
-          esac
-          # Each failed untracked_<kind> check, as "service accounts" and so on.
-          untracked="$(tofu -chdir="${dir}" show -json tfplan | jq -r '
-            [.checks[]? | select(.status == "fail") | .address.name
-              | select(startswith("untracked_")) | ltrimstr("untracked_") | gsub("_"; " ")
-              | if . == "apis" then "APIs" else . end]
-            | unique | join(", ")')" || exit 1
-          results=()
-          if [[ "${code}" == 2 ]]; then
-            results+=(drift)
-            bash infra/scripts/plan-summary.sh "${dir}" tfplan >changes.txt ||
-              echo "(the change list failed to build; run tofu plan in ${dir} locally)" >changes.txt
+          if tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
+            tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -out=tfplan >/dev/null 2>&1 || code=$?
+          else
+            code=1
           fi
-          if [[ -n "${untracked}" ]]; then results+=(untracked); fi
-          if [[ ${#results[@]} -eq 0 ]]; then
-            result=clean
-            exit 0
-          fi
-          result="$(IFS=+; echo "${results[*]}")"
-          exit 1
+          status=0
+          result="$(bash infra/scripts/drift-result.sh "${dir}" "${code}" tfplan "${GITHUB_STEP_SUMMARY}")" || status=$?
+          echo "${ROOT}=${result:-error}" >>"$GITHUB_OUTPUT"
+          exit "${status}"
 
   drift-issue:
     needs: drift
@@ -190,43 +150,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write # open, comment on or close the drift issue
     steps:
-      - name: Open or update the drift issue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: infra/scripts
+
+      - name: Open, update or close the drift issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULTS: ${{ toJSON(needs.drift.outputs) }}
           JOB_RESULT: ${{ needs.drift.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          title="Infrastructure drift: live state differs from infra/"
-          bad="$(jq -r 'to_entries[] | select(.value != "clean") | "- `\(.key)`: \(.value)"' <<<"${RESULTS}")"
-          # Every leg writes its result before failing, so a failure with no
-          # result means a leg died before its plan step ran.
-          if [[ "${JOB_RESULT}" != "success" && -z "${bad}" ]]; then
-            bad="$(printf '%s\n- a drift job ended with `%s`' "${bad}" "${JOB_RESULT}")"
-          fi
-          # The full open-issue list, not search: search can lag behind an
-          # issue the previous run just opened. Only an issue this workflow
-          # opened counts, so a person's issue with the same title is never
-          # commented on or closed.
-          existing="$(gh api --paginate "repos/${GH_REPO}/issues?state=open&per_page=100" \
-            --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") | [.number, .title] | @tsv' |
-            awk -F'\t' -v t="${title}" '$2 == t && !found { print $1; found = 1 }')"
-          if [[ -z "${bad}" ]]; then
-            echo "Every root matches live state."
-            # Close only on a run where every leg reported clean.
-            if [[ -n "${existing}" && "${JOB_RESULT}" == "success" ]]; then
-              gh issue close "${existing}" --comment "Every root matches live state as of ${RUN_URL}."
-            fi
-            exit 0
-          fi
-          body="$(printf 'The daily plan found differences between `infra/` and live:\n\n%s\n\n`drift` means live differs from the config; `untracked` means a project holds an API, service account, secret or bucket that no config declares; `error` means the plan failed. The changes and untracked kinds are in the run summary: %s\n\nChange the config to match or apply to put live back, and import or delete anything untracked. See infra/README.md.\n' "${bad}" "${RUN_URL}")"
-          if [[ -n "${existing}" ]]; then
-            gh issue comment "${existing}" --body "${body}"
-          else
-            gh issue create --title "${title}" --body "${body}"
-          fi
+        run: bash infra/scripts/drift-issue.sh

@@ -147,7 +147,7 @@ run "warns_while_iam_is_neither_enabled_nor_declared" {
     services = []
   }
 
-  expect_failures = [check.untracked_service_accounts]
+  expect_failures = [check.iam_api_enabled]
 }
 
 run "warns_on_a_bucket_not_declared" {

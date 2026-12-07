@@ -89,7 +89,7 @@ until the apply deletes it.
 The daily drift run (the `drift` job in
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml)) plans every
 stack and keeps one issue open while any stack has changes, untracked
-resources or a failed plan. The issue lists only which kinds of resource are
+resources, another failed check or a failed plan. The issue lists only which kinds of resource are
 untracked; run `tofu plan` locally to see their names.
 
 ## Changing something by hand in an incident
@@ -129,5 +129,8 @@ and the project's APIs and IAM policy.
   `tofu validate` and `tofu test` in every directory, with no credentials.
 - **`drift`**, daily and on demand from `main`: plans each stack as
   `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
-  `main`. `drift-issue` opens or comments on the drift issue, and closes it
-  when every stack is clean.
+  `main`. [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each
+  plan and writes the run summary, and the `drift-issue` job runs
+  [`scripts/drift-issue.sh`](scripts/drift-issue.sh), which opens or comments
+  on the drift issue and closes it when every stack is clean. Both scripts
+  have tests that `pnpm lint` runs.
