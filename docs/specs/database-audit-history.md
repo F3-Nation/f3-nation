@@ -171,9 +171,10 @@ across primary-key changes.
   mutation writes a tracked row THEN history is captured without an added audit call.
 - **AC-34** — GIVEN an operator has explicitly granted the reader role history
   access WHEN it selects history THEN SELECT succeeds
-  for each of the 24 tables.
+  for every `public_history` table, including the two retained ones.
 - **AC-35** — GIVEN a role without history access WHEN it selects history THEN
-  access is denied for each of the 24 tables.
+  access is denied for every `public_history` table, including the two
+  retained ones.
 - **AC-36** — GIVEN an ordinary source writer or read-only user WHEN it directly
   inserts, updates or deletes history THEN access is denied. Test each action.
 - **AC-37** — GIVEN an ordinary source writer or read-only user WHEN it enables

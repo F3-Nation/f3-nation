@@ -232,6 +232,14 @@ export function assertColumns(
       `The snapshot does not fit your local schema (${problems.join("; ")}). Update your checkout and run \`pnpm db:migrate:local\`.`,
     );
   }
+  // Attendance from a snapshot without the column would take its `pax`
+  // default, so every Q and Co-Q would load as a regular attendee.
+  const attendance = manifest.tables["public.attendance"];
+  if (attendance && !attendance.columns.includes("attendance_type")) {
+    throw new Error(
+      "The snapshot predates attendance.attendance_type, so its Qs and Co-Qs would load as PAX. Load a newer snapshot.",
+    );
+  }
 }
 
 /** Local must have every migration the snapshot has; ahead is fine. */

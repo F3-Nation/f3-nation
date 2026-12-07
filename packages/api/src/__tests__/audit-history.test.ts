@@ -1062,6 +1062,60 @@ describe("audit history migration (#664)", () => {
     }
   });
 
+  it("keeps the retired history tables readable only through an explicit grant, and never writable", async () =>
+    fixture(async (tx) => {
+      // Roles are transaction-scoped and rolled back with the fixture.
+      await tx.execute(sql`CREATE ROLE audit_test_reader NOLOGIN`);
+      await tx.execute(sql`CREATE ROLE audit_test_denied NOLOGIN`);
+      await tx.execute(
+        sql`GRANT USAGE ON SCHEMA public_history TO audit_test_reader, audit_test_denied`,
+      );
+      for (const table of retiredHistoryTables) {
+        const name = sql.identifier(table);
+        await tx.transaction(async (sp) => {
+          await sp.execute(sql`SET LOCAL ROLE audit_test_reader`);
+          await rejected(sp, sql`SELECT 1 FROM public_history.${name}`);
+          await sp.execute(sql`RESET ROLE`);
+        });
+        await tx.execute(
+          sql`GRANT SELECT ON public_history.${name} TO audit_test_reader`,
+        );
+        const qualified = `public_history.${table}`;
+        const [acl] = await tx.execute<{
+          readerSelects: boolean;
+          deniedSelects: boolean;
+          readerWrites: boolean;
+        }>(sql`SELECT
+          has_table_privilege('audit_test_reader', ${qualified}, 'SELECT') AS "readerSelects",
+          has_table_privilege('audit_test_denied', ${qualified}, 'SELECT') AS "deniedSelects",
+          has_table_privilege('audit_test_reader', ${qualified}, 'INSERT, UPDATE, DELETE') AS "readerWrites"`);
+        expect(acl).toEqual({
+          readerSelects: true,
+          deniedSelects: false,
+          readerWrites: false,
+        });
+        for (const role of ["audit_test_reader", "audit_test_denied"]) {
+          await tx.transaction(async (sp) => {
+            await sp.execute(sql`SET LOCAL ROLE ${sql.identifier(role)}`);
+            if (role === "audit_test_reader") {
+              await sp.execute(
+                sql`SELECT 1 FROM public_history.${name} LIMIT 1`,
+              );
+            } else {
+              await rejected(sp, sql`SELECT 1 FROM public_history.${name}`);
+            }
+            for (const stmt of [
+              sql`INSERT INTO public_history.${name} (row_id,op) VALUES ('1','I')`,
+              sql`UPDATE public_history.${name} SET op='D'`,
+              sql`DELETE FROM public_history.${name}`,
+            ])
+              await rejected(sp, stmt);
+            await sp.execute(sql`RESET ROLE`);
+          });
+        }
+      }
+    }));
+
   it("enforces history grants for all 24 tracked tables and permits source writers through the trigger", async () =>
     fixture(async (tx) => {
       // All synthetic roles are transaction-scoped and rolled back with the fixture.

@@ -263,6 +263,33 @@ describe("assertColumns", () => {
       /public\.orgs has no local column name; public\.users does not exist locally/,
     );
   });
+
+  it("refuses attendance without attendance_type, which would load every record as pax", () => {
+    const old = manifest({
+      tables: {
+        "public.attendance": { rows: 3, columns: ["id", "user_id"] },
+      },
+    });
+    const withColumn = {
+      "public.attendance": ["id", "user_id", "attendance_type"],
+    };
+    expect(() => assertColumns(old, withColumn)).toThrow(
+      /predates attendance\.attendance_type/,
+    );
+    expect(() =>
+      assertColumns(
+        manifest({
+          tables: {
+            "public.attendance": {
+              rows: 3,
+              columns: ["id", "user_id", "attendance_type"],
+            },
+          },
+        }),
+        withColumn,
+      ),
+    ).not.toThrow();
+  });
 });
 
 describe("assertMigration", () => {

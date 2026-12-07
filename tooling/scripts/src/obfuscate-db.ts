@@ -1471,9 +1471,8 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- lookup tables with free-text descriptions ----------------------------
-  // Real-data finding (2026-07-10): regions define custom event types and put
-  // contact emails in the descriptions. Tags have the same risk, so both get
-  // the text scrub.
+  // Regions write their own event types and tags, and put contact emails and
+  // phone numbers in the free-text descriptions.
   for (const table of ["event_types", "event_tags"]) {
     await transformTable(sql, {
       table,
