@@ -184,8 +184,9 @@ conversation comments) in the same command as this diff, so the diff and the exi
 arrive in one result: neither depends on the other, and every separate command sends this
 session's whole context again. With `--rereview` those fetches have already run, because they
 decide where the diff starts; don't repeat them. Either way, write the summary from the diff
-alone. If the tool saves a result to a file or cuts it short, read the saved file in full
-before going on; never work from a preview.
+alone. If the tool saves a result to a file, read that file in full before going on. If it
+cuts a result short without saving it, run the commands again one at a time, in parts small
+enough to come back whole. Never work from a preview.
 
 Every claim in this summary traces to a specific hunk. If the diff does not show it, it is not
 in the summary.
