@@ -4243,6 +4243,16 @@
                   "isPrivate": {
                     "type": "boolean"
                   },
+                  "lastAnnualReview": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -8669,6 +8679,16 @@
                   },
                   "isActive": {
                     "type": "boolean"
+                  },
+                  "lastAnnualReview": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "latitude": {
                     "anyOf": [

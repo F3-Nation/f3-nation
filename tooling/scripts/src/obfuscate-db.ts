@@ -1203,6 +1203,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- locations ---------------------------------------------------------------
+  // locations.last_annual_review is kept: a review date, not PII.
   await transformTable(sql, {
     table: "locations",
     pk: "id",
@@ -1230,6 +1231,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- events --------------------------------------------------------------------
+  // events.last_annual_review is kept: a review date, not PII.
   await transformTable(sql, {
     table: "events",
     pk: "id",
