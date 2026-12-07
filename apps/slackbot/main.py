@@ -77,10 +77,22 @@ def get_user_facing_error_message(exc: Exception) -> str:
 
 process_before_response = os.environ.get("PROCESS_BEFORE_RESPONSE", "false").lower() == "true"
 logging_level = logging.DEBUG if os.environ.get("LOG_LEVEL", "INFO").upper() == "DEBUG" else logging.INFO
+
+
+class _LocalFormatter(logging.Formatter):
+    """Plain local output plus the safe frame locations that `log_error_event` keeps only in `json_fields`."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        text = super().format(record)
+        stack = getattr(record, "json_fields", {}).get("error_stack")
+        return f"{text} error_stack={stack}" if stack else text
+
+
 if LOCAL_DEVELOPMENT:
     logger = logging.getLogger()
     logger.setLevel(logging_level)
     handler = logging.StreamHandler()
+    handler.setFormatter(_LocalFormatter())
     logger.addHandler(handler)
 else:
     handler = StructuredLogHandler()
@@ -234,8 +246,11 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                     exc.response.get("error"),
                 )
             else:
-                # F3ApiError's free-text detail can echo request data; its status code is enough to diagnose.
+                # F3ApiError's free-text detail can echo request or response data, so only its status code is kept;
+                # status 0 is a network failure, identified by the class of the error it wraps.
                 api_status = {"status_code": exc.status_code} if isinstance(exc, F3ApiError) else {}
+                if isinstance(exc, F3ApiError) and exc.__cause__ is not None:
+                    api_status["cause_type"] = type(exc.__cause__).__name__
                 log_error_event(
                     logger,
                     "slack.request.handler_failed",

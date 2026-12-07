@@ -32,8 +32,7 @@ def test_failed_form_build_logs_privately_and_shows_the_loading_view_an_error(ma
     update_modal.assert_called_once()
     assert update_modal.call_args.kwargs["view_id"] == "V_LOADING"
     # The member's own error view still shows the message; only the log must not.
-    assert all(marker not in repr(r.__dict__) for r in caplog.records for marker in log_privacy.SENSITIVE_MARKERS)
-    assert all(record.exc_info is None for record in caplog.records)
+    log_privacy.assert_private(caplog, capsys)
     (record,) = log_privacy.error_events(caplog, "slack.preblast.form_build_failed")
     assert record.json_fields["event_instance_id"] == EVENT_ID
     assert record.json_fields["error_type"] == type(error).__name__

@@ -4,6 +4,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from slack_sdk.errors import SlackApiError
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -207,11 +208,11 @@ def test_slack_handler_failure_logs_only_sanitized_error_code():
     assert "slack.com/api" not in logged_values
 
 
-def _dispatch_failing_handler(error, caplog, region_error=None):
+def _dispatch_failing_handler(error):
     handler = MagicMock(side_effect=error)
     handler.__name__ = "failing_handler"
     body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T123"}}
-    region = MagicMock(side_effect=region_error) if region_error else MagicMock()
+    region = MagicMock()
     with (
         patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (handler, False, False)}}),
         patch("main.get_region_record", region),
@@ -224,7 +225,7 @@ def _dispatch_failing_handler(error, caplog, region_error=None):
 
 @pytest.mark.parametrize("make_error", [log_privacy.database_error, lambda: RuntimeError(log_privacy.SENSITIVE_TEXT)])
 def test_handler_failure_logs_where_it_failed_without_the_message(make_error, caplog, capsys):
-    _dispatch_failing_handler(make_error(), caplog)
+    _dispatch_failing_handler(make_error())
 
     log_privacy.assert_private(caplog, capsys)
     (record,) = log_privacy.error_events(caplog, "slack.request.handler_failed")
@@ -236,11 +237,30 @@ def test_handler_failure_logs_where_it_failed_without_the_message(make_error, ca
 
 
 def test_f3_api_failure_logs_its_status_code_not_its_detail(caplog, capsys):
-    _dispatch_failing_handler(F3ApiError(409, log_privacy.SENSITIVE_TEXT), caplog)
+    _dispatch_failing_handler(F3ApiError(409, log_privacy.SENSITIVE_TEXT))
 
     log_privacy.assert_private(caplog, capsys)
     (record,) = log_privacy.error_events(caplog, "slack.request.handler_failed")
     assert (record.json_fields["error_type"], record.json_fields["status_code"]) == ("F3ApiError", 409)
+
+
+def test_f3_api_network_failure_logs_the_class_of_the_error_it_wraps(caplog, capsys):
+    error = F3ApiError(0, log_privacy.SENSITIVE_TEXT)
+    error.__cause__ = requests.ConnectTimeout(log_privacy.SENSITIVE_TEXT)
+    _dispatch_failing_handler(error)
+
+    log_privacy.assert_private(caplog, capsys)
+    (record,) = log_privacy.error_events(caplog, "slack.request.handler_failed")
+    assert (record.json_fields["status_code"], record.json_fields["cause_type"]) == (0, "ConnectTimeout")
+
+
+def test_local_formatter_shows_failure_locations_without_the_message():
+    from main import _LocalFormatter
+
+    record = logging.LogRecord("t", logging.ERROR, __file__, 1, "%s", ("slack.request.handler_failed",), None)
+    record.json_fields = {"error_stack": "main.py:1:f"}
+
+    assert _LocalFormatter().format(record) == "slack.request.handler_failed error_stack=main.py:1:f"
 
 
 def test_region_record_failure_logs_privately_and_still_runs_the_handler(caplog, capsys):
