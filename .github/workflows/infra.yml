@@ -1,0 +1,175 @@
+name: Infra (OpenTofu)
+
+# Checks every OpenTofu root and module under infra/ on each PR, and runs a
+# daily drift plan of every root against live state.
+#
+# PR jobs get no cloud credentials: a tofu config can run commands (external
+# data sources, provisioners), so a credentialed plan of PR-branch code would
+# hand the plan account to anyone who can push a branch. Authors paste a
+# local plan into the PR instead (infra/README.md).
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  schedule:
+    # Daily, off the hour to dodge the scheduler's peak.
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the OpenTofu version
+        id: version
+        run: echo "tofu=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ steps.version.outputs.tofu }}
+          tofu_wrapper: false
+
+      - name: Check formatting
+        run: tofu fmt -check -recursive -diff infra
+
+      # Every directory with a .tf file is a root or a module; each must
+      # validate on its own. -backend=false needs no credentials.
+      - name: Validate and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t dirs < <(find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' | sort -u)
+          if [[ ${#dirs[@]} -eq 0 ]]; then
+            echo "::error::no OpenTofu directories found under infra/"
+            exit 1
+          fi
+          for dir in "${dirs[@]}"; do
+            echo "::group::${dir}"
+            tofu -chdir="${dir}" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="${dir}" validate
+            if [[ -d "${dir}/tests" ]]; then
+              tofu -chdir="${dir}" test
+            fi
+            echo "::endgroup::"
+          done
+
+  drift:
+    # Forks inherit the schedule but have no credentials for F3's projects.
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The tofu-plan environment deploys only from main, and the tofu-plan
+    # account trusts only this environment's jobs.
+    environment: tofu-plan
+    permissions:
+      contents: read
+      id-token: write # GCP OIDC through Workload Identity Federation
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [bootstrap]
+    outputs:
+      # One output per root: matrix jobs share outputs, so each writes its own key.
+      bootstrap: ${{ steps.plan.outputs.bootstrap }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the OpenTofu version
+        id: version
+        run: echo "tofu=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ steps.version.outputs.tofu }}
+          tofu_wrapper: false
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.TOFU_PLAN_SA }}
+
+      # Exit code 0 means no changes, 2 means drift, anything else means the
+      # plan failed: an untracked API, account, secret or bucket fails it on
+      # purpose. Only 0 counts as clean.
+      - name: Plan
+        id: plan
+        shell: bash
+        env:
+          ROOT: ${{ matrix.root }}
+        run: |
+          set -uo pipefail
+          if ! tofu -chdir="infra/${ROOT}" init -input=false -lockfile=readonly; then
+            echo "${ROOT}=error" >>"$GITHUB_OUTPUT"
+            exit 1
+          fi
+          tofu -chdir="infra/${ROOT}" plan -lock=false -input=false -no-color -detailed-exitcode >plan.txt 2>&1
+          code=$?
+          {
+            echo "### ${ROOT}"
+            echo '```'
+            tail -c 60000 plan.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          case "${code}" in
+            0) echo "${ROOT}=clean" >>"$GITHUB_OUTPUT" ;;
+            2) echo "${ROOT}=drift" >>"$GITHUB_OUTPUT" ;;
+            *) echo "${ROOT}=error" >>"$GITHUB_OUTPUT" ;;
+          esac
+
+  drift-issue:
+    needs: drift
+    if: always() && needs.drift.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open or comment on the drift issue
+    steps:
+      - name: Open or update the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ toJSON(needs.drift.outputs) }}
+          JOB_RESULT: ${{ needs.drift.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="Infrastructure drift: live state differs from infra/"
+          bad="$(jq -r 'to_entries[] | select(.value != "clean") | "- `\(.key)`: \(.value)"' <<<"${RESULTS}")"
+          # A matrix leg that failed before writing its output reports nothing.
+          if [[ "${JOB_RESULT}" != "success" ]]; then
+            bad="$(printf '%s\n- a drift job ended with `%s`' "${bad}" "${JOB_RESULT}")"
+          fi
+          existing="$(gh issue list --state open --search "\"${title}\" in:title" --json number,title \
+            | jq -r --arg t "${title}" '[.[] | select(.title == $t) | .number][0] // empty')"
+          if [[ -z "${bad}" ]]; then
+            echo "Every root matches live state."
+            exit 0
+          fi
+          body="$(printf 'The daily plan found differences between `infra/` and live:\n\n%s\n\n`drift` means something changed outside tofu; `error` means the plan failed, which includes an API, service account, secret or bucket that no config declares. The plan output is in the run summary: %s\n\nImport the change into tofu, or apply to put live back. See infra/README.md.\n' "${bad}" "${RUN_URL}")"
+          if [[ -n "${existing}" ]]; then
+            gh issue comment "${existing}" --body "${body}"
+          else
+            gh issue create --title "${title}" --body "${body}"
+          fi

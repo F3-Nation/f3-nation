@@ -40,6 +40,7 @@ export default {
         "tsconfig",
         "scripts",
         "github",
+        "infra",
         "tailwind",
         "vitest",
 

@@ -1,0 +1,127 @@
+mock_provider "google" {
+  mock_data "google_client_config" {
+    defaults = { access_token = "mock-token" }
+  }
+  mock_data "google_service_accounts" {
+    defaults = { accounts = [{ email = "app@p.iam.gserviceaccount.com", account_id = null, disabled = null, display_name = null, member = null, name = null, unique_id = null }] }
+  }
+  mock_data "google_secret_manager_secrets" {
+    defaults = { secrets = [{ secret_id = "oauth-client-secret", annotations = null, create_time = null, deletion_policy = null, deletion_protection = null, effective_annotations = null, effective_labels = null, expire_time = null, labels = null, name = null, project = null, replication = null, rotation = null, secret_type = null, tags = null, terraform_labels = null, topics = null, ttl = null, version_aliases = null, version_destroy_ttl = null }] }
+  }
+  mock_data "google_storage_buckets" {
+    defaults = { buckets = [] }
+  }
+  mock_data "google_iam_policy" {
+    defaults = { policy_data = "{}" }
+  }
+}
+
+mock_provider "http" {
+  mock_data "http" {
+    defaults = {
+      status_code   = 200
+      response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}},{\"config\":{\"name\":\"secretmanager.googleapis.com\"}}]}"
+    }
+  }
+}
+
+variables {
+  project_id       = "p"
+  services         = ["run.googleapis.com", "secretmanager.googleapis.com"]
+  iam_bindings     = { "roles/owner" = ["user:a@example.com"] }
+  service_accounts = ["app@p.iam.gserviceaccount.com"]
+  secrets          = ["oauth-client-secret"]
+}
+
+run "passes_when_everything_live_is_declared" {
+  command = plan
+
+  assert {
+    condition     = toset(keys(google_project_service.this)) == toset(["run.googleapis.com", "secretmanager.googleapis.com"])
+    error_message = "Every declared API should be managed."
+  }
+}
+
+run "fails_on_an_enabled_api_not_declared" {
+  command = plan
+
+  variables {
+    services = ["run.googleapis.com"]
+  }
+
+  expect_failures = [terraform_data.untracked_check]
+}
+
+run "fails_on_a_service_account_not_declared" {
+  command = plan
+
+  variables {
+    service_accounts = []
+  }
+
+  expect_failures = [terraform_data.untracked_check]
+}
+
+run "fails_on_a_secret_not_declared" {
+  command = plan
+
+  variables {
+    secrets = []
+  }
+
+  expect_failures = [terraform_data.untracked_check]
+}
+
+run "skips_the_secret_check_without_secret_manager" {
+  command = plan
+
+  override_data {
+    target = data.http.enabled_services
+    values = { status_code = 200, response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}}]}" }
+  }
+
+  variables {
+    services = ["run.googleapis.com"]
+    secrets  = []
+  }
+
+  assert {
+    condition     = length(data.google_secret_manager_secrets.live) == 0
+    error_message = "Secrets can't be listed while Secret Manager is disabled, so the check must not try."
+  }
+}
+
+run "passes_for_a_project_with_no_enabled_apis" {
+  command = plan
+
+  override_data {
+    target = data.http.enabled_services
+    values = { status_code = 200, response_body = "{}" }
+  }
+
+  variables {
+    services = []
+  }
+}
+
+run "fails_on_a_bucket_not_declared" {
+  command = plan
+
+  override_data {
+    target = data.google_storage_buckets.live
+    values = { buckets = [{ name = "stray-bucket", labels = null, location = null, self_link = null, storage_class = null }] }
+  }
+
+  expect_failures = [terraform_data.untracked_check]
+}
+
+run "fails_when_the_api_list_cannot_be_read" {
+  command = plan
+
+  override_data {
+    target = data.http.enabled_services
+    values = { status_code = 403, response_body = "{}" }
+  }
+
+  expect_failures = [data.http.enabled_services]
+}

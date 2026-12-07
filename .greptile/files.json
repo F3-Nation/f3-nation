@@ -37,6 +37,11 @@
       "scope": [".github/**"]
     },
     {
+      "path": "infra/AGENTS.md",
+      "description": "Conventions for infra/ (OpenTofu stacks and modules).",
+      "scope": ["infra/**"]
+    },
+    {
       "path": "apps/AGENTS.md",
       "description": "Shared conventions for the Next.js apps (admin, auth, homepage, map, me).",
       "scope": [
