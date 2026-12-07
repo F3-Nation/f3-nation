@@ -88,6 +88,7 @@ pr.md
 # opentofu
 .terraform/
 *.tfplan
+tfplan
 *.tfstate
 *.tfstate.*
 backend_override.tf

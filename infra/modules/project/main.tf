@@ -39,10 +39,10 @@ data "external" "enabled_services" {
   query   = { project = var.project_id }
 }
 
-# Listing accounts needs the IAM API. Unlike secrets and buckets, accounts
-# outlive it being disabled, so a disabled IAM API can't mean "none": the
-# check below fails unless the config enables it, and the plan whose apply
-# enables it is the only one that skips the account check.
+# Listing accounts needs the IAM API, and accounts exist whether or not it is
+# enabled, so a disabled IAM API can't mean "none": the check below fails
+# unless the config enables it, and only the plan whose apply enables it
+# skips the account check.
 data "google_service_accounts" "live" {
   project = var.project_id
   count   = contains(local.live_services, "iam.googleapis.com") ? 1 : 0

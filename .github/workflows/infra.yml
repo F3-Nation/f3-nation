@@ -26,6 +26,13 @@ on:
 permissions:
   contents: read
 
+# Drift runs queue one at a time, so a slower, older plan can't report after a
+# newer one and close or reopen the drift issue with a stale result. PR and
+# push checks queue per ref.
+concurrency:
+  group: infra-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'drift' || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   check:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -150,8 +157,9 @@ jobs:
           case "${code}" in
             0) result=clean ;;
             2)
-              bash infra/scripts/plan-summary.sh "${dir}" tfplan >changes.txt || exit 1
               result=drift
+              bash infra/scripts/plan-summary.sh "${dir}" tfplan >changes.txt ||
+                echo "(the change list failed to build; run tofu plan in ${dir} locally)" >changes.txt
               exit 1
               ;;
             *) exit 1 ;;
@@ -161,11 +169,6 @@ jobs:
     needs: drift
     if: ${{ !cancelled() && needs.drift.result != 'skipped' }}
     runs-on: ubuntu-latest
-    # A manual run overlapping the scheduled one would otherwise find no open
-    # issue at the same moment and open two.
-    concurrency:
-      group: infra-drift-issue
-      cancel-in-progress: false
     timeout-minutes: 5
     permissions:
       issues: write # open, comment on or close the drift issue
@@ -188,9 +191,11 @@ jobs:
             bad="$(printf '%s\n- a drift job ended with `%s`' "${bad}" "${JOB_RESULT}")"
           fi
           # The full open-issue list, not search: search can lag behind an
-          # issue the previous run just opened.
+          # issue the previous run just opened. Only an issue this workflow
+          # opened counts, so a person's issue with the same title is never
+          # commented on or closed.
           existing="$(gh api --paginate "repos/${GH_REPO}/issues?state=open&per_page=100" \
-            --jq '.[] | select(.pull_request == null) | [.number, .title] | @tsv' |
+            --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") | [.number, .title] | @tsv' |
             awk -F'\t' -v t="${title}" '$2 == t && !found { print $1; found = 1 }')"
           if [[ -z "${bad}" ]]; then
             echo "Every root matches live state."
