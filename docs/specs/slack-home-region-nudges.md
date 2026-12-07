@@ -20,8 +20,8 @@ Eligibility can change after the nudge is sent; the send-time filter does not
 guarantee that a later switch will be accepted.
 
 Current-home display names are loaded first through `GET /v1/me/regions`,
-which requires an authenticated bot API key with an editor or admin grant. The
-unpaginated response includes active and inactive regions regardless of ancestor
+using a bot key that meets the [API's key authentication rules](../../packages/api/src/shared.ts).
+The unpaginated response includes active and inactive regions regardless of ancestor
 status. A rejected credential stops the job before the public destination lookup
 or any message delivery. A region having a display name does not make it an
 eligible destination.

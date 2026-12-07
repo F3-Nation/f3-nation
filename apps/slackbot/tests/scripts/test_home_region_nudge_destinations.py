@@ -51,10 +51,14 @@ def run_nudge(monkeypatch):
                     {"id": 100, "name": "Former home"},
                     {"id": 200, "name": "Eligible region"},
                     {"id": 300, "name": "Inactive region"},
+                    {"id": 400, "name": "Active region under inactive ancestor"},
                 ],
-                "total": 3,
+                "total": 4,
             }
-        return {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 1}
+        eligible_orgs = [{"id": 200, "name": "Eligible region"}]
+        if params.get("activeAncestorsOnly") != "true":
+            eligible_orgs.append({"id": 400, "name": "Active region under inactive ancestor"})
+        return {"orgs": eligible_orgs, "total": len(eligible_orgs)}
 
     api.get.side_effect = api_response
     monkeypatch.setattr(nudge, "get_f3_api_client", lambda: api)
@@ -173,8 +177,9 @@ def test_ineligible_current_home_keeps_its_name(run_nudge):
     assert "post a lot in Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
 
 
-def test_named_but_ineligible_region_is_not_offered(run_nudge):
-    client, _ = run_nudge(org_id=300)
+@pytest.mark.parametrize("region_id", [300, 400], ids=["inactive_region", "inactive_ancestor"])
+def test_named_but_ineligible_region_is_not_offered(run_nudge, region_id):
+    client, _ = run_nudge(org_id=region_id)
     client.chat_postMessage.assert_not_called()
 
 
