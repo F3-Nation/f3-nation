@@ -182,19 +182,22 @@ describe("OrgTable", () => {
     expect(within(dialog).getByText("No matches")).toBeTruthy();
   });
 
-  it("offers regions from both selected territories", async () => {
+  it("offers regions only from the selected territories", async () => {
     await renderLoaded();
+    const regionNames = () =>
+      within(openFilter("Region"))
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.parentElement!.textContent);
+
     const territoryDialog = openFilter("Territory");
     fireEvent.click(within(territoryDialog).getByLabelText("North Carolina"));
-    fireEvent.click(within(territoryDialog).getByLabelText("Florida"));
     fireEvent.click(filterButton("Territory"));
+    expect(regionNames()).toEqual(["Boone"]);
 
-    const regionDialog = openFilter("Region");
-    expect(
-      within(regionDialog)
-        .getAllByRole("checkbox")
-        .map((c) => c.parentElement!.textContent),
-    ).toEqual(["Boone", "Coral Gables"]);
+    fireEvent.click(filterButton("Region"));
+    fireEvent.click(within(openFilter("Territory")).getByLabelText("Florida"));
+    fireEvent.click(filterButton("Territory"));
+    expect(regionNames()).toEqual(["Boone", "Coral Gables"]);
   });
 
   it("closes the filter on Escape and returns focus to its button", async () => {
