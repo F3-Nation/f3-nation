@@ -1,9 +1,11 @@
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { isValidElement, useMemo, useSyncExternalStore } from "react";
 
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
 const TEXT_NODE_TYPE = 3;
 const ELEMENT_NODE_TYPE = 1;
+// Paragraph-closing elements and table row groups supply a boundary even
+// when stored HTML omits the closing paragraph or row tag.
 const BLOCK_TAGS = new Set([
   "p",
   "div",
@@ -17,11 +19,38 @@ const BLOCK_TAGS = new Set([
   "h5",
   "h6",
   "blockquote",
+  "hr",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
   "tr",
+  "section",
+  "article",
+  "aside",
+  "main",
+  "nav",
+  "header",
+  "footer",
+  "address",
+  "figure",
+  "figcaption",
+  "pre",
+  "dl",
+  "dt",
+  "dd",
+  "form",
+  "fieldset",
+  "details",
+  "summary",
+  "menu",
+  "search",
+  "hgroup",
 ]);
 
-const collapseLineBreaks = (text: string): string =>
-  text.replace(/[ \t\r\n]+/g, (space) => (/[\r\n]/.test(space) ? "\n" : space));
+const blockBoundary = Symbol("block boundary");
+type ContentNode = string | ReactElement;
+type Part = ContentNode | typeof blockBoundary;
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
@@ -29,7 +58,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   gt: ">",
   quot: '"',
   apos: "'",
-  nbsp: " ",
+  nbsp: "\u00a0",
   ndash: "–",
   mdash: "—",
   lsquo: "‘",
@@ -168,11 +197,13 @@ const decodeEntities = (value: string): string =>
  * block boundaries and `<br>` become newlines, other tags and comments drop
  * out, and script and style content is skipped up to its end tag. Text is
  * never rescanned, so removing a tag can't join its neighbours into a new
- * one. An unclosed tag, comment or block consumes the rest of the input.
+ * one. An unterminated tag or comment, or a script or style element without
+ * an end tag, consumes the rest of the input.
  * `hrefs` holds each `<a>` start tag's first `href`, entities decoded.
  */
 const readHtml = (value: string): { text: string; hrefs: string[] } => {
   const hrefs: string[] = [];
+  const parts: (string | typeof blockBoundary)[] = [];
   let text = "";
   let i = 0;
   while (i < value.length) {
@@ -212,7 +243,11 @@ const readHtml = (value: string): { text: string; hrefs: string[] } => {
       if (next >= 0 && !isEndTag && endTag) {
         next = blockEnd(value, next, endTag);
       } else if (next >= 0 && (name === "br" || BLOCK_TAGS.has(name))) {
-        text += "\n";
+        parts.push(
+          ...splitTextEdges(decodeEntities(text)),
+          name === "br" ? "\n" : blockBoundary,
+        );
+        text = "";
       }
     } else if (isEndTag && nameStart === value.length) {
       text += "</";
@@ -230,7 +265,8 @@ const readHtml = (value: string): { text: string; hrefs: string[] } => {
     if (next < 0) break;
     i = next;
   }
-  return { text: collapseLineBreaks(decodeEntities(text)).trim(), hrefs };
+  parts.push(...splitTextEdges(decodeEntities(text)));
+  return { text: normalizeNodes(parts).join(""), hrefs };
 };
 
 const stripHtml = (value: string): string => readHtml(value).text;
@@ -261,11 +297,12 @@ const htmlToPlainText = (html: string | null | undefined): string => {
 const sanitizeChildNodes = (
   nodes: NodeListOf<ChildNode> | ChildNode[],
   keyPrefix: string,
-): ReactNode[] => {
-  const safeNodes: ReactNode[] = [];
+): Part[] => {
+  const safeNodes: Part[] = [];
 
   Array.from(nodes).forEach((child, index) => {
-    safeNodes.push(...sanitizeNode(child, `${keyPrefix}-${index}`));
+    for (const part of sanitizeNode(child, `${keyPrefix}-${index}`))
+      safeNodes.push(part);
   });
 
   return safeNodes;
@@ -283,46 +320,72 @@ const isSafeHref = (href: string): boolean => {
   }
 };
 
-const isBreak = (node: ReactNode) => isValidElement(node) && node.type === "br";
+const isBreak = (node: Part) => isValidElement(node) && node.type === "br";
 
-// A text run can span several unwrapped elements. Normalize it as a whole so
-// nested blocks and indented HTML produce a single break between paragraphs.
-const normalizeNodes = (
-  nodes: ReactNode[],
-  trimEdges: boolean,
-): ReactNode[] => {
-  const result: ReactNode[] = [];
-  let text = "";
-  const flush = (next?: ReactNode) => {
-    let run = collapseLineBreaks(text);
-    if ((trimEdges && !result.length) || isBreak(result.at(-1)))
-      run = run.trimStart();
-    if ((trimEdges && next === undefined) || isBreak(next)) run = run.trimEnd();
-    for (const part of run.split(/(^\n|\n$)/)) {
-      if (part) result.push(part);
-    }
-    text = "";
-  };
-  for (const node of nodes) {
-    if (typeof node === "string") {
-      text += node;
+const isContent = (part: Part): part is ContentNode =>
+  part !== blockBoundary &&
+  !isBreak(part) &&
+  (typeof part !== "string" || !!part.trim());
+
+// Keep authored breaks on either side of a block boundary. The longer run
+// supplies the spacing between the blocks, so touching boundaries add no blank line.
+function normalizeGap(gap: Part[]): ContentNode[] {
+  let longest: ContentNode[] = [];
+  let current: ContentNode[] = [];
+  let hasBoundary = false;
+  for (const part of gap) {
+    if (part === blockBoundary) {
+      hasBoundary = true;
+      if (current.length > longest.length) longest = current;
+      current = [];
+    } else if (typeof part === "string") {
+      for (const char of part) if (char === "\n") current.push("\n");
     } else {
-      flush(node);
-      if (!isBreak(node) || !isBreak(result.at(-1))) result.push(node);
+      current.push(part);
     }
   }
-  flush();
-  if (!trimEdges) return result;
-  return result.slice(
-    isBreak(result[0]) ? 1 : 0,
-    isBreak(result.at(-1)) ? -1 : undefined,
-  );
-};
+  if (!hasBoundary) return gap.filter((part) => part !== blockBoundary);
+  if (current.length > longest.length) longest = current;
+  return longest.length ? longest : ["\n"];
+}
 
-const sanitizeNode = (node: ChildNode, key: string): ReactNode[] => {
+// Split only the whitespace at text-node edges. Internal newlines belong to
+// the text, even when formatting tags split the surrounding paragraph.
+function splitTextEdges(text: string): string[] {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const content = normalized.trim();
+  if (!content) return normalized ? [normalized] : [];
+  const start = normalized.length - normalized.trimStart().length;
+  return [
+    normalized.slice(0, start),
+    content,
+    normalized.slice(start + content.length),
+  ].filter(Boolean);
+}
+
+function normalizeNodes(nodes: (string | typeof blockBoundary)[]): string[];
+function normalizeNodes(nodes: Part[]): ContentNode[];
+function normalizeNodes(nodes: Part[]): ContentNode[] {
+  const result: ContentNode[] = [];
+  let gap: Part[] = [];
+  for (const part of nodes) {
+    if (isContent(part)) {
+      if (result.length && gap.length) {
+        for (const separator of normalizeGap(gap)) result.push(separator);
+      }
+      result.push(part);
+      gap = [];
+    } else {
+      gap.push(part);
+    }
+  }
+  return result;
+}
+
+const sanitizeNode = (node: ChildNode, key: string): Part[] => {
   if (node.nodeType === TEXT_NODE_TYPE) {
     const text = node.textContent ?? "";
-    return text ? [text] : [];
+    return splitTextEdges(text);
   }
 
   if (node.nodeType === ELEMENT_NODE_TYPE) {
@@ -343,27 +406,30 @@ const sanitizeNode = (node: ChildNode, key: string): ReactNode[] => {
         return sanitizeChildNodes(element.childNodes, key);
       }
 
-      const childContent = normalizeNodes(
-        sanitizeChildNodes(element.childNodes, `${key}-child`),
-        false,
-      );
-      // A link can wrap a whole block. Its edge breaks belong to the surrounding
-      // text so they can collapse with the neighboring block's breaks.
-      const before = childContent[0] === "\n" ? childContent.shift() : "";
-      const after = childContent.at(-1) === "\n" ? childContent.pop() : "";
+      const parts = sanitizeChildNodes(element.childNodes, `${key}-child`);
+      // Let the surrounding paragraph account for spacing at either end of a link.
+      let start = 0;
+      let end = parts.length;
+      while (start < end && !isContent(parts[start]!)) start++;
+      while (end > start && !isContent(parts[end - 1]!)) end--;
+      const before = parts.slice(0, start);
+      const after = parts.slice(end);
+      const childContent = normalizeNodes(parts.slice(start, end));
       const safeHref = href.trim();
 
       return [
-        before,
+        ...before,
         <a key={key} href={safeHref} target="_blank" rel="noopener noreferrer">
           {childContent.length > 0 ? childContent : safeHref}
         </a>,
-        after,
+        ...after,
       ];
     }
 
     const children = sanitizeChildNodes(element.childNodes, `${key}-child`);
-    return BLOCK_TAGS.has(tag) ? ["\n", ...children, "\n"] : children;
+    return BLOCK_TAGS.has(tag)
+      ? [blockBoundary, ...children, blockBoundary]
+      : children;
   }
 
   return [];
@@ -398,10 +464,7 @@ export const sanitizeHtmlToReactNodes = (
     return stripped ? [stripped] : [];
   }
 
-  return normalizeNodes(
-    sanitizeChildNodes(doc.body.childNodes, "safe-html"),
-    true,
-  );
+  return normalizeNodes(sanitizeChildNodes(doc.body.childNodes, "safe-html"));
 };
 
 const subscribeNoop = () => () => undefined;

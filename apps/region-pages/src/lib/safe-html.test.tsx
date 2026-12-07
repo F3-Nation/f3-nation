@@ -57,6 +57,17 @@ describe("sanitizeHtmlToReactNodes", () => {
     expect(container.innerHTML).toBe("A<br>B");
   });
 
+  it("keeps internal breaks in a link and moves its edge breaks outside", () => {
+    const { container } = renderHtml(
+      '<p>before</p><a href="/join"><br>A<br>B<br></a><p>after</p>',
+    );
+    const link = container.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("/join");
+    expect(link?.innerHTML).toBe("A<br>B");
+    expect(link?.previousSibling?.nodeName).toBe("BR");
+    expect(link?.nextSibling?.nodeName).toBe("BR");
+  });
+
   it("drops elements that are not on the allowlist, such as images with handlers", () => {
     const { container } = renderHtml('<img src="x" onerror="alert(1)">Text');
 
@@ -159,6 +170,16 @@ describe("server text decoding", () => {
 
   it.each([
     ["<p>A</p><p>B</p>", "A\nB"],
+    ["A\n\nB", "A\n\nB"],
+    ["A<br><br>B", "A\n\nB"],
+    ["<p>A</p><p>&nbsp;</p><p>B</p>", "A\nB"],
+    ["<p>A</p><p>&#160;</p><p>B</p>", "A\nB"],
+    ["A&nbsp;B", "A\u00a0B"],
+    ["<p>A<br><br></p><p>B</p>", "A\n\nB"],
+    ["<p>A<hr>B", "A\nB"],
+    ["<table><tr><td>A</table>B", "A\nB"],
+    ['<p><a href="/join">A<br></a></p><p>B</p>', "A\nB"],
+    ['<p>A</p><a href="/join"><br>B</a>', "A\nB"],
     ["<div><h2>A</h2>\n  <ul><li>B</li><li>C</li></ul></div>", "A\nB\nC"],
     ["before<blockquote>quote</blockquote>after", "before\nquote\nafter"],
     ['<div><a href="/join"><p>A</p></a></div><p>B</p>', "A\nB"],
@@ -181,6 +202,7 @@ describe("server text decoding", () => {
       });
       try {
         expect(errors).toEqual([]);
+        for (const br of container.querySelectorAll("br")) br.replaceWith("\n");
         expect(container.textContent).toBe(expected);
       } finally {
         act(() => root?.unmount());

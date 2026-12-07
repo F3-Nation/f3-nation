@@ -2,7 +2,10 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Workout } from "@/types/region";
-import { RegionContent } from "@/components/region-content";
+import {
+  OrphanedRegionContent,
+  RegionContent,
+} from "@/components/region-content";
 
 // On an ISR page, components that read the query string can't render on the
 // server: Next renders their Suspense fallback instead. Suspending forever
@@ -55,4 +58,35 @@ describe("RegionContent server HTML", () => {
     expect(html).toContain("5:30 AM - 6:15 AM");
     expect(html).not.toContain("Loading");
   });
+});
+
+it("preserves description paragraphs on a region page with no workouts", () => {
+  const html = renderToString(
+    <OrphanedRegionContent
+      region={{
+        id: "9",
+        name: "Charlotte",
+        slug: "charlotte",
+        description: "<p>First paragraph.</p><p>Second paragraph.</p>",
+        website: null,
+        email: null,
+        facebook: null,
+        twitter: null,
+        instagram: null,
+        image: null,
+        city: null,
+        state: null,
+        zip: null,
+        country: null,
+        latitude: null,
+        longitude: null,
+        zoom: null,
+        workoutCount: 0,
+      }}
+    />,
+  );
+  const document = new DOMParser().parseFromString(html, "text/html");
+  const description = document.querySelector("h1 + p");
+  expect(description?.textContent).toBe("First paragraph.\nSecond paragraph.");
+  expect(description?.classList.contains("whitespace-pre-line")).toBe(true);
 });
