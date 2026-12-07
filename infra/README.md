@@ -83,8 +83,12 @@ neither enabled nor declared.
 To delete a managed account, secret or bucket, remove its resource block, its
 `import` block if it has one, and its name from the stack's list
 (`service_accounts`, `secrets`, `buckets`) in the same change. An `import`
-block whose resource block is gone fails the plan. That change's plan warns about it, since it still exists
-until the apply deletes it.
+block whose resource block is gone fails the plan. That change's plan warns
+about the resource, since it still exists until the apply deletes it.
+
+`prevent_destroy` doesn't stop such a deletion: it is part of the resource
+block, so removing the block removes it too. Never delete a resource marked
+`prevent_destroy`, such as the `f3-tofu-state` bucket, by removing its block.
 
 The daily drift run (the `drift` job in
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml)) plans every
@@ -126,7 +130,8 @@ and the project's APIs and IAM policy.
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml):
 
 - **`check`**, on PRs and pushes to `main`: `tofu fmt -check`, then
-  `tofu validate` and `tofu test` in every directory, with no credentials.
+  [`scripts/check.sh`](scripts/check.sh), which runs `tofu validate` in every
+  directory and `tofu test` where there are tests, with no credentials.
 - **`drift`**, daily and on demand from `main`: plans each stack as
   `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
   `main`. [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each

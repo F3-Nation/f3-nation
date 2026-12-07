@@ -55,26 +55,10 @@ jobs:
       - name: Check formatting
         run: tofu fmt -check -recursive -diff infra
 
-      # Every directory with a .tf file is a root or a module; each must
-      # validate on its own. -backend=false needs no credentials.
+      # Validates every root and module, and runs each module's tests, with
+      # -backend=false and no credentials.
       - name: Validate and test
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -t dirs < <(find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' | sort -u)
-          if [[ ${#dirs[@]} -eq 0 ]]; then
-            echo "::error::no OpenTofu directories found under infra/"
-            exit 1
-          fi
-          for dir in "${dirs[@]}"; do
-            echo "::group::${dir}"
-            tofu -chdir="${dir}" init -backend=false -input=false -lockfile=readonly
-            tofu -chdir="${dir}" validate
-            if [[ -d "${dir}/tests" ]]; then
-              tofu -chdir="${dir}" test
-            fi
-            echo "::endgroup::"
-          done
+        run: bash infra/scripts/check.sh infra
 
   drift:
     # Forks inherit the schedule but have no credentials for F3's projects.

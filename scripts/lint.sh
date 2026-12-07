@@ -69,6 +69,7 @@ bash scripts/check-dockerfile-global-installs.test.sh || dockerfile_installs_sta
 bash scripts/wait-for-check-runs.test.sh || wait_check_runs_status=$?
 bash scripts/deploy-analytics-release-gc.test.sh || release_gc_deploy_status=$?
 bash scripts/release-steps-section.test.sh || release_steps_section_status=$?
+bash infra/scripts/check.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
 bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?

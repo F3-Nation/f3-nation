@@ -3,11 +3,14 @@
 These rules apply to files under `infra/`. How the stacks fit together and how
 to run them: [`README.md`](README.md).
 
-- Declare everything a stack owns, IAM included. Never ask for a change by
-  hand (`gcloud`, the console) that a stack could make, except under the
-  incident procedure in [`README.md`](README.md#changing-something-by-hand-in-an-incident); a resource of a kind
-  [`modules/project`](modules/project/main.tf)'s untracked-resource checks
-  cover warns in every plan and stays in the drift issue until it is imported.
+- Declare everything a stack owns, IAM included. Never make or ask for a
+  change by hand (`gcloud`, the console) that a stack could make; a resource
+  of a kind [`modules/project`](modules/project/main.tf)'s untracked-resource
+  checks cover warns in every plan and stays in the drift issue until it is
+  imported. The
+  [incident procedure](README.md#changing-something-by-hand-in-an-incident) is
+  for a person handling an incident; an agent follows it only to bring such a
+  change back into the config.
 - When a stack starts managing a GCP project, add the project to the
   [Projects in scope](README.md#projects-in-scope) table in the same change.
 - Set whole IAM policies (`*_iam_policy` with a `google_iam_policy` data
