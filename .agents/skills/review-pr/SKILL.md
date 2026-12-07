@@ -14,9 +14,9 @@ while the author answers and resolves every thread, re-review what they pushed, 
 for the author's fixes and tests again. The run ends when the local test recommends approval at
 the PR's current head, or the PR is merged or closed, or it stops for the reviewer.
 
-A Renovate PR gets the local test only. Its diff is a dependency bump, which a code review has
-little to say about; whether the app still builds and works is the question, so the run skips
-the bots and the inline review (see [Renovate PRs](#renovate-prs)).
+A Renovate dependency bump gets the local test only. A code review has little to say about it;
+whether the app still builds and works is the question, so the run skips the bots and the inline
+review (see [Renovate PRs](#renovate-prs)).
 
 The reviewer decides by starting the run: everything the two skills post on the PR is approved
 by that. The run asks the reviewer only for what an agent can't do in their place (see
@@ -108,22 +108,29 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
 `pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
-when the review's only ask is a description fix, otherwise `code`. On a Renovate PR, go to
-[Step 5](#step-5-decide-the-next-check). Otherwise, with an inline review already on the PR, go
+when the review's only ask is a description fix, otherwise `code`. On a local-test-only Renovate
+PR, go to [Step 5](#step-5-decide-the-next-check). Otherwise, with an inline review already on the PR, go
 to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
 ### Renovate PRs
 
-A PR whose `author.login` is `app/renovate` is a Renovate PR. Renovate's branches live in this
-repository and it opens only dependency bumps, so for these PRs the run:
+A PR whose `author.login` is `app/renovate` is a Renovate PR. It is **local-test-only** when
+none of its changed files is under `.github/`:
 
-- skips Steps 2 and 3, and the two inline-review rows of Step 5's table: the bots it would wait
-  for don't all review Renovate PRs, and the inline review isn't run;
-- doesn't stop for the safety check that a gated PR gets in Step 6. GitHub reports Renovate as
-  an outside `CONTRIBUTOR`, so `pr-local-test` gates every Renovate PR; its own safety scan still
-  runs and still stops the test when something can't be checked or looks harmful;
-- stops for the reviewer instead of waiting on open review threads, because Renovate never
-  resolves them.
+```bash
+gh pr diff <PR> --repo <REPO> --name-only | grep -q '^\.github/' && echo full || echo local-test-only
+```
+
+A change under `.github/` (an Actions pin, a workflow) runs in CI, where a local test can't
+exercise it, so it gets the full review like any other PR. Read this again in Step 5, since a
+later push can change the files. For a local-test-only Renovate PR, the run skips Steps 2 and 3
+and the two inline-review rows of Step 5's table: Greptile doesn't review Renovate PRs, and the
+inline review isn't run.
+
+On every Renovate PR, the run stops for the reviewer instead of waiting on open review threads,
+because Renovate never resolves them. Its gated stop in Step 6 still holds: GitHub reports
+Renovate as an outside `CONTRIBUTOR`, so `pr-local-test` gates every Renovate PR, and the
+reviewer gives the go-ahead before a dependency update installs and runs on their machine.
 
 ## Step 2: Wait for the review bots
 
@@ -210,7 +217,8 @@ headRefOid --jq .headRefOid`). Take the first row that holds:
 | `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`.                      |
 | Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                                           |
 
-On a [Renovate PR](#renovate-prs), skip the first two rows.
+On a Renovate PR that is still [local-test-only](#renovate-prs) at this head, skip the first two
+rows.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. When three re-reviews in a row each post new
@@ -220,8 +228,8 @@ comments, stop for the reviewer: the PR may need a conversation rather than anot
 
 Check `docker info` first; if Docker isn't running, stop for the reviewer.
 
-`SHA` is the head Step 5 read, which has passed the inline review (on a Renovate PR, there is
-none). Run `pr-local-test` on PR
+`SHA` is the head Step 5 read, which has passed the inline review (on a local-test-only Renovate
+PR, there is none). Run `pr-local-test` on PR
 `<PR>` in a fresh sub-agent, on this session's model or a stronger one, with this brief:
 
 > Run the `pr-local-test` skill on PR `<PR>` and post its review and any issues it drafts. Test
@@ -246,10 +254,6 @@ with its plan and safety summary. When it returns 🙋 checks, stop with their s
 both cases send the reviewer's answer back to the same sub-agent (in Claude Code, `SendMessage`
 to it) so it carries on from where it stopped. An agent that can't continue a sub-agent runs
 `pr-local-test` in this session instead.
-
-On a [Renovate PR](#renovate-prs), leave the gated run out of the brief's list of things that go
-back to you, and add: "A gated run goes on after a complete safety scan, as the skill does when
-started by hand."
 
 Then act on the verdict:
 
