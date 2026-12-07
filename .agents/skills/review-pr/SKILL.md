@@ -14,6 +14,10 @@ while the author answers and resolves every thread, re-review what they pushed, 
 for the author's fixes and tests again. The run ends when the local test recommends approval at
 the PR's current head, or the PR is merged or closed, or it stops for the reviewer.
 
+A Renovate PR gets the local test only. Its diff is a dependency bump, which a code review has
+little to say about; whether the app still builds and works is the question, so the run skips
+the bots and the inline review (see [Renovate PRs](#renovate-prs)).
+
 The reviewer decides by starting the run: everything the two skills post on the PR is approved
 by that. The run asks the reviewer only for what an agent can't do in their place (see
 [Stop for the reviewer](#stop-for-the-reviewer)).
@@ -104,8 +108,22 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
 `pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
-when the review's only ask is a description fix, otherwise `code`. With an inline review already
-on the PR, go to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
+when the review's only ask is a description fix, otherwise `code`. On a Renovate PR, go to
+[Step 5](#step-5-decide-the-next-check). Otherwise, with an inline review already on the PR, go
+to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
+
+### Renovate PRs
+
+A PR whose `author.login` is `app/renovate` is a Renovate PR. Renovate's branches live in this
+repository and it opens only dependency bumps, so for these PRs the run:
+
+- skips Steps 2 and 3, and the two inline-review rows of Step 5's table: the bots it would wait
+  for don't all review Renovate PRs, and the inline review isn't run;
+- doesn't stop for the safety check that a gated PR gets in Step 6. GitHub reports Renovate as
+  an outside `CONTRIBUTOR`, so `pr-local-test` gates every Renovate PR; its own safety scan still
+  runs and still stops the test when something can't be checked or looks harmful;
+- stops for the reviewer instead of waiting on open review threads, because Renovate never
+  resolves them.
 
 ## Step 2: Wait for the review bots
 
@@ -163,6 +181,9 @@ done, no review thread is unresolved, nobody has requested changes on the head c
 head isn't `--head-not`'s (or the description was edited). Run it in the background as in
 Step 2.
 
+On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. When its
+`open_threads` isn't `0`, stop for the reviewer instead of waiting: Renovate won't resolve them.
+
 ### What the wait returns
 
 | First line     | What to do                                                                                                           |
@@ -189,6 +210,8 @@ headRefOid --jq .headRefOid`). Take the first row that holds:
 | `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`.                      |
 | Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                                           |
 
+On a [Renovate PR](#renovate-prs), skip the first two rows.
+
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. When three re-reviews in a row each post new
 comments, stop for the reviewer: the PR may need a conversation rather than another round.
@@ -197,7 +220,8 @@ comments, stop for the reviewer: the PR may need a conversation rather than anot
 
 Check `docker info` first; if Docker isn't running, stop for the reviewer.
 
-`SHA` is the head Step 5 read, which has passed the inline review. Run `pr-local-test` on PR
+`SHA` is the head Step 5 read, which has passed the inline review (on a Renovate PR, there is
+none). Run `pr-local-test` on PR
 `<PR>` in a fresh sub-agent, on this session's model or a stronger one, with this brief:
 
 > Run the `pr-local-test` skill on PR `<PR>` and post its review and any issues it drafts. Test
@@ -223,6 +247,10 @@ both cases send the reviewer's answer back to the same sub-agent (in Claude Code
 to it) so it carries on from where it stopped. An agent that can't continue a sub-agent runs
 `pr-local-test` in this session instead.
 
+On a [Renovate PR](#renovate-prs), leave the gated run out of the brief's list of things that go
+back to you, and add: "A gated run goes on after a complete safety scan, as the skill does when
+started by hand."
+
 Then act on the verdict:
 
 | Verdict                                   | Next                                                                                                                                                                             |
@@ -233,7 +261,7 @@ Then act on the verdict:
 | ✅ at the PR's current head               | [Finish](#finish).                                                                                                                                                               |
 | ✅ at an older commit (the author pushed) | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                                                                  |
 | ❌                                        | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <tested sha>`, as Step 5's table sets it.                                                                    |
-| ⏸️ only for open review threads           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): someone commented while the test ran.                                                                                        |
+| ⏸️ only for open review threads           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): someone commented while the test ran. On a Renovate PR, stop for the reviewer.                                               |
 | ⏸️ for anything else                      | [Stop for the reviewer](#stop-for-the-reviewer): a check didn't run or conflict status was unknown, and running the same test again at the same commit would hit the same block. |
 
 ## Stop for the reviewer
@@ -243,6 +271,7 @@ Stop, say why in plain language, and wait for the reviewer, when:
 - the author is waiting on a reviewer's answer (`reply_needed`): link each open thread whose last
   comment is the author's. The reviewer answers or resolves them, then says to go on, and the run
   waits again;
+- a Renovate PR has open review threads: link them, since only a reviewer will resolve them;
 - the local test is about to run a gated PR's code (a fork or an outside contributor): give the
   plan and the safety summary, and wait for the reviewer's go-ahead. When they say not to run
   it, have the sub-agent clean up its run and go to [Finish](#finish);
