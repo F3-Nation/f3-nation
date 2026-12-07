@@ -76,9 +76,8 @@ run "warns_on_a_service_account_not_declared" {
   expect_failures = [check.untracked_service_accounts]
 }
 
-# Removing a managed resource takes two applies (infra/README.md): the first
-# deletes it while its name is still declared, so a declared name with nothing
-# live must pass.
+# A name can stay declared after its resource is gone, for example when the
+# config lists it ahead of the resource it will create; that must pass.
 run "passes_when_a_declared_resource_is_already_gone" {
   command = plan
 

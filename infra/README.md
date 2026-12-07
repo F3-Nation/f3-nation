@@ -80,9 +80,10 @@ Listing service accounts needs the IAM API, so every stack declares
 `iam.googleapis.com` in its services; the account check warns while that API is
 neither enabled nor declared.
 
-To delete a managed account, secret or bucket, remove its resource block and
-its name from the stack's list (`service_accounts`, `secrets`, `buckets`) in
-the same change. That change's plan warns about it, since it still exists
+To delete a managed account, secret or bucket, remove its resource block, its
+`import` block if it has one, and its name from the stack's list
+(`service_accounts`, `secrets`, `buckets`) in the same change. An `import`
+block whose resource block is gone fails the plan. That change's plan warns about it, since it still exists
 until the apply deletes it.
 
 The daily drift run (the `drift` job in
