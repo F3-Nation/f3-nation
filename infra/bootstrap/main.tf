@@ -29,7 +29,9 @@ module "project" {
     "sts.googleapis.com",
   ]
   iam_bindings = {
-    "roles/owner" = ["user:tackle@f3nation.com"]
+    # A group, so more than one person can apply this stack, and changing who
+    # owns the project is a change to the group rather than to this policy.
+    "roles/owner" = ["group:gcp.owners@f3nation.com"]
     # Drift runs read every stack, this one included.
     "roles/viewer"               = [google_service_account.tofu_plan.member]
     "roles/iam.securityReviewer" = [google_service_account.tofu_plan.member]

@@ -6,7 +6,9 @@ to run them: [`README.md`](README.md).
 - Declare everything a stack owns, IAM included. Never ask for a change by
   hand (`gcloud`, the console) that a stack could make; a resource of a kind
   [`modules/project`](modules/project/main.tf)'s untracked-resource checks
-  cover fails the plan on purpose.
+  cover warns in every plan and stays in the drift issue until it is imported.
+- When a stack starts managing a GCP project, add the project to the
+  [Projects in scope](README.md#projects-in-scope) table in the same change.
 - Set whole IAM policies (`*_iam_policy` with a `google_iam_policy` data
   source) on resources the stack owns, and list Google's service agents in
   them. Use `*_iam_member` only on a resource another stack or project owns.

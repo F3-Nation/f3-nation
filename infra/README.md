@@ -3,8 +3,17 @@
 Every piece of F3's cloud infrastructure that a stack here owns, from APIs to
 IAM, is declared in this directory and changed only through
 [OpenTofu](https://opentofu.org). A resource that exists but isn't declared is
-a bug, and for the kinds of resource [Untracked resources](#untracked-resources)
-lists, the plan fails on it.
+a bug: for the kinds of resource [Untracked resources](#untracked-resources)
+lists, the plan warns about it and the daily drift run reports it.
+
+## Projects in scope
+
+These GCP projects are managed here, each whole: its APIs, IAM, and the
+resources its stack declares. Any other project is not yet managed by tofu.
+
+| Project     | Stack                      |
+| ----------- | -------------------------- |
+| `f3-github` | [`bootstrap/`](bootstrap/) |
 
 ## Layout
 
@@ -63,22 +72,34 @@ the service it belongs to.
 
 ## Untracked resources
 
-[`modules/project/`](modules/project/) fails the plan, naming each offender,
-while a project has an enabled API, a service account, a Secret Manager secret
-or a Cloud Storage bucket that its stack doesn't declare. Either import it
-into the stack or delete it. Listing service accounts needs the IAM API, so every
-stack declares `iam.googleapis.com` in its services; the plan fails while it is
+[`modules/project/`](modules/project/) warns in the plan, naming each
+offender, while a project has an enabled API, a service account, a Secret
+Manager secret or a Cloud Storage bucket that its stack doesn't declare. The
+warning doesn't block an apply. Import each one into the stack or delete it.
+Listing service accounts needs the IAM API, so every stack declares
+`iam.googleapis.com` in its services; the account check warns while that API is
 neither enabled nor declared.
 
-The names the check allows (`service_accounts`, `secrets`, `buckets`) are kept
-apart from the resources a stack manages, so deleting a managed one takes two
-changes. First remove its resource block and apply, leaving its name in the
-list: the account, secret or bucket still exists while that plan is made, and
-a name already gone from the list would fail it. Then remove the name.
+To delete a managed account, secret or bucket, remove its resource block and
+its name from the stack's list (`service_accounts`, `secrets`, `buckets`) in
+the same change. That change's plan warns about it, since it still exists
+until the apply deletes it.
 
 The daily drift run (the `drift` job in
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml)) plans every
-stack and opens an issue on any difference or failure.
+stack and keeps one issue open while any stack has changes, untracked
+resources or a failed plan. The issue lists only which kinds of resource are
+untracked; run `tofu plan` locally to see their names.
+
+## Changing something by hand in an incident
+
+Make the change in the console or with `gcloud`; nothing in tofu stops it.
+Then bring the stack back in line before anyone next applies it:
+
+- A setting or grant on a resource tofu manages is reverted by the next apply.
+  Change the config to match, or decide to let the apply put it back.
+- A new API, account, secret or bucket shows up as a warning, and in the
+  drift issue. Import it with an `import` block, or delete it.
 
 ## Bootstrapping a new state bucket
 
@@ -107,4 +128,5 @@ and the project's APIs and IAM policy.
   `tofu validate` and `tofu test` in every directory, with no credentials.
 - **`drift`**, daily and on demand from `main`: plans each stack as
   `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
-  `main`. `drift-issue` opens or comments on the drift issue.
+  `main`. `drift-issue` opens or comments on the drift issue, and closes it
+  when every stack is clean.

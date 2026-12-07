@@ -1,8 +1,8 @@
-# Owns one GCP project's enabled APIs and its whole IAM policy, and fails the
-# plan when the project holds an API, service account, secret or bucket that
-# the config doesn't declare. Those untracked-resource checks are what make
-# "everything is in tofu" enforceable: something created by hand stops the
-# next plan, and the daily drift run, until it is imported or deleted.
+# Owns one GCP project's enabled APIs and its whole IAM policy, and checks
+# that the project holds no API, service account, secret or bucket the config
+# doesn't declare. A failed check warns in the plan without blocking an apply,
+# so a hand-made fix during an incident doesn't freeze deploys; the daily
+# drift run reports it until it is imported or deleted.
 
 resource "google_project_service" "this" {
   for_each = var.services
@@ -40,9 +40,9 @@ data "external" "enabled_services" {
 }
 
 # Listing accounts needs the IAM API, and accounts exist whether or not it is
-# enabled, so a disabled IAM API can't mean "none": the check below fails
+# enabled, so a disabled IAM API can't mean "none": the account check fails
 # unless the config enables it, and only the plan whose apply enables it
-# skips the account check.
+# skips listing them.
 data "google_service_accounts" "live" {
   project = var.project_id
   count   = contains(local.live_services, "iam.googleapis.com") ? 1 : 0
@@ -64,32 +64,38 @@ data "google_storage_buckets" "live" {
 
 }
 
-# Fails the plan, before anything is applied, while the project holds
-# something the config doesn't declare.
-resource "terraform_data" "untracked_check" {
-  input = var.project_id
+# One check per kind, so the drift run can report each kind by name. Each
+# warns, naming the offenders, while the project holds something the config
+# doesn't declare.
+check "untracked_apis" {
+  assert {
+    condition     = length(local.untracked_services) == 0
+    error_message = "APIs enabled in ${var.project_id} but not in var.services: ${join(", ", local.untracked_services)}. Add each to the config or disable it."
+  }
+}
 
-  lifecycle {
-    precondition {
-      condition     = length(local.untracked_services) == 0
-      error_message = "APIs enabled in ${var.project_id} but not in var.services: ${join(", ", local.untracked_services)}. Add each to the config or disable it."
-    }
-    precondition {
-      condition     = contains(local.live_services, "iam.googleapis.com") || contains(var.services, "iam.googleapis.com")
-      error_message = "iam.googleapis.com is disabled in ${var.project_id}, so its service accounts can't be checked. Add it to var.services."
-    }
-    precondition {
-      condition     = length(local.untracked_service_accounts) == 0
-      error_message = "Service accounts in ${var.project_id} not in var.service_accounts: ${join(", ", local.untracked_service_accounts)}. Import each into tofu or delete it."
-    }
-    precondition {
-      condition     = length(local.untracked_secrets) == 0
-      error_message = "Secrets in ${var.project_id} not in var.secrets: ${join(", ", local.untracked_secrets)}. Import each into tofu or delete it."
-    }
-    precondition {
-      condition     = length(local.untracked_buckets) == 0
-      error_message = "Buckets in ${var.project_id} not in var.buckets: ${join(", ", local.untracked_buckets)}. Import each into tofu or delete it."
-    }
+check "untracked_service_accounts" {
+  assert {
+    condition     = contains(local.live_services, "iam.googleapis.com") || contains(var.services, "iam.googleapis.com")
+    error_message = "iam.googleapis.com is disabled in ${var.project_id}, so its service accounts can't be checked. Add it to var.services."
+  }
+  assert {
+    condition     = length(local.untracked_service_accounts) == 0
+    error_message = "Service accounts in ${var.project_id} not in var.service_accounts: ${join(", ", local.untracked_service_accounts)}. Import each into tofu or delete it."
+  }
+}
+
+check "untracked_secrets" {
+  assert {
+    condition     = length(local.untracked_secrets) == 0
+    error_message = "Secrets in ${var.project_id} not in var.secrets: ${join(", ", local.untracked_secrets)}. Import each into tofu or delete it."
+  }
+}
+
+check "untracked_buckets" {
+  assert {
+    condition     = length(local.untracked_buckets) == 0
+    error_message = "Buckets in ${var.project_id} not in var.buckets: ${join(", ", local.untracked_buckets)}. Import each into tofu or delete it."
   }
 }
 

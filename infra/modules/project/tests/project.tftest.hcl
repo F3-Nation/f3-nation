@@ -56,24 +56,24 @@ run "passes_when_everything_live_is_declared" {
   }
 }
 
-run "fails_on_an_enabled_api_not_declared" {
+run "warns_on_an_enabled_api_not_declared" {
   command = plan
 
   variables {
     services = ["iam.googleapis.com", "run.googleapis.com"]
   }
 
-  expect_failures = [terraform_data.untracked_check]
+  expect_failures = [check.untracked_apis]
 }
 
-run "fails_on_a_service_account_not_declared" {
+run "warns_on_a_service_account_not_declared" {
   command = plan
 
   variables {
     service_accounts = []
   }
 
-  expect_failures = [terraform_data.untracked_check]
+  expect_failures = [check.untracked_service_accounts]
 }
 
 # Removing a managed resource takes two applies (infra/README.md): the first
@@ -89,14 +89,14 @@ run "passes_when_a_declared_resource_is_already_gone" {
   }
 }
 
-run "fails_on_a_secret_not_declared" {
+run "warns_on_a_secret_not_declared" {
   command = plan
 
   variables {
     secrets = []
   }
 
-  expect_failures = [terraform_data.untracked_check]
+  expect_failures = [check.untracked_secrets]
 }
 
 run "skips_the_secret_check_without_secret_manager" {
@@ -136,7 +136,7 @@ run "passes_while_the_plan_enables_iam" {
   }
 }
 
-run "fails_while_iam_is_neither_enabled_nor_declared" {
+run "warns_while_iam_is_neither_enabled_nor_declared" {
   command = plan
 
   override_data {
@@ -148,10 +148,10 @@ run "fails_while_iam_is_neither_enabled_nor_declared" {
     services = []
   }
 
-  expect_failures = [terraform_data.untracked_check]
+  expect_failures = [check.untracked_service_accounts]
 }
 
-run "fails_on_a_bucket_not_declared" {
+run "warns_on_a_bucket_not_declared" {
   command = plan
 
   override_data {
@@ -168,7 +168,7 @@ run "fails_on_a_bucket_not_declared" {
     values = { buckets = [{ name = "stray-bucket", labels = null, location = null, self_link = null, storage_class = null }] }
   }
 
-  expect_failures = [terraform_data.untracked_check]
+  expect_failures = [check.untracked_buckets]
 }
 
 run "skips_the_bucket_check_without_the_storage_api" {

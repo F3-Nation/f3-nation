@@ -119,13 +119,15 @@ jobs:
       # The untracked-API check lists APIs through gcloud.
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
-      # Exit code 0 means no changes, 2 means drift, anything else means the
-      # plan failed: an untracked API, account, secret or bucket fails it on
-      # purpose. Only 0 counts as clean, and anything else fails the job.
+      # The plan's exit code is 0 for no changes, 2 for changes (drift), and
+      # anything else for a failed plan. Untracked APIs, accounts, secrets and
+      # buckets are failed check blocks, which only warn, so they're read from
+      # the saved plan. Anything but a clean result fails the job.
       #
       # The repository is public, and so are run logs and summaries: they get
-      # only each change's action and resource address, never plan text,
-      # which would print IAM members and attribute values.
+      # only each change's action and resource address, and each untracked
+      # kind, never plan text or names, which would print IAM members,
+      # account emails and attribute values.
       - name: Plan
         id: plan
         shell: bash
@@ -135,16 +137,20 @@ jobs:
           set -uo pipefail
           dir="infra/${ROOT}"
           result=error
+          untracked=""
           # Writes the result and the summary whatever happens below.
           report() {
             echo "${ROOT}=${result}" >>"$GITHUB_OUTPUT"
             {
               echo "### ${ROOT}: ${result}"
               case "${result}" in
-                drift) echo '```'; cat changes.txt; echo '```' ;;
                 error) echo "The plan failed. Run \`tofu plan\` in \`${dir}\` locally to see the error." ;;
                 clean) echo "No changes." ;;
               esac
+              if [[ -f changes.txt ]]; then echo '```'; cat changes.txt; echo '```'; fi
+              if [[ -n "${untracked}" ]]; then
+                echo "Untracked: ${untracked}. Run \`tofu plan\` in \`${dir}\` locally to see their names."
+              fi
             } >>"$GITHUB_STEP_SUMMARY"
           }
           trap report EXIT
@@ -155,15 +161,28 @@ jobs:
           code=0
           tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -out=tfplan >/dev/null 2>&1 || code=$?
           case "${code}" in
-            0) result=clean ;;
-            2)
-              result=drift
-              bash infra/scripts/plan-summary.sh "${dir}" tfplan >changes.txt ||
-                echo "(the change list failed to build; run tofu plan in ${dir} locally)" >changes.txt
-              exit 1
-              ;;
+            0 | 2) ;;
             *) exit 1 ;;
           esac
+          # Each failed untracked_<kind> check, as "service accounts" and so on.
+          untracked="$(tofu -chdir="${dir}" show -json tfplan | jq -r '
+            [.checks[]? | select(.status == "fail") | .address.name
+              | select(startswith("untracked_")) | ltrimstr("untracked_") | gsub("_"; " ")
+              | if . == "apis" then "APIs" else . end]
+            | unique | join(", ")')" || exit 1
+          results=()
+          if [[ "${code}" == 2 ]]; then
+            results+=(drift)
+            bash infra/scripts/plan-summary.sh "${dir}" tfplan >changes.txt ||
+              echo "(the change list failed to build; run tofu plan in ${dir} locally)" >changes.txt
+          fi
+          if [[ -n "${untracked}" ]]; then results+=(untracked); fi
+          if [[ ${#results[@]} -eq 0 ]]; then
+            result=clean
+            exit 0
+          fi
+          result="$(IFS=+; echo "${results[*]}")"
+          exit 1
 
   drift-issue:
     needs: drift
@@ -205,7 +224,7 @@ jobs:
             fi
             exit 0
           fi
-          body="$(printf 'The daily plan found differences between `infra/` and live:\n\n%s\n\n`drift` means something changed outside tofu; `error` means the plan failed, which includes an API, service account, secret or bucket that no config declares. The changed resources are in the run summary: %s\n\nImport the change into tofu, or apply to put live back. See infra/README.md.\n' "${bad}" "${RUN_URL}")"
+          body="$(printf 'The daily plan found differences between `infra/` and live:\n\n%s\n\n`drift` means live differs from the config; `untracked` means a project holds an API, service account, secret or bucket that no config declares; `error` means the plan failed. The changes and untracked kinds are in the run summary: %s\n\nChange the config to match or apply to put live back, and import or delete anything untracked. See infra/README.md.\n' "${bad}" "${RUN_URL}")"
           if [[ -n "${existing}" ]]; then
             gh issue comment "${existing}" --body "${body}"
           else
