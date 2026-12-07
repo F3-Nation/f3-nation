@@ -9,13 +9,13 @@ compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated) and jq.
 Take one issue from "assigned" to merged, or as close as an author can get it: build it,
 open the PR, mark it ready, and keep it moving through CI, merge conflicts and review until a
 codeowner merges or closes it. The codeowners review and merge; this skill does everything the
-[review process](../../../docs/PR_REVIEW_PROCESS.md) leaves to the author, except resolving
-threads and asking the review bots for another pass.
+[review process](../../../docs/PR_REVIEW_PROCESS.md) leaves to the author, except asking the review bots for another pass and resolving the threads
+`address-pr-comments` leaves open.
 
 The user decides things at [`implement-issue`](../implement-issue/SKILL.md)'s three gates
 (understanding, approach, publishing) and nowhere after. Their go-ahead at the publishing gate
-approves everything this skill then does to the PR: pushing fixes, posting replies, marking it
-ready. Some situations end the run early (see [Stop and hand off](#stop-and-hand-off)), but
+approves everything this skill then does to the PR: pushing fixes, posting replies, resolving
+the threads `address-pr-comments` fully addressed, marking it ready. Some situations end the run early (see [Stop and hand off](#stop-and-hand-off)), but
 nothing pauses to ask, with one exception: a `--pr` resume asks, before it runs anything, about
 commits on the PR that this run didn't make (see [Phase 3](#phase-3-mark-ready)).
 

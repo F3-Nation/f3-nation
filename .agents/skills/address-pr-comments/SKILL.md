@@ -29,10 +29,10 @@ check in Check 1 or Step 2.
 
 Check these before Step 1 and report everything missing in one message.
 
-| Need                                 | If missing                                                                                 |
-| ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `git` 2.31+, `gh` (`gh auth status`) | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
-| `pnpm` on `PATH`                     | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
+| Need                                       | If missing                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `git` 2.31+, `gh` (`gh auth status`), `jq` | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
+| `pnpm` on `PATH`                           | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
 
 ## Step 1 — Pre-flight Checks
 
@@ -226,7 +226,8 @@ gh pr view <number> --repo <BASE_REPO> --json comments \
   --jq '.comments[] | {id, author: .author.login, createdAt, body}'
 ```
 
-Run the three fetches as separate commands, not one chained block, and print section separators
+Note the time you ran fetch #1 (`date -u +%Y-%m-%dT%H:%M:%SZ`): Step 5d compares comment edit
+times against it. Run the three fetches as separate commands, not one chained block, and print section separators
 with `printf '%s\n' '--- name'` (an `echo ===` aborts under zsh). If any output is reported as
 saved to a file or truncated, read the saved file in full before continuing — never plan from a
 preview.
@@ -234,8 +235,8 @@ preview.
 Resolved threads are already excluded by #1 — on long-running PRs that is most of them. Within an
 unresolved thread, plan against the **latest** comment from someone other than us, not just the
 first; if the last comment in a thread is our own reply, the thread is awaiting the reviewer and
-needs no new action. A reviewer who disagrees with a thread this skill resolved reopens it, which
-brings it back into this list. `isOutdated: true` means the commented line has since changed — check whether
+needs no new action. A reviewer who disagrees with a thread this skill resolved reopens it and
+replies with what is still missing; the reply is what brings it back as work. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
 Review bodies and conversation comments (#2, #3) cannot be resolved. Treat one as already
@@ -289,9 +290,10 @@ conversation comments, which cannot be resolved
 comment gets a code change. The commit doesn't exist until the fixes are committed, so the plan keeps the
 placeholder.
 
-**Resolve** is yes only when the entry meets every condition in
-[Step 5d](#5d--resolve-fully-addressed-threads). Approving the plan approves resolving those
-threads.
+**Resolve** is yes when the planned action carries out every request in the thread, from a
+trusted author: the decision to resolve once the work is done, not a claim that it is. Approving
+the plan approves resolving those threads, and only those; Step 5d still checks each one after the
+push and leaves it open if a check fails. Every other entry is no.
 
 A comment that proposes specific code gets one of the terse replies in
 [Writing to GitHub](../../../AGENTS.md#writing-to-github), which says up front whether the code
@@ -519,13 +521,18 @@ The PR author owns its threads, but clicking **Resolve** on a thread the skill a
 explained tells nobody anything. So the skill resolves an inline thread itself when all of these
 hold:
 
+- The approved plan marks it **Resolve: yes** (unattended: the plan written to the transcript).
+  A thread the plan marks no stays open, whatever happened after.
 - Its reply posted in 5c and printed a URL.
 - The comment is from a trusted author, as Step 4's unattended trust lookup defines one. In an
   attended run, look up the items the plan marks **Resolve: yes** the same way.
 - The reply says the whole request was done: `Accepted as is`, or a code change that does
   everything the comment asked, pushed in 5b.
+- Every request in the thread is settled, not just the latest: an earlier comment's request that
+  a later one didn't withdraw counts too.
 - You are sure of that. If the change might not cover everything the comment meant, leave the
   thread open.
+- Nobody else has written in the thread since Step 3 read it (see the check below).
 
 Leave the thread open for every other reply: `Accepted in part`, `Not changed`, a question, a
 conflict between comments, a reply to an untrusted author, or an out-of-scope request with a
@@ -535,7 +542,25 @@ open because you aren't sure the fix is complete, its reply says what may be mis
 account is someone else's. GitHub doesn't notify anyone of their own mentions, so a PR author
 running this skill learns of these threads from the report in 6b.
 
-Resolve each one with its `nodeId` from Step 3 #1:
+A reviewer can add or edit a comment while the plan is approved, the code changes and the
+replies post. Once a thread is resolved, the next run and `deliver-issue`'s watcher skip it, so
+that comment would go unread. Right before resolving, re-read the thread:
+
+```bash
+gh api graphql -f query='
+query($thread: ID!) {
+  node(id: $thread) { ... on PullRequestReviewThread {
+    isResolved
+    comments(last: 100) { nodes { id author { login } createdAt lastEditedAt } }
+  } }
+}' -F thread=<nodeId> --jq '.data.node'
+```
+
+Leave the thread open, for the next plan, if it holds any comment other than the ones Step 3
+fetched and this run's own reply, or a comment whose `lastEditedAt` is later than Step 3's fetch.
+Say so in 6b.
+
+Then resolve it with its `nodeId` from Step 3 #1:
 
 ```bash
 gh api graphql -f query='

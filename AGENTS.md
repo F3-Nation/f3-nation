@@ -65,9 +65,9 @@ To go on from there without further approvals — mark the PR ready, fix CI fail
 and merge conflicts, and answer review comments until the PR is merged or closed —
 follow [`.agents/skills/deliver-issue/SKILL.md`](.agents/skills/deliver-issue/SKILL.md).
 Approval at `implement-issue`'s publishing gate covers those pushes and replies, and
-nothing more: the skill never merges or force-pushes, resolves only the threads
-`address-pr-comments` fully addressed, and changes code only for comments from
-repository members, collaborators and installed apps.
+resolving the threads `address-pr-comments` fully addressed, and nothing more: the skill
+never merges or force-pushes, and changes code only for comments from repository
+members, collaborators and installed apps.
 
 A skill listed in [`skills-lock.json`](skills-lock.json) is vendored from an
 upstream repository with the [`skills`](https://github.com/vercel-labs/skills)
