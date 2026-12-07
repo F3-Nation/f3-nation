@@ -3,15 +3,25 @@ import json
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 import pytest
-from f3_data_models.models import Attendance_Type, EventType, Location, Org, Org_Type, Series_Exception
+from f3_data_models.models import (
+    PLANNED_Q_INDEX,
+    Attendance,
+    Attendance_Type,
+    EventType,
+    Location,
+    Org,
+    Org_Type,
+    Series_Exception,
+)
 from slack_sdk.errors import SlackApiError
+from sqlalchemy.exc import IntegrityError
 
-from features.calendar import home
+from features.calendar import home, other_region_preblast
 from features.calendar.home import (
     HOME_PAGE_SIZE,
     SLACK_MODAL_BLOCK_LIMIT,
@@ -113,8 +123,10 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
     # No saved Calendar Home view unless a test supplies one.
     monkeypatch.setattr(home, "get_calendar_home_view", lambda _slack_user_pk: None)
-    # Un-HC goes through the F3 API's attendance service.
-    monkeypatch.setattr(home, "_build_attendance_service", MagicMock())
+    # Un-HC goes through the F3 API's attendance service, which deletes a PAX's record.
+    attendance_service = MagicMock()
+    attendance_service.return_value.remove_hc.return_value = None
+    monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
     monkeypatch.setattr(
@@ -332,12 +344,19 @@ def test_open_q_slot_is_bold_and_take_q_leads_the_menu():
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
 
 
-def test_going_and_q_show_icons_and_offer_un_hc_and_edit_preblast():
+def test_going_and_q_show_icons_and_offer_edit_preblast_without_un_hc():
+    # A Q or Co-Q steps down with Take myself off Q, so the menu offers no Un-HC.
     view, _ = _render([_calendar_event(7, FUTURE, user_attending=True, user_q=True)])
 
     section = _event_blocks(view)[1]
     assert section["text"]["text"].endswith("Q: Chip · 3 HC · :muscle: :white_check_mark:")
-    assert _menu(section) == ["Un-HC", "Edit Preblast"]
+    assert _menu(section) == ["Edit Preblast"]
+
+
+def test_going_as_pax_offers_un_hc():
+    view, _ = _render([_calendar_event(7, FUTURE, user_attending=True)])
+
+    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "View Preblast"]
 
 
 def test_admin_menu_leads_with_hc_then_admin_actions():
@@ -815,10 +834,10 @@ def test_event_menu_hc_and_un_hc(option, expected):
     if expected == "create":
         attendance = database.create_record.call_args.args[0]
         assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-        assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
+        assert attendance.attendance_type == Attendance_Type.pax
         database.delete_records.assert_not_called()
     else:
-        # The API removes only the HC role, keeping a Q or Co-Q on the same attendance.
+        # The API client deletes a PAX's record; a Q or Co-Q keeps theirs.
         home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
         database.delete_records.assert_not_called()
         database.create_record.assert_not_called()
@@ -922,10 +941,10 @@ def _patch_home_event(monkeypatch, home, preblast_info=None):
 
 
 @pytest.mark.parametrize(
-    ("attendance_type", "inserts_q"),
+    ("attendance_type", "sets_q"),
     [(Attendance_Type.pax, True), (Attendance_Type.co_q, True), (Attendance_Type.q, False)],
 )
-def test_take_q_adds_q_link_only_when_attendance_is_not_q(monkeypatch, attendance_type, inserts_q):
+def test_take_q_sets_the_q_type_only_when_attendance_is_not_q(monkeypatch, attendance_type, sets_q):
     from features.calendar import home
 
     _patch_home_event(monkeypatch, home)
@@ -934,11 +953,47 @@ def test_take_q_adds_q_link_only_when_attendance_is_not_q(monkeypatch, attendanc
         database.find_records.return_value = [attendance]
         home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    if inserts_q:
-        [created] = [c.args[0] for c in database.create_record.call_args_list]
-        assert (created.attendance_id, created.attendance_type_id) == (9, 2)
+    database.create_record.assert_not_called()
+    if sets_q:
+        database.update_record.assert_called_once_with(
+            Attendance, 9, fields={Attendance.attendance_type: Attendance_Type.q}
+        )
     else:
-        database.create_record.assert_not_called()
+        database.update_record.assert_not_called()
+
+
+def _integrity_error(constraint: str) -> IntegrityError:
+    """The IntegrityError SQLAlchemy raises when Postgres refuses a write under `constraint`."""
+    return IntegrityError(
+        "INSERT", {}, SimpleNamespace(pgcode="23505", diag=SimpleNamespace(constraint_name=constraint))
+    )
+
+
+def test_take_q_refused_by_the_one_planned_q_index_shows_the_taken_notice(monkeypatch):
+    # The pre-check found no other Q, but one was saved before this write.
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.find_records.return_value = []
+        database.create_record.side_effect = _integrity_error(PLANNED_Q_INDEX)
+        home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+    home.build_preblast_info.assert_not_called()
+
+
+def test_take_q_lets_any_other_integrity_error_through(monkeypatch):
+    _patch_home_event(monkeypatch, home)
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.find_records.return_value = []
+        database.create_record.side_effect = _integrity_error("attendance_event_instance_id_user_id_is_planned_key")
+        with pytest.raises(IntegrityError):
+            home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    client.views_push.assert_not_called()
 
 
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
@@ -1111,12 +1166,12 @@ def test_selecting_the_home_region_in_the_search_adds_nothing():
     assert "more region" not in _summary(view)
 
 
-def test_q_of_another_regions_event_is_offered_edit_preblast():
+def test_q_of_another_regions_event_is_offered_edit_preblast_without_un_hc():
     view, _ = _render(
         [_calendar_event(7, FUTURE, user_attending=True, user_q=True, region_id=200)], admin=True, regions=[BROOK]
     )
 
-    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "Edit Preblast"]
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
 
 
 @pytest.mark.parametrize(
@@ -1391,6 +1446,7 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
     monkeypatch.setattr(home, "build_home_form", MagicMock())
     monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
@@ -1406,6 +1462,8 @@ def brook_event(monkeypatch):
     state.database.get.return_value = SimpleNamespace(f3_name="Pickle <!here>")
     state.database.find_records.return_value = []
     monkeypatch.setattr(home, "DbManager", state.database)
+    # Naming PAX across workspaces reads the same database.
+    monkeypatch.setattr(other_region_preblast, "DbManager", state.database)
     return state
 
 
@@ -1417,7 +1475,7 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
 
     attendance = brook_event.database.create_record.call_args.args[0]
     assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-    assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
+    assert attendance.attendance_type == Attendance_Type.pax
     home.build_home_form.assert_called_once()
     # The preblast is rebuilt for Brook's workspace without looking the viewer up there.
     args = brook_event.build_preblast_info.call_args.args
@@ -1435,6 +1493,17 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
         "U_ACTOR",
     )
     assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
+
+
+def test_un_hc_by_a_leader_of_another_regions_event_changes_and_announces_nothing(brook_event):
+    # The API client keeps a Q's or Co-Q's record and returns it.
+    home._build_attendance_service.return_value.remove_hc.return_value = SimpleNamespace(id=1)
+
+    home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    home.build_home_form.assert_called_once()
 
 
 def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_workspace(brook_event):
@@ -1539,6 +1608,19 @@ def test_take_q_on_another_regions_event_already_taken_by_someone_else_is_refuse
 
     brook_event.database.create_record.assert_not_called()
     brook_event.target_client.chat_update.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_on_another_regions_event_refused_by_the_one_planned_q_index_is_refused(brook_event):
+    # The pre-check found no other Q, but one was saved before this write.
+    brook_event.database.create_record.side_effect = _integrity_error(PLANNED_Q_INDEX)
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    brook_event.build_preblast_info.assert_not_called()
     assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
     home.build_home_form.assert_called_once()
 
@@ -1654,13 +1736,26 @@ def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
 
     attendance = brook_event.database.create_record.call_args.args[0]
     assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
-    assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [2]
+    assert attendance.attendance_type == Attendance_Type.q
     assert brook_event.target_client.chat_update.call_args.kwargs["channel"] == "C_T_200"
     home.post_hc_thread_reply.assert_not_called()
 
 
-@pytest.mark.parametrize("action", ["View Preblast", "Edit Preblast"])
-def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event, action):
+def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event):
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Preblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    brook_event.database.create_record.assert_not_called()
+
+
+def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event):
+    action = "View Preblast"
     client = MagicMock()
     client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", preblast_moleskin_template={"home": "template"})
@@ -1680,8 +1775,7 @@ def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(broo
     assert update["view_id"] == "V_PREBLAST"
     view = update["view"]
     assert view["blocks"][0] == PREBLAST_SUMMARY
-    note = json.dumps(view["blocks"][-1])
-    assert ("edit" in note) is (action == "Edit Preblast")
+    assert "another region" in json.dumps(view["blocks"][-1])
     assert "submit" not in view
     brook_event.database.create_record.assert_not_called()
 
@@ -2130,3 +2224,16 @@ def test_a_failed_saved_view_write_logs_the_row_id_but_not_the_error_text():
     assert home._write_saved_view(MagicMock(side_effect=DB_ERROR), SLACK_USER_PK, logger, SAVED_VIEW) is False
 
     _assert_logs_only_the_row_id(logger)
+
+
+def test_a_settings_lookup_that_fails_after_an_action_is_logged_not_raised(brook_event, monkeypatch):
+    def fail(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(home, "get_target_settings", fail)
+    logger = MagicMock()
+
+    home.update_other_region_preblast_post(logger, {}, 7, 200, "U_ACTOR", 42, None)
+
+    assert "event instance 7" in logger.error.call_args.args[0]
+    brook_event.target_client.chat_update.assert_not_called()

@@ -430,6 +430,8 @@ describe("oRPC proxy route", () => {
   });
 
   it("reports a missing F3_API_BASE_URL as an error, not as an outage", async () => {
+    // env.ts would reject the empty value first; this test is for the route's guard.
+    vi.stubEnv("SKIP_ENV_VALIDATION", "1");
     vi.stubEnv("F3_API_BASE_URL", "");
     try {
       const { GET } =

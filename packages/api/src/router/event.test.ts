@@ -1607,6 +1607,103 @@ describe("Event Router", () => {
   });
 
   describe("crupdate", () => {
+    describe("lastAnnualReview", () => {
+      const createEditableSeries = async () => {
+        const region = await createTestRegion();
+        if (!region) throw new Error("test region not created");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("test AO not created");
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("test event type not created");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: ao.id, orgName: ao.name }),
+        );
+        const [series] = await db
+          .insert(schema.events)
+          .values({
+            name: `Review series ${uniqueId()}`,
+            orgId: ao.id,
+            locationId: null,
+            dayOfWeek: "monday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2020-01-06",
+            endDate: null,
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            isActive: true,
+            highlight: false,
+            isPrivate: false,
+            lastAnnualReview: "2025-01-01",
+          })
+          .returning();
+        if (!series) throw new Error("test series not created");
+        createdEventIds.push(series.id);
+        return {
+          id: series.id,
+          name: series.name,
+          aoId: ao.id,
+          regionId: region.id,
+          locationId: null,
+          dayOfWeek: "monday" as const,
+          startTime: "0530",
+          endTime: "0615",
+          startDate: series.startDate,
+          endDate: null,
+          recurrencePattern: "weekly" as const,
+          recurrenceInterval: 1,
+          indexWithinInterval: null,
+          highlight: false,
+          isActive: true,
+          eventTypeIds: [eventType.id],
+          email: null,
+        };
+      };
+
+      const storedReview = async (id: number) => {
+        const [row] = await db
+          .select({ lastAnnualReview: schema.events.lastAnnualReview })
+          .from(schema.events)
+          .where(eq(schema.events.id, id));
+        return row?.lastAnnualReview;
+      };
+
+      it("stores an ISO date", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate({
+          ...input,
+          lastAnnualReview: "2026-06-01",
+        });
+
+        expect(await storedReview(input.id)).toBe("2026-06-01");
+      });
+
+      it.each(["next week", "0000-01-01"])(
+        "rejects %s and leaves the row unchanged",
+        async (lastAnnualReview) => {
+          const input = await createEditableSeries();
+
+          await expect(
+            createTestClient().event.crupdate({
+              ...input,
+              lastAnnualReview,
+            }),
+          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+          expect(await storedReview(input.id)).toBe("2025-01-01");
+        },
+      );
+
+      it("keeps the stored date when the field is omitted", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate(input);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+    });
+
     it("soft deletes future instances without recreating them on deactivation", async () => {
       const region = await createTestRegion();
       if (!region) return;

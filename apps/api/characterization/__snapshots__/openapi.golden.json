@@ -2938,7 +2938,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a new planned attendance record with specified attendance types",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -2950,11 +2950,14 @@
             "application/json": {
               "schema": {
                 "properties": {
-                  "attendanceTypeIds": {
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
                   },
                   "eventInstanceId": {
                     "type": "number"
@@ -2965,8 +2968,7 @@
                 },
                 "required": [
                   "eventInstanceId",
-                  "userId",
-                  "attendanceTypeIds"
+                  "userId"
                 ],
                 "type": "object"
               }
@@ -3008,7 +3010,7 @@
     },
     "/v1/attendance/actual": {
       "post": {
-        "description": "Create a new actual attendance record (for backblast submissions)",
+        "description": "Create an actual attendance record of the given type (for backblast submissions), or change the type of the user's existing one. With no type sent, the record is `pax`.",
         "operationId": "attendance.createActual",
         "parameters": [
           {
@@ -3020,11 +3022,14 @@
             "application/json": {
               "schema": {
                 "properties": {
-                  "attendanceTypeIds": {
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
                   },
                   "eventInstanceId": {
                     "type": "number"
@@ -3035,8 +3040,7 @@
                 },
                 "required": [
                   "eventInstanceId",
-                  "userId",
-                  "attendanceTypeIds"
+                  "userId"
                 ],
                 "type": "object"
               }
@@ -3049,12 +3053,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the created or updated actual attendance record",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3201,32 +3214,6 @@
                             ],
                             "type": "string"
                           },
-                          "attendanceTypes": {
-                            "description": "Deprecated: one entry naming `attendanceType` by its numeric type ID. Read `attendanceType` instead.",
-                            "items": {
-                              "properties": {
-                                "id": {
-                                  "description": "Attendance type ID",
-                                  "type": "number"
-                                },
-                                "type": {
-                                  "description": "Attendance type name",
-                                  "enum": [
-                                    "PAX",
-                                    "Q",
-                                    "Co-Q"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "type"
-                              ],
-                              "type": "object"
-                            },
-                            "type": "array"
-                          },
                           "created": {
                             "description": "When the record was created (UTC)",
                             "type": "string"
@@ -3303,8 +3290,7 @@
                           "meta",
                           "created",
                           "user",
-                          "attendanceType",
-                          "attendanceTypes"
+                          "attendanceType"
                         ],
                         "type": "object"
                       },
@@ -3349,12 +3335,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "deletedCount": {
+                      "description": "Number of actual attendance records deleted; 0 when the event had none",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "deletedCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3538,7 +3533,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Update the attendance types for an existing attendance record",
+        "description": "Set the type of an existing attendance record.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {
@@ -3558,15 +3553,18 @@
             "application/json": {
               "schema": {
                 "properties": {
-                  "attendanceTypeIds": {
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "attendanceTypeIds"
+                  "attendanceType"
                 ],
                 "type": "object"
               }
@@ -3595,7 +3593,7 @@
             "description": "OK"
           }
         },
-        "summary": "Update attendance types",
+        "summary": "Update attendance type",
         "tags": [
           "attendance"
         ]
@@ -4244,6 +4242,17 @@
                   },
                   "isPrivate": {
                     "type": "boolean"
+                  },
+                  "lastAnnualReview": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationId": {
                     "anyOf": [
@@ -8672,6 +8681,17 @@
                   "isActive": {
                     "type": "boolean"
                   },
+                  "lastAnnualReview": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "latitude": {
                     "anyOf": [
                       {
@@ -12327,7 +12347,7 @@
         ]
       },
       "patch": {
-        "description": "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile.",
+        "description": "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile. A changed, non-null homeRegionId must be an active region whose ancestors are all active: a missing org returns NOT_FOUND, any other org returns BAD_REQUEST, and a hierarchy change during the save returns CONFLICT; the whole update is then rejected. An unchanged homeRegionId is not re-checked. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
         "operationId": "me.updateProfile",
         "parameters": [
           {

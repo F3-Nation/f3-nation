@@ -2,7 +2,6 @@ import copy
 import datetime
 import hashlib
 import json
-import re
 import time
 from dataclasses import dataclass
 from logging import Logger
@@ -13,15 +12,12 @@ import requests
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     EventType,
     Location,
     Org,
     Org_Type,
     Series_Exception,
-    SlackUser,
-    User,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
@@ -42,6 +38,11 @@ from features.calendar.event_preblast import (
     post_hc_thread_reply,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
+from features.calendar.other_region_preblast import (
+    foreign_references_as_text,
+    open_other_region_preblast_form,
+    user_label_in_workspace,
+)
 from utilities import constants, storage
 from utilities.constants import (
     LEADER_ATTENDANCE_TYPES,
@@ -50,6 +51,7 @@ from utilities.constants import (
     WEEK_SCHEDULE_LABELS,
 )
 from utilities.database.orm import SlackSettings
+from utilities.database.planned_q import is_second_planned_q
 from utilities.database.special_queries import (
     CalendarHomeQuery,
     calendar_scope_filter,
@@ -405,6 +407,14 @@ def _event_title(event: CalendarHomeQuery) -> str:
     return f"{start_time} *{ao_name}* — {_event_types(event)}"
 
 
+def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
+    """HC for a user not signed up, Un-HC for a PAX, and neither for a Q or Co-Q, who steps down with Take myself
+    off Q in the preblast instead."""
+    if event.user_q:
+        return []
+    return ["Un-HC" if event.user_attending else "HC"]
+
+
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
     region's event never offers admin actions, and offers Take Q only when that region allows it."""
@@ -412,12 +422,12 @@ def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting:
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
-        option_names.append("Un-HC" if event.user_attending else "HC")
+        option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
         return option_names
     if not event.planned_qs:
         option_names.append("Take Q")
-    option_names.append("Un-HC" if event.user_attending else "HC")
+    option_names.extend(_hc_option_names(event))
     if not user_is_admin:
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
     if user_is_admin:
@@ -1033,6 +1043,8 @@ def handle_assign_q_form(
     q_user_id = get_user(q_slack_user_id, region_record, client, logger).user_id if q_slack_user_id else None
     co_qs_slack_ids = safe_get(form_data, actions.CALENDAR_HOME_ASSIGN_Q_CO_QS) or []
     co_qs_user_ids = [get_user(co_q, region_record, client, logger).user_id for co_q in co_qs_slack_ids]
+    # Both pickers accept the same user; one picked in both is the Q, not also a Co-Q.
+    co_qs_user_ids = [co_q_user_id for co_q_user_id in co_qs_user_ids if co_q_user_id != q_user_id]
 
     # Existing attendance records
     existing_attendance_records = DbManager.find_records(
@@ -1045,10 +1057,6 @@ def handle_assign_q_form(
     for ea in existing_attendance_records:
         if ea.attendance_type in LEADER_ATTENDANCE_TYPES:
             q_changed = True
-            DbManager.delete_records(
-                cls=Attendance_x_AttendanceType,
-                filters=[Attendance_x_AttendanceType.attendance_id == ea.id],
-            )
             DbManager.delete_records(
                 cls=Attendance,
                 filters=[Attendance.id == ea.id],
@@ -1070,8 +1078,8 @@ def handle_assign_q_form(
         if q_user_id in [ea.user_id for ea in existing_attendance_records]:
             attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == q_user_id), None)
             if attendance_record and attendance_record.attendance_type != Attendance_Type.q:
-                DbManager.create_record(
-                    Attendance_x_AttendanceType(attendance_id=attendance_record.id, attendance_type_id=2)
+                DbManager.update_record(
+                    Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.q}
                 )
         else:
             DbManager.create_record(
@@ -1079,9 +1087,7 @@ def handle_assign_q_form(
                     event_instance_id=event_instance_id,
                     user_id=q_user_id,
                     is_planned=True,
-                    attendance_x_attendance_types=[
-                        Attendance_x_AttendanceType(attendance_type_id=2)  # Q
-                    ],
+                    attendance_type=Attendance_Type.q,
                 )
             )
 
@@ -1090,8 +1096,8 @@ def handle_assign_q_form(
             if co_q_user_id in [ea.user_id for ea in existing_attendance_records]:
                 attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == co_q_user_id), None)
                 if attendance_record and attendance_record.attendance_type != Attendance_Type.co_q:
-                    DbManager.create_record(
-                        Attendance_x_AttendanceType(attendance_id=attendance_record.id, attendance_type_id=3)
+                    DbManager.update_record(
+                        Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.co_q}
                     )
             else:
                 DbManager.create_record(
@@ -1099,9 +1105,7 @@ def handle_assign_q_form(
                         event_instance_id=event_instance_id,
                         user_id=co_q_user_id,
                         is_planned=True,
-                        attendance_x_attendance_types=[
-                            Attendance_x_AttendanceType(attendance_type_id=3)  # Co-Q
-                        ],
+                        attendance_type=Attendance_Type.co_q,
                     )
                 )
 
@@ -1145,7 +1149,8 @@ Q_TAKEN_TEXT = "Someone has already taken this Q."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
 
 
-def _take_q(event_instance_id: int, user_id: int) -> None:
+def _take_q(event_instance_id: int, user_id: int) -> bool:
+    """Make the user the event's planned Q. False, with nothing written, when someone else's Q was saved first."""
     attendance_record = DbManager.find_records(
         Attendance,
         filters=[
@@ -1154,20 +1159,26 @@ def _take_q(event_instance_id: int, user_id: int) -> None:
             Attendance.is_planned,
         ],
     )
-    if attendance_record:
-        if attendance_record[0].attendance_type != Attendance_Type.q:
+    try:
+        if attendance_record:
+            if attendance_record[0].attendance_type != Attendance_Type.q:
+                DbManager.update_record(
+                    Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
+                )
+        else:
             DbManager.create_record(
-                Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
+                Attendance(
+                    event_instance_id=event_instance_id,
+                    user_id=user_id,
+                    attendance_type=Attendance_Type.q,
+                    is_planned=True,
+                )
             )
-    else:
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
-                is_planned=True,
-            )
-        )
+    except IntegrityError as error:
+        if not is_second_planned_q(error):
+            raise
+        return False
+    return True
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
@@ -1177,7 +1188,7 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=1)],
+                attendance_type=Attendance_Type.pax,
                 is_planned=True,
             )
         )
@@ -1189,9 +1200,9 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
         return False
 
 
-def _un_hc(event_instance_id: int, user_id: int) -> None:
-    """Remove the user's HC. A planned attendance that also makes them Q or Co-Q keeps those roles."""
-    _build_attendance_service().remove_hc(event_instance_id, user_id)
+def _un_hc(event_instance_id: int, user_id: int) -> bool:
+    """Remove a PAX's HC; False, changing nothing, when the user is the Q or a Co-Q, who keeps their record."""
+    return _build_attendance_service().remove_hc(event_instance_id, user_id) is None
 
 
 def _update_preblast_post(
@@ -1327,10 +1338,9 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
     elif action == "Edit Backblast":
         build_backblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
     elif action == "Take Q":
-        if has_other_planned_q(event_instance_id, user_id):
+        if has_other_planned_q(event_instance_id, user_id) or not _take_q(event_instance_id, user_id):
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
-        _take_q(event_instance_id, user_id)
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "HC":
@@ -1339,9 +1349,10 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
             hc_action = True
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Un-HC":
-        _un_hc(event_instance_id, user_id)
-        update_post = True
-        hc_action = False
+        # A menu drawn before the user became a Q can still offer Un-HC; it then changes and announces nothing.
+        if _un_hc(event_instance_id, user_id):
+            update_post = True
+            hc_action = False
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Assign Q":
         build_assign_q_form(
@@ -1371,18 +1382,6 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
         )
 
 
-def _user_label_in_workspace(user_id: int, team_id: str) -> str:
-    """How to name a user in another workspace's thread: a mention of their account there if they have one,
-    otherwise their F3 name, since the viewer's own Slack ID doesn't resolve in that workspace."""
-    slack_user = DbManager.find_first_record(
-        SlackUser, [SlackUser.user_id == user_id, SlackUser.slack_team_id == team_id]
-    )
-    if slack_user:
-        return f"<@{slack_user.slack_id}>"
-    user = DbManager.get(User, user_id)
-    return escape_mrkdwn(user.f3_name) if user and user.f3_name else "A PAX from another region"
-
-
 def _notice_view(title: str, blocks: list[dict]) -> dict:
     return {
         "type": "modal",
@@ -1394,58 +1393,6 @@ def _notice_view(title: str, blocks: list[dict]) -> dict:
 
 def _push_notice(client: WebClient, body: dict, title: str, blocks: list[dict]) -> None:
     client.views_push(trigger_id=safe_get(body, "trigger_id"), view=_notice_view(title, blocks))
-
-
-_CHANNEL_LINK = re.compile(r"<#[^|>]+(?:\|([^>]*))?>")
-_FOREIGN_CHANNEL_TEXT = "a channel in that region's Slack"
-
-
-def _foreign_references_as_text(blocks: list[dict], team_id: str | None, ao_name: str | None) -> list[dict]:
-    """A copy of another workspace's preblast blocks fit to show in this one: its user mentions become F3 names and
-    its channel links plain text, since their IDs don't resolve outside the workspace they came from."""
-    user_ids: set[str] = set()
-
-    def collect(node):
-        if isinstance(node, dict):
-            if node.get("type") == "user" and node.get("user_id"):
-                user_ids.add(node["user_id"])
-            for value in node.values():
-                collect(value)
-        elif isinstance(node, list):
-            for value in node:
-                collect(value)
-
-    collect(blocks)
-    names: dict[str, str] = {}
-    if user_ids and team_id:
-        for slack_user, user in DbManager.find_join_records2(
-            SlackUser,
-            User,
-            [SlackUser.user_id == User.id, SlackUser.slack_id.in_(user_ids), SlackUser.slack_team_id == team_id],
-        ):
-            if user.f3_name:
-                names[slack_user.slack_id] = user.f3_name
-
-    def convert(node):
-        if isinstance(node, list):
-            return [convert(value) for value in node]
-        if not isinstance(node, dict):
-            return node
-        kind = node.get("type")
-        if kind == "user":
-            return {"type": "text", "text": names.get(node.get("user_id"), "a PAX")}
-        if kind == "channel":
-            return {"type": "text", "text": _FOREIGN_CHANNEL_TEXT}
-        if kind == "usergroup":
-            return {"type": "text", "text": "a group in that region's Slack"}
-        if kind == "mrkdwn" and isinstance(node.get("text"), str):
-            text = _CHANNEL_LINK.sub(
-                lambda m: escape_mrkdwn(m.group(1) or ao_name or _FOREIGN_CHANNEL_TEXT), node["text"]
-            )
-            return {**node, "text": text}
-        return {key: convert(value) for key, value in node.items()}
-
-    return convert(blocks)
 
 
 def _refuse_taken_q(
@@ -1467,7 +1414,8 @@ def _handle_other_region_event(
     action: str,
     event_region_id: int,
 ):
-    """HC, Un-HC, Take Q or read the preblast of another region's event, updating its post in that region's Slack."""
+    """HC, Un-HC, Take Q, or read or edit the preblast of another region's event, updating its post in that region's
+    Slack."""
     if action == "Event Closed":
         return  # The menu item a closed event shows; it does nothing.
     if action not in OTHER_REGION_ACTIONS:
@@ -1478,12 +1426,13 @@ def _handle_other_region_event(
         # Redraw so the stale row disappears.
         build_home_form(body, client, logger, context, region_record, update_view_id=safe_get(body, "view", "id"))
         return
-    target_settings = get_target_settings(event_region_id)
+    if action == "Edit Preblast":
+        open_other_region_preblast_form(body, client, logger, region_record, event_instance_id)
+        return
 
-    if action in ("View Preblast", "Edit Preblast"):
-        # Shown read-only: the preblast form and its posting belong to the event's own workspace. Q and HC mentions
-        # resolve against the viewer's workspace, where the modal shows; a preblast not yet written falls back to the
-        # event region's template, not the viewer's.
+    if action == "View Preblast":
+        # Shown read-only. Q and HC mentions resolve against the viewer's workspace, where the modal shows; a preblast
+        # not yet written falls back to the event region's template, not the viewer's.
         # Slack's trigger expires within seconds, so the modal opens before the preblast is fetched.
         loading = client.views_push(
             trigger_id=safe_get(body, "trigger_id"),
@@ -1491,18 +1440,19 @@ def _handle_other_region_event(
         )
         preblast_view_id = safe_get(loading, "view", "id")
         try:
+            target_settings = get_target_settings(event_region_id)
             view_settings = copy.copy(region_record)
             view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
             preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
-            preblast_blocks = _foreign_references_as_text(
+            preblast_blocks = foreign_references_as_text(
                 preblast_info.preblast_blocks,
                 getattr(target_settings, "team_id", None),
                 getattr(preblast_info.event_record, "org_name", None),
             )
-            note = "This event is in another region."
-            if action == "Edit Preblast":
-                note += " To edit its preblast, open it in that region's Slack."
-            note_block = {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}
+            note_block = {
+                "type": "context",
+                "elements": [{"type": "mrkdwn", "text": "This event is in another region."}],
+            }
             client.views_update(view_id=preblast_view_id, view=_notice_view("Preblast", [*preblast_blocks, note_block]))
         except Exception as e:
             # Covers Slack rejecting the preblast view too, so the modal never stays on "Loading...".
@@ -1525,24 +1475,43 @@ def _handle_other_region_event(
             )
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
             return
-        if has_other_planned_q(event_instance_id, user_id):
+        if has_other_planned_q(event_instance_id, user_id) or not _take_q(event_instance_id, user_id):
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
-        _take_q(event_instance_id, user_id)
     elif action == "HC":
         if not _hc(event_instance_id, user_id, logger):
             return
         hc_action = True
+    elif not _un_hc(event_instance_id, user_id):
+        build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+        return
     else:
-        _un_hc(event_instance_id, user_id)
         hc_action = False
     build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+    update_other_region_preblast_post(
+        logger, context, event_instance_id, event_region_id, slack_user_id, user_id, hc_action
+    )
 
-    if target_settings is None:
-        return  # The region isn't on Slack, so it has no preblast post to update.
-    # The attendance is saved and the calendar redrawn, so a failure in the other workspace is logged, not raised:
-    # raising would tell the member their action failed.
+
+def update_other_region_preblast_post(
+    logger: Logger,
+    context: dict,
+    event_instance_id: int,
+    event_region_id: int,
+    slack_user_id: str,
+    user_id: int,
+    hc_action: bool | None,
+) -> None:
+    """Redraw the preblast post of another region's event after a member's attendance changed, through that
+    region's workspace bot, announcing an HC or Un-HC in its thread. It never posts a new copy there.
+
+    The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
+    the member their action failed.
+    """
     try:
+        target_settings = get_target_settings(event_region_id)
+        if target_settings is None:
+            return  # The region isn't on Slack, so it has no preblast post to update.
         target_client = slack_client_for_team(target_settings.team_id)
         if target_client is None:
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
@@ -1556,7 +1525,7 @@ def _handle_other_region_event(
             event_instance_id,
             slack_user_id,
             hc_action,
-            user_label=_user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
+            user_label=user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
             repost=False,
         )
     except Exception as e:

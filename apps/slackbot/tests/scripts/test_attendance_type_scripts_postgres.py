@@ -111,9 +111,16 @@ def test_kotter_counts_q_and_co_q_records_as_qs(db):
     }
 
 
-def test_lineup_signup_makes_a_pax_the_q(db, monkeypatch):
+@pytest.mark.parametrize(
+    ("user_id", "expected"),
+    [
+        (PAX_USER, {PAX_USER: Attendance_Type.q}),
+        (Q_USER, {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}),
+    ],
+)
+def test_lineup_signup_makes_the_user_the_q(db, monkeypatch, user_id, expected):
     seed_event(db, start_date=TODAY + timedelta(days=1), leaders=False)
-    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=PAX_USER))
+    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=user_id))
     client = MagicMock()
     body = {
         "actions": [{"value": "100"}],
@@ -124,7 +131,7 @@ def test_lineup_signup_makes_a_pax_the_q(db, monkeypatch):
 
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
-    assert planned_attendance(db) == {PAX_USER: Attendance_Type.q}
+    assert planned_attendance(db) == expected
     client.chat_postEphemeral.assert_not_called()
 
 
@@ -142,6 +149,37 @@ def test_lineup_signup_refuses_when_the_event_has_a_q(db, monkeypatch):
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
     assert "TheQ already signed up" in client.chat_postEphemeral.call_args.kwargs["text"]
+    assert planned_attendance(db) == {
+        Q_USER: Attendance_Type.q,
+        CO_Q_USER: Attendance_Type.co_q,
+        PAX_USER: Attendance_Type.pax,
+    }
+
+
+def test_lineup_signup_after_another_q_was_saved_is_refused_by_the_database(db, monkeypatch):
+    # The lineup's own check reads the event before the other Q is saved; the one-planned-Q index refuses the
+    # write.
+    seed_event(db, start_date=TODAY + timedelta(days=1))
+    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=PAX_USER))
+    pull_data = q_lineups.PreblastList.pull_data
+
+    def pull_data_before_the_q(self, *args, **kwargs):
+        pull_data(self, *args, **kwargs)
+        for item in self.items:
+            item.q_name = None
+
+    monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data_before_the_q)
+    client = MagicMock()
+    body = {
+        "actions": [{"value": "100"}],
+        "user": {"id": SLACK_IDS[PAX_USER]},
+        "channel": {"id": "C1"},
+        "message": {"ts": "1.0"},
+    }
+
+    q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
+
+    assert client.chat_postEphemeral.call_args.kwargs["text"] == "Sorry, someone else already signed up for this event."
     assert planned_attendance(db) == {
         Q_USER: Attendance_Type.q,
         CO_Q_USER: Attendance_Type.co_q,

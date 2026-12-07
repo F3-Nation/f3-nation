@@ -191,10 +191,13 @@ Preserve each type's outgoing field set. Area includes `logoUrl` in form
 defaults/reset values despite having no logo control; Sector and Nation omit
 it. A common defaults object must not begin sending absent fields or clearing
 stored values. Verify payloads as well as persisted values.
-Include metadata in defaults/reset verification: Nation/Sector/Area/Region
+Include metadata in defaults/reset verification: Nation/Sector/Area
 use `{}` as the missing-metadata default and `null` on reset; AO uses `null`
-in both. Verify the resulting create/edit payloads after form initialization
-and record loading, rather than assuming default values are submitted as-is.
+in both. Region keeps an object in both defaults and reset values so nested
+edits merge per key; its request sends `null` when the form metadata is empty
+and the Region has no saved metadata, including on create. Verify the resulting create/edit
+payloads after form initialization and record loading, rather than assuming
+default values are submitted as-is.
 AO currently resets from a spread of its loaded record; preserve observable
 form and payload behavior without requiring that literal implementation.
 Region/AO extend their editor schemas with `badImage` preview state. Preserve
@@ -327,9 +330,21 @@ shared editor without treating it as a new persisted organization field.
   Preserve existing root-layout/session/authentication behavior; this criterion
   does not require suppressing authentication work already performed there.
 
-AC-1 through AC-11 form the first review boundary. Completion of #919 requires
-all criteria plus source inspection confirming that one shared table and one
-shared editor replace the five duplicate implementations.
+- **AC-24** — GIVEN an organization editor with unsaved fields or a selected
+  logo WHEN the same record reloads in the background THEN edited fields and
+  the logo selection remain unchanged, while untouched fields adopt the latest
+  record values. This prevents saving a draft from silently undoing another
+  admin's changes, including password vault access settings. Saving submits
+  the combined values, retaining any confirmed vault edit. A confirmed vault
+  choice survives matching reloads and unrelated field reverts until the form
+  saves or closes. Returning the box to the latest saved value without a
+  confirmation releases that choice, so later reloads update the untouched box. Submitted drafts
+  revalidate after a reload so errors reflect the merged field values. Region metadata merges
+  per key even when the saved Region initially has no metadata. An untouched
+  editor adopts refreshed record data, including when opened from cache. The first
+  successful load supplies the existing record's ID even if editing began
+  before it arrived. Opening a different organization initializes a new draft
+  from that record and clears the previous logo selection.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -362,6 +377,11 @@ mutation regressions must verify that persisted data is unchanged.
   write authorization.
 
 ## 7. Critical-path test cases
+
+- Editor refreshes: preserve edited fields and selected logos, adopt concurrent
+  changes to untouched fields, revalidate submitted drafts, hydrate delayed
+  initial loads, and clear the
+  previous draft when switching records (AC-24).
 
 - Sector and Area: open existing record, validate, rename/save/reopen, preserve
   untouched data, cancel, and retry after unauthorized/general save failure.

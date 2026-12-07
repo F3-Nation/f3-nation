@@ -9,7 +9,14 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pytest
-from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_EventInstance, Location, Org
+from f3_data_models.models import (
+    Attendance,
+    Attendance_Type,
+    EventInstance,
+    EventType_x_EventInstance,
+    Location,
+    Org,
+)
 
 from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
 from utilities.slack import actions, forms
@@ -968,3 +975,60 @@ def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(reg
         if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
     }
     assert fields == {actions.CUSTOM_FIELD_PREFIX + "weather": ""}
+
+
+ATTENDEE_IDS = {"U_Q": 1, "U_COQ": 2, "U_PAX": 3}
+
+
+def _with_q_co_q_and_pax(submission_body, posting_context):
+    """Name a Q, a Co-Q and a PAX on the submission, each a distinct F3 user."""
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_Q][actions.BACKBLAST_Q]["selected_user"] = "U_Q"
+    values[actions.BACKBLAST_COQ] = {actions.BACKBLAST_COQ: {"type": "multi_users_select", "selected_users": ["U_COQ"]}}
+    values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = ["U_Q", "U_COQ", "U_PAX"]
+    posting_context.get_user.side_effect = lambda slack_id, *_a, **_k: SimpleNamespace(
+        user_id=ATTENDEE_IDS[slack_id], slack_id=slack_id, user_name=slack_id, avatar_url=None
+    )
+
+
+def _saved_attendance_types(posting_context):
+    """{user_id: attendance_type} of the actual attendance the backblast saved."""
+    [records] = [call.args[0] for call in posting_context.db_manager.create_records.call_args_list]
+    assert all(record.is_planned is False for record in records)
+    return {record.user_id: record.attendance_type for record in records}
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_backblast_saves_each_attendee_with_their_type(submission_body, posting_context, region_record, send):
+    _with_q_co_q_and_pax(submission_body, posting_context)
+
+    with patch("features.backblast.backblast_weather", return_value=None):
+        _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert _saved_attendance_types(posting_context) == {
+        1: Attendance_Type.q,
+        2: Attendance_Type.co_q,
+        3: Attendance_Type.pax,
+    }
+
+
+def test_new_unscheduled_backblast_signs_the_q_up_as_its_planned_q(region_record, submission_body, posting_context):
+    _with_q_co_q_and_pax(submission_body, posting_context)
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    [planned] = [
+        call.args[0]
+        for call in posting_context.db_manager.create_record.call_args_list
+        if isinstance(call.args[0], Attendance)
+    ]
+    assert (planned.event_instance_id, planned.user_id, planned.is_planned) == (42, 1, True)
+    assert planned.attendance_type == Attendance_Type.q
+    assert _saved_attendance_types(posting_context) == {
+        1: Attendance_Type.q,
+        2: Attendance_Type.co_q,
+        3: Attendance_Type.pax,
+    }

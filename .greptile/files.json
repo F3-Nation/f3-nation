@@ -130,6 +130,11 @@
       "scope": ["packages/ui/**"]
     },
     {
+      "path": "docs/specs/admin-position-org-level.md",
+      "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
+      "scope": ["apps/admin/**", "packages/api/**"]
+    },
+    {
       "path": "docs/specs/admin-generic-org-management.md",
       "description": "Feature spec: Shared organization administration. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [

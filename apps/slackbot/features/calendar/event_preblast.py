@@ -19,10 +19,9 @@ from dataclasses import dataclass
 from logging import Logger
 from typing import Any
 
-from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org
+from f3_data_models.models import Attendance_Type
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
-from sqlalchemy import or_
 
 from application.attendance import AttendanceData
 from application.attendance.service import AttendanceService
@@ -44,7 +43,12 @@ from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form, update_submission_wait_view
 from utilities.constants import LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
-from utilities.database.special_queries import event_attendance_query, get_admin_users, get_aoq_users
+from utilities.database.special_queries import (
+    get_admin_users,
+    get_aoq_users,
+    get_event_region_id,
+    upcoming_qs_awaiting_preblast,
+)
 from utilities.helper_functions import (
     current_date_cst,
     escape_mrkdwn,
@@ -213,7 +217,16 @@ def post_hc_thread_reply(
         logger.error(f"Error posting HC thread reply for event in channel {preblast_channel}: {e}")
 
 
-def post_hc_failure_ephemeral(
+# Two routes, because each misses someone: the Home tab offers an admin Edit Backblast instead on the event's
+# day, and this post's ⋯ menu lets in only admins, AOQs and the Qs saved on the post, which Assign Q doesn't update.
+Q_UN_HC_TEXT = (
+    "You're leading this event, so you stay on its HC list. "
+    "To step down, choose *Edit Preblast* for this event on the bot's Home tab or in this post's ⋯ menu, "
+    "then tap *Take myself off Q*."
+)
+
+
+def post_hc_ephemeral(
     body: dict,
     client: WebClient,
     logger: Logger,
@@ -221,7 +234,7 @@ def post_hc_failure_ephemeral(
     slack_user_id: str,
     text: str,
 ) -> None:
-    """Notify the acting user that their HC mutation failed, when a channel is available."""
+    """Send the acting user a private note about their HC tap, such as why it failed, when a channel is available."""
     channel_id = (
         safe_get(body, "channel", "id")
         or safe_get(body, "container", "channel_id")
@@ -229,13 +242,13 @@ def post_hc_failure_ephemeral(
         or safe_get(metadata, "preblast_channel_id")
     )
     if not channel_id:
-        logger.warning("Could not post HC failure ephemeral: no Slack channel available")
+        logger.warning("Could not post HC ephemeral: no Slack channel available")
         return
 
     try:
         client.chat_postEphemeral(channel=channel_id, user=slack_user_id, text=text)
     except Exception as e:
-        logger.error(f"Error posting HC failure ephemeral in channel {channel_id}: {e}")
+        logger.error(f"Error posting HC ephemeral in channel {channel_id}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +284,8 @@ def build_event_preblast_select_form(
     """Open or update the preblast event-selector modal.
 
     Three sections:
-      1. The user's upcoming Qs (events where they are Q/Co-Q, no preblast yet).
+      1. The user's upcoming Qs (events where they are Q/Co-Q, no preblast yet), in this region and, when open to
+         other regions, in others.
          Up to four are shown as buttons; the rest go in a dropdown select.
       2. A link to the calendar so the user can sign up to Q for an event.
       3. A button to create a preblast for an unscheduled event.
@@ -280,23 +294,7 @@ def build_event_preblast_select_form(
         safe_get(body, "user", "id") or safe_get(body, "user_id"), region_record, client, logger, require_link=False
     ).user_id
 
-    # Query for upcoming events where this user is Q or Co-Q, no preblast yet
-    event_records = event_attendance_query(
-        attendance_filter=[
-            Attendance.user_id == user_id,
-            Attendance.is_planned,
-            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
-        ],
-        event_filter=[
-            EventInstance.start_date >= current_date_cst(),
-            EventInstance.preblast_ts.is_(None),
-            EventInstance.is_active,
-            or_(
-                EventInstance.org_id == region_record.org_id,
-                EventInstance.org.has(Org.parent_id == region_record.org_id),
-            ),
-        ],
-    )
+    event_records = upcoming_qs_awaiting_preblast(user_id, region_record.org_id, current_date_cst())
 
     # Section 1: User's upcoming Qs
     if event_records:
@@ -319,6 +317,8 @@ def build_event_preblast_select_form(
             ),
         ]
         if len(event_records) > 4:
+            # Slack allows 100 options in a select; the soonest 100 are offered.
+            menu_records = event_records[:100]
             select_blocks.append(
                 orm.InputBlock(
                     label="All upcoming Qs",
@@ -330,9 +330,9 @@ def build_event_preblast_select_form(
                         options=orm.as_selector_options(
                             names=[
                                 f"{r.start_date} {r.org.name} {' / '.join([t.name for t in r.event_types])}"[:50]
-                                for r in event_records
+                                for r in menu_records
                             ],
-                            values=[str(r.id) for r in event_records],
+                            values=[str(r.id) for r in menu_records],
                         ),
                     ),
                     hint="If not listed above",
@@ -421,6 +421,14 @@ def handle_event_preblast_select(
     else:
         event_instance_id = safe_convert(safe_get(body, "actions", 0, "selected_option", "value"), int)
 
+    if get_event_region_id(event_instance_id) not in (None, region_record.org_id):
+        # Imported here: other_region_preblast builds on this module.
+        from features.calendar import other_region_preblast
+
+        other_region_preblast.open_other_region_preblast_form(
+            body, client, logger, region_record, event_instance_id, update_view_id=view_id
+        )
+        return
     build_event_preblast_form(
         body, client, logger, context, region_record, event_instance_id=event_instance_id, update_view_id=view_id
     )
@@ -911,8 +919,16 @@ def send_preblast(
     event_instance_id: int = None,
     repost: bool = False,
     warning: str | None = None,
+    post_client: WebClient | None = None,
+    post_settings: SlackSettings | None = None,
+    poster_label: str | None = None,
 ):
     """Post or update a preblast message in Slack.
+
+    ``client`` and ``region_record`` are the submitter's workspace, where the result shows. The preblast posts in
+    ``post_client`` and ``post_settings``'s workspace, which is also where the bot log goes, and which defaults to the
+    submitter's. When the two differ, ``poster_label`` (mrkdwn, already escaped) names the submitter in that bot log,
+    since their Slack ID doesn't resolve there, and the result leaves out the link to the post.
 
     Uses ``PreblastService.decide_post_mode()`` and ``persist_posted_preblast()``
     to handle all post-mode scenarios. A ``warning`` (a failed photo upload earlier in
@@ -925,7 +941,14 @@ def send_preblast(
     outcome = "success"  # used for logging and user feedback
     photo_omitted = False  # Slack accepted the message only without its photo
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
+    post_client = post_client or client
+    post_settings = post_settings or region_record
+    # By workspace, not object: a cache miss hands back a second copy of the same workspace's settings.
+    same_workspace = post_settings.team_id == region_record.team_id
+    # Attendance mentions resolve in the posting workspace; the submitter is looked up only in their own.
+    preblast_info = build_preblast_info(
+        body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
+    )
     q_attendance = next(
         (r for r in preblast_info.attendance_records if r.get("attendance_type") == Attendance_Type.q),
         None,
@@ -951,8 +974,11 @@ def send_preblast(
 
     # Username / icon
     if body:
-        slack_id = q_slack_id or slack_user_id
-        q_name, q_url = get_user_names([slack_id], logger, client, return_urls=True, team_id=region_record.team_id)
+        if q_slack_id:
+            slack_id, name_client, name_team_id = q_slack_id, post_client, post_settings.team_id
+        else:
+            slack_id, name_client, name_team_id = slack_user_id, client, region_record.team_id
+        q_name, q_url = get_user_names([slack_id], logger, name_client, return_urls=True, team_id=name_team_id)
         q_name = (q_name or [""])[0]
         q_url = q_url[0] if q_url else None
         username = f"{q_name} (via F3 Nation)"
@@ -961,7 +987,7 @@ def send_preblast(
         username = None
         icon_url = None
 
-    preblast_channel = get_preblast_channel(region_record, preblast_info)
+    preblast_channel = get_preblast_channel(post_settings, preblast_info)
 
     # Use service to decide post mode
     svc = _build_preblast_service()
@@ -991,7 +1017,7 @@ def send_preblast(
         res = None
         try:
             res, photo_omitted = _send_preblast_blocks(
-                client.chat_postMessage,
+                post_client.chat_postMessage,
                 blocks,
                 logger,
                 channel=desired_channel,
@@ -1025,7 +1051,7 @@ def send_preblast(
         posted_channel = decision.posted_channel_id or desired_channel
         try:
             _, photo_omitted = _send_preblast_blocks(
-                client.chat_update,
+                post_client.chat_update,
                 blocks,
                 logger,
                 channel=posted_channel,
@@ -1044,19 +1070,28 @@ def send_preblast(
     photo_not_shown = outcome == "success" and photo_omitted
     notes = [note for note in (warning, PREBLAST_IMAGE_NOT_SHOWN_TEXT if photo_not_shown else None) if note]
 
-    log_msg = f":mega: Preblast {action_text} for *{event.name}* on *{event.start_date}* by <@{slack_user_id or 'app'}>"
+    poster = poster_label or f"<@{slack_user_id or 'app'}>"
+    log_msg = (
+        f":mega: Preblast {action_text} for *{escape_mrkdwn(event.name or '')}* on *{event.start_date}* by {poster}"
+    )
     user_msg = f"Preblast {action_text}"
+    posted = mode in (PostMode.POST_NEW, PostMode.POST_NEW_CHANNEL, PostMode.UPDATE_EXISTING)
+    if not same_workspace and posted and outcome == "success":
+        user_msg += " in that region's Slack"
     if outcome == "success" and not notes:
         user_msg += " successfully!"
     if desired_channel and event.preblast_ts:
-        log_msg += f" <slack://channel?team={region_record.team_id}&id={desired_channel}&ts={event.preblast_ts}|Link>\n"
-        user_msg += f" <slack://channel?team={region_record.team_id}&id={desired_channel}&ts={event.preblast_ts}| Link>"
+        link = f"slack://channel?team={post_settings.team_id}&id={desired_channel}&ts={event.preblast_ts}"
+        log_msg += f" <{link}|Link>\n"
+        # The submitter may not belong to the workspace the post is in.
+        if same_workspace:
+            user_msg += f" <{link}| Link>"
     for note in notes:
         log_msg = f"{log_msg.rstrip()}\n:warning: {note}"
         user_msg += f"\n{note}"
     post_bot_log(
-        client=client,
-        region_record=region_record,
+        client=post_client,
+        region_record=post_settings,
         text=log_msg,
         logger=logger,
     )
@@ -1215,7 +1250,7 @@ def build_preblast_info(
     event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
 
     event_details = (
-        f"*Preblast: {event.name}*"
+        f"*Preblast: {escape_mrkdwn(event.name or '')}*"
         f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
         f"\n*Time:* {event.start_time or 'TBD'}"
         f"\n*Where:* {location_display or 'TBD'}"
@@ -1333,7 +1368,7 @@ def handle_event_preblast_action(
             except Exception as e:
                 # The API's error body says why, e.g. ACTING_USER_NOT_ALLOWED.
                 logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
@@ -1344,16 +1379,28 @@ def handle_event_preblast_action(
                 return
         elif action_id == actions.EVENT_PREBLAST_UN_HC:
             try:
-                svc.remove_hc(event_instance_id, user_id)
+                kept = svc.remove_hc(event_instance_id, user_id)
             except Exception as e:
                 logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
                     metadata,
                     slack_user_id,
                     "Sorry, we couldn't update your HC — please try again.",
+                )
+                return
+            if kept is not None:
+                # A Q or Co-Q keeps their record, so there is no Un-HC to post or announce.
+                build_event_preblast_form(
+                    body,
+                    client,
+                    logger,
+                    context,
+                    region_record,
+                    event_instance_id=event_instance_id,
+                    update_view_id=view_id,
                 )
                 return
         elif action_id == actions.EVENT_PREBLAST_TAKE_Q:
@@ -1429,15 +1476,16 @@ def handle_event_preblast_action(
     else:
         # Message-embedded actions (outside modal)
         if action_id == actions.EVENT_PREBLAST_HC_UN_HC:
-            # A Q or Co-Q can't Un-HC their own event, so a click from one is
-            # ignored rather than stripping their HC and announcing it.
+            # A Q or Co-Q can't Un-HC their own event, so a click from one changes
+            # nothing and tells them how to step down instead.
             try:
                 if _user_is_q(event_instance_id, user_id):
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
                     return
             except Exception as e:
                 # Without confirmed Q status, an HC change could strip a Q's HC.
                 logger.warning(f"Error checking Q status for event {event_instance_id}: {e}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
@@ -1449,10 +1497,10 @@ def handle_event_preblast_action(
             already_hcd = user_id in (safe_get(metadata, "attendees") or [])
             if already_hcd:
                 try:
-                    svc.remove_hc(event_instance_id, user_id)
+                    kept = svc.remove_hc(event_instance_id, user_id)
                 except Exception as e:
                     logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
-                    post_hc_failure_ephemeral(
+                    post_hc_ephemeral(
                         body,
                         client,
                         logger,
@@ -1461,12 +1509,16 @@ def handle_event_preblast_action(
                         "Sorry, we couldn't update your HC — please try again.",
                     )
                     return
+                # A user who became the Q or a Co-Q since the check above keeps their record.
+                if kept is not None:
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
+                    return
             else:
                 try:
                     svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
                     logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
-                    post_hc_failure_ephemeral(
+                    post_hc_ephemeral(
                         body,
                         client,
                         logger,
