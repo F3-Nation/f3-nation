@@ -25,12 +25,6 @@ const approvedTracking = {
   ],
   api_keys: [["id"], ["updated"], ["key"]],
   attendance: [["id"], ["updated"], []],
-  attendance_types: [["id"], ["updated"], []],
-  attendance_x_attendance_types: [
-    ["attendance_id", "attendance_type_id"],
-    [],
-    [],
-  ],
   event_instances: [["id"], ["updated"], []],
   event_instances_x_event_types: [
     ["event_instance_id", "event_type_id"],
@@ -57,6 +51,11 @@ const approvedTracking = {
   users: [["id"], ["updated"], []],
 } satisfies Record<string, [string[], string[], string[]]>;
 const tables = Object.keys(approvedTracking).sort();
+// History of tables that were dropped stays readable but is no longer captured.
+const retiredHistoryTables = [
+  "attendance_types",
+  "attendance_x_attendance_types",
+];
 type Tx = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
 interface History extends Record<string, unknown> {
   row_id: string;
@@ -143,7 +142,9 @@ describe("audit history migration (#664)", () => {
     expect(rows.every((r) => r.triggers === 1)).toBe(true);
     const hist = await db.execute<{ name: string }>(sql`
       SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public_history' ORDER BY tablename`);
-    expect(hist.map((r) => r.name)).toEqual(tables);
+    expect(hist.map((r) => r.name)).toEqual(
+      [...tables, ...retiredHistoryTables].sort(),
+    );
     const other =
       await db.execute(sql`SELECT t.oid FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
       JOIN pg_namespace n ON n.oid=c.relnamespace WHERE t.tgfoid='audit.log_change()'::regprocedure
@@ -1061,7 +1062,7 @@ describe("audit history migration (#664)", () => {
     }
   });
 
-  it("enforces history grants for all 26 tables and permits source writers through the trigger", async () =>
+  it("enforces history grants for all 24 tracked tables and permits source writers through the trigger", async () =>
     fixture(async (tx) => {
       // All synthetic roles are transaction-scoped and rolled back with the fixture.
       await tx.execute(sql`CREATE ROLE audit_test_writer NOLOGIN`);

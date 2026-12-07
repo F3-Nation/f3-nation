@@ -302,6 +302,13 @@
       "when": 1796386289133,
       "tag": "0042_one_planned_q_per_event_instance",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796644804578,
+      "tag": "0043_drop_attendance_type_tables",
+      "breakpoints": true
     }
   ]
 }

@@ -376,8 +376,6 @@ export const attendance = pgTable(
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
     eventInstanceId: integer("event_instance_id").notNull(),
-    // Kept in step with attendance_x_attendance_types by the
-    // sync_attendance_type trigger until every writer sets it directly.
     attendanceType: attendanceType("attendance_type").default("pax").notNull(),
   },
   (table) => [
@@ -407,18 +405,6 @@ export const attendance = pgTable(
       .where(sql`is_planned AND attendance_type = 'q'::attendance_type`),
   ],
 );
-
-export const attendanceTypes = pgTable("attendance_types", {
-  id: serial().primaryKey().notNull(),
-  type: varchar().notNull(),
-  description: varchar(),
-  created: timestamp({ mode: "string" })
-    .default(sql`timezone('utc'::text, now())`)
-    .notNull(),
-  updated: timestamp({ mode: "string" })
-    .default(sql`timezone('utc'::text, now())`)
-    .notNull(),
-});
 
 export const locations = pgTable(
   "locations",
@@ -945,34 +931,6 @@ export const eventsXEventTypes = pgTable(
     primaryKey({
       columns: [table.eventId, table.eventTypeId],
       name: "events_x_event_types_pkey",
-    }),
-  ],
-);
-
-export const attendanceXAttendanceTypes = pgTable(
-  "attendance_x_attendance_types",
-  {
-    attendanceId: integer("attendance_id").notNull(),
-    attendanceTypeId: integer("attendance_type_id").notNull(),
-  },
-  (table) => [
-    index("idx_attendance_x_types_type_id").using(
-      "btree",
-      table.attendanceTypeId.asc().nullsLast().op("int4_ops"),
-    ),
-    foreignKey({
-      columns: [table.attendanceId],
-      foreignColumns: [attendance.id],
-      name: "attendance_x_attendance_types_attendance_id_fkey",
-    }).onDelete("cascade"),
-    foreignKey({
-      columns: [table.attendanceTypeId],
-      foreignColumns: [attendanceTypes.id],
-      name: "attendance_x_attendance_types_attendance_type_id_fkey",
-    }),
-    primaryKey({
-      columns: [table.attendanceId, table.attendanceTypeId],
-      name: "attendance_x_attendance_types_pkey",
     }),
   ],
 );

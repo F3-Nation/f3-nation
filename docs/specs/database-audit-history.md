@@ -6,7 +6,7 @@
 
 ## 1. Summary
 
-Record row-level changes to an explicit set of 26 public-schema tables so
+Record row-level changes to an explicit set of 24 public-schema tables so
 maintainers can inspect previous and new values and the transaction time of
 changes. Database triggers capture API, Python and direct SQL writes alike.
 Each source table has a same-named history table in its sister history schema.
@@ -57,9 +57,14 @@ Only these public tables are enabled:
 | People/access (7)    | users, roles, permissions, api_keys, roles_x_users_x_org, roles_x_permissions, roles_x_api_keys_x_org                                                               |
 | Organizations (4)    | orgs, positions, positions_x_orgs_x_users, orgs_x_slack_spaces                                                                                                      |
 | Locations/events (9) | locations, events, event_instances, event_types, event_tags, events_x_event_types, event_tags_x_events, event_instances_x_event_types, event_tags_x_event_instances |
-| Attendance (3)       | attendance, attendance_types, attendance_x_attendance_types                                                                                                         |
+| Attendance (1)       | attendance                                                                                                                                                          |
 | Achievements (2)     | achievements, achievements_x_users                                                                                                                                  |
 | Requests (1)         | update_requests                                                                                                                                                     |
+
+`public_history` also keeps the history of `attendance_types` and
+`attendance_x_attendance_types`, which were tracked until they were dropped
+(ADR 0007). Nothing writes to those two history tables; they stay readable
+under the same grants as the others.
 
 No automatic inclusion of new tables. All other tables are excluded, including
 Codex, auth, slack_spaces, slack_users, expansions, expansions_x_users and
@@ -90,7 +95,7 @@ across primary-key changes.
 ### Independently verifiable criteria
 
 - **AC-1** — GIVEN the approved source schema WHEN the migration runs THEN
-  exactly the 26 listed tables have same-named history tables and one capture
+  exactly the 24 listed tables have same-named history tables and one capture
   trigger each, with no activation outside the allowlist.
 - **AC-2** — GIVEN existing source rows WHEN tracking is enabled THEN no
   history is backfilled for those rows.
@@ -166,9 +171,9 @@ across primary-key changes.
   mutation writes a tracked row THEN history is captured without an added audit call.
 - **AC-34** — GIVEN an operator has explicitly granted the reader role history
   access WHEN it selects history THEN SELECT succeeds
-  for each of the 26 tables.
+  for each of the 24 tables.
 - **AC-35** — GIVEN a role without history access WHEN it selects history THEN
-  access is denied for each of the 26 tables.
+  access is denied for each of the 24 tables.
 - **AC-36** — GIVEN an ordinary source writer or read-only user WHEN it directly
   inserts, updates or deletes history THEN access is denied. Test each action.
 - **AC-37** — GIVEN an ordinary source writer or read-only user WHEN it enables
@@ -195,8 +200,6 @@ snapshots under the approved reader access; this is not an anonymized dataset.
 | achievements_x_users          | achievement_id, user_id, award_year, award_period | (none)            | (none) |
 | api_keys                      | id                                                | updated           | key    |
 | attendance                    | id                                                | updated           | (none) |
-| attendance_types              | id                                                | updated           | (none) |
-| attendance_x_attendance_types | attendance_id, attendance_type_id                 | (none)            | (none) |
 | event_instances               | id                                                | updated           | (none) |
 | event_instances_x_event_types | event_instance_id, event_type_id                  | (none)            | (none) |
 | event_tags                    | id                                                | updated           | (none) |
@@ -262,8 +265,8 @@ The migration does not grant history access to reader roles, including
 grants sister-schema USAGE and history-table SELECT separately to the intended
 readers. Re-enablement removes non-owner direct table and column history grants,
 so the operator must reapply intended reader grants afterward. It preserves all
-collected history. Test access before and after manual provisioning for all
-26 tables. Do not infer effective permissions from role names alone.
+collected history. Test access before and after manual provisioning for every
+`public_history` table. Do not infer effective permissions from role names alone.
 
 The helpers use invoker privileges and are executable only by their owner.
 Operators use them through inherited membership in the owner role. The capture

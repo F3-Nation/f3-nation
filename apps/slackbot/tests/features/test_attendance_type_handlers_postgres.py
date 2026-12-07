@@ -27,7 +27,6 @@ from tests.attendance_type_db import (
     SLACK_IDS,
     TEAM_ID,
     create_schema,
-    link_row_count,
     planned_attendance,
     seed_event,
 )
@@ -104,7 +103,6 @@ def _form_settings(region_record):
     ids=["planned", "saved_backblast"],
 )
 def test_backblast_form_lists_attendees_typed_only_by_the_column(db, region_record, event_fields):
-    # The seeded records have no link rows, as every record the bot saves now.
     seed_event(db, start_date=date.today() - timedelta(days=1), **event_fields)
     client = MagicMock()
     body = {"user": {"id": SLACK_IDS[Q_USER]}, "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}]}
@@ -128,7 +126,6 @@ def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, regio
     backblast.build_backblast_form(body, MagicMock(), MagicMock(), {}, _form_settings(region_record))
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
-    assert link_row_count(db) == 0
 
 
 @pytest.mark.parametrize(("user_id", "listed"), [(Q_USER, True), (CO_Q_USER, True), (PAX_USER, False)])
@@ -198,7 +195,6 @@ def test_home_take_q_makes_a_pax_the_q(db, region_record, home_refresh):
     home.handle_home_event(_home_action(PAX_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.q}
-    assert link_row_count(db) == 0
 
 
 def test_home_take_q_without_a_record_signs_the_user_up_as_q(db, region_record, home_refresh):
@@ -207,7 +203,6 @@ def test_home_take_q_without_a_record_signs_the_user_up_as_q(db, region_record, 
     home.handle_home_event(_home_action(Q_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
-    assert link_row_count(db) == 0
 
 
 def test_home_hc_signs_the_user_up_as_pax(db, region_record, home_refresh):
@@ -216,7 +211,6 @@ def test_home_hc_signs_the_user_up_as_pax(db, region_record, home_refresh):
     home.handle_home_event(_home_action(Q_USER, "HC"), MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
-    assert link_row_count(db) == 0
 
 
 def _api_attendance_service(engine):
@@ -272,8 +266,7 @@ def test_home_un_hc_by_a_leader_keeps_their_record_and_announces_nothing(db, reg
 
 
 def test_home_take_q_by_the_q_changes_nothing(db, region_record, home_refresh):
-    # A record seeded with link rows, as backfilled records have, must come through unchanged.
-    seed_event(db, start_date=date.today() + timedelta(days=1), with_links=True)
+    seed_event(db, start_date=date.today() + timedelta(days=1))
 
     home.handle_home_event(_home_action(Q_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
 
@@ -313,10 +306,8 @@ def test_home_take_q_after_another_q_was_saved_is_refused_by_the_database(db, re
         (CO_Q_USER, [CO_Q_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
     ],
 )
-@pytest.mark.parametrize("with_links", [False, True], ids=["column_only", "backfilled_links"])
-def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected, with_links):
-    # A backfilled leader's link rows go with their record through the foreign key's ON DELETE CASCADE.
-    seed_event(db, start_date=date.today() + timedelta(days=1), with_links=with_links)
+def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected):
+    seed_event(db, start_date=date.today() + timedelta(days=1))
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
         "view": {
@@ -344,8 +335,6 @@ def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_
     home.handle_assign_q_form(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == expected
-    # Only the kept PAX record's own backfilled link row is left; nothing new is linked.
-    assert link_row_count(db) == (1 if with_links else 0)
 
 
 def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
@@ -366,7 +355,6 @@ def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
         nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
-    assert link_row_count(db) == 0
 
 
 @pytest.mark.parametrize("user_id", [PAX_USER, Q_USER])

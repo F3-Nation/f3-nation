@@ -287,7 +287,6 @@ def test_leaderboard_queries_base_tables_and_preserve_report_rows(monkeypatch):
     assert "event_instance_expanded" not in sql
     assert "attendance_expanded" not in sql
     assert "event_instances" in sql
-    assert "attendance_x_attendance_types" not in sql
     assert "attendance.attendance_type IN" in sql
     assert "users" in sql
     assert "sum(CASE" in sql
