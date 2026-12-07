@@ -4,7 +4,8 @@ These rules apply to files under `infra/`. How the stacks fit together and how
 to run them: [`README.md`](README.md).
 
 - Declare everything a stack owns, IAM included. Never ask for a change by
-  hand (`gcloud`, the console) that a stack could make; a resource of a kind
+  hand (`gcloud`, the console) that a stack could make, except under the
+  incident procedure in [`README.md`](README.md#changing-something-by-hand-in-an-incident); a resource of a kind
   [`modules/project`](modules/project/main.tf)'s untracked-resource checks
   cover warns in every plan and stays in the drift issue until it is imported.
 - When a stack starts managing a GCP project, add the project to the
