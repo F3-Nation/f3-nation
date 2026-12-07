@@ -6,7 +6,7 @@ compatibility: Any agent with a shell (bash or zsh) on macOS, Linux, or WSL 2. N
 
 # Address PR Comments
 
-Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. This skill never resolves threads; the user does that.
+Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. The skill resolves only the inline threads it fully addresses ([Step 5d](#5d--resolve-fully-addressed-threads)); every other thread is left for a person.
 
 Each wait that only asks for a go-ahead or a judgment call is marked **Pause**, with an
 _Unattended_ line saying what to do instead. [`deliver-issue`](../deliver-issue/SKILL.md) runs
@@ -43,8 +43,8 @@ Leave out the write check here: it checks the current checkout's repository, whi
 read-only clone of a repository other than the one Step 5b pushes to. Check 1 runs the write check
 against the push target.
 
-Follow those rules — the `_written by <model_name>_` signature, draft PRs, never resolving
-threads — for the rest of this skill.
+Follow those rules — the `_written by <model_name>_` signature, draft PRs, resolving only the
+threads Step 5d allows — for the rest of this skill.
 
 **Check 1: Which PR?** Use the PR number or URL the user gave. If none was given, use the
 current branch's PR (`gh pr view` with no argument); if that finds nothing, ask for a number.
@@ -234,7 +234,8 @@ preview.
 Resolved threads are already excluded by #1 — on long-running PRs that is most of them. Within an
 unresolved thread, plan against the **latest** comment from someone other than us, not just the
 first; if the last comment in a thread is our own reply, the thread is awaiting the reviewer and
-needs no new action. `isOutdated: true` means the commented line has since changed — check whether
+needs no new action. A reviewer who disagrees with a thread this skill resolved reopens it, which
+brings it back into this list. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
 Review bodies and conversation comments (#2, #3) cannot be resolved. Treat one as already
@@ -280,13 +281,17 @@ Within each bucket, group inline comments by file. Each entry:
 **Comment:** "<the reviewer's exact words>"
 **Action:** <what code change to make, or "no code change needed">
 **Reply:** "<exact text of the reply to post on GitHub> Fixed in <sha>."
-**Ready to resolve:** yes / no / n/a — informational only; conversation comments cannot be
-resolved, and this skill never resolves threads itself
+**Resolve:** yes / no / n/a — whether Step 5d resolves the thread; n/a for review bodies and
+conversation comments, which cannot be resolved
 ```
 
 `Fixed in <sha>` is the reply's last sentence, just above the signature, and only when the
 comment gets a code change. The commit doesn't exist until the fixes are committed, so the plan keeps the
 placeholder.
+
+**Resolve** is yes only when the entry meets every condition in
+[Step 5d](#5d--resolve-fully-addressed-threads). Approving the plan approves resolving those
+threads.
 
 A comment that proposes specific code gets one of the terse replies in
 [Writing to GitHub](../../../AGENTS.md#writing-to-github), which says up front whether the code
@@ -508,6 +513,40 @@ mutation($pr: ID!, $b: String!) {
 Issue these as plain sequential commands, not inside a shell function. Each prints the posted
 reply's URL; if one prints nothing or an error, stop and tell the user which replies did not post.
 
+### 5d — Resolve fully addressed threads
+
+The PR author owns its threads, but clicking **Resolve** on a thread the skill already fixed and
+explained tells nobody anything. So the skill resolves an inline thread itself when all of these
+hold:
+
+- Its reply posted in 5c and printed a URL.
+- The comment is from a trusted author, as Step 4's unattended trust lookup defines one. In an
+  attended run, look up the items the plan marks **Resolve: yes** the same way.
+- The reply says the whole request was done: `Accepted as is`, or a code change that does
+  everything the comment asked, pushed in 5b.
+- You are sure of that. If the change might not cover everything the comment meant, leave the
+  thread open.
+
+Leave the thread open for every other reply: `Accepted in part`, `Not changed`, a question, a
+conflict between comments, a reply to an untrusted author, or an out-of-scope request with a
+tracking issue, where a person decides whether deferring it is acceptable. When a thread stays
+open because you aren't sure the fix is complete, its reply says what may be missing and
+@-mentions the person who raised it (never a bot), and the PR author too when the signed-in `gh`
+account is someone else's. GitHub doesn't notify anyone of their own mentions, so a PR author
+running this skill learns of these threads from the report in 6b.
+
+Resolve each one with its `nodeId` from Step 3 #1:
+
+```bash
+gh api graphql -f query='
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}' -F thread=<nodeId> --jq '.data.resolveReviewThread.thread.isResolved'
+```
+
+It prints `true`. If it prints anything else or fails, keep going: the reply is already posted.
+List the thread in 6b as one the user must resolve by hand.
+
 ## Step 6 — Clean Up and Report
 
 ### 6a — Clean up
@@ -558,6 +597,5 @@ user asked to keep it for another round; then give them the path and the command
 ### 6b — Report
 
 Summarize what changed and link the pushed commit. Say what cleanup removed, or which worktree was
-kept and why. List every thread the plan marked "Ready to
-resolve: yes" so the user can resolve them by hand after reviewing the push. Never run
-`resolveReviewThread`.
+kept and why. List the threads 5d resolved, so the user can reopen any they disagree with, and the
+threads left open, each with why: those wait on the user or a reviewer.
