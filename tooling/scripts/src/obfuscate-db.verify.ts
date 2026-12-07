@@ -1277,7 +1277,7 @@ async function verifySnapshotMode(
       (t) => !shipped.tables[t]?.rows,
     );
     check(
-      "the manifest lists attendance, its types and awards, with rows",
+      "the manifest lists attendance and awards, with rows",
       emptyAttendance.length === 0,
       emptyAttendance.length === 0
         ? attendanceTables
@@ -2092,7 +2092,7 @@ async function main(): Promise<void> {
             AND NOT t.tgisinternal AND t.tgenabled = 'O') AS triggers`;
     check(
       "audit helpers and enabled source triggers retained",
-      auditStructure?.functions === 3 && auditStructure.triggers === 26,
+      auditStructure?.functions === 3 && auditStructure.triggers === 24,
       `${auditStructure?.functions ?? "?"} helpers, ${auditStructure?.triggers ?? "?"} enabled triggers`,
     );
     // Prove capture still works after the purge. Roll back both the source
