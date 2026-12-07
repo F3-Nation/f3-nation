@@ -1,7 +1,7 @@
 # The f3-github project: GitHub Actions' Workload Identity pool, the bucket
-# that holds every stack's state, and the two accounts CI runs tofu as.
-# A person applies this stack: it grants the accounts CI uses, so CI must
-# not be able to change it.
+# that holds every stack's state, and the account CI plans as. A person
+# applies this stack: it grants the accounts CI uses, so CI must not be able
+# to change it, and no CI account may write to its state.
 
 locals {
   project_id = "f3-github"
@@ -34,11 +34,8 @@ module "project" {
     "roles/viewer"               = [google_service_account.tofu_plan.member]
     "roles/iam.securityReviewer" = [google_service_account.tofu_plan.member]
   }
-  service_accounts = [
-    google_service_account.tofu_plan.email,
-    google_service_account.tofu_apply.email,
-  ]
-  buckets = [google_storage_bucket.state.name]
+  service_accounts = [google_service_account.tofu_plan.email]
+  buckets          = [google_storage_bucket.state.name]
 }
 
 resource "google_iam_workload_identity_pool" "github_actions" {
@@ -111,10 +108,6 @@ data "google_iam_policy" "state" {
     role    = "roles/storage.bucketViewer"
     members = [google_service_account.tofu_plan.member]
   }
-  binding {
-    role    = "roles/storage.objectAdmin"
-    members = [google_service_account.tofu_apply.member]
-  }
 }
 
 resource "google_storage_bucket_iam_policy" "state" {
@@ -130,15 +123,6 @@ resource "google_service_account" "tofu_plan" {
   display_name = "OpenTofu plan (read-only)"
 }
 
-# Account for applying stacks from CI. Only jobs in the tofu-apply GitHub
-# environment, which deploys only from main after a reviewer approves, can
-# act as it.
-resource "google_service_account" "tofu_apply" {
-  project      = local.project_id
-  account_id   = "tofu-apply"
-  display_name = "OpenTofu apply"
-}
-
 data "google_iam_policy" "tofu_plan" {
   binding {
     role    = "roles/iam.workloadIdentityUser"
@@ -151,14 +135,3 @@ resource "google_service_account_iam_policy" "tofu_plan" {
   policy_data        = data.google_iam_policy.tofu_plan.policy_data
 }
 
-data "google_iam_policy" "tofu_apply" {
-  binding {
-    role    = "roles/iam.workloadIdentityUser"
-    members = ["${local.subject_prefix}:tofu-apply"]
-  }
-}
-
-resource "google_service_account_iam_policy" "tofu_apply" {
-  service_account_id = google_service_account.tofu_apply.name
-  policy_data        = data.google_iam_policy.tofu_apply.policy_data
-}

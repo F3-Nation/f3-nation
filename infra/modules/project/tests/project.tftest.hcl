@@ -1,7 +1,4 @@
 mock_provider "google" {
-  mock_data "google_client_config" {
-    defaults = { access_token = "mock-token" }
-  }
   mock_data "google_service_accounts" {
     defaults = { accounts = [{ email = "app@p.iam.gserviceaccount.com", account_id = null, disabled = null, display_name = null, member = null, name = null, unique_id = null }] }
   }
@@ -16,12 +13,9 @@ mock_provider "google" {
   }
 }
 
-mock_provider "http" {
-  mock_data "http" {
-    defaults = {
-      status_code   = 200
-      response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}},{\"config\":{\"name\":\"secretmanager.googleapis.com\"}}]}"
-    }
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { services = "run.googleapis.com,secretmanager.googleapis.com" } }
   }
 }
 
@@ -96,8 +90,8 @@ run "skips_the_secret_check_without_secret_manager" {
   command = plan
 
   override_data {
-    target = data.http.enabled_services
-    values = { status_code = 200, response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}}]}" }
+    target = data.external.enabled_services
+    values = { result = { services = "run.googleapis.com" } }
   }
 
   variables {
@@ -115,8 +109,8 @@ run "passes_for_a_project_with_no_enabled_apis" {
   command = plan
 
   override_data {
-    target = data.http.enabled_services
-    values = { status_code = 200, response_body = "{}" }
+    target = data.external.enabled_services
+    values = { result = { services = "" } }
   }
 
   variables {
@@ -128,8 +122,8 @@ run "fails_on_a_bucket_not_declared" {
   command = plan
 
   override_data {
-    target = data.http.enabled_services
-    values = { status_code = 200, response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}},{\"config\":{\"name\":\"secretmanager.googleapis.com\"}},{\"config\":{\"name\":\"storage.googleapis.com\"}}]}" }
+    target = data.external.enabled_services
+    values = { result = { services = "run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
   }
 
   variables {
@@ -151,26 +145,4 @@ run "skips_the_bucket_check_without_the_storage_api" {
     condition     = length(data.google_storage_buckets.live) == 0
     error_message = "Buckets can't be listed while the storage API is disabled, so the check must not try."
   }
-}
-
-run "fails_when_the_api_list_has_a_second_page" {
-  command = plan
-
-  override_data {
-    target = data.http.enabled_services
-    values = { status_code = 200, response_body = "{\"services\":[{\"config\":{\"name\":\"run.googleapis.com\"}},{\"config\":{\"name\":\"secretmanager.googleapis.com\"}}],\"nextPageToken\":\"t\"}" }
-  }
-
-  expect_failures = [data.http.enabled_services]
-}
-
-run "fails_when_the_api_list_cannot_be_read" {
-  command = plan
-
-  override_data {
-    target = data.http.enabled_services
-    values = { status_code = 403, response_body = "{}" }
-  }
-
-  expect_failures = [data.http.enabled_services]
 }

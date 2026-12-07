@@ -1,5 +1,5 @@
-# Adopts what already existed before tofu. After the first apply these blocks
-# are no-ops; they stay so a fresh state can be rebuilt from live.
+# Keep these imports so bootstrap can adopt live resources when rebuilding
+# empty state.
 
 import {
   to = google_iam_workload_identity_pool.github_actions
@@ -19,11 +19,6 @@ import {
 import {
   to = google_service_account.tofu_plan
   id = "projects/f3-github/serviceAccounts/tofu-plan@f3-github.iam.gserviceaccount.com"
-}
-
-import {
-  to = google_service_account.tofu_apply
-  id = "projects/f3-github/serviceAccounts/tofu-apply@f3-github.iam.gserviceaccount.com"
 }
 
 import {

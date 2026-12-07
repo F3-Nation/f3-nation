@@ -23,5 +23,7 @@ to run them: [`README.md`](README.md).
   [`.github/workflows/infra.yml`](../.github/workflows/infra.yml).
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its
   `tests/` directory with mocked providers.
-- Paste a local `tofu plan` for every changed stack into the PR body; CI plans
-  only merged code.
+- Put the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) for
+  every changed stack into the PR body, never raw plan text: the repository
+  is public, and plans print IAM members and attribute values. CI plans only
+  merged code.

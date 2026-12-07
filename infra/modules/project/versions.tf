@@ -6,9 +6,9 @@ terraform {
       source  = "hashicorp/google"
       version = "~> 8.12"
     }
-    http = {
-      source  = "hashicorp/http"
-      version = "~> 3.6"
+    external = {
+      source  = "hashicorp/external"
+      version = "~> 2.3"
     }
   }
 }

@@ -8,10 +8,10 @@ lists, the plan fails on it.
 
 ## Layout
 
-| Path                                   | What it owns                                                                                                                                  | Who applies it                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| [`bootstrap/`](bootstrap/)             | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, and the `tofu-plan` and `tofu-apply` accounts | A project owner, from their own machine |
-| [`modules/project/`](modules/project/) | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                           | Used by every stack                     |
+| Path                                   | What it owns                                                                                                                          | Who applies it                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| [`bootstrap/`](bootstrap/)             | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, and the read-only `tofu-plan` account | A project owner, from their own machine |
+| [`modules/project/`](modules/project/) | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                   | Used by every stack                     |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -23,19 +23,27 @@ as: if CI could apply it, CI could grant itself anything.
 
 ## Working on a stack
 
-Install the OpenTofu version in [`.opentofu-version`](.opentofu-version), sign
-in with `gcloud auth application-default login`, then from the stack's
-directory:
+Install the OpenTofu version in [`.opentofu-version`](.opentofu-version),
+`gcloud` and `jq`, and sign in twice: `gcloud auth login` for the
+untracked-API check, which lists APIs through `gcloud`, and
+`gcloud auth application-default login` for the providers. Then from the
+stack's directory:
 
 ```bash
 tofu init
-tofu plan
+tofu plan -out=tfplan
+bash ../scripts/plan-summary.sh . tfplan   # from infra/<stack>; adjust the path for deeper stacks
 ```
 
 `tofu plan` only reads, but it takes the state lock; use `-lock=false` for a
-look while someone else may be applying. Paste the plan for every stack your
-PR changes into the PR body. CI never plans PR code with credentials, so that
-paste is the only plan reviewers see before merge.
+look while someone else may be applying. Read the full plan yourself, then put
+only the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) (each
+change's action and resource address) for every stack your PR changes into
+the PR body. This repository is public, and full plan text prints IAM
+members and attribute values, so it never goes into a PR, issue or comment,
+and saved plan files are never committed or uploaded. CI never plans PR code
+with credentials, so that list is the only plan reviewers see before merge;
+a reviewer who needs the full diff runs the plan themselves.
 
 To adopt something that already exists, declare it and add an `import` block
 in the stack's `imports.tf`; the next plan shows it as imported, with any
@@ -78,8 +86,8 @@ cd infra/bootstrap && tofu init && tofu apply
 ```
 
 The `import` blocks in [`bootstrap/imports.tf`](bootstrap/imports.tf) adopt
-the bucket, the Workload Identity pool and provider, the `tofu-plan` and
-`tofu-apply` accounts, and the project's APIs and IAM policy.
+the bucket, the Workload Identity pool and provider, the `tofu-plan` account,
+and the project's APIs and IAM policy.
 
 ## CI
 

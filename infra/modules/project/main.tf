@@ -32,26 +32,11 @@ resource "google_project_iam_policy" "this" {
   policy_data = data.google_iam_policy.project.policy_data
 }
 
-data "google_client_config" "current" {}
-
-data "http" "enabled_services" {
-  url = "https://serviceusage.googleapis.com/v1/projects/${var.project_id}/services?filter=state:ENABLED&pageSize=200&fields=services/config/name,nextPageToken"
-
-  request_headers = {
-    Authorization = "Bearer ${data.google_client_config.current.access_token}"
-  }
-
-  lifecycle {
-    postcondition {
-      condition     = self.status_code == 200
-      error_message = "Listing enabled APIs in ${var.project_id} returned HTTP ${self.status_code}."
-    }
-    # A second page would hold APIs this check never sees.
-    postcondition {
-      condition     = !can(jsondecode(self.response_body).nextPageToken)
-      error_message = "${var.project_id} has more than 200 enabled APIs; the untracked-API check reads only the first page."
-    }
-  }
+# Every enabled API, read through gcloud (see scripts/enabled-services.sh).
+# A failed listing fails the plan with gcloud's own error.
+data "external" "enabled_services" {
+  program = ["bash", "${path.module}/scripts/enabled-services.sh"]
+  query   = { project = var.project_id }
 }
 
 data "google_service_accounts" "live" {
@@ -101,10 +86,7 @@ resource "terraform_data" "untracked_check" {
 }
 
 locals {
-  # A project with no enabled APIs returns a body with no "services" key.
-  live_services = [
-    for s in lookup(jsondecode(data.http.enabled_services.response_body), "services", []) : s.config.name
-  ]
+  live_services      = compact(split(",", data.external.enabled_services.result.services))
   untracked_services = sort(tolist(setsubtract(local.live_services, var.services)))
 
   untracked_service_accounts = sort(tolist(setsubtract(
