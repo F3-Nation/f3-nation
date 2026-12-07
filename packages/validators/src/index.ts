@@ -58,6 +58,10 @@ export const EmailAuthSchema = UserInsertSchema.pick({
 const lastAnnualReview = () =>
   z.iso
     .date({ error: "Last annual review must be in ISO format (YYYY-MM-DD)" })
+    // Zod accepts year 0000, which Postgres rejects as out of range.
+    .refine((value) => !value.startsWith("0000-"), {
+      error: "Last annual review year must be 0001 or later",
+    })
     .optional();
 
 // LOCATION SCHEMA

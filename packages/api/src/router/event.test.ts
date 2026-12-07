@@ -1678,18 +1678,21 @@ describe("Event Router", () => {
         expect(await storedReview(input.id)).toBe("2026-06-01");
       });
 
-      it("rejects a value that is not an ISO date and leaves the row unchanged", async () => {
-        const input = await createEditableSeries();
+      it.each(["next week", "0000-01-01"])(
+        "rejects %s and leaves the row unchanged",
+        async (lastAnnualReview) => {
+          const input = await createEditableSeries();
 
-        await expect(
-          createTestClient().event.crupdate({
-            ...input,
-            lastAnnualReview: "next week",
-          }),
-        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          await expect(
+            createTestClient().event.crupdate({
+              ...input,
+              lastAnnualReview,
+            }),
+          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-        expect(await storedReview(input.id)).toBeNull();
-      });
+          expect(await storedReview(input.id)).toBeNull();
+        },
+      );
     });
 
     it("soft deletes future instances without recreating them on deactivation", async () => {

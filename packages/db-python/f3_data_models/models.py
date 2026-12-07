@@ -798,7 +798,7 @@ class Location(Base):
         address_zip (Optional[str]): The ZIP code of the location.
         address_country (Optional[str]): The country of the location.
         meta (Optional[Dict[str, Any]]): Additional metadata for the location.
-        last_annual_review (Optional[date]): The date of the last annual review.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
     """  # noqa: E501
@@ -858,7 +858,7 @@ class Event(Base):
         fng_count (Optional[int]): The number of first-time participants.
         is_private (bool): Whether the event is private (won't be shown on maps, etc.). Default is False.
         meta (Optional[Dict[str, Any]]): Additional metadata for the event.
-        last_annual_review (Optional[date]): The date of the last annual review.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
 

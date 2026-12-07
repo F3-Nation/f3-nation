@@ -602,21 +602,24 @@ describe("Location Router", () => {
         expect(await storedReview(location.id)).toBe("2026-06-01");
       });
 
-      it("rejects a value that is not an ISO date and leaves the row unchanged", async () => {
-        const location = await createEditableLocation();
+      it.each(["next week", "0000-01-01"])(
+        "rejects %s and leaves the row unchanged",
+        async (lastAnnualReview) => {
+          const location = await createEditableLocation();
 
-        await expect(
-          createTestClient().location.crupdate({
-            id: location.id,
-            name: location.name,
-            orgId: location.orgId,
-            isActive: true,
-            lastAnnualReview: "next week",
-          }),
-        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          await expect(
+            createTestClient().location.crupdate({
+              id: location.id,
+              name: location.name,
+              orgId: location.orgId,
+              isActive: true,
+              lastAnnualReview,
+            }),
+          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-        expect(await storedReview(location.id)).toBeNull();
-      });
+          expect(await storedReview(location.id)).toBeNull();
+        },
+      );
     });
 
     it("should enforce editor permissions", async () => {
