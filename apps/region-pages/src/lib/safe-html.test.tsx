@@ -164,6 +164,12 @@ describe("useSanitizedHtml", () => {
 });
 
 describe("server text decoding", () => {
+  function visibleText(container: HTMLElement) {
+    const copy = container.cloneNode(true) as HTMLElement;
+    for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
+    return copy.textContent;
+  }
+
   function Text({ html }: { html: string }) {
     return <p>{useSanitizedHtml(html)}</p>;
   }
@@ -180,6 +186,7 @@ describe("server text decoding", () => {
     ["<table><tr><td>A</table>B", "A\nB"],
     ['<p><a href="/join">A<br></a></p><p>B</p>', "A\nB"],
     ['<p>A</p><a href="/join"><br>B</a>', "A\nB"],
+    ['before<a href="/x"><p>A</p></a>after', "before\nA\nafter"],
     ["<div><h2>A</h2>\n  <ul><li>B</li><li>C</li></ul></div>", "A\nB\nC"],
     ["before<blockquote>quote</blockquote>after", "before\nquote\nafter"],
     ['<div><a href="/join"><p>A</p></a></div><p>B</p>', "A\nB"],
@@ -191,7 +198,7 @@ describe("server text decoding", () => {
       const content = <Text html={html} />;
       const container = document.createElement("div");
       container.innerHTML = renderToString(content);
-      expect(container.textContent).toBe(expected);
+      expect(visibleText(container)).toBe(expected);
 
       const errors: unknown[] = [];
       let root: Root | undefined;
@@ -202,8 +209,7 @@ describe("server text decoding", () => {
       });
       try {
         expect(errors).toEqual([]);
-        for (const br of container.querySelectorAll("br")) br.replaceWith("\n");
-        expect(container.textContent).toBe(expected);
+        expect(visibleText(container)).toBe(expected);
       } finally {
         act(() => root?.unmount());
       }

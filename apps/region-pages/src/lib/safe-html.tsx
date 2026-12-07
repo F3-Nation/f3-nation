@@ -194,7 +194,7 @@ const decodeEntities = (value: string): string =>
 
 /**
  * Plain text of `value`, read in one pass the way a browser tokenizes HTML:
- * block boundaries and `<br>` become newlines, other tags and comments drop
+ * `<br>` and the tags in `BLOCK_TAGS` become newlines, other tags and comments drop
  * out, and script and style content is skipped up to its end tag. Text is
  * never rescanned, so removing a tag can't join its neighbours into a new
  * one. An unterminated tag or comment, or a script or style element without
