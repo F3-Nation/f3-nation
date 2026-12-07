@@ -94,10 +94,11 @@ across primary-key changes.
 
 ### Independently verifiable criteria
 
-- **AC-1** — GIVEN the approved source schema WHEN the migration runs THEN
-  exactly the 24 listed tables have a same-named history table and one capture
-  trigger each, with no activation outside the allowlist; `public_history`
-  holds only those and the two retained history tables.
+- **AC-1** — GIVEN a database with every migration applied WHEN its audit
+  objects are inspected THEN exactly the 24 listed tables have a same-named
+  history table and one capture trigger each, with no activation outside the
+  allowlist; `public_history` holds only those and the two retained history
+  tables.
 - **AC-2** — GIVEN existing source rows WHEN tracking is enabled THEN no
   history is backfilled for those rows.
 - **AC-3** — GIVEN a tracked table WHEN a row is inserted THEN one I record
@@ -385,6 +386,9 @@ the integration test feeds a real trigger failure through the logging sink.
 
 Migration `0030_public_audit_history.sql` creates `audit` helpers and same-named
 `public_history` tables for the approved allowlist and column options above.
+It enabled tracking on 26 tables; `0043_drop_attendance_type_tables.sql` stops
+tracking `attendance_types` and `attendance_x_attendance_types` before dropping
+them, and keeps their history tables.
 
 ### Deployment preflight (human review required)
 

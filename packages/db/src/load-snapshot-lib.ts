@@ -207,7 +207,10 @@ export function assertDumpMatchesManifest(
   }
 }
 
-/** Tables a migration dropped. A snapshot that still lists them is too old to load. */
+/**
+ * Tables a migration dropped. A snapshot that lists one missing locally needs
+ * replacing with a newer snapshot: migrating can't bring the table back.
+ */
 const RETIRED_TABLES = new Set([
   "public.attendance_types",
   "public.attendance_x_attendance_types",
