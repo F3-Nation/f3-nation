@@ -52,9 +52,11 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
-// The `last_annual_review` date on location and event inputs. drizzle-zod
-// adds `.nullable()` around a refined nullable column; `.optional()` keeps
-// the field omittable, as it is for the unrefined columns.
+// The `last_annual_review` date on location and event inputs. At runtime
+// drizzle-zod wraps a refinement of this nullable column in
+// `.nullable().optional()`, but its insert-schema types add only
+// `.nullable()` to a refinement; `.optional()` here keeps the inferred input
+// type omittable for callers that leave the field out.
 const lastAnnualReview = () =>
   z.iso
     .date({ error: "Last annual review must be in ISO format (YYYY-MM-DD)" })

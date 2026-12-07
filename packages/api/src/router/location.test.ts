@@ -570,6 +570,7 @@ describe("Location Router", () => {
             name: `Review Location ${uniqueId()}`,
             orgId: region.id,
             isActive: true,
+            lastAnnualReview: "2025-01-01",
           })
           .returning();
         if (!location) throw new Error("test location not created");
@@ -617,9 +618,22 @@ describe("Location Router", () => {
             }),
           ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-          expect(await storedReview(location.id)).toBeNull();
+          expect(await storedReview(location.id)).toBe("2025-01-01");
         },
       );
+
+      it("keeps the stored date when the field is omitted", async () => {
+        const location = await createEditableLocation();
+
+        await createTestClient().location.crupdate({
+          id: location.id,
+          name: location.name,
+          orgId: location.orgId,
+          isActive: true,
+        });
+
+        expect(await storedReview(location.id)).toBe("2025-01-01");
+      });
     });
 
     it("should enforce editor permissions", async () => {

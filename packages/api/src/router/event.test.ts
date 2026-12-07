@@ -1634,6 +1634,7 @@ describe("Event Router", () => {
             isActive: true,
             highlight: false,
             isPrivate: false,
+            lastAnnualReview: "2025-01-01",
           })
           .returning();
         if (!series) throw new Error("test series not created");
@@ -1690,9 +1691,17 @@ describe("Event Router", () => {
             }),
           ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-          expect(await storedReview(input.id)).toBeNull();
+          expect(await storedReview(input.id)).toBe("2025-01-01");
         },
       );
+
+      it("keeps the stored date when the field is omitted", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate(input);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
     });
 
     it("soft deletes future instances without recreating them on deactivation", async () => {
