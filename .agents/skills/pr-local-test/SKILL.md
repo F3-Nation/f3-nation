@@ -8,8 +8,8 @@ compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq, cu
 
 ## Overview
 
-Build a throwaway sandbox for one PR, test what the code actually changed, post feedback the
-user approves, and delete the sandbox. The user keeps working in their own checkout, with their
+Build a throwaway sandbox for one PR, test what the code actually changed, post the feedback,
+and delete the sandbox. The user keeps working in their own checkout, with their
 own Docker services and dev servers, the whole time, and several runs can go at once.
 
 This is the **final check** in the review flow: pr-review-inline, the author's fixes,
@@ -33,9 +33,10 @@ Ground rules:
   message should take under three minutes to read.
 - **Clean up on every exit** once `init` has succeeded, including aborts and failures, unless
   the run is in keep-running mode.
-- **Nothing reaches GitHub without approval.** Draft the review and any new issues, show them,
-  and publish only when the user says "post". The one exception is claiming the PR with the
-  assignee field (Phase 1), which the user asked for by starting the run.
+- **Only three things reach GitHub, and the user isn't asked first:** the assignee claim
+  (Phase 1), one review on the PR, and an issue for each older bug (Phase 6). Starting the run
+  is the request for all three. Nothing else is posted, and nothing is posted while 🙋 checks wait on the
+  user.
 - **Reviewers suggest, authors fix.** Never push to the PR's branch, update it from the base
   branch, or edit its title or description, unless the user explicitly asks for that change on
   this PR.
@@ -64,7 +65,7 @@ The run doesn't wait for a "go" after the plan. It pauses only here, using `temp
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Phase 0 / `init` | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
 | Phase 1, claim   | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
-| Phase 5          | 🙋 manual checks (only if there are any), then the proposed GitHub feedback: wait for "post", edits, or "skip".                                          |
+| Phase 5          | 🙋 manual checks, only if there are any: wait for the user's outcomes before posting.                                                                    |
 
 The user can interrupt at any point; treat "stop" or "abort" as an exit, which means cleanup.
 
@@ -73,8 +74,9 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
 - **Normal (default):** the sandbox is torn down as soon as results are drafted.
 - **Keep-running:** the user says "keep it running", "keep the environment", or passes `--keep`.
   Pass `--keep` to `init`. The apps stay up after the results so the user can poke at them, and
-  re-tests after new commits reuse the sandbox (`reference.md` → **Keep-running**). "post" and "skip" only
-  decide what goes to GitHub; the sandbox is torn down when the user says "done" or "clean up".
+  re-tests after new commits reuse the sandbox (`reference.md` → **Keep-running**). The review is
+  still posted as soon as results are ready; the sandbox is torn down when the user says "done"
+  or "clean up".
 - **Cleanup:** "clean up pr-local-test", "/pr-local-test cleanup [run-id | all]". See
   `reference.md` → **Cleanup**.
 - **Nothing to run:** when Phase 2a finds nothing observable by running the apps (docs, CI
@@ -316,7 +318,7 @@ Aim for zero 🙋 rows. List the test data each check needs; the agent creates a
 
 Report what happened and go to Phase 5 with partial results. Don't improvise around it.
 
-## Phase 5 — Results, cleanup, feedback approval
+## Phase 5 — Results, cleanup, feedback
 
 1. If there are 🙋 checks, show the Results so far with the 🙋 section (the apps stay up), give
    numbered steps with this run's URLs, and wait for the user's outcomes.
@@ -327,7 +329,8 @@ Report what happened and go to Phase 5 with partial results. Don't improvise aro
    run's servers, removes its containers and volumes, worktree, and fetched refs, and frees its
    ports. Only the drafts, `notes.md`, and `evidence/` stay. If it reports something still
    listening on one of this run's ports, name it to the user and leave it alone.
-4. Present `templates.md` → **Results**, ending with the post question. Wait.
+4. Go straight to Phase 6: post, then present `templates.md` → **Results** with the links to
+   what was posted. Don't ask first.
 
 **Recommendation.** Every results report opens with exactly one of these verdicts. Pick the
 first row whose condition is true:
@@ -354,9 +357,9 @@ reviewer's call, so name what would change the verdict and stop there. Never cal
 ready to merge while it is behind or conflicting.
 Problems "not caused by this PR" never change the verdict. ➖ rows count as passed when their
 tests pass.
-When the user's 🙋 results arrive, work out the verdict again and show it again.
+When the user's 🙋 results arrive, work out the verdict again, then continue from step 2.
 
-**Draft feedback (don't post yet):**
+**Draft feedback:**
 
 - **Inline comments:** only for problems traced to the diff. Use pr-review-inline's comment
   body format ([`comment-format.md`](../pr-review-inline/comment-format.md): dual audience,
@@ -387,7 +390,7 @@ When the user's 🙋 results arrive, work out the verdict again and show it agai
   `<!-- pr-local-test -->`, so the signature stays the last line. GitHub doesn't render it; triage tooling uses it to tell this
   skill's review apart from pr-review-inline's comments, which share the signature.
 
-**Older bugs become issues (drafted now, filed on "post"):** for each older bug in `notes.md`:
+**Older bugs become issues (drafted now, filed in Phase 6):** for each older bug in `notes.md`:
 
 1. **Search for an existing report** among open and closed issues. Try 2–4 searches: the
    feature name, the error text, and the file or function name:
@@ -409,7 +412,7 @@ When the user's 🙋 results arrive, work out the verdict again and show it agai
    - Save each body to `$RUN/issue-<k>.md`.
    - Put only claims you verified in the verify steps.
 
-## Phase 6 — Post (only after "post")
+## Phase 6 — Post
 
 Run this phase's `gh` commands from `<repo root>`: `down --keep-drafts` has already removed
 `$RUN/wt`, and `gh` needs a checkout to find the repo. First run the write pre-flight
@@ -420,8 +423,7 @@ Before posting, compare `gh pr view <N> --json headRefOid` with the run's `teste
 (`jq -r .tested_sha $RUN/state.json`). If the author has pushed since, say so in your reply; the
 review still attaches to the commit you tested.
 
-When the user says "post" (and `CAN_POST` isn't false), submit **one** review so the author gets
-a single notification:
+Unless `CAN_POST` is false, submit **one** review so the author gets a single notification:
 
 ```bash
 jq -n --arg sha "<tested_sha>" --rawfile body "$RUN/summary.md" \
@@ -433,7 +435,7 @@ gh api repos/{owner}/{repo}/pulls/<N>/reviews --input "$RUN/review.json"
 Always use `event: "COMMENT"`; never approve or request changes. The summary's recommendation
 line is advice only. If `CAN_POST` is false, hand the user the drafted text instead.
 
-On "post", also file each drafted issue:
+Then file each drafted issue:
 
 ```bash
 jq -n --arg title "<title>" --rawfile body "$RUN/issue-<k>.md" --argjson labels "$LABELS" \
@@ -441,10 +443,10 @@ jq -n --arg title "<title>" --rawfile body "$RUN/issue-<k>.md" --argjson labels 
   | gh api -X POST repos/{owner}/{repo}/issues --input - --jq '{number, html_url}'
 ```
 
-The user can approve the review and the issues separately ("post the review only", "file the
-issues only"). Link every filed issue in the final report.
+Link the review and every filed issue in the Results. If the user asked earlier in the run to
+hold the review or the issues back, post only what they didn't hold.
 
-**Finish:** after "post" or "skip" (in keep-running mode, after "done" or "clean up"):
+**Finish:** right after posting (in keep-running mode, after "done" or "clean up"):
 
 1. Copy anything from `$RUN/evidence/` the user asked to keep; the next step deletes it.
 2. If testing ran and `PR_TRIAGE_LEDGER` is set (a file path), record it there, whether or

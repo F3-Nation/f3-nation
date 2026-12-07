@@ -87,7 +87,7 @@ Starting now. Say **stop** at any time.
 These stay out of the PR review. Each one is either already tracked or gets a new issue.
 
 - **<plain description>.** Already tracked in #<n>.
-- **<plain description>.** New issue drafted: "<title>"
+- **<plain description>.** New issue filed: #<n> "<title>"
 
 ### 🙋 Your turn _(only if 🙋 checks exist)_
 
@@ -98,18 +98,16 @@ The apps are still running. Please:
 
 ### 🧹 Sandbox
 
-<"Removed: test apps stopped, test database deleted, code copy and ports released. Only the drafts below remain, until you answer." / "Still running, as you asked: Map <url> · Admin <url> · … Say **update** after new commits to re-test, or **done** to remove it.">
+<"Removed: test apps stopped, test database deleted, code copy and ports released." / "Still running, as you asked: Map <url> · Admin <url> · … Say **update** after new commits to re-test, or **done** to remove it.">
 
-### 💬 Proposed GitHub changes for PR #<N> (nothing has been posted yet)
+### 💬 Posted to GitHub for PR #<N>
 
-**PR summary comment:** <2–4 line preview>
+**Review:** <link> · <2–4 line preview of the summary>
 **Line comments (<count>):**
 
 - <plain one-liner> → `<path>:<line>`
 
-**New issues to file (<count>)** _(only if any)_:
+**New issues filed (<count>)** _(only if any)_:
 
-- "<title>": <one plain line on what it's about>
-
-Reply **post** to publish the review for PR #<N> and file the issues. You can also approve just one ("post the review only", "file the issues only"), tell me what to change, or say **skip** to post nothing.
+- #<n> "<title>": <one plain line on what it's about>
 ```
