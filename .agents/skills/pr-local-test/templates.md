@@ -87,7 +87,7 @@ Starting now. Say **stop** at any time.
 These stay out of the PR review. Each one is either already tracked or gets a new issue.
 
 - **<plain description>.** Already tracked in #<n>.
-- **<plain description>.** New issue filed: #<n> "<title>"
+- **<plain description>.** <New issue filed: #<n> "<title>" / Drafted, not filed: <reason> / Possible security issue: not filed publicly; report it through GitHub's private vulnerability reporting>
 
 ### 🙋 Your turn _(only if 🙋 checks exist)_
 
@@ -100,14 +100,14 @@ The apps are still running. Please:
 
 <"Removed: test apps stopped, test database deleted, code copy and ports released." / "Still running, as you asked: Map <url> · Admin <url> · … Say **update** after new commits to re-test, or **done** to remove it.">
 
-### 💬 Posted to GitHub for PR #<N>
+### 💬 GitHub feedback for PR #<N> _(final results only; leave it out while 🙋 checks wait)_
 
-**Review:** <link> · <2–4 line preview of the summary>
+**Review:** <"Posted: <link>" / "Not posted: <draft-only / can't post from this machine / the PR changed since the test / held, as you asked>; the draft is below"> · <2–4 line preview of the summary>
 **Line comments (<count>):**
 
 - <plain one-liner> → `<path>:<line>`
 
-**New issues filed (<count>)** _(only if any)_:
+**New issues (<count>)** _(only if any)_:
 
-- #<n> "<title>": <one plain line on what it's about>
+- <#<n> / Drafted, not filed: <reason>> "<title>": <one plain line on what it's about>
 ```
