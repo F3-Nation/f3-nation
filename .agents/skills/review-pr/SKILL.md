@@ -141,10 +141,13 @@ one, with this brief and nothing from this session's reasoning:
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
 sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed (a
-partial review isn't a checkpoint, and running it again blindly costs a whole review) or when
-the sub-agent stopped for an assignee outside `CLEARED`. Otherwise run `--checkpoints` again:
-when `inline_reviewed` isn't the commit the sub-agent reviewed, a post failed and the next round
-would review the same commit again, so stop for the reviewer with the failed posts.
+partial review isn't a checkpoint, and running it again blindly costs a whole review), when the
+sub-agent stopped for an assignee outside `CLEARED`, or when it reports any post that failed or
+was skipped, with those findings and why each failed. A finding that never reached the PR is
+one the author never sees, and GitHub keeps no record of it, so a later run can't tell it is
+missing. Otherwise run `--checkpoints` again: when `inline_reviewed` isn't the commit the
+sub-agent reviewed, the review didn't land and the next round would review the same commit
+again, so stop for the reviewer.
 
 ## Step 4: Wait for the author's turn to end
 
@@ -203,22 +206,28 @@ Check `docker info` first; if Docker isn't running, stop for the reviewer.
 > approved posting: if the skill asks for "post", the answer is post. Don't use keep-running
 > mode. Where the skill would ask the user, do this instead: another reviewer is assigned → carry
 > on if every such assignee is in `<CLEARED>`, otherwise stop before posting anything and report
-> who; the PR changed after the test → post the results for the tested commit and say so. Two
-> things go back to me instead of being decided: checks only a
-> person can do (🙋), which you return with their numbered steps and the URLs of the apps you
-> leave running for them, then wait to be sent the outcomes; and any stop in the skill's Phase 0
-> or `init` (a missing tool, Docker, a Node version, a branch that needs updating). Return the
-> verdict, the link to the posted review, the links to any issues, and the skill's final report.
+> who; the PR changed after the test → post the results for the tested commit and say so. Three
+> things go back to me instead of being decided: a gated run (`init`'s `state.json` has `gated`
+> other than `false`, as for a fork or an outside contributor), where you stop after the safety
+> check and before `setup`, return the plan and the safety summary, and wait to be told to go
+> on; checks only a person can do (🙋), which you return with their numbered steps and the URLs
+> of the apps you leave running for them, then wait to be sent the outcomes; and any stop in the
+> skill's Phase 0 or `init` (a missing tool, Docker, a Node version, a branch that needs
+> updating). Return the verdict, the link to the posted review, the links to any issues, and the
+> skill's final report.
 
-When it returns 🙋 checks, [stop for the reviewer](#stop-for-the-reviewer) with its steps and
-URLs, and send the reviewer's outcomes back to the same sub-agent (in Claude Code, `SendMessage`
-to it) so it finishes with its apps still up. An agent that can't continue a sub-agent runs
+Running a PR's code puts it on the reviewer's machine, so the reviewer decides for a PR the
+skill gates: when the sub-agent returns a gated plan, [stop for the reviewer](#stop-for-the-reviewer)
+with its plan and safety summary. When it returns 🙋 checks, stop with their steps and URLs. In
+both cases send the reviewer's answer back to the same sub-agent (in Claude Code, `SendMessage`
+to it) so it carries on from where it stopped. An agent that can't continue a sub-agent runs
 `pr-local-test` in this session instead.
 
 Then act on the verdict:
 
 | Verdict                                   | Next                                                                                                                                                                             |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reviewer said not to run a gated PR       | [Finish](#finish): the PR wasn't tested, and the report says why.                                                                                                                |
 | "head moved" before testing               | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits need a re-review before they run here.                                                                       |
 | Stopped for an assignee outside `CLEARED` | [Stop for the reviewer](#stop-for-the-reviewer).                                                                                                                                 |
 | ✅ at the PR's current head               | [Finish](#finish).                                                                                                                                                               |
@@ -234,6 +243,9 @@ Stop, say why in plain language, and wait for the reviewer, when:
 - the author is waiting on a reviewer's answer (`reply_needed`): link each open thread whose last
   comment is the author's. The reviewer answers or resolves them, then says to go on, and the run
   waits again;
+- the local test is about to run a gated PR's code (a fork or an outside contributor): give the
+  plan and the safety summary, and wait for the reviewer's go-ahead. When they say not to run
+  it, have the sub-agent clean up its run and go to [Finish](#finish);
 - the local test has 🙋 checks: give their steps and URLs, and wait for the outcomes;
 - Docker isn't running, or a skill reached a stop it can't get past (a Node version to install,
   an unreviewed lane, a post that failed, a ⏸️ that a re-run wouldn't clear);
