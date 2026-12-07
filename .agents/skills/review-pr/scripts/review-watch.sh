@@ -3,9 +3,9 @@
 # shell until it is the reviewer's turn. It only reads from GitHub.
 #
 #   review-watch.sh --repo <owner/name> --pr <number>
-#                   [--wait bots | --wait ready [--head-not <sha>]]
-#                   [--interval <seconds>] [--idle <seconds>] [--timeout <seconds>]
-#                   [--bot-grace <seconds>]
+#                   [--wait bots | --wait ready [--head-not <sha> [--edited-after <time>]]]
+#                   [--interval <seconds>] [--idle <seconds>] [--idle-since <time>]
+#                   [--timeout <seconds>] [--bot-grace <seconds>]
 #   review-watch.sh --repo <owner/name> --pr <number> --checkpoints
 #
 # The first line of stdout is the state. Each line after it, indented by two
@@ -20,16 +20,19 @@
 #                 last marked ready, and --bot-grace hasn't passed since then
 #   reply_needed  every unresolved review thread ends with a comment from the PR's
 #                 author, who is waiting on a reviewer's answer
-#   waiting       a review thread is unresolved, someone's latest review requests
-#                 changes, or the head is --head-not's: it is the author's turn
+#   waiting       it is the author's turn: a review thread is unresolved, someone
+#                 requested changes on the head commit (a push since then answers
+#                 it), or the head is --head-not's and no person has edited the
+#                 description since --edited-after
 #   ready         none of the above: it is the reviewer's turn to test
 #   idle          --wait gave up: nothing changed on the PR for --idle seconds
 #   timeout       --wait reached --timeout before anything else
 #
 # Details: `head:` the head commit, `updated_at:` the PR's last update,
 # `ready_at:` when the PR was last marked ready (its creation time if it never
-# was a draft), one `bot: <login> <status>` per review bot, `open_threads:`, and
-# `changes_requested:` (logins, or `none`).
+# was a draft), one `bot: <login> <status>` per review bot, `open_threads:`,
+# `changes_requested:` (logins, or `none`), and a `warning:` line when a list was
+# too long to read in full.
 #
 # A bot's status is `done` (it reviewed after ready_at), `pending`, `skipped`
 # (the PR has a label that turns it off) or `silent` (still nothing after
@@ -38,7 +41,8 @@
 #
 #   coderabbitai      a review, or its CodeRabbit check run completing. Its first
 #                     conversation comment is posted while it is still working.
-#   greptile-apps     a review, or its summary comment, which it posts when done.
+#   greptile-apps     a review, or its summary comment (marked greptile_summary),
+#                     which it posts when done. Its other comments don't count.
 #   qodo-code-review  a review, or its "Code Review by Qodo" comment. Its "PR
 #                     Summary" comment comes first.
 #
@@ -47,16 +51,22 @@
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
-# for a caller that can't keep one command running for days and calls again.
-# Reading GitHub five polls running fails with exit 1.
+# for a caller that can't keep one command running for days and calls again;
+# such a caller passes the first call's start as --idle-since (a UTC time), so
+# the idle clock runs across its calls. Reading GitHub five polls running fails
+# with exit 1.
 #
 # --checkpoints reads, instead, the signed-in account's newest review-skill runs
 # on the PR, from their hidden markers, and prints
 #
 #   inline_reviewed: <sha> <time> | none     newest complete pr-review-inline run
-#   local_tested: <sha> <verdict> <time> | none
+#   local_tested: <sha> <verdict> <time> <needs> | none
 #                                            newest pr-local-test review; verdict
-#                                            is pass, fail or hold (✅ ❌ ⏸️)
+#                                            is pass, fail or hold (✅ ❌ ⏸️), and
+#                                            needs is `description` when its only
+#                                            ask is a description fix (a
+#                                            Description mismatch line and no
+#                                            line comments), else `code`
 #
 # Exit status: 0 with a state on stdout, 1 when GitHub can't be read, 2 on a
 # usage error. Needs gh (signed in) and jq.
@@ -67,10 +77,10 @@ usage_error() {
   exit 2
 }
 
-repo="" pr="" mode="once" head_not="" interval=120 idle=259200 timeout="" grace=1800
+repo="" pr="" mode="once" head_not="" edited_after="" interval=120 idle=259200 idle_since="" timeout="" grace=1800
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo | --pr | --wait | --head-not | --interval | --idle | --timeout | --bot-grace)
+    --repo | --pr | --wait | --head-not | --edited-after | --interval | --idle | --idle-since | --timeout | --bot-grace)
       [ $# -ge 2 ] || usage_error "$1 needs a value"
       case "$1" in
         --repo) repo="$2" ;;
@@ -79,8 +89,10 @@ while [ $# -gt 0 ]; do
           case "$2" in bots | ready) mode="wait-$2" ;; *) usage_error "--wait must be bots or ready" ;; esac
           ;;
         --head-not) head_not="$2" ;;
+        --edited-after) edited_after="$2" ;;
         --interval) interval="$2" ;;
         --idle) idle="$2" ;;
+        --idle-since) idle_since="$2" ;;
         --timeout) timeout="$2" ;;
         --bot-grace) grace="$2" ;;
       esac
@@ -95,6 +107,11 @@ done
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage_error "--pr must be a PR number"
 [ -z "$head_not" ] || [[ "$head_not" =~ ^[0-9a-f]{40}$ ]] || usage_error "--head-not must be a full commit SHA"
 [ -z "$head_not" ] || [ "$mode" = wait-ready ] || usage_error "--head-not goes with --wait ready"
+[ -z "$edited_after" ] || [ -n "$head_not" ] || usage_error "--edited-after goes with --head-not"
+for t in "$edited_after" "$idle_since"; do
+  [ -z "$t" ] || [[ "$t" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+    usage_error "--edited-after and --idle-since must look like 2026-11-30T15:04:05Z"
+done
 for n in "$interval" "$idle" "${timeout:-0}" "$grace"; do
   [[ "$n" =~ ^[0-9]+$ ]] || usage_error "--interval, --idle, --timeout and --bot-grace take whole seconds"
 done
@@ -119,11 +136,12 @@ if [ "$mode" = checkpoints ]; then
     | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "")"')" || clean=""
   local_runs="$(gh api "repos/${repo}/pulls/${pr}/reviews" --paginate | jq -r --arg me "$me" '
     .[] | select(.user.login == $me and ((.body // "") | contains("<!-- pr-local-test -->")))
-    | "\(.submitted_at) \(.commit_id) \(.body | if startswith("✅") then "pass"
-        elif startswith("❌") then "fail" else "hold" end)"')" ||
+    | (.body | if startswith("✅") then "pass" elif startswith("❌") then "fail" else "hold" end) as $verdict
+    | (.body | if contains("**Description mismatch:**") then "mismatch" else "none" end) as $mismatch
+    | "\(.submitted_at) \(.commit_id) \($verdict) \(.id) \($mismatch)"')" ||
     { echo "review-watch: can't read ${repo}#${pr} reviews" >&2; exit 1; }
   newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 2' | sort | tail -1)"
-  newest_local="$(printf '%s\n' "$local_runs" | awk 'NF == 3' | sort | tail -1)"
+  newest_local="$(printf '%s\n' "$local_runs" | awk 'NF == 5' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
     read -r at sha <<<"$newest_inline"
     printf 'inline_reviewed: %s %s\n' "$sha" "$at"
@@ -131,8 +149,14 @@ if [ "$mode" = checkpoints ]; then
     echo "inline_reviewed: none"
   fi
   if [ -n "$newest_local" ]; then
-    read -r at sha verdict <<<"$newest_local"
-    printf 'local_tested: %s %s %s\n' "$sha" "$verdict" "$at"
+    read -r at sha verdict id mismatch <<<"$newest_local"
+    needs=code
+    if [ "$mismatch" = mismatch ]; then
+      lines="$(gh api "repos/${repo}/pulls/${pr}/reviews/${id}/comments" --paginate --jq length | awk '{ n += $1 } END { print n + 0 }')" ||
+        { echo "review-watch: can't read ${repo}#${pr} review ${id}" >&2; exit 1; }
+      [ "$lines" -gt 0 ] || needs=description
+    fi
+    printf 'local_tested: %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs"
   else
     echo "local_tested: none"
   fi
@@ -146,7 +170,8 @@ QUERY='query($owner: String!, $name: String!, $pr: Int!) {
       state isDraft createdAt updatedAt headRefOid author { login }
       labels(first: 50) { nodes { name } }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
-      latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
+      latestOpinionatedReviews(first: 100) { totalCount nodes { author { login } state commit { oid } } }
+      userContentEdits(last: 20) { nodes { editedAt editor { __typename } } }
       reviews(last: 100) { nodes { author { login } submittedAt } }
       comments(last: 50) { nodes { author { login } createdAt body } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
@@ -172,7 +197,8 @@ THREADS='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
 # holding, for each unresolved thread, the login of its last commenter.
 # shellcheck disable=SC2016 # $vars below are jq's, not the shell's.
 classify() {
-  jq -r --arg now "$1" --argjson grace "$grace" --argjson last "$2" --arg head_not "$head_not" '
+  jq -r --arg now "$1" --argjson grace "$grace" --argjson last "$2" --arg head_not "$head_not" \
+    --arg edited_after "$edited_after" '
     .data.repository.pullRequest as $p
     | ($last | length) as $open
     | def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
@@ -190,25 +216,32 @@ classify() {
           reviewed("coderabbitai") or any($checks[]; .name == "CodeRabbit" and .status == "COMPLETED" and (.completedAt | after));
           $labels | index("skip-ai-review"))},
         {login: "greptile-apps", status: status("greptile-apps";
-          reviewed("greptile-apps") or commented("greptile-apps"; "");
+          reviewed("greptile-apps") or commented("greptile-apps"; "<!-- greptile_summary -->");
           $labels | index("skip-ai-review"))},
         {login: "qodo-code-review", status: status("qodo-code-review";
           reviewed("qodo-code-review") or commented("qodo-code-review"; "Code Review by Qodo");
           false)} ] as $bots
-      | ([$p.latestOpinionatedReviews.nodes[] | select(.state == "CHANGES_REQUESTED") | .author.login // "ghost"]) as $changes
+      | ([$p.latestOpinionatedReviews.nodes[]
+          | select(.state == "CHANGES_REQUESTED" and .commit.oid == $p.headRefOid) | .author.login // "ghost"]) as $changes
+      | ($edited_after != "" and any($p.userContentEdits.nodes[];
+          .editor.__typename != "Bot" and .editedAt > $edited_after)) as $edited
+      | ($p.headRefOid == $head_not and ($edited | not)) as $held
       | if $p.state == "MERGED" then "merged"
         elif $p.state == "CLOSED" then "closed"
         elif $p.isDraft then "draft"
         elif any($bots[]; .status == "pending") then "bots_pending"
         elif $open > 0 and all($last[]; . == $p.author.login) then "reply_needed"
-        elif $open > 0 or ($changes | length) > 0 or $p.headRefOid == $head_not then "waiting"
+        elif $open > 0 or ($changes | length) > 0 or $held then "waiting"
         else "ready" end,
       "  head: \($p.headRefOid)",
       "  updated_at: \($p.updatedAt)",
       "  ready_at: \($ready)",
       ($bots[] | "  bot: \(.login) \(.status)"),
       "  open_threads: \($open)",
-      "  changes_requested: \(if ($changes | length) > 0 then ($changes | join(",")) else "none" end)"'
+      "  changes_requested: \(if ($changes | length) > 0 then ($changes | join(",")) else "none" end)",
+      (if $p.latestOpinionatedReviews.totalCount > ($p.latestOpinionatedReviews.nodes | length)
+       then "  warning: only \($p.latestOpinionatedReviews.nodes | length) of \($p.latestOpinionatedReviews.totalCount) reviewers were read"
+       else empty end)'
 }
 
 # Callers run this inside `if`, where `set -e` is off, so every step returns on
@@ -232,6 +265,10 @@ if [ "$mode" = once ]; then
 fi
 
 started="$(date +%s)"
+idle_from="$started"
+if [ -n "$idle_since" ]; then
+  idle_from="$(jq -rn --arg t "$idle_since" '$t | fromdateiso8601')"
+fi
 misses=0
 while :; do
   if out="$(read_state)"; then
@@ -243,7 +280,7 @@ while :; do
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"
     updated_epoch="$(jq -rn --arg t "$updated" '$t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601')"
-    [ "$updated_epoch" -gt "$started" ] || updated_epoch="$started"
+    [ "$updated_epoch" -gt "$idle_from" ] || updated_epoch="$idle_from"
     if [ $(($(date +%s) - updated_epoch)) -ge "$idle" ]; then
       printf 'idle\n%s\n' "$(tail -n +2 <<<"$out")"
       exit 0

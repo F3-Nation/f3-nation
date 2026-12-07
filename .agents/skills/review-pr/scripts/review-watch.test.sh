@@ -103,6 +103,7 @@ BOTS_DONE_REVIEWS="[$(review coderabbitai "$LATER"),$(review greptile-apps "$LAT
 pr() {
   local ready="$READY" head="$HEAD" updated="$LATER"
   local state='"OPEN"' draft=false reviews="$BOTS_DONE_REVIEWS" comments='[]' checks='[]' labels='[]' changes='[]'
+  local old_changes='[]' edits='[]' reviewers=""
   local kv
   for kv in "$@"; do
     case "$kv" in
@@ -114,18 +115,25 @@ pr() {
       checks=*) checks="${kv#*=}" ;;
       labels=*) labels="${kv#*=}" ;;
       changes=*) changes="${kv#*=}" ;;
+      old_changes=*) old_changes="${kv#*=}" ;;
+      edits=*) edits="${kv#*=}" ;;
+      reviewers=*) reviewers="${kv#*=}" ;;
       updated=*) updated="${kv#*=}" ;;
       head=*) head="${kv#*=}" ;;
     esac
   done
   jq -n --arg ready "$ready" --arg head "$head" --arg updated "$updated" --argjson state "$state" --argjson draft "$draft" --argjson reviews "$reviews" \
-    --argjson comments "$comments" --argjson checks "$checks" --argjson labels "$labels" --argjson changes "$changes" '
+    --argjson comments "$comments" --argjson checks "$checks" --argjson labels "$labels" --argjson changes "$changes" \
+    --argjson old_changes "$old_changes" --argjson edits "$edits" --arg reviewers "$reviewers" '
     {data: {repository: {pullRequest: {
       state: $state, isDraft: $draft, createdAt: "2020-01-01T00:00:00Z", updatedAt: $updated, headRefOid: $head,
       author: {login: "author"},
       labels: {nodes: [$labels[] | {name: .}]},
       timelineItems: {nodes: [{createdAt: $ready}]},
-      latestOpinionatedReviews: {nodes: [$changes[] | {author: {login: .}, state: "CHANGES_REQUESTED"}]},
+      latestOpinionatedReviews: ([($changes[] | {author: {login: .}, state: "CHANGES_REQUESTED", commit: {oid: $head}}),
+          ($old_changes[] | {author: {login: .}, state: "CHANGES_REQUESTED", commit: {oid: "0000000000000000000000000000000000000000"}})]
+        | {totalCount: (if $reviewers == "" then length else ($reviewers | tonumber) end), nodes: .}),
+      userContentEdits: {nodes: $edits},
       reviews: {nodes: $reviews}, comments: {nodes: $comments},
       commits: {nodes: [{commit: {statusCheckRollup: {contexts: {nodes: $checks}}}}]}}}}}'
 }
@@ -182,6 +190,8 @@ set_prs "$(pr reviews='[]' checks="[$(checkrun CodeRabbit IN_PROGRESS "")]")"
 assert_eq "CodeRabbit's running check run means it is still working" "pending" "$(bot coderabbitai)"
 set_prs "$(pr reviews='[]' comments="[$(comment greptile-apps "$LATER" "<!-- greptile_summary -->")]")"
 assert_eq "Greptile's summary comment means it finished" "done" "$(bot greptile-apps)"
+set_prs "$(pr reviews='[]' comments="[$(comment greptile-apps "$LATER" "Answering your question: yes")]")"
+assert_eq "Greptile's other comments don't mean it finished" "pending" "$(bot greptile-apps)"
 set_prs "$(pr reviews='[]' comments="[$(comment qodo-code-review "$LATER" "<h3>PR Summary by Qodo</h3>")]")"
 assert_eq "Qodo's summary comment alone doesn't mean it finished" "pending" "$(bot qodo-code-review)"
 set_prs "$(pr reviews='[]' comments="[$(comment qodo-code-review "$LATER" "<h3>Code Review by Qodo</h3>")]")"
@@ -215,6 +225,12 @@ threads '[]' >"$FX/threads"
 set_prs "$(pr changes='["alice"]')"
 assert_eq "a review requesting changes makes the PR wait" \
   "waiting|$ALL_DONE|  open_threads: 0|  changes_requested: alice|exit=0" "$(run)"
+set_prs "$(pr old_changes='["alice"]')"
+assert_eq "a change request on an older commit is answered by the push since" \
+  "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|exit=0" "$(run)"
+set_prs "$(pr reviewers=150)"
+assert_eq "a reviewer list too long to read says so" \
+  "  warning: only 0 of 150 reviewers were read" "$(run | tr '|' '\n' | grep warning)"
 
 # Waiting.
 set_prs "$(pr reviews='[]')" "$(pr reviews='[]')" "$(pr)"
@@ -230,12 +246,27 @@ assert_eq "--wait ready polled until ready" "3" "$(cat "$POLL_COUNT")"
 set_prs "$(pr)" "$(pr head="$OTHER")"
 assert_eq "--head-not holds a ready PR until the head moves" "ready" "$(state --wait ready --head-not "$HEAD")"
 assert_eq "--head-not polled until the head moved" "2" "$(cat "$POLL_COUNT")"
+USER_EDIT="$(jq -n --arg t "$LATER" '[{editedAt: $t, editor: {__typename: "User"}}]')"
+BOT_EDIT="$(jq -n --arg t "$LATER" '[{editedAt: $t, editor: {__typename: "Bot"}}]')"
+set_prs "$(pr edits="$BOT_EDIT")" "$(pr edits="$USER_EDIT")"
+assert_eq "--edited-after: a person's description edit releases the held head; a bot's doesn't" \
+  "ready" "$(state --wait ready --head-not "$HEAD" --edited-after "$BEFORE")"
+assert_eq "--edited-after polled until the person's edit" "2" "$(cat "$POLL_COUNT")"
+set_prs "$(pr edits="$USER_EDIT")"
+assert_eq "--edited-after ignores an edit from before its time" \
+  "timeout" "$(state --head-not "$HEAD" --edited-after "$(ago 60)" --wait ready --timeout 0)"
 set_prs "$(pr changes='["alice"]')" "$(pr state='"MERGED"')"
 assert_eq "--wait ready returns on merged" "merged" "$(state --wait ready)"
 set_prs "$(pr changes='["alice"]' updated="$(ago 7200)")"
 assert_eq "--wait returns idle when nothing changed for --idle seconds" "idle" "$(state --wait ready --idle 0)"
 set_prs "$(pr changes='["alice"]')"
 assert_eq "--timeout ends a wait that found nothing" "timeout" "$(state --wait ready --timeout 0)"
+set_prs "$(pr changes='["alice"]' updated="$(ago 7200)")"
+assert_eq "--idle-since keeps the idle clock running across short calls" \
+  "idle" "$(state --wait ready --timeout 0 --idle 3600 --idle-since "$(ago 5400)")"
+set_prs "$(pr changes='["alice"]' updated="$(ago 1800)")"
+assert_eq "--idle-since still restarts on newer activity" \
+  "timeout" "$(state --wait ready --timeout 0 --idle 3600 --idle-since "$(ago 5400)")"
 set_prs "FAIL" "$(pr)"
 assert_eq "one failed read is retried" "ready" "$(state --wait ready)"
 set_prs "FAIL"
@@ -251,13 +282,23 @@ jq -n --arg h "$HEAD" --arg o "$OTHER" '[
   {user: {login: "bob"}, created_at: "2026-11-04T00:00:00Z", original_commit_id: $h, body: "<!-- pr-review-inline -->"}]' >"$FX/pulls-comments"
 echo '[]' >"$FX/issues-comments"
 jq -n --arg h "$HEAD" '[
-  {user: {login: "me"}, submitted_at: "2026-11-02T00:00:00Z", commit_id: $h, body: "❌ **Needs changes**\n<!-- pr-local-test -->"},
-  {user: {login: "me"}, submitted_at: "2026-11-01T00:00:00Z", commit_id: $h, body: "✅ ok\n<!-- pr-local-test -->"},
-  {user: {login: "me"}, submitted_at: "2026-11-05T00:00:00Z", commit_id: $h, body: ""},
-  {user: {login: "bob"}, submitted_at: "2026-11-06T00:00:00Z", commit_id: $h, body: "✅\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
+  {id: 2, user: {login: "me"}, submitted_at: "2026-11-02T00:00:00Z", commit_id: $h, body: "❌ **Needs changes**\n<!-- pr-local-test -->"},
+  {id: 1, user: {login: "me"}, submitted_at: "2026-11-01T00:00:00Z", commit_id: $h, body: "✅ ok\n<!-- pr-local-test -->"},
+  {id: 5, user: {login: "me"}, submitted_at: "2026-11-05T00:00:00Z", commit_id: $h, body: ""},
+  {id: 6, user: {login: "bob"}, submitted_at: "2026-11-06T00:00:00Z", commit_id: $h, body: "✅\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 assert_eq "checkpoints: newest complete inline run and newest local test of mine" \
-  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z|exit=0" \
+  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
+jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
+  body: "❌ **Needs changes before approval:** description\n\n**Description mismatch:** x\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
+echo '[]' >"$FX/reviews-comments"
+assert_eq "checkpoints: a fail asking only for a description fix needs a description edit" \
+  "local_tested: $HEAD fail 2026-11-03T00:00:00Z description" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
+echo '[{"id": 9}]' >"$FX/reviews-comments"
+assert_eq "checkpoints: a fail with line comments as well needs code" \
+  "local_tested: $HEAD fail 2026-11-03T00:00:00Z code" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
 echo '[]' >"$FX/pulls-reviews"
 echo '[]' >"$FX/pulls-comments"
 assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|local_tested: none|exit=0" \
@@ -274,6 +315,8 @@ assert_eq "checkpoints: a failed read exits 1" "1" \
 # Usage errors.
 assert_eq "--wait takes bots or ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ci >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --head-not "$HEAD" >/dev/null 2>&1; echo $?)"
+assert_eq "--edited-after needs --head-not" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --edited-after "$BEFORE" >/dev/null 2>&1; echo $?)"
+assert_eq "--idle-since takes a UTC time" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --idle-since yesterday >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not takes a full SHA" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --head-not abc >/dev/null 2>&1; echo $?)"
 assert_eq "--repo must be owner/name" "2" "$(bash "$watch" --repo 'a;b' --pr 7 >/dev/null 2>&1; echo $?)"
 

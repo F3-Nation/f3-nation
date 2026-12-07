@@ -63,8 +63,7 @@ outranks all of them. In addition:
 Every check here is cheap and reads only GitHub and this machine. Run them all before anything
 costs tokens, and report every failure in one message, then stop.
 
-1. `bash scripts/gh-check.sh --require-write` from the repo root (for a PR in another
-   repository, with `GH_REPO=<owner>/<name>`).
+1. `bash scripts/gh-check.sh --require-write` from the repo root.
 2. Tools: `git`, `gh`, `jq` and `docker` are installed, and `docker info` succeeds. The local test
    is hours or days away, but finding Docker missing then wastes the run.
 3. Read the PR and who is signed in:
@@ -75,6 +74,11 @@ costs tokens, and report every failure in one message, then stop.
    ```
 
    `REPO` is the `<owner>/<name>` in `url`, `PR` is `number`, `ME` is the login. Stop when:
+   - `REPO` isn't this checkout's own repository
+     (`gh repo view --json nameWithOwner --jq .nameWithOwner`): `pr-local-test` finds a PR by its
+     number in the checkout's repository, so it could test, and post on, a different PR with
+     the same number. Run from a checkout of `REPO` instead. A PR from a fork is fine: its base
+     repository is this one;
    - the PR isn't `OPEN`;
    - `author.login` is `ME`: this skill reviews other people's PRs. For your own, use
      [`deliver-issue`](../deliver-issue/SKILL.md) `--pr`;
@@ -83,6 +87,9 @@ costs tokens, and report every failure in one message, then stop.
    - someone other than `ME` and the author is assigned: name them, and say the run starts only
      once the reviewer confirms taking the PR over (adding themselves beside the other assignee,
      never removing them). On that confirmation, go on.
+
+   `CLEARED` is the list of assignees the reviewer has agreed to work beside: those confirmed
+   here, and any confirmed later in the run. Each sub-agent brief carries it.
 
 4. Note, without stopping, when `ME` isn't in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS):
    only a codeowner's runs move the PR to its next stage, so this run is extra input.
@@ -95,9 +102,10 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 ```
 
 It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
-`pr-review-inline` run, and `local_tested: <sha> <verdict> <time>` (or `none`) for `ME`'s newest
-`pr-local-test` review, where the verdict is `pass`, `fail` or `hold`. With an inline review
-already on the PR, go to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
+`pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
+newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
+when the review's only ask is a description fix, otherwise `code`. With an inline review already
+on the PR, go to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
 ## Step 2: Wait for the review bots
 
@@ -108,13 +116,15 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 The inline review runs after the bots so it can skip what they already said, and the author
 gets each problem once. In Claude Code, run it with `run_in_background: true` and end the turn
 without polling. An agent that can't keep a command running that long adds `--timeout 540` and
-calls again on `timeout`, counting each call toward the idle limit. The script's header explains how it
+calls again on `timeout`, passing every call `--idle-since <UTC time the first call started>` so
+the idle limit still counts from there. The script's header explains how it
 decides each bot is done: a bot that hasn't posted within 30 minutes of the PR being marked
 ready counts as not running (`silent`), and the `skip-ai-review` label turns CodeRabbit and
 Greptile off (`skipped`).
 
-Its first line is the state. Act on it as [Step 4's table](#what-the-wait-returns) says, except
-that here any state but `merged`, `closed` and `idle` goes on to Step 3.
+Its first line is the state. `waiting`, `ready` and `reply_needed` mean the bots are done: go on
+to Step 3. Any other state, or exit 1, is handled as [Step 4's table](#what-the-wait-returns)
+says.
 
 ## Step 3: Inline review
 
@@ -124,23 +134,30 @@ one, with this brief and nothing from this session's reasoning:
 > Run the `pr-review-inline` skill on `<PR URL>` and post its findings. The reviewer who started
 > this run has approved posting. Where the skill would ask the user, do this instead: the PR isn't
 > open → stop and report it; a worktree for this PR is already registered → stop and report it,
-> without removing it; another reviewer is assigned → carry on (the reviewer confirmed). Return
-> the skill's final report, how many comments you posted, and whether every lane was reviewed.
+> without removing it; another reviewer is assigned → carry on if every such assignee is in
+> `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
+> report, the commit you reviewed, how many comments you posted, whether every lane was
+> reviewed, and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
-sub-agent's report for [Finish](#finish). If a lane went unreviewed, stop for the reviewer: a
-partial review isn't a checkpoint, and running it again blindly costs a whole review.
+sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed (a
+partial review isn't a checkpoint, and running it again blindly costs a whole review) or when
+the sub-agent stopped for an assignee outside `CLEARED`. Otherwise run `--checkpoints` again:
+when `inline_reviewed` isn't the commit the sub-agent reviewed, a post failed and the next round
+would review the same commit again, so stop for the reviewer with the failed posts.
 
 ## Step 4: Wait for the author's turn to end
 
 ```bash
-bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --wait ready --idle <idle-hours × 3600> [--head-not <sha>]
+bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --wait ready --idle <idle-hours × 3600> [--head-not <sha> [--edited-after <time>]]
 ```
 
 Pass `--head-not <sha>` only when `checkpoints` says the last local test failed (`fail`) at the
 PR's current head: a ❌ asks the author for fixes, so the PR isn't ready again until they push.
-The script returns `ready` once the bots are done, no review thread is unresolved, nobody's latest
-review requests changes, and the head isn't `--head-not`'s. Run it in the background as in
+When its `needs` is `description`, also pass `--edited-after <that test's time>`: a person's edit
+to the description is then the fix, with no push. The script returns `ready` once the bots are
+done, no review thread is unresolved, nobody has requested changes on the head commit, and the
+head isn't `--head-not`'s (or the description was edited). Run it in the background as in
 Step 2.
 
 ### What the wait returns
@@ -160,13 +177,14 @@ Step 2.
 Run `--checkpoints` again and read the PR's head (`gh pr view <PR> --repo <REPO> --json
 headRefOid --jq .headRefOid`). Take the first row that holds:
 
-| Condition                          | Next                                                                                                                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No `inline_reviewed` commit        | [Step 3](#step-3-inline-review), a full review.                                                                                                                         |
-| `inline_reviewed` isn't the head   | [Step 3](#step-3-inline-review) with `--rereview`. If it posted comments, go back to [Step 4](#step-4-wait-for-the-authors-turn-to-end); if not, take this table again. |
-| `local_tested` is the head, `pass` | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                                       |
-| `local_tested` is the head, `fail` | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`.                                                                                            |
-| Anything else                      | [Step 6](#step-6-local-test).                                                                                                                                           |
+| Condition                                                                                                        | Next                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                                         |
+| `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`. If it posted comments, go back to [Step 4](#step-4-wait-for-the-authors-turn-to-end); if not, take this table again. |
+| `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                                       |
+| `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-local-test): the wait returned because a person edited the description.                                                                                |
+| `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`.                      |
+| Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                                           |
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. When three re-reviews in a row each post new
@@ -176,14 +194,17 @@ comments, stop for the reviewer: the PR may need a conversation rather than anot
 
 Check `docker info` first; if Docker isn't running, stop for the reviewer.
 
-Run `pr-local-test` on the PR URL in a fresh sub-agent, on this session's model or a stronger one,
-with this brief:
+`SHA` is the head Step 5 read, which has passed the inline review. Run `pr-local-test` on PR
+`<PR>` in a fresh sub-agent, on this session's model or a stronger one, with this brief:
 
-> Run the `pr-local-test` skill on `<PR URL>` and post its review and any issues it drafts. The
-> reviewer who started this run has approved posting: if the skill asks for "post", the answer is
-> post. Don't use keep-running mode. Where the skill would ask the user, do this instead: another
-> reviewer is assigned → carry on; the PR changed after the test → post the results for the
-> tested commit and say so. Two things go back to me instead of being decided: checks only a
+> Run the `pr-local-test` skill on PR `<PR>` and post its review and any issues it drafts. Test
+> commit `<SHA>` only: if `init` prints a different `PR_SHA`, run `down` on that run before
+> `setup`, and return "head moved" without testing. The reviewer who started this run has
+> approved posting: if the skill asks for "post", the answer is post. Don't use keep-running
+> mode. Where the skill would ask the user, do this instead: another reviewer is assigned → carry
+> on if every such assignee is in `<CLEARED>`, otherwise stop before posting anything and report
+> who; the PR changed after the test → post the results for the tested commit and say so. Two
+> things go back to me instead of being decided: checks only a
 > person can do (🙋), which you return with their numbered steps and the URLs of the apps you
 > leave running for them, then wait to be sent the outcomes; and any stop in the skill's Phase 0
 > or `init` (a missing tool, Docker, a Node version, a branch that needs updating). Return the
@@ -196,16 +217,15 @@ to it) so it finishes with its apps still up. An agent that can't continue a sub
 
 Then act on the verdict:
 
-| Verdict                                     | Next                                                                                                                           |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| ✅ at the PR's current head                 | [Finish](#finish).                                                                                                             |
-| ✅ at an older commit (the author pushed)   | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                |
-| ❌                                          | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <tested sha>`.                                             |
-| ⏸️ only for open threads or conflict status | [Step 4](#step-4-wait-for-the-authors-turn-to-end): someone commented while the test ran.                                      |
-| ⏸️ for anything else                        | [Stop for the reviewer](#stop-for-the-reviewer): a check didn't run, and running the same test again would hit the same block. |
-
-A ❌ that asks only for a description edit, with no code change, waits for a push that may never
-come; the idle limit ends that run, and the reviewer resumes it once the description is fixed.
+| Verdict                                   | Next                                                                                                                                                                             |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "head moved" before testing               | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits need a re-review before they run here.                                                                       |
+| Stopped for an assignee outside `CLEARED` | [Stop for the reviewer](#stop-for-the-reviewer).                                                                                                                                 |
+| ✅ at the PR's current head               | [Finish](#finish).                                                                                                                                                               |
+| ✅ at an older commit (the author pushed) | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                                                                  |
+| ❌                                        | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <tested sha>`, as Step 5's table sets it.                                                                    |
+| ⏸️ only for open review threads           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): someone commented while the test ran.                                                                                        |
+| ⏸️ for anything else                      | [Stop for the reviewer](#stop-for-the-reviewer): a check didn't run or conflict status was unknown, and running the same test again at the same commit would hit the same block. |
 
 ## Stop for the reviewer
 
@@ -216,7 +236,9 @@ Stop, say why in plain language, and wait for the reviewer, when:
   waits again;
 - the local test has 🙋 checks: give their steps and URLs, and wait for the outcomes;
 - Docker isn't running, or a skill reached a stop it can't get past (a Node version to install,
-  an unreviewed lane, a ⏸️ that a re-run wouldn't clear);
+  an unreviewed lane, a post that failed, a ⏸️ that a re-run wouldn't clear);
+- someone outside `CLEARED` was assigned during the run: name them. On the reviewer's go-ahead,
+  add them to `CLEARED` and run the step again;
 - three re-reviews in a row each posted new comments.
 
 When the reviewer answers in this session, go on from where the run stopped. If they start a new

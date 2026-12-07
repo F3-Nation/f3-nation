@@ -103,7 +103,7 @@ Run `pr-local-test` once every review thread is resolved, since it won't recomme
 
 ### Run the whole review in one go
 
-`/review-pr 1234` runs stages 3 to 6 for you on someone else's PR. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits and runs `pr-local-test`, which posts its results. After a ❌ result it waits for the author's fixes and tests again. It ends when the local test recommends approval, ready for your hand review.
+`/review-pr 1234` takes someone else's PR from bot review through local testing. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits and runs `pr-local-test`, which posts its results. After a ❌ result it waits for the author's fixes and tests again. It ends when the local test recommends approval, ready for your hand review.
 
 Starting it approves everything the two skills post. It stops and asks you only for what an agent can't do in your place: checks only a person can run, answers to threads where the author is waiting on you, and anything that blocks a skill, such as Docker not running. It never resolves threads, approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
 
