@@ -371,8 +371,49 @@ export const achievementRouter = {
       const { id, specificOrgId, ...fields } = input;
       const nationOrgId = await getNationOrgId(ctx);
 
-      // The row stays locked until the write, so the auto-award rule is
-      // checked against the version this update changes.
+      // Permission and filter checks query outside the transaction below, so a
+      // save never waits for a second pool connection while holding one. They
+      // need no lock: an achievement's org can't change.
+      let orgId: number | null;
+      if (id) {
+        const [stored] = await ctx.db
+          .select({ specificOrgId: schema.achievements.specificOrgId })
+          .from(schema.achievements)
+          .where(eq(schema.achievements.id, id));
+        if (!stored) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Achievement not found",
+          });
+        }
+        orgId = stored.specificOrgId;
+        if (specificOrgId !== undefined && specificOrgId !== orgId) {
+          throw badRequest("An achievement's org can't be changed");
+        }
+        await ctx.assertPermissionsOnOrg(orgId ?? nationOrgId);
+      } else {
+        orgId = specificOrgId ?? null;
+        if (orgId !== null) {
+          const [org] = await ctx.db
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(eq(schema.orgs.id, orgId));
+          if (!org) {
+            throw new ORPCError("NOT_FOUND", {
+              message: "Organization not found",
+            });
+          }
+        }
+        await ctx.assertPermissionsOnOrg(orgId ?? nationOrgId);
+        if (fields.name === undefined) {
+          throw badRequest("Name is required");
+        }
+      }
+      if (fields.autoFilters) {
+        await assertFilterReferences(ctx, fields.autoFilters, orgId);
+      }
+
+      // The achievement row (or, for a create, its region) stays locked until
+      // the write, so the rules are checked against the version it changes.
       const achievement = await ctx.db.transaction(async (tx) => {
         const [existing] = id
           ? await tx
@@ -386,39 +427,17 @@ export const achievementRouter = {
             message: "Achievement not found",
           });
         }
-
-        let orgId: number | null;
-        if (existing) {
-          orgId = existing.specificOrgId;
-          if (specificOrgId !== undefined && specificOrgId !== orgId) {
-            throw badRequest("An achievement's org can't be changed");
-          }
-          await ctx.assertPermissionsOnOrg(orgId ?? nationOrgId);
-        } else {
-          orgId = specificOrgId ?? null;
-          if (orgId !== null) {
-            const [org] = await tx
-              .select({
-                orgType: schema.orgs.orgType,
-                isActive: schema.orgs.isActive,
-              })
-              .from(schema.orgs)
-              .where(eq(schema.orgs.id, orgId))
-              .for("share");
-            if (!org) {
-              throw new ORPCError("NOT_FOUND", {
-                message: "Organization not found",
-              });
-            }
-            await ctx.assertPermissionsOnOrg(orgId);
-            if (org.orgType !== "region" || !org.isActive) {
-              throw badRequest("An achievement belongs to an active region");
-            }
-          } else {
-            await ctx.assertPermissionsOnOrg(nationOrgId);
-          }
-          if (fields.name === undefined) {
-            throw badRequest("Name is required");
+        if (!existing && orgId !== null) {
+          const [org] = await tx
+            .select({
+              orgType: schema.orgs.orgType,
+              isActive: schema.orgs.isActive,
+            })
+            .from(schema.orgs)
+            .where(eq(schema.orgs.id, orgId))
+            .for("share");
+          if (org?.orgType !== "region" || !org.isActive) {
+            throw badRequest("An achievement belongs to an active region");
           }
         }
 
@@ -448,10 +467,6 @@ export const achievementRouter = {
         }
 
         assertImageUrl(fields.imageUrl, existing?.imageUrl);
-
-        if (fields.autoFilters) {
-          await assertFilterReferences(ctx, fields.autoFilters, orgId);
-        }
 
         const [saved] = existing
           ? await tx

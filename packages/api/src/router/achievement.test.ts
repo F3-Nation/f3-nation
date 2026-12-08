@@ -801,6 +801,51 @@ describe("Achievement Router", () => {
       expect(achievement).toMatchObject({ id: row.id, autoAward: true });
     });
 
+    it("returns NOT_FOUND when the achievement is removed while the save waits for it", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      await editorOf(region);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked!: () => void;
+      const held = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+
+      const removing = db.transaction(async (tx) => {
+        await tx
+          .select()
+          .from(schema.achievements)
+          .where(eq(schema.achievements.id, row.id))
+          .for("update");
+        locked();
+        await gate;
+        await tx
+          .delete(schema.achievements)
+          .where(eq(schema.achievements.id, row.id));
+      });
+      try {
+        await held;
+        const outcome = createTestClient()
+          .achievement.crupdate({ id: row.id, name: "Too late" })
+          .then(
+            () => "saved",
+            (error: unknown) => error,
+          );
+        await waitForLockWait("achievements");
+        release();
+        await removing;
+
+        expect(await outcome).toMatchObject({ code: "NOT_FOUND" });
+        expect(await readAchievement(row.id)).toBeUndefined();
+      } finally {
+        release();
+        await removing;
+      }
+    });
+
     it("checks the auto-award rule against a change another save commits first", async () => {
       const region = await createOrg("region");
       const row = await insertAchievement({
