@@ -28,6 +28,14 @@ The two words mean different things and should stay that way. A **role** is a
 term of this codebase: a named bundle of permissions an admin grants. A
 **position** is something a person does in the F3 world.
 
+Giving someone permissions is a security change, and the API treats such
+changes unevenly. Managing API keys refuses every call made with a key.
+Granting a role does not: a key acting as itself may grant any role its own
+grants allow, so an app that holds `admin` on the nation can make anyone an
+admin of any org. Only the app's own checks stand in the way, and audit history
+records no person. Once positions grant permissions, assigning one is the
+same kind of change.
+
 ## Decision
 
 **Endpoints keep checking only permissions. Positions become a second source
@@ -50,8 +58,15 @@ name.
 - The map identifies a position by a fixed id that the nation's seed gives it
   in every environment, never by its name. Names can be edited, and any org
   can define a position of its own with the same name as a nation one.
-- Assigning or removing a position that grants permissions requires
-  `security.manage` on the org, because it gives or takes away permissions.
+- Giving or taking away permissions, by granting or removing a role or by
+  assigning or removing a position that grants permissions, requires
+  `security.manage` on the org, checked against a person: the signed-in
+  caller, or the acting user of a delegated call. An API key acting as itself
+  never satisfies it, whatever roles it holds, so no app's own grants stand
+  in for a person's. Managing API keys stays closed to every call made with a
+  key, delegated or not. This narrows
+  [ADR 0006](0006-first-party-app-acts-for-a-user.md)'s rule that a call with
+  no acting user is authorized by the key's own role grants.
 
 Access that follows from a person's place on one event instance, such as
 being its Q or a Co-Q, is not a position and is not in the map. The endpoints
@@ -81,6 +96,13 @@ rules allows it.
   at runtime.
 - **Find mapped positions by name.** Rejected: an org can name its own
   position "Site Q", and a rename would silently take the permissions away.
+- **Require a person only for positions.** Rejected: a role grant gives at
+  least as much as a position, so an app could still give through a role what
+  it may not give through a position.
+- **Let a key's own grants authorize giving permissions.** Rejected: the only
+  check on who may give permissions would be each app's own, one mistake
+  there would let anyone give themselves access, and audit history would
+  record no person.
 
 ## Consequences
 
@@ -92,6 +114,8 @@ rules allows it.
 - The Slack bot's position and Q rules can be deleted once the actions they
   govern move to the API, and the mobile app gets the same rules from the
   same place.
+- Every change to who holds permissions names the person who made it, and no
+  app's own checks decide who may give permissions.
 
 **Accepted risks and changes in behavior:**
 
@@ -102,9 +126,12 @@ rules allows it.
   bot gives someone reach across a region because of a position they hold on
   one AO, the API gives them only that AO. A region that wants the wider reach
   grants a role on the region.
-- **Assigning a position that grants permissions needs `security.manage`**,
-  so someone who assigns such positions today without it needs an admin to do
-  it.
+- **Giving permissions needs a person who holds `security.manage`.** Someone
+  who assigns permission-granting positions today without it needs an admin
+  to do it. An app that grants roles or assigns such positions as itself must
+  first move those calls to calls made on behalf of the person, and the Slack
+  bot's SLT form makes that move before any position in the map grants
+  permissions.
 - **One more query per call** for a person: their position assignments.
 - **The fixed position ids are a coupling** between the seed migration and the
   code map. Changing either means changing both.

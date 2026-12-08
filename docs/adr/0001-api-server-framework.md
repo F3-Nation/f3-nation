@@ -3,12 +3,11 @@
 - **Date:** 2026-07-09
 - **Author(s):** @taterhead247, @BigGillyStyle, @evanpetzoldt
 
-> **Amended 2026-09-26:** the Hono server does not use `hono/compress`. The
-> premise below that Next standalone compresses responses was wrong: the
-> deployed Next service served them uncompressed, and the Hono server matches
-> that. Compression also broke the map, whose `/api/orpc` proxy passed the
-> upstream `Content-Encoding` header through after its own `fetch()` had
-> already decoded the body, so browsers failed to decode the response.
+## Amendments
+
+| #   | Date       | Amended by             | What changed                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-09-26 | Correction to this ADR | The Hono server does not use `hono/compress`. The premise that Next standalone compresses responses was wrong: the deployed Next service served them uncompressed, and the Hono server matches that. Compression also broke the map, whose `/api/orpc` proxy passed the upstream `Content-Encoding` header through after its own `fetch()` had already decoded the body, so browsers failed to decode the response. |
 
 ## Context
 
@@ -116,10 +115,10 @@ independently shippable phases (epic
   ([#648](https://github.com/F3-Nation/f3-nation/issues/648)).
 - **Phase 2** — Hono app + server entry. `handleRequest` and the OpenAPI
   generator move **verbatim** to framework-neutral modules; `/health` adopts
-  the Health Contract (#634); `hono/compress` preserves the response
-  compression Next standalone provides today (Cloud Run does not compress);
-  CI runs the characterization suite against both the Next and Hono entries
-  with identical golden files
+  the Health Contract (#634); ~~`hono/compress` preserves the response
+  compression Next standalone provides today (Cloud Run does not compress);~~
+  _(see [Amendment 1](#amendments))_ CI runs the characterization suite
+  against both the Next and Hono entries with identical golden files
   ([#649](https://github.com/F3-Nation/f3-nation/issues/649)).
 - **Phase 3+4** — esbuild bundle (sharp/pino external), Dockerfile shed of all
   three Next-era hacks (replaced by functional smoke checks), unchanged Cloud
@@ -228,9 +227,10 @@ efforts (#576, #598).
   suite's cookie and precedence cases plus a transitional
   `getSessionFromHeaders`-vs-`auth()` equality test in #646, and a staging
   end-to-end gate before any framework change ships.
-- Response compression and graceful shutdown become our explicit
-  responsibility (`hono/compress`, SIGTERM handling) instead of Next
-  defaults; both are called out as acceptance criteria in #649.
+- Response compression _(see [Amendment 1](#amendments))_ and graceful
+  shutdown become our explicit responsibility (`hono/compress`, SIGTERM
+  handling) instead of Next defaults; both are called out as acceptance
+  criteria in #649.
 - Sentry span shapes change (`@sentry/node` vs Next instrumentation);
   verified on staging before cutover.
 - Known carry-overs move verbatim and are _not_ addressed by the migration:
