@@ -154,11 +154,14 @@ function mount(id?: number) {
     defaultOptions: { queries: { retry: false } },
   });
   clients.push(client);
-  return render(
-    <QueryClientProvider client={client}>
-      <AdminPositionsModal data={{ id }} />
-    </QueryClientProvider>,
-  );
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <AdminPositionsModal data={{ id }} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 beforeEach(() => {
@@ -212,6 +215,61 @@ describe("Position ID field", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("Background reloads", () => {
+  it("keeps edited fields and refreshes untouched ones", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      description: "Old description",
+      orgType: "region",
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    const { client } = mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Weasel Shaker",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "My draft" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Renamed",
+        description: "New description",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    await waitFor(() =>
+      expect(document.querySelector("textarea")?.value).toBe("New description"),
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+      "My draft",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          name: "My draft",
+          description: "New description",
+          orgType: "region",
+          orgId: 42,
+        }),
+        expect.anything(),
+      ),
+    );
   });
 });
 

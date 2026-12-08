@@ -99,14 +99,18 @@ export default function AdminPositionsModal({
         ? undefined
         : data.defaultOrgId;
 
-    form.reset({
-      id: position?.id,
-      name: position?.name ?? "",
-      description: position?.description ?? "",
-      orgId: defaultOrgId,
-      orgType: position?.orgType ?? undefined,
-      isActive: position?.isActive ?? true,
-    });
+    form.reset(
+      {
+        id: position?.id,
+        name: position?.name ?? "",
+        description: position?.description ?? "",
+        orgId: defaultOrgId,
+        orgType: position?.orgType ?? undefined,
+        isActive: position?.isActive ?? true,
+      },
+      // A different position starts a clean draft; a reload of the same one keeps edits.
+      { keepDirtyValues: form.getValues("id") === position?.id },
+    );
   }, [form, position, data.defaultOrgId]);
 
   const isEditing = !!position?.id;
