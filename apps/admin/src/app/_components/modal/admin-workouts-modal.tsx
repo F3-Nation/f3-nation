@@ -406,7 +406,9 @@ export default function AdminWorkoutsModal({
                                 return;
                               }
                               if (selectedAO.parentId != null) {
-                                form.setValue("regionId", selectedAO.parentId);
+                                form.setValue("regionId", selectedAO.parentId, {
+                                  shouldDirty: true,
+                                });
                               }
 
                               const regionId = form.getValues("regionId");
@@ -426,6 +428,7 @@ export default function AdminWorkoutsModal({
                                 form.setValue(
                                   "locationId",
                                   regionLocations?.[0]?.id ?? null,
+                                  { shouldDirty: true },
                                 );
                               }
                             }}
@@ -496,6 +499,7 @@ export default function AdminWorkoutsModal({
                                 form.setValue(
                                   "regionId",
                                   selectedLocation.regionId,
+                                  { shouldDirty: true },
                                 );
                               }
                             }}
