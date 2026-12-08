@@ -386,6 +386,9 @@ When the user's 🙋 results arrive, work out the verdict again and show it agai
 - **Hidden marker:** the line just above the signature in `summary.md` is
   `<!-- pr-local-test -->`, so the signature stays the last line. GitHub doesn't render it; triage tooling uses it to tell this
   skill's review apart from pr-review-inline's comments, which share the signature.
+  When the verdict is ❌ and a description mismatch is its only blocking problem, the line above
+  that marker is `<!-- pr-local-test:description-only -->`: `review-pr` reads it to wait for a
+  description edit instead of a push. Leave it out on every other verdict.
 
 **Older bugs become issues (drafted now, filed on "post"):** for each older bug in `notes.md`:
 

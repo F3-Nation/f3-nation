@@ -100,9 +100,9 @@ BOTS_DONE_REVIEWS="[$(review coderabbitai "$LATER"),$(review greptile-apps "$LAT
 
 # pr [key=json]...: a PR query response. Defaults: open, ready at $READY, every
 # bot done by review, updated at $LATER. Keys: state isDraft ready reviews
-# comments checks labels changes updated head.
+# comments checks labels changes updated head author.
 pr() {
-  local ready="$READY" head="$HEAD" updated="$LATER"
+  local ready="$READY" head="$HEAD" updated="$LATER" author="author"
   local state='"OPEN"' draft=false reviews="$BOTS_DONE_REVIEWS" comments='[]' checks='[]' labels='[]' changes='[]'
   local old_changes='[]' edits='[]' reviewers=""
   local kv
@@ -121,14 +121,15 @@ pr() {
       reviewers=*) reviewers="${kv#*=}" ;;
       updated=*) updated="${kv#*=}" ;;
       head=*) head="${kv#*=}" ;;
+      author=*) author="${kv#*=}" ;;
     esac
   done
-  jq -n --arg ready "$ready" --arg head "$head" --arg updated "$updated" --argjson state "$state" --argjson draft "$draft" --argjson reviews "$reviews" \
+  jq -n --arg ready "$ready" --arg head "$head" --arg updated "$updated" --arg author "$author" --argjson state "$state" --argjson draft "$draft" --argjson reviews "$reviews" \
     --argjson comments "$comments" --argjson checks "$checks" --argjson labels "$labels" --argjson changes "$changes" \
     --argjson old_changes "$old_changes" --argjson edits "$edits" --arg reviewers "$reviewers" '
     {data: {repository: {pullRequest: {
       state: $state, isDraft: $draft, createdAt: "2020-01-01T00:00:00Z", updatedAt: $updated, headRefOid: $head,
-      author: {login: "author"},
+      author: {login: $author},
       labels: {nodes: [$labels[] | {name: .}]},
       timelineItems: {nodes: [{createdAt: $ready}]},
       latestOpinionatedReviews: ([($changes[] | {author: {login: .}, state: "CHANGES_REQUESTED", commit: {oid: $head}}),
@@ -163,7 +164,7 @@ run() {
   printf '%s|exit=%s' "$(grep -vE '^  (as_of|updated_at|ready_at|head):' <<<"$out" | tr '\n' '|' | sed 's/|$//')" "$status"
 }
 state() { run "$@" | cut -d'|' -f1; }
-bot() { run | tr '|' '\n' | sed -n "s/^  bot: $1 //p"; }
+bot() { local b="$1"; shift; run "$@" | tr '|' '\n' | sed -n "s/^  bot: $b //p"; }
 ALL_DONE="  bot: coderabbitai done|  bot: greptile-apps done|  bot: qodo-code-review done"
 
 # States, in priority order.
@@ -205,6 +206,16 @@ set_prs "$(pr reviews='[]' labels='["skip-ai-review"]')"
 assert_eq "skip-ai-review turns CodeRabbit off" "skipped" "$(bot coderabbitai)"
 assert_eq "skip-ai-review turns Greptile off" "skipped" "$(bot greptile-apps)"
 assert_eq "skip-ai-review doesn't turn Qodo off" "pending" "$(bot qodo-code-review)"
+set_prs "$(pr reviews='[]' author=renovate)"
+assert_eq "Greptile, which excludes Renovate, is skipped on a Renovate PR" "skipped" "$(bot greptile-apps)"
+assert_eq "a Renovate PR still waits on CodeRabbit" "pending" "$(bot coderabbitai)"
+set_prs "$(pr reviews='[]' checks="[$(checkrun CodeRabbit IN_PROGRESS "")]")"
+assert_eq "--no-bots skips every bot, even a running CodeRabbit check" \
+  "ready|  bot: coderabbitai skipped|  bot: greptile-apps skipped|  bot: qodo-code-review skipped|  open_threads: 0|  changes_requested: none|exit=0" \
+  "$(run --no-bots)"
+set_prs "$(pr reviews='[]' changes='["alice"]')" "$(pr reviews='[]')"
+assert_eq "--no-bots keeps the author's-turn conditions" "ready" "$(state --wait ready --no-bots --timeout 2)"
+assert_eq "--no-bots waited through the change request" "2" "$(cat "$POLL_COUNT")"
 set_prs "$(pr reviews='[]' ready="$(ago 3600)")"
 assert_eq "a bot with nothing after the grace period is silent" "silent" "$(bot greptile-apps)"
 assert_eq "silent bots don't hold the PR" "ready" "$(state)"
@@ -234,8 +245,7 @@ set_prs "$(pr old_changes='["alice"]')"
 assert_eq "a change request on an older commit is answered by the push since" \
   "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|exit=0" "$(run)"
 set_prs "$(pr reviewers=150)"
-assert_eq "a reviewer list too long to read says so" \
-  "  warning: only 0 of 150 reviewers were read" "$(run | tr '|' '\n' | grep warning)"
+assert_eq "a reviewer list too long to read in full is a failed read, not ready" "|exit=1" "$(run)"
 
 # Waiting.
 set_prs "$(pr reviews='[]')" "$(pr reviews='[]')" "$(pr)"
@@ -295,13 +305,14 @@ assert_eq "checkpoints: newest complete inline run and newest local test of mine
   "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
 jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
-  body: "❌ **Needs changes before approval:** description\n\n**Description mismatch:** x\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
-echo '[]' >"$FX/reviews-comments"
-assert_eq "checkpoints: a fail asking only for a description fix needs a description edit" \
+  body: "❌ **Needs changes before approval:** description\n\n**Description mismatch:** x\n<!-- pr-local-test:description-only -->\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
+echo FAIL >"$FX/reviews-comments"
+assert_eq "checkpoints: a fail marked description-only needs a description edit, whatever its line comments" \
   "local_tested: $HEAD fail 2026-11-03T00:00:00Z description" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
-echo '[{"id": 9}]' >"$FX/reviews-comments"
-assert_eq "checkpoints: a fail with line comments as well needs code" \
+jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
+  body: "❌ **Needs changes before approval:** a failed check\n\n**Description mismatch:** x\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
+assert_eq "checkpoints: a fail with a description mismatch but no description-only marker needs code" \
   "local_tested: $HEAD fail 2026-11-03T00:00:00Z code" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
 echo '[]' >"$FX/pulls-reviews"
@@ -328,6 +339,7 @@ assert_eq "checkpoints: a failed read exits 1" "1" \
 # Usage errors.
 assert_eq "--wait takes bots or ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ci >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --head-not "$HEAD" >/dev/null 2>&1; echo $?)"
+assert_eq "--no-bots doesn't go with --checkpoints" "2" "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints --no-bots >/dev/null 2>&1; echo $?)"
 assert_eq "--edited-after needs --head-not" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --edited-after "$BEFORE" >/dev/null 2>&1; echo $?)"
 assert_eq "--idle-since takes a UTC time" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --idle-since yesterday >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not takes a full SHA" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --head-not abc >/dev/null 2>&1; echo $?)"

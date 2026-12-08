@@ -83,6 +83,9 @@ costs tokens, and report every failure in one message, then stop.
      number in the checkout's repository, so it could test, and post on, a different PR with
      the same number. Run from a checkout of `REPO` instead. A PR from a fork is fine: its base
      repository is this one;
+   - `git remote get-url origin` doesn't name `REPO` (as `github.com/<REPO>` or
+     `github.com:<REPO>`, with or without `.git`): `pr-local-test` fetches the PR from `origin`,
+     which may differ from the repository `gh` picks;
    - the PR isn't `OPEN`;
    - `author.login` is `ME`: this skill reviews other people's PRs. For your own, use
      [`deliver-issue`](../deliver-issue/SKILL.md) `--pr`;
@@ -109,21 +112,30 @@ It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
 `pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. On a local-test-only Renovate
-PR, go to [Step 5](#step-5-decide-the-next-check). Otherwise, with an inline review already on the PR, go
-to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
+PR, or with an inline review already on the PR, go to
+[Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
 ### Renovate PRs
 
 A PR whose `author.login` is `app/renovate` is a Renovate PR. It is **local-test-only** when
-none of its changed files is under `.github/`:
+none of its changed files at the head is under `.github/`:
 
 ```bash
-gh pr diff <PR> --repo <REPO> --name-only | grep -q '^\.github/' && echo full || echo local-test-only
+head="$(gh pr view <PR> --repo <REPO> --json headRefOid --jq .headRefOid)" &&
+  files="$(gh api "repos/<REPO>/pulls/<PR>/files" --paginate --jq '.[].filename')" &&
+  [ -n "$files" ] &&
+  [ "$(gh pr view <PR> --repo <REPO> --json headRefOid --jq .headRefOid)" = "$head" ] &&
+  { if grep -q '^\.github/' <<<"$files"; then echo "full $head"; else echo "local-test-only $head"; fi; } ||
+  echo unknown
 ```
 
+It names the head it read the files at. `unknown` means a read failed or the PR moved
+mid-read: run it once more, and if it is still `unknown`, stop for the reviewer. Never treat a
+failed read as local-test-only, which would skip the review.
+
 A change under `.github/` (an Actions pin, a workflow) runs in CI, where a local test can't
-exercise it, so it gets the full review like any other PR. Read this again in Step 5, since a
-later push can change the files. For a local-test-only Renovate PR, the run skips Steps 2 and 3
+exercise it, so it gets the full review like any other PR. Read this again in Step 5, and use
+it only when it names the head Step 5 read, since a later push can change the files. For a local-test-only Renovate PR, the run skips Steps 2 and 3
 and the two inline-review rows of Step 5's table: Greptile doesn't review Renovate PRs, and the
 inline review isn't run.
 
@@ -190,6 +202,8 @@ Step 2.
 
 On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. When its
 `open_threads` isn't `0`, stop for the reviewer instead of waiting: Renovate won't resolve them.
+On a local-test-only Renovate PR, add `--no-bots` to both calls: no inline review is waiting
+on the bots, so only the PR's state, its feedback and `--head-not` hold the test.
 
 ### What the wait returns
 
@@ -205,23 +219,28 @@ On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. W
 
 ## Step 5: Decide the next check
 
+Come here only from a Step 4 wait that returned `ready`, so every decision below rests on fresh
+feedback; any other path goes through Step 4 first, whose wait returns at once when nothing
+holds the PR.
+
 Run `--checkpoints` again and read the PR's head (`gh pr view <PR> --repo <REPO> --json
 headRefOid --jq .headRefOid`). Take the first row that holds:
 
-| Condition                                                                                                        | Next                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                                         |
-| `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`. If it posted comments, go back to [Step 4](#step-4-wait-for-the-authors-turn-to-end); if not, take this table again. |
-| `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                                       |
-| `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-local-test): the wait returned because a person edited the description.                                                                                |
-| `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`.                      |
-| Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                                           |
+| Condition                                                                                                        | Next                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                    |
+| `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                        |
+| `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
+| `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-local-test): the wait returned because a person edited the description.                                                           |
+| `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`. |
+| Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                      |
 
 On a Renovate PR that is still [local-test-only](#renovate-prs) at this head, skip the first two
 rows.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
-whole round of fixes at once instead of each push. When three re-reviews in a row each post new
+whole round of fixes at once instead of each push. When it posts no comments, the Step 4 wait
+after it returns at once. When three re-reviews in a row each post new
 comments, stop for the reviewer: the PR may need a conversation rather than another round.
 
 ## Step 6: Local test
@@ -250,8 +269,13 @@ PR, there is none). Run `pr-local-test` on PR
 
 Running a PR's code puts it on the reviewer's machine, so the reviewer decides for a PR the
 skill gates: when the sub-agent returns a gated plan, [stop for the reviewer](#stop-for-the-reviewer)
-with its plan and safety summary. When it returns 🙋 checks, stop with their steps and URLs. In
-both cases send the reviewer's answer back to the same sub-agent (in Claude Code, `SendMessage`
+with its plan and safety summary. When it returns 🙋 checks, stop with their steps and URLs.
+
+Before sending a gated go-ahead on, read the PR again
+(`gh pr view <PR> --repo <REPO> --json state,headRefOid`): the reviewer may answer hours later.
+When it is no longer `OPEN`, tell the sub-agent to run `down` on its run and go to
+[Finish](#finish). When its head isn't `SHA`, tell the sub-agent to run `down` and return
+"head moved". Otherwise, and for 🙋 outcomes, send the reviewer's answer back to the same sub-agent (in Claude Code, `SendMessage`
 to it) so it carries on from where it stopped. An agent that can't continue a sub-agent runs
 `pr-local-test` in this session instead.
 
