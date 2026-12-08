@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import { and, asc, eq, inArray, ne, schema } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
-import { ATTENDANCE_TYPE_IDS } from "@acme/shared/app/constants";
 import { AttendanceType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 
@@ -14,16 +13,6 @@ import {
 import { getPgError } from "../lib/user";
 import { logError } from "../logger";
 import { protectedProcedure } from "../shared";
-
-/**
- * The `attendance_types` row each `attendance.attendance_type` value stands
- * for, used to write the matching `attendance_x_attendance_types` link row.
- */
-const LINK_TYPE_IDS = {
-  pax: ATTENDANCE_TYPE_IDS.PAX,
-  q: ATTENDANCE_TYPE_IDS.Q,
-  co_q: ATTENDANCE_TYPE_IDS.COQ,
-} as const satisfies Record<AttendanceType, number>;
 
 /** What each attendance type means, for the API docs. */
 const ATTENDANCE_TYPE_MEANINGS = {
@@ -73,23 +62,12 @@ function rejectAttendanceTypeIds<T extends z.ZodObject>(schema: T) {
 type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
 
 /**
- * Sets a record's type in `attendance.attendance_type` and leaves exactly one
- * matching `attendance_x_attendance_types` row, so the sync trigger, which
- * derives the column from the link rows, agrees with it (ADR 0007).
+ * Sets a record's type in `attendance.attendance_type`, writing only when it
+ * changes, so an unchanged type keeps its row and `updated` timestamp.
  *
- * Call it inside a transaction. It first locks the attendance row FOR
- * UPDATE, the one mode that conflicts with the FOR KEY SHARE lock a link-row
- * write takes on its parent, so concurrent type writes to one record run one
- * after another instead of interleaving their link inserts, deletes and
- * column update. Returns false, writing nothing, when the record no longer
- * exists.
- *
- * The new link row goes in before the others are deleted: deleting first
- * would leave no link rows, and the trigger would set the record to `pax`
- * and back again, writing extra audit-history entries. While the trigger
- * exists, it has set the column from the link rows by the time the delete
- * finishes, so the final UPDATE writes only when the link rows already
- * matched and the column was out of step with them.
+ * Call it inside a transaction. It locks the attendance row FOR UPDATE, so
+ * the record can't be deleted before the transaction ends. Returns false,
+ * writing nothing, when the record no longer exists.
  */
 async function writeAttendanceType(
   db: AttendanceWriter,
@@ -102,22 +80,6 @@ async function writeAttendanceType(
     .where(eq(schema.attendance.id, attendanceId))
     .for("update");
   if (!locked) return false;
-
-  const linkTypeId = LINK_TYPE_IDS[attendanceType];
-
-  await db
-    .insert(schema.attendanceXAttendanceTypes)
-    .values({ attendanceId, attendanceTypeId: linkTypeId })
-    .onConflictDoNothing();
-
-  await db
-    .delete(schema.attendanceXAttendanceTypes)
-    .where(
-      and(
-        eq(schema.attendanceXAttendanceTypes.attendanceId, attendanceId),
-        ne(schema.attendanceXAttendanceTypes.attendanceTypeId, linkTypeId),
-      ),
-    );
 
   await db
     .update(schema.attendance)
@@ -180,11 +142,6 @@ async function upsertAttendance(
       message: "Failed to create attendance record",
     });
   }
-
-  await db.insert(schema.attendanceXAttendanceTypes).values({
-    attendanceId: created.id,
-    attendanceTypeId: LINK_TYPE_IDS[attendanceType],
-  });
 
   return created.id;
 }
@@ -510,8 +467,6 @@ export const attendanceRouter = {
 
       const attendanceIds = actualAttendance.map((a) => a.id);
 
-      // Their attendance_x_attendance_types rows go with them by ON DELETE
-      // CASCADE.
       const deleted = await ctx.db
         .delete(schema.attendance)
         .where(inArray(schema.attendance.id, attendanceIds))

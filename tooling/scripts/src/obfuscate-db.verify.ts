@@ -104,7 +104,6 @@ const KEPT_TABLES = [
   "update_requests",
   "positions",
   "event_types",
-  "attendance_types",
   "event_tags",
 ];
 
@@ -949,16 +948,14 @@ async function verifySnapshotMode(
         INSERT INTO event_instances_x_event_types (event_instance_id, event_type_id)
         SELECT ${row.id}, min(id) FROM event_types`;
       const [att] = await snap<{ id: number }[]>`
-        INSERT INTO attendance (user_id, event_instance_id, is_planned, meta)
-        SELECT min(id), ${row.id}, false,
+        INSERT INTO attendance (user_id, event_instance_id, is_planned,
+          attendance_type, meta)
+        SELECT min(id), ${row.id}, false, 'q',
           '{"note": "Jane Smith carpools from 123 Main Street"}'::jsonb
         FROM users
         RETURNING id`;
       if (!att) throw new Error("Harness bug: could not plant attendance");
       plantedAttendance.set(offset, att.id);
-      await snap`
-        INSERT INTO attendance_x_attendance_types (attendance_id, attendance_type_id)
-        SELECT ${att.id}, min(id) FROM attendance_types`;
     }
     // The local seed has no achievements, so plant one to award.
     const [award] = await snap<{ n: number }[]>`
@@ -1151,18 +1148,17 @@ async function verifySnapshotMode(
       plantedAttendance.get(-WINDOW_BACK),
       plantedAttendance.get(WINDOW_AHEAD),
     ];
-    const attSurvivors = await snap<{ id: number; types: number }[]>`
-      SELECT a.id, (SELECT count(*)::int FROM attendance_x_attendance_types x
-                    WHERE x.attendance_id = a.id) AS types
+    const attSurvivors = await snap<{ id: number; type: string }[]>`
+      SELECT a.id, a.attendance_type::text AS type
       FROM attendance a WHERE a.id IN ${snap(attIds)} ORDER BY a.id`;
     // The local seed has no attendance, so only the two kept edge rows may
     // remain: not the outside-window rows, nor those on private instances.
     const [attTotal] = await snap<{ n: number }[]>`
       SELECT count(*)::int AS n FROM attendance`;
     check(
-      "snapshot trim keeps attendance only on kept instances, with its types",
+      "snapshot trim keeps attendance only on kept instances, with its type",
       attSurvivors.length === 2 &&
-        attSurvivors.every((r, i) => r.id === keptAtt[i] && r.types === 1) &&
+        attSurvivors.every((r, i) => r.id === keptAtt[i] && r.type === "q") &&
         attTotal?.n === 2,
       `${attSurvivors.length}/2 edge rows kept, ${attTotal?.n ?? "?"} attendance row(s) left in all (expected 2)`,
     );
@@ -1275,14 +1271,13 @@ async function verifySnapshotMode(
     );
     const attendanceTables = [
       "public.attendance",
-      "public.attendance_x_attendance_types",
       "public.achievements_x_users",
     ];
     const emptyAttendance = attendanceTables.filter(
       (t) => !shipped.tables[t]?.rows,
     );
     check(
-      "the manifest lists attendance, its types and awards, with rows",
+      "the manifest lists attendance and awards, with rows",
       emptyAttendance.length === 0,
       emptyAttendance.length === 0
         ? attendanceTables
@@ -1451,7 +1446,6 @@ async function verifySnapshotMode(
     let attFloorError = "";
     try {
       await attReserved`BEGIN`;
-      // attendance_x_attendance_types cascades with it.
       await attReserved`DELETE FROM attendance`;
       await publishSnapshot({
         sql: attReserved,
@@ -2098,7 +2092,7 @@ async function main(): Promise<void> {
             AND NOT t.tgisinternal AND t.tgenabled = 'O') AS triggers`;
     check(
       "audit helpers and enabled source triggers retained",
-      auditStructure?.functions === 3 && auditStructure.triggers === 26,
+      auditStructure?.functions === 3 && auditStructure.triggers === 24,
       `${auditStructure?.functions ?? "?"} helpers, ${auditStructure?.triggers ?? "?"} enabled triggers`,
     );
     // Prove capture still works after the purge. Roll back both the source
