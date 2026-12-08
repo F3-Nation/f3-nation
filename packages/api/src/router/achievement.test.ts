@@ -287,6 +287,46 @@ describe("Achievement Router", () => {
       });
     });
 
+    it("lets a nation-wide achievement filter on an AO in any region", async () => {
+      const region = await createOrg("region");
+      const ao = await createOrg("ao", { parentId: region.id });
+      await mockAuthWithSession(await createAdminSession());
+      const autoFilters = { include: [{ ao_org_id: ao.id }] };
+
+      const { achievement } = await createTestClient().achievement.crupdate({
+        name: `Nation AO ${uniqueId()}`,
+        specificOrgId: null,
+        ...autoFields,
+        autoFilters,
+      });
+      createdAchievementIds.push(achievement.id);
+
+      expect(await readAchievement(achievement.id)).toMatchObject({
+        specificOrgId: null,
+        autoFilters,
+      });
+    });
+
+    it("accepts an AO under an org between it and the region", async () => {
+      const region = await createOrg("region");
+      const between = await createOrg("area", { parentId: region.id });
+      const ao = await createOrg("ao", { parentId: between.id });
+      await editorOf(region);
+      const autoFilters = { include: [{ ao_org_id: ao.id }] };
+
+      const { achievement } = await createTestClient().achievement.crupdate({
+        name: `Nested AO ${uniqueId()}`,
+        specificOrgId: region.id,
+        ...autoFields,
+        autoFilters,
+      });
+      createdAchievementIds.push(achievement.id);
+
+      expect((await readAchievement(achievement.id))?.autoFilters).toEqual(
+        autoFilters,
+      );
+    });
+
     it("stores an automatic achievement with filters on the region's own and nation-wide types and tags", async () => {
       const region = await createOrg("region");
       const ao = await createOrg("ao", { parentId: region.id });

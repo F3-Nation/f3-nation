@@ -7,6 +7,7 @@ import { AchievementCadence, EventCategory } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { Permission } from "@acme/shared/app/permissions";
 
+import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import type { Context } from "../shared";
 import { permissionProcedure, protectedProcedure } from "../shared";
 
@@ -164,8 +165,8 @@ const assertImageUrl = (
 
 /**
  * Event types and tags must be active and nation-wide or the achievement's
- * region's own; an AO must be active and, for a region's achievement, in that
- * region. A nation-wide achievement may use only nation-wide types and tags.
+ * region's own; an AO must be active and, for a region's achievement, somewhere
+ * below that region. A nation-wide achievement may use only nation-wide types and tags.
  */
 const assertFilterReferences = async (
   ctx: Context,
@@ -224,6 +225,8 @@ const assertFilterReferences = async (
   }
 
   if (aoIds.length) {
+    const regionOrgIds =
+      orgId === null ? null : await getDescendantOrgIds(ctx.db, [orgId]);
     const rows = await ctx.db
       .select({ id: schema.orgs.id })
       .from(schema.orgs)
@@ -232,7 +235,9 @@ const assertFilterReferences = async (
           inArray(schema.orgs.id, aoIds),
           eq(schema.orgs.orgType, "ao"),
           eq(schema.orgs.isActive, true),
-          orgId === null ? undefined : eq(schema.orgs.parentId, orgId),
+          regionOrgIds === null
+            ? undefined
+            : inArray(schema.orgs.id, regionOrgIds),
         ),
       );
     const usable = new Set(rows.map((r) => r.id));
