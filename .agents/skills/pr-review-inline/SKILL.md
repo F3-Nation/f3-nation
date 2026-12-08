@@ -135,7 +135,7 @@ cd "$WORKTREE_PATH"
 ```
 
 - **Verify the revision:** assert `git rev-parse HEAD` == `HEAD_SHA` (from Step 1). If they
-  differ, remove the worktree (Step 10's cleanup command) and abort — do not review the wrong
+  differ, remove the worktree (Step 10's cleanup commands) and abort — do not review the wrong
   revision.
 - `git merge-tree --write-tree` exits 0 for a clean merge and 1 for conflicts (listing the
   files). Exit 1 is a result, not a failure: record it and keep going. Any other exit status
@@ -491,19 +491,26 @@ and record it for the report — never let one bad line abort the whole run.
 ## Step 10 — Cleanup and report
 
 Remove the worktree and return to your original directory, then report — do not post the report
-to GitHub. Run the removal as its **own command**, from the original checkout:
+to GitHub. Cleanup is two or three separate commands, never chained into one (see Harness
+notes). First, return to the original checkout and remove the worktree and this run's refs:
 
 ```bash
 cd "$ORIGINAL_CWD"
 git worktree remove --force "$WORKTREE_PATH"
-rmdir "$WORKTREE_PARENT"
 git update-ref -d "$REF"
 git update-ref -d "$REF-base"
 git worktree list
 ```
 
+Then, as its own command, run after the first one has finished, remove the now-empty parent
+directory:
+
+```bash
+rmdir "$WORKTREE_PARENT"
+```
+
 Only if `git worktree remove` actually **failed** (e.g. a reviewer left build artifacts behind),
-run this as a separate, second command:
+run this instead of the `rmdir`, also as its own command:
 
 ```bash
 rm -rf "$WORKTREE_PARENT"
@@ -511,7 +518,8 @@ git worktree prune
 ```
 
 If removal is still refused, don't work around it. Say which path is left behind and give the
-user the exact `git worktree remove --force <path>` command.
+user the exact command that removes it (`git worktree remove --force <path>`, or
+`rmdir <path>` for an empty parent directory).
 
 **Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path) and every lane was
 reviewed, append one line, even when zero comments were posted:
@@ -545,9 +553,13 @@ Agent sandboxes differ; these are the known traps.
   is silently undone after the command, so every later step runs in the wrong place.
   `mktemp -d /tmp/pr-review.XXXXXX` avoids it, and the template form works with both BSD and
   GNU `mktemp`.
-- **Worktree removal:** Claude Code refuses an `rm -rf` of a directory the session has `cd`'d
-  into, and refuses the _whole_ command when it is chained (`git worktree remove … || rm -rf …`),
-  so the worktree is left behind. Keep the two as separate commands, run after `cd` back.
+- **Worktree removal:** a command that ends inside the worktree (Step 2's `cd`) makes the
+  worktree Claude Code's working directory. Claude Code then refuses to `rmdir` or `rm -rf` that
+  directory or any directory above it without a person's approval. It refuses the _whole_
+  command that contains the removal, so nothing chained with it runs either. The working
+  directory only moves back once a command that `cd`s out has finished. So the `cd` back and
+  `git worktree remove` go in one command, and the `rmdir` or `rm -rf` of `$WORKTREE_PARENT`
+  in a later command of its own; then neither needs approval.
 - **Shell functions:** `PATH` doesn't reliably reach function scope in every sandbox, so a
   posting function can fail every call at once. Use plain sequential commands.
 - **Inline-comment tools:** if the agent has a dedicated inline-comment tool (e.g.
