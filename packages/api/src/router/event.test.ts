@@ -25,6 +25,7 @@ vi.mock("../lib/first-event-service", () => ({
 }));
 
 import { eq, inArray, schema, sql } from "@acme/db";
+import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { waitForEventRegionNotificationTasks } from "./event";
 import {
@@ -1712,7 +1713,16 @@ describe("Event Router", () => {
             // @ts-expect-error -- a review date can be replaced but never removed
             lastAnnualReview: null,
           }),
-        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [
+              expect.objectContaining({
+                message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+              }),
+            ],
+          },
+        });
 
         expect(await storedReview(input.id)).toBe("2025-01-01");
       });

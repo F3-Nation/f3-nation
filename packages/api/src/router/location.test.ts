@@ -18,6 +18,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import { eq, schema, sql } from "@acme/db";
+import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   cleanup,
@@ -724,7 +725,16 @@ describe("Location Router", () => {
             // @ts-expect-error -- a review date can be replaced but never removed
             lastAnnualReview: null,
           }),
-        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [
+              expect.objectContaining({
+                message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+              }),
+            ],
+          },
+        });
 
         expect(await storedReview(location.id)).toBe("2025-01-01");
       });
