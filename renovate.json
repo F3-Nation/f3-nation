@@ -39,6 +39,7 @@
     {
       "description": "Group first-party GitHub Actions (actions/*); auto-merge minor and patch — low supply-chain risk",
       "groupName": "GitHub Actions (first-party)",
+      "groupSlug": "github-actions-first-party",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchPackageNames": ["actions/*"],
@@ -48,6 +49,7 @@
     {
       "description": "Group third-party GitHub Actions; require manual review — these run with deploy secrets",
       "groupName": "GitHub Actions (third-party)",
+      "groupSlug": "github-actions-third-party",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchPackageNames": ["!actions/*"]
