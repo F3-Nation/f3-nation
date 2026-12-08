@@ -424,11 +424,13 @@ classify='
            else [$rows[] | select(length > $col) | .[$col]
              | select(. != "Result" and (test("^:?-+:?$") | not))] end) as $results
       # A ❌ asks only for a description edit when it reports a mismatch, every check it ran
-      # passed or was covered by automated tests (a ⚠️ can be the blocking error), and it names
-      # no 🔴 or 🟠 problem. A report without its table never qualifies.
+      # passed or was covered by automated tests (a ⚠️ can be the blocking error), and no line
+      # outside the table names a 🔴 or 🟠 problem. A report without its table never qualifies.
       | ($localFailed and $mismatchReported and ($results | length) > 0
           and all($results[]; test("^(✅|➖)"))
-          and ($lastLocalBody | test("🔴|🟠") | not)) as $descriptionOnly
+          and ([$lastLocalBody | split("\n")[] | select(startswith("|") | not)
+               | select(test("^[#>*\\s-]*(🔴|🟠)|Problems caused by this PR"))] | length == 0))
+        as $descriptionOnly
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
       # Only a hand-recorded `mark` made after that report clears it: the skill logs every run,
       # held ones included, just after posting the report.

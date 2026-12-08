@@ -371,6 +371,10 @@ jq -n '
       | .reviews.nodes = [inline_review, failed_mismatch_body(
           "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Accepts `a \\| b` | ✅ Passed | |\n")]
       | edited_after_report),
+    (pr(108; "failed only on the description, a passing row'"'"'s notes show 🔴, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Overdue | ✅ Passed | The 🔴 dot appears. |\n")]
+      | edited_after_report),
     (pr(106; "failed only on the description, bot edits since, older edits cut off"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
       | .descriptionEdits = {pageInfo: {hasNextPage: true},
@@ -555,6 +559,7 @@ assert_eq "a ❌ in a passing row's notes doesn't count as a failed check" "MANU
 assert_eq "a named 🟠 problem still waits on a push after a description edit" \
   "local test asked for changes; waiting on a push" "$(note_of 105)"
 assert_eq "an escaped pipe in a check name doesn't shift the Result column" "MANUAL" "$(bucket_of 107)"
+assert_eq "a 🔴 in a passing row's notes isn't a named problem" "MANUAL" "$(bucket_of 108)"
 assert_eq "cut-off edit history doesn't answer a description-only failure" "LOCAL" "$(bucket_of 106)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 106 authorOwes)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
