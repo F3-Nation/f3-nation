@@ -3648,6 +3648,14 @@ describe("Event Instance Router", () => {
         .returning();
       qLookupUserIds.push(namelessQ!.id);
       await attend(namelessQEvent.id, namelessQ!.id, "q");
+      // A profile can also save an empty F3 name.
+      const emptyNameQEvent = await createInstance(ao.id, startDate);
+      const [emptyNameQ] = await db
+        .insert(schema.users)
+        .values({ email: `q-lookup-${uniqueId()}@example.com`, f3Name: "" })
+        .returning();
+      qLookupUserIds.push(emptyNameQ!.id);
+      await attend(emptyNameQEvent.id, emptyNameQ!.id, "q");
       const open = await createInstance(ao.id, startDate);
 
       const result =
@@ -3664,9 +3672,11 @@ describe("Event Instance Router", () => {
         regionOrgId: region.id,
         startDate,
       });
-      expect(
-        all.events.find((e) => e.id === namelessQEvent.id)?.plannedQs,
-      ).toBe("Unnamed");
+      for (const event of [namelessQEvent, emptyNameQEvent]) {
+        expect(all.events.find((e) => e.id === event.id)?.plannedQs).toBe(
+          "Unnamed",
+        );
+      }
     });
 
     it("calendarHomeSchedule counts only planned attendance", async () => {

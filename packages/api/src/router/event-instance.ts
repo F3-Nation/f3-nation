@@ -1512,7 +1512,7 @@ export const eventInstanceRouter = {
                 .string()
                 .nullable()
                 .describe(
-                  'F3 names of the planned Q and Co-Qs, comma-separated, with "Unnamed" for one who has no F3 name; null only when the event has no planned Q or Co-Q',
+                  'F3 names of the planned Q and Co-Qs, comma-separated, with "Unnamed" for one whose F3 name is missing or empty; null only when the event has no planned Q or Co-Q',
                 ),
               userAttending: z
                 .boolean()
@@ -1672,7 +1672,7 @@ export const eventInstanceRouter = {
             )}
           )`,
           plannedQs: sql<string | null>`(
-            SELECT string_agg(COALESCE(u.f3_name, 'Unnamed'), ', ')
+            SELECT string_agg(COALESCE(NULLIF(u.f3_name, ''), 'Unnamed'), ', ')
             FROM attendance a
             JOIN users u ON u.id = a.user_id
             WHERE a.event_instance_id = ${instanceId}
