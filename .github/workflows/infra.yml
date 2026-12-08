@@ -26,11 +26,12 @@ on:
 permissions:
   contents: read
 
-# Drift runs queue one at a time, so a slower, older plan can't report after a
-# newer one and close or reopen the drift issue with a stale result. PR and
-# push checks queue per ref.
+# Drift runs from main queue one at a time, so a slower, older plan can't
+# report after a newer one and close or reopen the drift issue with a stale
+# result. Every other run, including a manual run from a branch, which runs no
+# drift job, queues per ref, so it can't displace a pending drift run.
 concurrency:
-  group: infra-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'drift' || github.ref }}
+  group: infra-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'drift' || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -117,14 +118,17 @@ jobs:
           dir="infra/${ROOT}"
           # The step's shell runs with errexit, so each exit code is captured
           # on the same line or bash would stop before recording a result.
+          log="${RUNNER_TEMP}/plan.json"
           code=0
           if tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
-            tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -out=tfplan >/dev/null 2>&1 || code=$?
+            tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -json -out=tfplan >"${log}" 2>/dev/null || code=$?
           else
+            # init has no -json output, so its failure gets a fixed line.
             code=1
+            echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}' >"${log}"
           fi
           status=0
-          result="$(bash infra/scripts/drift-result.sh "${dir}" "${code}" tfplan "${GITHUB_STEP_SUMMARY}")" || status=$?
+          result="$(bash infra/scripts/drift-result.sh "${dir}" "${code}" tfplan "${GITHUB_STEP_SUMMARY}" "${log}")" || status=$?
           echo "${ROOT}=${result:-error}" >>"$GITHUB_OUTPUT"
           exit "${status}"
 
@@ -146,6 +150,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          # Every root in the drift job's matrix, so one that died before
+          # reporting a result still shows in the issue.
+          ROOTS: '["bootstrap"]'
           RESULTS: ${{ toJSON(needs.drift.outputs) }}
           JOB_RESULT: ${{ needs.drift.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

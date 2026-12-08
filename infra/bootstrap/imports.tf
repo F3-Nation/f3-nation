@@ -27,18 +27,7 @@ import {
 }
 
 import {
-  for_each = toset([
-    "cloudresourcemanager.googleapis.com",
-    "iam.googleapis.com",
-    "iamcredentials.googleapis.com",
-    "logging.googleapis.com",
-    "monitoring.googleapis.com",
-    "serviceusage.googleapis.com",
-    "storage-api.googleapis.com",
-    "storage-component.googleapis.com",
-    "storage.googleapis.com",
-    "sts.googleapis.com",
-  ])
-  to = module.project.google_project_service.this[each.value]
-  id = "f3-github/${each.value}"
+  for_each = local.services
+  to       = module.project.google_project_service.this[each.value]
+  id       = "${local.project_id}/${each.value}"
 }

@@ -7,16 +7,8 @@ locals {
   project_id = "f3-github"
   repo       = "F3-Nation/f3-nation"
 
-  # GitHub puts the environment a job runs in into its OIDC subject, so each
-  # account trusts exactly one environment's jobs.
-  subject_prefix = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github_actions.name}/subject/repo:${local.repo}:environment"
-}
-
-module "project" {
-  source = "../modules/project"
-
-  project_id = local.project_id
-  services = [
+  # Read by the module and by imports.tf, so the two can't drift apart.
+  services = toset([
     "cloudresourcemanager.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
@@ -27,7 +19,18 @@ module "project" {
     "storage-component.googleapis.com",
     "storage.googleapis.com",
     "sts.googleapis.com",
-  ]
+  ])
+
+  # GitHub puts the environment a job runs in into its OIDC subject, so each
+  # account trusts exactly one environment's jobs.
+  subject_prefix = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github_actions.name}/subject/repo:${local.repo}:environment"
+}
+
+module "project" {
+  source = "../modules/project"
+
+  project_id = local.project_id
+  services   = local.services
   iam_bindings = {
     # A group, so more than one person can apply this stack, and changing who
     # owns the project is a change to the group rather than to this policy.

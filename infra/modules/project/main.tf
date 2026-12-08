@@ -40,8 +40,8 @@ data "external" "enabled_services" {
 }
 
 # Listing accounts needs the IAM API, and accounts exist whether or not it is
-# enabled, so a disabled IAM API can't mean "none": the account check fails
-# unless the config enables it, and only the plan whose apply enables it
+# enabled, so a disabled IAM API can't mean "none": the iam_api_enabled check
+# warns unless the config enables it, and only the plan whose apply enables it
 # skips listing them.
 data "google_service_accounts" "live" {
   project = var.project_id

@@ -25,7 +25,8 @@ to run them: [`README.md`](README.md).
   `prefix`, and commit its `.terraform.lock.hcl` locked for `linux_amd64`,
   `darwin_arm64` and `darwin_amd64`
   (`tofu providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`).
-- Add each new root to the `drift` job's `matrix.root` and `outputs` in
+- Add each new root to the `drift` job's `matrix.root` and `outputs`, and to
+  the `drift-issue` job's `ROOTS`, in
   [`.github/workflows/infra.yml`](../.github/workflows/infra.yml).
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its
   `tests/` directory with mocked providers.

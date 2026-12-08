@@ -77,8 +77,8 @@ offender, while a project has an enabled API, a service account, a Secret
 Manager secret or a Cloud Storage bucket that its stack doesn't declare. The
 warning doesn't block an apply. Import each one into the stack or delete it.
 Listing service accounts needs the IAM API, so every stack declares
-`iam.googleapis.com` in its services; the account check warns while that API is
-neither enabled nor declared.
+`iam.googleapis.com` in its services; while that API is neither enabled nor
+declared, the `iam_api_enabled` check warns that accounts weren't checked.
 
 To delete a managed account, secret or bucket, remove its resource block, its
 `import` block if it has one, and its name from the stack's list
@@ -109,9 +109,13 @@ Then bring the stack back in line before anyone next applies it:
 ## Bootstrapping a new state bucket
 
 The state bucket has to exist before `bootstrap/` can store its own state in
-it. To rebuild the state after the bucket is lost (the `f3-github` project and
-its Workload Identity pool and provider must still exist), as a project owner
-on `f3-github`:
+it. To rebuild the state after the bucket is lost, as a project owner on
+`f3-github`, run the commands below. Everything else
+[`bootstrap/imports.tf`](bootstrap/imports.tf) imports must still exist: the
+`f3-github` project, its Workload Identity pool and provider, the `tofu-plan`
+account and its APIs. An `import` block for something that no longer exists
+fails the plan, so comment out the block of anything that is gone and the
+apply creates it.
 
 ```bash
 gcloud storage buckets create gs://f3-tofu-state \
