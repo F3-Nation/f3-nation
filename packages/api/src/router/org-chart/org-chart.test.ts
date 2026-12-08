@@ -610,6 +610,18 @@ describe("Org Chart Router", () => {
           2,
         );
 
+        // An inactive region named next to an active one adds nothing: not
+        // even the AO-level positions it owns.
+        const withClosed = await createTestClient().orgChart.leadershipAos({
+          regionIds: [region.id, closed.id],
+        });
+        expect(
+          withClosed.positions.filter((p) => p.name.endsWith(tag)),
+        ).toEqual(aos.positions.filter((p) => p.name.endsWith(tag)));
+        expect(withClosed.positions.some((p) => p.id === created[6]!.id)).toBe(
+          false,
+        );
+
         const result = await createTestClient().orgChart.leadership();
         const mine = result.positions.filter((p) => p.name.endsWith(tag));
         expect(mine).toEqual(

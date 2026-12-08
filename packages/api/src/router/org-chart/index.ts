@@ -696,7 +696,12 @@ export const orgChartRouter = {
         .from(schema.orgs)
         .where(and(inRegions, orgAndAncestorsAreActive(schema.orgs.id)));
       if (orgs.length === 0) return { orgs, positions: [], leaders: [] };
-      const owners = new Set([...input.regionIds, ...orgs.map((o) => o.id)]);
+      // Owners come from the active AOs and their regions (active, since an
+      // AO is only listed when all its ancestors are), never from the raw
+      // input: an inactive region's positions must not leak.
+      const owners = new Set(
+        orgs.flatMap((o) => (o.parentId == null ? [o.id] : [o.id, o.parentId])),
+      );
 
       const positions = (
         await ctx.db
