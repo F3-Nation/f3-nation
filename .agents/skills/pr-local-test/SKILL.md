@@ -454,8 +454,8 @@ jq -n --arg sha "<tested_sha>" --rawfile body "$RUN/summary.md" \
 gh api repos/{owner}/{repo}/pulls/<N>/reviews --input "$RUN/review.json"
 ```
 
-Read `headRefOid` again just before that `gh api` call. If it no longer equals `tested_sha`,
-don't submit: ask, as above.
+Read `headRefOid` again just before that `gh api` call. It must equal `tested_sha`, or the head
+the user saw when they chose "post anyway". If it doesn't, don't submit: ask again.
 
 Always use `event: "COMMENT"`; never approve or request changes. The summary's recommendation
 line is advice only.
@@ -476,7 +476,8 @@ with the reason.
 
 1. Copy anything from `$RUN/evidence/` the user asked to keep; the next step deletes it.
 2. If testing ran and `PR_TRIAGE_LEDGER` is set (a file path), record it there, whether or
-   not the review was posted:
+   not the review was posted, unless the PR's head moved since the test and the review wasn't
+   posted: triage reads any row as a finished local test of the PR, whatever commit it names.
    ```bash
    [ -n "${PR_TRIAGE_LEDGER:-}" ] && mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")" && \
      printf '%s\t%s\t%s\t%s\t%s\n' "{owner}/{repo}" "<N>" pr-local-test "$(jq -r .tested_sha $RUN/state.json)" \
