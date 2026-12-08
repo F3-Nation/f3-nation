@@ -178,7 +178,7 @@ describe("Achievement Router", () => {
         name: `D other ${tag}`,
         specificOrgId: otherRegion.id,
       });
-      await mockAuthWithSession(createNoPermissionSession());
+      await editorOf(region);
 
       const result = await createTestClient().achievement.byOrgId({
         orgId: region.id,
@@ -193,6 +193,28 @@ describe("Achievement Router", () => {
       });
       expect(regionOnly.achievements.map((a) => a.id)).toEqual([own.id]);
     });
+
+    it("refuses a caller without the permission on the org", async () => {
+      const region = await createOrg("region");
+      const otherRegion = await createOrg("region");
+
+      await editorOf(otherRegion);
+      await expect(
+        createTestClient().achievement.byOrgId({ orgId: region.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+      await mockAuthWithSession(createNoPermissionSession());
+      await expect(
+        createTestClient().achievement.byOrgId({ orgId: region.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
+    it("returns NOT_FOUND for a missing org", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      await expect(
+        createTestClient().achievement.byOrgId({ orgId: 2147483000 }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
   });
 
   describe("byId", () => {
@@ -203,7 +225,7 @@ describe("Achievement Router", () => {
         ...autoFields,
         autoFilters: { include: [{ first_f_ind: 1 }] },
       });
-      await mockAuthWithSession(createNoPermissionSession());
+      await editorOf(region);
 
       const { achievement } = await createTestClient().achievement.byId({
         id: row.id,
@@ -228,13 +250,43 @@ describe("Achievement Router", () => {
         specificOrgId: region.id,
         isActive: false,
       });
-      await mockAuthWithSession(createNoPermissionSession());
+      await editorOf(region);
 
       const { achievement } = await createTestClient().achievement.byId({
         id: row.id,
       });
 
       expect(achievement).toMatchObject({ id: row.id, isActive: false });
+    });
+
+    it("refuses another region's achievement to a caller without the permission on its org", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+
+      await editorOf(await createOrg("region"));
+      await expect(
+        createTestClient().achievement.byId({ id: row.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+      await mockAuthWithSession(createNoPermissionSession());
+      await expect(
+        createTestClient().achievement.byId({ id: row.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
+    it("returns a nation-wide achievement to an editor of any region, not to a caller without the permission", async () => {
+      const row = await insertAchievement({ specificOrgId: null });
+
+      await editorOf(await createOrg("region"));
+      const { achievement } = await createTestClient().achievement.byId({
+        id: row.id,
+      });
+      expect(achievement).toMatchObject({ id: row.id, specificOrgId: null });
+
+      await mockAuthWithSession(createNoPermissionSession());
+      await expect(
+        createTestClient().achievement.byId({ id: row.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
 
     it("refuses an anonymous caller on both reads", async () => {
@@ -251,7 +303,7 @@ describe("Achievement Router", () => {
     });
 
     it("returns NOT_FOUND for a missing id", async () => {
-      await mockAuthWithSession(createNoPermissionSession());
+      await editorOf(await createOrg("region"));
       await expect(
         createTestClient().achievement.byId({ id: 2147483000 }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });

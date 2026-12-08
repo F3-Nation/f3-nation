@@ -9,7 +9,7 @@ import { Permission } from "@acme/shared/app/permissions";
 
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import type { Context } from "../shared";
-import { permissionProcedure, protectedProcedure } from "../shared";
+import { permissionProcedure } from "../shared";
 
 /** The metrics the automatic award job can count. */
 const THRESHOLD_TYPES = ["posts", "qs", "unique_aos", "posts_at_ao"] as const;
@@ -294,7 +294,7 @@ const crupdateInputSchema = z.object({
 });
 
 export const achievementRouter = {
-  byOrgId: protectedProcedure
+  byOrgId: permissionProcedure(Permission.EntitiesManage)
     .input(
       z.object({
         orgId: z.coerce.number().int().min(1).max(2147483647),
@@ -317,6 +317,14 @@ export const achievementRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
+      const [org] = await ctx.db
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, input.orgId));
+      if (!org) {
+        throw new ORPCError("NOT_FOUND", { message: "Organization not found" });
+      }
+      await ctx.assertPermissionsOnOrg(org.id);
       const achievements = await ctx.db
         .select(achievementColumns)
         .from(schema.achievements)
@@ -335,7 +343,7 @@ export const achievementRouter = {
       return { achievements };
     }),
 
-  byId: protectedProcedure
+  byId: permissionProcedure(Permission.EntitiesManage)
     .input(z.object({ id: z.coerce.number().int().min(1).max(2147483647) }))
     .route({
       method: "GET",
@@ -352,6 +360,11 @@ export const achievementRouter = {
         .where(eq(schema.achievements.id, input.id));
       if (!achievement) {
         throw new ORPCError("NOT_FOUND", { message: "Achievement not found" });
+      }
+      // A nation-wide achievement is in every org's list, so the procedure's
+      // check (the permission on some org) is enough to read one.
+      if (achievement.specificOrgId !== null) {
+        await ctx.assertPermissionsOnOrg(achievement.specificOrgId);
       }
       return { achievement };
     }),

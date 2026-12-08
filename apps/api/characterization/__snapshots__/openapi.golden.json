@@ -2556,7 +2556,7 @@
         ]
       },
       "get": {
-        "description": "One achievement, active or deleted",
+        "description": "One achievement, active or deleted\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "achievement.byId",
         "parameters": [
           {
@@ -2718,12 +2718,15 @@
         "summary": "Get an achievement",
         "tags": [
           "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },
     "/v1/achievement/org/{orgId}": {
       "get": {
-        "description": "Active achievements of the org, plus nation-wide ones unless ignoreNationAchievements is true, ordered by name",
+        "description": "Active achievements of the org, plus nation-wide ones unless ignoreNationAchievements is true, ordered by name\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "achievement.byOrgId",
         "parameters": [
           {
@@ -2911,6 +2914,9 @@
         "summary": "List an org's achievements",
         "tags": [
           "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },
