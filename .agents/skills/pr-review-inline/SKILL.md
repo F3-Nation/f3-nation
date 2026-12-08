@@ -124,8 +124,7 @@ git fetch origin "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
 # so fetch by full URL. These repos usually share history with the main repo, so this is fast.
 git fetch "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
 MERGE_BASE="$(git merge-base "$REF" "$REF-base")"
-# How far the PR is behind its base, and whether it would merge cleanly (the report gives both).
-BEHIND="$(git rev-list --count "$MERGE_BASE..$REF-base")"
+# Whether the PR would merge cleanly into its base (the report gives the result).
 git merge-tree --write-tree --name-only "$REF-base" "$REF"   # exit 1: conflicts, files listed
 
 # Create the worktree under /tmp explicitly, not bare `mktemp -d` (see Harness notes).
@@ -147,8 +146,12 @@ cd "$WORKTREE_PATH"
   `gh pr view <n> --repo {owner}/{name} --json mergeable` instead (`CONFLICTING` means
   conflicts; `UNKNOWN` means GitHub hasn't computed it yet, so report it as unknown). This
   fallback can't name the conflicting files, so the report says they weren't collected.
-- Being behind or conflicting doesn't stop the review. Review the PR as it is, and don't update
-  the branch yourself (Overview: authors fix).
+- Conflicts don't stop the review. Review the PR as it is, and don't update the branch
+  yourself (Overview: authors fix).
+- For PRs into this repository's `main`, how far the PR is behind doesn't matter: the merge
+  queue tests it against the latest `main` before merging it
+  ([CI pipeline](../../../docs/CI_PIPELINE.md)). For other repositories or base branches,
+  don't assume a queue: report only the checks you saw run.
 - Stay in `$WORKTREE_PATH` until Step 10. Reviewers started in Step 5 must be given the absolute
   worktree path and `HEAD_SHA` so they can't drift to the main checkout.
 
