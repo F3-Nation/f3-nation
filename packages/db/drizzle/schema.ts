@@ -430,6 +430,7 @@ export const locations = pgTable(
       .notNull(),
     email: varchar(),
     addressStreet2: varchar("address_street2"),
+    lastAnnualReview: date("last_annual_review"),
   },
   (table) => [
     index("idx_locations_is_active").using(
@@ -701,6 +702,7 @@ export const events = pgTable(
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
     email: varchar(),
+    lastAnnualReview: date("last_annual_review"),
   },
   (table) => [
     index("idx_events_is_active").using(

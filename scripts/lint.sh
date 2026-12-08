@@ -33,6 +33,7 @@ release_gc_deploy_status=0
 release_steps_section_status=0
 pr_watch_status=0
 review_watch_status=0
+infra_scripts_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
@@ -70,6 +71,11 @@ bash scripts/check-dockerfile-global-installs.test.sh || dockerfile_installs_sta
 bash scripts/wait-for-check-runs.test.sh || wait_check_runs_status=$?
 bash scripts/deploy-analytics-release-gc.test.sh || release_gc_deploy_status=$?
 bash scripts/release-steps-section.test.sh || release_steps_section_status=$?
+bash infra/scripts/check.test.sh || infra_scripts_status=$?
+bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
+bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -177,6 +183,10 @@ fi
 
 if [ "$release_steps_section_status" -ne 0 ]; then
   exit "$release_steps_section_status"
+fi
+
+if [ "$infra_scripts_status" -ne 0 ]; then
+  exit "$infra_scripts_status"
 fi
 
 if [ "$github_scripts_status" -ne 0 ]; then

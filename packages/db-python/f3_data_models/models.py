@@ -795,6 +795,7 @@ class Location(Base):
         address_zip (Optional[str]): The ZIP code of the location.
         address_country (Optional[str]): The country of the location.
         meta (Optional[Dict[str, Any]]): Additional metadata for the location.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
     """  # noqa: E501
@@ -816,6 +817,7 @@ class Location(Base):
     address_zip: Mapped[Optional[str]]
     address_country: Mapped[Optional[str]]
     meta: Mapped[Optional[Dict[str, Any]]]
+    last_annual_review: Mapped[Optional[date]]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
 
@@ -853,6 +855,7 @@ class Event(Base):
         fng_count (Optional[int]): The number of first-time participants.
         is_private (bool): Whether the event is private (won't be shown on maps, etc.). Default is False.
         meta (Optional[Dict[str, Any]]): Additional metadata for the event.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
 
@@ -885,6 +888,7 @@ class Event(Base):
     index_within_interval: Mapped[Optional[int]]
     is_private: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     meta: Mapped[Optional[Dict[str, Any]]]
+    last_annual_review: Mapped[Optional[date]]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
 

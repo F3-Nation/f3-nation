@@ -155,56 +155,95 @@ describe("OrgTable", () => {
     return screen.getByRole("dialog", { name: `${label} filter` });
   }
 
-  it("narrows options and rows when territories are checked", async () => {
+  it("narrows the table when a territory is checked", async () => {
     await renderLoaded();
-    let dialog = openFilter("Territory");
+    const dialog = openFilter("Territory");
     fireEvent.click(within(dialog).getByLabelText("North Carolina"));
+
     expect(filterButton("Sector").textContent).toContain("Southeast");
     expect(filterButton("Territory").textContent).toContain("North Carolina");
     expect(leaderRows()).toHaveLength(1);
     expect(screen.getByText(/^1 position or role · /)).toBeTruthy();
+  });
 
-    // Search within the filter, then check a second territory.
-    fireEvent.change(within(dialog).getByRole("searchbox"), {
-      target: { value: "flo" },
-    });
+  it("keeps selections while searching territory options", async () => {
+    await renderLoaded();
+    const dialog = openFilter("Territory");
+    fireEvent.click(within(dialog).getByLabelText("North Carolina"));
+    const search = within(dialog).getByRole("searchbox");
+
+    fireEvent.change(search, { target: { value: "flo" } });
     expect(within(dialog).queryByLabelText("North Carolina")).toBeNull();
     fireEvent.click(within(dialog).getByLabelText("Florida"));
     expect(filterButton("Territory").textContent).toContain("2 selected");
     expect(leaderRows()).toHaveLength(2);
 
-    fireEvent.change(within(dialog).getByRole("searchbox"), {
-      target: { value: "zzz" },
-    });
+    fireEvent.change(search, { target: { value: "zzz" } });
     expect(within(dialog).getByText("No matches")).toBeTruthy();
+  });
 
-    // Escape closes and returns focus to the filter's button; the Region
-    // filter now offers regions in both.
+  it("offers regions only from the selected territories", async () => {
+    await renderLoaded();
+    const regionNames = () =>
+      within(openFilter("Region"))
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.parentElement!.textContent);
+
+    const territoryDialog = openFilter("Territory");
+    fireEvent.click(within(territoryDialog).getByLabelText("North Carolina"));
+    fireEvent.click(filterButton("Territory"));
+    expect(regionNames()).toEqual(["Boone"]);
+
+    fireEvent.click(filterButton("Region"));
+    fireEvent.click(within(openFilter("Territory")).getByLabelText("Florida"));
+    fireEvent.click(filterButton("Territory"));
+    expect(regionNames()).toEqual(["Boone", "Coral Gables"]);
+  });
+
+  it("closes the filter on Escape and returns focus to its button", async () => {
+    await renderLoaded();
+    openFilter("Territory");
+
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(filterButton("Territory"));
+  });
 
-    // Tabbing out of the popup closes it; moving within it does not.
-    dialog = openFilter("Territory");
+  it("keeps the filter open until focus moves outside it", async () => {
+    await renderLoaded();
+    const dialog = openFilter("Territory");
     const [firstBox, secondBox] = within(dialog).getAllByRole("checkbox");
+
     fireEvent.blur(firstBox!, { relatedTarget: secondBox });
     expect(screen.getByRole("dialog")).toBeTruthy();
+
     fireEvent.blur(secondBox!, { relatedTarget: filterButton("Area") });
     expect(screen.queryByRole("dialog")).toBeNull();
-    dialog = openFilter("Region");
-    expect(
-      within(dialog)
-        .getAllByRole("checkbox")
-        .map((c) => c.parentElement!.textContent),
-    ).toEqual(["Boone", "Coral Gables"]);
+  });
 
-    // Clicking outside closes; Clear on Territory resets it and Region.
+  it("closes the filter on an outside click", async () => {
+    await renderLoaded();
+    openFilter("Region");
+
     fireEvent.click(document.body);
     expect(screen.queryByRole("dialog")).toBeNull();
-    dialog = openFilter("Territory");
+  });
+
+  it("restores the sector rows when territories are cleared", async () => {
+    await renderLoaded();
+    const dialog = openFilter("Territory");
+    fireEvent.click(within(dialog).getByLabelText("North Carolina"));
+    fireEvent.click(within(dialog).getByLabelText("Florida"));
+
     fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
     expect(filterButton("Territory").textContent).toContain("All");
-    expect(leaderRows()).toHaveLength(3); // the whole Southeast sector
+    expect(leaderRows()).toHaveLength(3);
+  });
+
+  it("closes the filter when its button is clicked again", async () => {
+    await renderLoaded();
+    openFilter("Territory");
+
     fireEvent.click(filterButton("Territory"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
