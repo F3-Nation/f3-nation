@@ -69,8 +69,9 @@ every region. Before such a write changes a region's record, the bot checks
 that the record is active and belongs to the workspace's region, and refuses
 the write when the workspace has no region, as the achievement handlers in
 [`features/achievements.py`](../features/achievements.py) do. The API still
-validates the fields; those handlers show the user the reason the API gives
-when it refuses a save with a 400.
+validates the fields. When it refuses a save with a 400, those handlers show
+the user the API's message if it gives one and reports no field issues, and a
+general save error otherwise.
 
 ## Running against a local API
 

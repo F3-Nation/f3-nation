@@ -943,6 +943,10 @@ def handle_new_achievement_form(
         }
         auto_cadence = cadence_map.get(period)
 
+    # A manual save leaves the stored auto-award rule unchanged, so a value the API would refuse (such as a
+    # legacy threshold of -1 the form prefills) can't block it.
+    auto = auto_manual == "auto"
+
     # Check if editing
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     edit_achievement_id = safe_convert(metadata.get("edit_achievement_id"), int)
@@ -955,11 +959,11 @@ def handle_new_achievement_form(
                 name=name,
                 description=description,
                 image_url=image_url,
-                auto_award=(auto_manual == "auto"),
-                auto_cadence=auto_cadence,
-                auto_threshold=threshold,
-                auto_threshold_type=metric,
-                auto_filters=auto_filters if auto_manual == "auto" else None,
+                auto_award=auto,
+                auto_cadence=auto_cadence if auto else None,
+                auto_threshold=threshold if auto else None,
+                auto_threshold_type=metric if auto else None,
+                auto_filters=auto_filters if auto else None,
             )
         elif name:
             service.create_achievement(
@@ -967,11 +971,11 @@ def handle_new_achievement_form(
                 org_id=region_record.org_id,
                 description=description,
                 image_url=image_url,
-                auto_award=(auto_manual == "auto"),
-                auto_cadence=auto_cadence,
-                auto_threshold=threshold,
-                auto_threshold_type=metric,
-                auto_filters=auto_filters if auto_manual == "auto" else None,
+                auto_award=auto,
+                auto_cadence=auto_cadence if auto else None,
+                auto_threshold=threshold if auto else None,
+                auto_threshold_type=metric if auto else None,
+                auto_filters=auto_filters if auto else None,
             )
     except AchievementRefused as error:
         logger.warning(

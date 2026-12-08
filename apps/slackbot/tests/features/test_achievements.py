@@ -135,6 +135,26 @@ def test_edit_sends_only_the_fields_the_form_supplied(bot):
     )
 
 
+def test_manual_edit_leaves_a_prefilled_auto_award_rule_unchanged(bot):
+    values = {
+        **_form_values(auto=False),
+        **_state(achievements.ACHIEVEMENT_NEW_PERIOD, _choice("weekly")),
+        **_state(achievements.ACHIEVEMENT_NEW_METRIC, _choice("qs")),
+        **_state(achievements.ACHIEVEMENT_NEW_THRESHOLD, {"type": "number_input", "value": "-1"}),
+    }
+
+    bot.submit(values, edit_id=5)
+
+    bot.save.assert_called_once_with(
+        {
+            "id": 5,
+            "name": "Synthetic Iron PAX",
+            "imageUrl": "https://example.test/badge.png",
+            "autoAward": False,
+        }
+    )
+
+
 @pytest.mark.parametrize("edit_id", [6, 7, 8, 404], ids=["other_region", "deleted", "nation_wide", "missing"])
 def test_edit_refuses_an_achievement_that_is_not_an_active_one_of_the_regions(bot, edit_id):
     bot.submit(_form_values(), edit_id=edit_id)
@@ -240,9 +260,15 @@ def test_an_unrelated_lookup_error_is_not_shown_as_a_refusal(bot):
 
 @pytest.mark.parametrize("rows, expected", [([], None), (["first"], "first")])
 def test_find_achievement_returns_none_for_a_missing_id(monkeypatch, rows, expected):
-    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=rows))
+    find_records = MagicMock(return_value=rows)
+    monkeypatch.setattr(achievements.DbManager, "find_records", find_records)
 
     assert achievements._find_achievement(5) == expected
+    (model,) = find_records.call_args.args
+    (predicate,) = find_records.call_args.kwargs["filters"]
+    assert model is achievements.Achievement
+    assert predicate.compare(achievements.Achievement.id == 5)
+    assert not predicate.compare(achievements.Achievement.id == 6)
 
 
 def test_save_achievement_posts_to_the_achievement_endpoint_as_the_bot(monkeypatch):

@@ -131,17 +131,26 @@ describe("Achievement Router", () => {
       .from(schema.achievements)
       .where(eq(schema.achievements.name, name));
 
-  /** Waits until a session is blocked on a lock in a query that names `table`. */
-  const waitForLockWait = async (table: string, timeoutMs = 5_000) => {
+  /** The server process id of the connection running `tx`. */
+  const backendPid = async (tx: Pick<typeof db, "execute">) => {
+    const [row] = await tx.execute<{ pid: number }>(
+      sql`SELECT pg_backend_pid() AS pid`,
+    );
+    if (!row) throw new Error("pg_backend_pid returned no row");
+    return row.pid;
+  };
+
+  /** Waits until some session is blocked on a lock held by `blockerPid`. */
+  const waitForLockWait = async (blockerPid: number, timeoutMs = 5_000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const rows = await db.execute(
-        sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE ${`%"${table}"%`}`,
+        sql`SELECT 1 FROM pg_stat_activity WHERE ${blockerPid}::int = ANY(pg_blocking_pids(pid))`,
       );
       if (rows.length > 0) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    throw new Error(`No query on ${table} reached a lock wait`);
+    throw new Error(`No session waited on a lock held by ${blockerPid}`);
   };
 
   const editorOf = (org: { id: number; name: string }) =>
@@ -510,11 +519,13 @@ describe("Achievement Router", () => {
         locked = resolve;
       });
 
+      let blockerPid = 0;
       const deactivating = db.transaction(async (tx) => {
         await tx
           .update(schema.orgs)
           .set({ isActive: false })
           .where(eq(schema.orgs.id, region.id));
+        blockerPid = await backendPid(tx);
         locked();
         await gate;
       });
@@ -526,7 +537,7 @@ describe("Achievement Router", () => {
             () => "saved",
             (error: unknown) => error,
           );
-        await waitForLockWait("orgs");
+        await waitForLockWait(blockerPid);
         release();
         await deactivating;
 
@@ -866,12 +877,14 @@ describe("Achievement Router", () => {
         locked = resolve;
       });
 
+      let blockerPid = 0;
       const removing = db.transaction(async (tx) => {
         await tx
           .select()
           .from(schema.achievements)
           .where(eq(schema.achievements.id, row.id))
           .for("update");
+        blockerPid = await backendPid(tx);
         locked();
         await gate;
         await tx
@@ -886,7 +899,7 @@ describe("Achievement Router", () => {
             () => "saved",
             (error: unknown) => error,
           );
-        await waitForLockWait("achievements");
+        await waitForLockWait(blockerPid);
         release();
         await removing;
 
@@ -917,11 +930,13 @@ describe("Achievement Router", () => {
         locked = resolve;
       });
 
+      let blockerPid = 0;
       const clearing = db.transaction(async (tx) => {
         await tx
           .update(schema.achievements)
           .set({ autoCadence: null })
           .where(eq(schema.achievements.id, row.id));
+        blockerPid = await backendPid(tx);
         locked();
         await gate;
       });
@@ -935,7 +950,7 @@ describe("Achievement Router", () => {
           () => "saved",
           (error: unknown) => error,
         );
-        await waitForLockWait("achievements");
+        await waitForLockWait(blockerPid);
         release();
         await clearing;
 
