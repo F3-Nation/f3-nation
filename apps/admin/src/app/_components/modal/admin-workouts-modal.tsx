@@ -46,6 +46,7 @@ import {
   EVENT_DATE_ORDER_MESSAGE,
   EventInsertSchema,
   isEndDateBeforeStartDate,
+  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
 } from "@acme/validators";
 
 import gte from "lodash/gte";
@@ -200,6 +201,7 @@ export default function AdminWorkoutsModal({
       },
       description: event?.description ?? "",
       isPrivate: event?.isPrivate ?? false,
+      lastAnnualReview: event?.lastAnnualReview ?? undefined,
     });
   }, [form, event]);
 
@@ -251,6 +253,14 @@ export default function AdminWorkoutsModal({
     if (isEndDateBeforeStartDate(data.startDate, data.endDate)) {
       form.setError("endDate", { message: EVENT_DATE_ORDER_MESSAGE });
       toast.error(EVENT_DATE_ORDER_MESSAGE);
+      return;
+    }
+
+    if (event?.lastAnnualReview && !data.lastAnnualReview) {
+      form.setError("lastAnnualReview", {
+        message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+      });
+      toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
       return;
     }
 
@@ -709,6 +719,29 @@ export default function AdminWorkoutsModal({
                             <SelectItem value="false">Inactive</SelectItem>
                           </SelectContent>
                         </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className="mb-4 w-1/2 px-2">
+                  <FormField
+                    control={form.control}
+                    name="lastAnnualReview"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Last Annual Review</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Last Annual Review"
+                            type="date"
+                            {...field}
+                            value={field.value ?? ""}
+                            onChange={(e) =>
+                              field.onChange(e.target.value || undefined)
+                            }
+                          />
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}

@@ -1702,6 +1702,52 @@ describe("Event Router", () => {
 
         expect(await storedReview(input.id)).toBe("2025-01-01");
       });
+
+      it("refuses null and leaves the stored date unchanged", async () => {
+        const input = await createEditableSeries();
+
+        await expect(
+          createTestClient().event.crupdate({
+            ...input,
+            // @ts-expect-error -- a review date can be replaced but never removed
+            lastAnnualReview: null,
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it("refuses an editor of another AO and leaves the stored date unchanged", async () => {
+        const input = await createEditableSeries();
+        const otherRegion = await createTestRegion();
+        if (!otherRegion) throw new Error("other region not created");
+        const otherAo = await createTestAO(otherRegion.id);
+        if (!otherAo) throw new Error("other AO not created");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: otherAo.id, orgName: otherAo.name }),
+        );
+
+        await expect(
+          createTestClient().event.crupdate({
+            ...input,
+            lastAnnualReview: "2026-06-01",
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it.each(["a signed-in", "an anonymous"])(
+        "is returned by byId to %s caller",
+        async (caller) => {
+          const input = await createEditableSeries();
+          if (caller === "an anonymous") await mockAuthWithSession(null);
+
+          const result = await createTestClient().event.byId({ id: input.id });
+
+          expect(result.event?.lastAnnualReview).toBe("2025-01-01");
+        },
+      );
     });
 
     it("soft deletes future instances without recreating them on deactivation", async () => {

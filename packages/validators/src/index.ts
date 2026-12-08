@@ -52,11 +52,9 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
-// The `last_annual_review` date on location and event inputs. At runtime
-// drizzle-zod wraps a refinement of this nullable column in
-// `.nullable().optional()`, but its insert-schema types add only
-// `.nullable()` to a refinement; `.optional()` here keeps the inferred input
-// type omittable for callers that leave the field out.
+// The `last_annual_review` date on location and event inputs: a save may set
+// it or leave it out, never clear it. Added with `.extend()`, because a
+// drizzle-zod refinement of a nullable column also accepts null.
 const lastAnnualReview = () =>
   z.iso
     .date({ error: "Last annual review must be in ISO format (YYYY-MM-DD)" })
@@ -69,8 +67,7 @@ const lastAnnualReview = () =>
 // LOCATION SCHEMA
 export const LocationInsertSchema = createInsertSchema(locations, {
   name: (s: z.ZodString) => s.min(1, { error: "Name is required" }),
-  lastAnnualReview,
-});
+}).extend({ lastAnnualReview: lastAnnualReview() });
 export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
@@ -115,9 +112,9 @@ export const EventInsertSchema = createInsertSchema(events, {
     z.iso
       .date({ error: "End date must be in ISO format (YYYY-MM-DD)" })
       .optional(),
-  lastAnnualReview,
 })
   .extend({
+    lastAnnualReview: lastAnnualReview(),
     regionId: z.number(),
     aoId: z.number(),
     eventTypeIds: z
@@ -129,6 +126,11 @@ export const EventInsertSchema = createInsertSchema(events, {
   .omit({
     orgId: true,
   });
+
+// Shown by the admin edit forms when someone empties a stored review date,
+// which the API never clears.
+export const LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE =
+  "A review date can't be removed. Pick a new date instead.";
 
 const isoDateOnly = z.iso.date();
 

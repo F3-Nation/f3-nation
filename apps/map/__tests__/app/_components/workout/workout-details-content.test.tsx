@@ -625,6 +625,7 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
           highlight: false,
           created: "2026-01-01",
           meta: null,
+          lastAnnualReview: null,
           aos: [{ aoId: 5, aoName: "Alpha AO" }],
           regions: [{ regionId: 2, regionName: "Metro" }],
           eventTypes: [{ eventTypeId: 1, eventTypeName: "Bootcamp" }],
