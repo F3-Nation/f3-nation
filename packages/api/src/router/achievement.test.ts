@@ -9,7 +9,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import type { InferInsertModel } from "@acme/db";
-import { eq, inArray, schema } from "@acme/db";
+import { eq, inArray, schema, sql } from "@acme/db";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -130,6 +130,19 @@ describe("Achievement Router", () => {
       .select()
       .from(schema.achievements)
       .where(eq(schema.achievements.name, name));
+
+  /** Waits until a session is blocked on a lock in a query that names `table`. */
+  const waitForLockWait = async (table: string, timeoutMs = 5_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const rows = await db.execute(
+        sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE ${`%"${table}"%`}`,
+      );
+      if (rows.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`No query on ${table} reached a lock wait`);
+  };
 
   const editorOf = (org: { id: number; name: string }) =>
     mockAuthWithSession(
@@ -391,6 +404,47 @@ describe("Achievement Router", () => {
         expect(await achievementsNamed(name)).toEqual([]);
       },
     );
+
+    it("checks the region's status after a deactivation another save commits first", async () => {
+      const region = await createOrg("region");
+      await editorOf(region);
+      const name = `Racing region ${uniqueId()}`;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked!: () => void;
+      const deactivated = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+
+      const deactivating = db.transaction(async (tx) => {
+        await tx
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, region.id));
+        locked();
+        await gate;
+      });
+      try {
+        await deactivated;
+        const outcome = createTestClient()
+          .achievement.crupdate({ name, specificOrgId: region.id })
+          .then(
+            () => "saved",
+            (error: unknown) => error,
+          );
+        await waitForLockWait("orgs");
+        release();
+        await deactivating;
+
+        expect(await outcome).toMatchObject({ code: "BAD_REQUEST" });
+        expect(await achievementsNamed(name)).toEqual([]);
+      } finally {
+        release();
+        await deactivating;
+      }
+    });
 
     it("requires a name", async () => {
       const region = await createOrg("region");
@@ -692,6 +746,73 @@ describe("Achievement Router", () => {
       expect(achievement).toMatchObject({ id: row.id, name: row.name });
     });
 
+    it("returns a stored automatic achievement that breaks the rule when nothing changes", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        autoAward: true,
+      });
+      await editorOf(region);
+
+      const { achievement } = await createTestClient().achievement.crupdate({
+        id: row.id,
+      });
+
+      expect(achievement).toMatchObject({ id: row.id, autoAward: true });
+    });
+
+    it("checks the auto-award rule against a change another save commits first", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        autoAward: false,
+        autoCadence: "weekly",
+        autoThresholdType: "qs",
+        autoThreshold: 3,
+      });
+      await editorOf(region);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked!: () => void;
+      const cleared = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+
+      const clearing = db.transaction(async (tx) => {
+        await tx
+          .update(schema.achievements)
+          .set({ autoCadence: null })
+          .where(eq(schema.achievements.id, row.id));
+        locked();
+        await gate;
+      });
+      try {
+        await cleared;
+        const enabling = createTestClient().achievement.crupdate({
+          id: row.id,
+          autoAward: true,
+        });
+        const outcome = enabling.then(
+          () => "saved",
+          (error: unknown) => error,
+        );
+        await waitForLockWait("achievements");
+        release();
+        await clearing;
+
+        expect(await outcome).toMatchObject({ code: "BAD_REQUEST" });
+        expect(await readAchievement(row.id)).toMatchObject({
+          autoAward: false,
+          autoCadence: null,
+        });
+      } finally {
+        release();
+        await clearing;
+      }
+    });
+
     it("accepts a stored non-http image URL sent back unchanged, but not a new one", async () => {
       const region = await createOrg("region");
       const row = await insertAchievement({
@@ -717,6 +838,26 @@ describe("Achievement Router", () => {
         }),
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect((await readAchievement(row.id))?.imageUrl).toBe("badge.png");
+    });
+
+    it("accepts a stored non-http image URL with surrounding spaces sent back trimmed", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        imageUrl: " badge.png ",
+      });
+      await editorOf(region);
+
+      await createTestClient().achievement.crupdate({
+        id: row.id,
+        imageUrl: " badge.png ",
+        name: "Kept spaced image",
+      });
+
+      expect(await readAchievement(row.id)).toMatchObject({
+        name: "Kept spaced image",
+        imageUrl: "badge.png",
+      });
     });
 
     it("lets a nation admin change and delete a nation-wide achievement", async () => {

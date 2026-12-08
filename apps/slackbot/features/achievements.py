@@ -147,7 +147,7 @@ class AchievementService:
         """Create a new region-specific achievement."""
         if not org_id:
             # Without a region the bot's nation-wide key would create a nation-wide achievement.
-            raise LookupError("This workspace isn't linked to a region, so the achievement can't be saved.")
+            raise AchievementRefused(UNLINKED_WORKSPACE)
         fields = _api_fields(
             name=name,
             description=description,
@@ -252,6 +252,14 @@ class AchievementService:
 # F3 API calls
 # =============================================================================
 ACHIEVEMENT_PATH = "/v1/achievement"
+UNLINKED_WORKSPACE = "This workspace isn't linked to a region, so the achievement can't be saved."
+NOT_REGION_ACHIEVEMENT = "This achievement isn't one of your region's achievements."
+
+
+class AchievementRefused(Exception):
+    """The bot turned down a save or delete itself; the message is for the Slack user."""
+
+
 ACHIEVEMENT_SAVE_REFUSED = "The achievement couldn't be saved. Check its name, image URL and auto-award settings."
 
 
@@ -290,11 +298,20 @@ def _api_fields(
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def _require_region_achievement(achievement_id: int, org_id: int) -> None:
-    """The bot calls the API with nation-wide rights, so it refuses an achievement this region doesn't own."""
-    achievement = AchievementService.get_achievement(achievement_id)
-    if achievement is None or achievement.specific_org_id != org_id:
-        raise LookupError("This achievement isn't one of your region's achievements.")
+def _require_region_achievement(achievement_id: int, org_id: Optional[int]) -> None:
+    """The bot calls the API with nation-wide rights, so it refuses an achievement that isn't an active one of
+    this region's, and any achievement when the workspace has no region."""
+    if not org_id:
+        raise AchievementRefused(UNLINKED_WORKSPACE)
+    achievement = _find_achievement(achievement_id)
+    if achievement is None or not achievement.is_active or achievement.specific_org_id != org_id:
+        raise AchievementRefused(NOT_REGION_ACHIEVEMENT)
+
+
+def _find_achievement(achievement_id: int) -> Optional[Achievement]:
+    """The achievement, or None when there is none with this id."""
+    found = DbManager.find_records(Achievement, filters=[Achievement.id == achievement_id])
+    return found[0] if found else None
 
 
 def _log_token(value) -> str:
@@ -956,7 +973,7 @@ def handle_new_achievement_form(
                 auto_threshold_type=metric,
                 auto_filters=auto_filters if auto_manual == "auto" else None,
             )
-    except LookupError as error:
+    except AchievementRefused as error:
         logger.warning(
             "slackbot.achievement.save_out_of_region "
             f"org_id={region_record.org_id} achievement_id={edit_achievement_id}"
@@ -1009,7 +1026,7 @@ def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, contex
         service = AchievementService()
         try:
             service.delete_achievement(achievement_id, region_record.org_id)
-        except LookupError as error:
+        except AchievementRefused as error:
             logger.warning(
                 "slackbot.achievement.delete_out_of_region "
                 f"org_id={region_record.org_id} achievement_id={achievement_id}"

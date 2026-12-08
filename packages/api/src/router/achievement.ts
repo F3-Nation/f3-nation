@@ -28,7 +28,7 @@ const filterClauseSchema = z
       .array(z.enum(EventCategory))
       .max(EventCategory.length)
       .optional()
-      .describe("Event categories (first_f, second_f, third_f)"),
+      .describe(`Event categories: ${EventCategory.join(", ")}`),
     event_type_id: idListSchema.optional().describe("Event type ids"),
     event_tag_id: idListSchema.optional().describe("Event tag ids"),
     first_f_ind: flagSchema.optional().describe("1st F indicator: 1 or 0"),
@@ -157,7 +157,7 @@ const assertImageUrl = (
   imageUrl: string | null | undefined,
   storedImageUrl: string | null | undefined,
 ) => {
-  if (imageUrl && imageUrl !== storedImageUrl && !isHttpUrl(imageUrl)) {
+  if (imageUrl && imageUrl !== storedImageUrl?.trim() && !isHttpUrl(imageUrl)) {
     throw badRequest("The image URL must be an http(s) URL");
   }
 };
@@ -366,95 +366,105 @@ export const achievementRouter = {
       const { id, specificOrgId, ...fields } = input;
       const nationOrgId = await getNationOrgId(ctx);
 
-      const [existing] = id
-        ? await ctx.db
-            .select()
-            .from(schema.achievements)
-            .where(eq(schema.achievements.id, id))
-        : [];
-      if (id && !existing) {
-        throw new ORPCError("NOT_FOUND", { message: "Achievement not found" });
-      }
-
-      let orgId: number | null;
-      if (existing) {
-        orgId = existing.specificOrgId;
-        if (specificOrgId !== undefined && specificOrgId !== orgId) {
-          throw badRequest("An achievement's org can't be changed");
+      // The row stays locked until the write, so the auto-award rule is
+      // checked against the version this update changes.
+      const achievement = await ctx.db.transaction(async (tx) => {
+        const [existing] = id
+          ? await tx
+              .select()
+              .from(schema.achievements)
+              .where(eq(schema.achievements.id, id))
+              .for("update")
+          : [];
+        if (id && !existing) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Achievement not found",
+          });
         }
-        await ctx.assertPermissionsOnOrg(orgId ?? nationOrgId);
-      } else {
-        orgId = specificOrgId ?? null;
-        if (orgId !== null) {
-          const [org] = await ctx.db
-            .select({
-              orgType: schema.orgs.orgType,
-              isActive: schema.orgs.isActive,
-            })
-            .from(schema.orgs)
-            .where(eq(schema.orgs.id, orgId));
-          if (!org) {
-            throw new ORPCError("NOT_FOUND", {
-              message: "Organization not found",
-            });
+
+        let orgId: number | null;
+        if (existing) {
+          orgId = existing.specificOrgId;
+          if (specificOrgId !== undefined && specificOrgId !== orgId) {
+            throw badRequest("An achievement's org can't be changed");
           }
-          await ctx.assertPermissionsOnOrg(orgId);
-          if (org.orgType !== "region" || !org.isActive) {
-            throw badRequest("An achievement belongs to an active region");
-          }
+          await ctx.assertPermissionsOnOrg(orgId ?? nationOrgId);
         } else {
-          await ctx.assertPermissionsOnOrg(nationOrgId);
+          orgId = specificOrgId ?? null;
+          if (orgId !== null) {
+            const [org] = await tx
+              .select({
+                orgType: schema.orgs.orgType,
+                isActive: schema.orgs.isActive,
+              })
+              .from(schema.orgs)
+              .where(eq(schema.orgs.id, orgId))
+              .for("share");
+            if (!org) {
+              throw new ORPCError("NOT_FOUND", {
+                message: "Organization not found",
+              });
+            }
+            await ctx.assertPermissionsOnOrg(orgId);
+            if (org.orgType !== "region" || !org.isActive) {
+              throw badRequest("An achievement belongs to an active region");
+            }
+          } else {
+            await ctx.assertPermissionsOnOrg(nationOrgId);
+          }
+          if (fields.name === undefined) {
+            throw badRequest("Name is required");
+          }
         }
-        if (fields.name === undefined) {
-          throw badRequest("Name is required");
+
+        const changes = stripUndefined(fields);
+        if (existing && Object.keys(changes).length === 0) {
+          const [unchanged] = await tx
+            .select(achievementColumns)
+            .from(schema.achievements)
+            .where(eq(schema.achievements.id, existing.id));
+          return unchanged;
         }
-      }
 
-      const merged = { ...existing, ...stripUndefined(fields) };
-      if (
-        merged.autoAward &&
-        (!merged.autoCadence ||
-          !merged.autoThresholdType ||
-          !(THRESHOLD_TYPES as readonly string[]).includes(
-            merged.autoThresholdType,
-          ) ||
-          !merged.autoThreshold ||
-          merged.autoThreshold < 1)
-      ) {
-        throw badRequest(
-          "An automatic achievement needs a period, a metric and a threshold of at least 1",
-        );
-      }
+        const merged = { ...existing, ...changes };
+        if (
+          merged.autoAward &&
+          (!merged.autoCadence ||
+            !merged.autoThresholdType ||
+            !(THRESHOLD_TYPES as readonly string[]).includes(
+              merged.autoThresholdType,
+            ) ||
+            !merged.autoThreshold ||
+            merged.autoThreshold < 1)
+        ) {
+          throw badRequest(
+            "An automatic achievement needs a period, a metric and a threshold of at least 1",
+          );
+        }
 
-      assertImageUrl(fields.imageUrl, existing?.imageUrl);
+        assertImageUrl(fields.imageUrl, existing?.imageUrl);
 
-      if (fields.autoFilters) {
-        await assertFilterReferences(ctx, fields.autoFilters, orgId);
-      }
+        if (fields.autoFilters) {
+          await assertFilterReferences(ctx, fields.autoFilters, orgId);
+        }
 
-      const changes = stripUndefined(fields);
-      if (existing && Object.keys(changes).length === 0) {
-        const [unchanged] = await ctx.db
-          .select(achievementColumns)
-          .from(schema.achievements)
-          .where(eq(schema.achievements.id, existing.id));
-        if (unchanged) return { achievement: unchanged };
-      }
-      const [achievement] = existing
-        ? await ctx.db
-            .update(schema.achievements)
-            .set(changes)
-            .where(eq(schema.achievements.id, existing.id))
-            .returning(achievementColumns)
-        : await ctx.db
-            .insert(schema.achievements)
-            .values({
-              autoFilters: {},
-              ...changes,
-              name: fields.name ?? "",
-              specificOrgId: orgId,
-            } satisfies InferInsertModel<typeof schema.achievements>)
-            .returning(achievementColumns);
+        const [saved] = existing
+          ? await tx
+              .update(schema.achievements)
+              .set(changes)
+              .where(eq(schema.achievements.id, existing.id))
+              .returning(achievementColumns)
+          : await tx
+              .insert(schema.achievements)
+              .values({
+                autoFilters: {},
+                ...changes,
+                name: fields.name ?? "",
+                specificOrgId: orgId,
+              } satisfies InferInsertModel<typeof schema.achievements>)
+              .returning(achievementColumns);
+        return saved;
+      });
       if (!achievement) {
         throw new ORPCError("INTERNAL_SERVER_ERROR", {
           message: "Achievement was not saved",

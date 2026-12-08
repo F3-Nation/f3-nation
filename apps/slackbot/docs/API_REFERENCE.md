@@ -62,6 +62,16 @@ not every matching row. When the bot needs every row, use `fetch_all_pages`
 in [`pagination.py`](../infrastructure/api_client/pagination.py), whose page
 size must stay equal to the API's maximum.
 
+### Writes under the bot's own key
+
+A call without an acting user runs with the bot key's rights, which reach
+every region. Before such a write changes a region's record, the bot checks
+that the record is active and belongs to the workspace's region, and refuses
+the write when the workspace has no region, as the achievement handlers in
+[`features/achievements.py`](../features/achievements.py) do. The API still
+validates the fields; those handlers show the user the reason the API gives
+when it refuses a save with a 400.
+
 ## Running against a local API
 
 `pnpm local:setup` creates `apps/slackbot/.env` from

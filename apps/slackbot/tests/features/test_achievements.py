@@ -56,14 +56,18 @@ def bot(monkeypatch):
     """Drives the real handlers with raw payloads; the API calls and the prior-state read are patched."""
     save = MagicMock(return_value={"achievement": {"id": 5}})
     deactivate = MagicMock(return_value={"achievementId": 5})
-    stored = {5: SimpleNamespace(id=5, specific_org_id=REGION_ID), 6: SimpleNamespace(id=6, specific_org_id=99)}
+    stored = {
+        5: SimpleNamespace(id=5, specific_org_id=REGION_ID, is_active=True),
+        6: SimpleNamespace(id=6, specific_org_id=99, is_active=True),
+        7: SimpleNamespace(id=7, specific_org_id=REGION_ID, is_active=False),
+        8: SimpleNamespace(id=8, specific_org_id=None, is_active=True),
+    }
     send_error = MagicMock()
     logger = MagicMock()
     monkeypatch.setattr(achievements, "save_achievement", save)
     monkeypatch.setattr(achievements, "deactivate_achievement", deactivate)
-    monkeypatch.setattr(achievements.AchievementService, "get_achievement", staticmethod(stored.get))
+    monkeypatch.setattr(achievements, "_find_achievement", stored.get)
     monkeypatch.setattr(achievements, "send_error_response", send_error)
-    region = SimpleNamespace(org_id=REGION_ID)
 
     def submit(values: dict, edit_id=None, org_id=REGION_ID):
         metadata = json.dumps({"edit_achievement_id": edit_id}) if edit_id else "{}"
@@ -71,9 +75,9 @@ def bot(monkeypatch):
         achievements.handle_new_achievement_form(body, MagicMock(), logger, {}, SimpleNamespace(org_id=org_id))
         return body
 
-    def overflow(value: str):
+    def overflow(value: str, org_id=REGION_ID):
         body = {"actions": [{"selected_option": {"value": value}}]}
-        achievements.handle_manage_overflow(body, MagicMock(), logger, {}, region)
+        achievements.handle_manage_overflow(body, MagicMock(), logger, {}, SimpleNamespace(org_id=org_id))
 
     return SimpleNamespace(
         save=save, deactivate=deactivate, send_error=send_error, logger=logger, submit=submit, overflow=overflow
@@ -131,12 +135,19 @@ def test_edit_sends_only_the_fields_the_form_supplied(bot):
     )
 
 
-@pytest.mark.parametrize("edit_id", [6, 404])
-def test_edit_refuses_an_achievement_this_region_does_not_own(bot, edit_id):
+@pytest.mark.parametrize("edit_id", [6, 7, 8, 404], ids=["other_region", "deleted", "nation_wide", "missing"])
+def test_edit_refuses_an_achievement_that_is_not_an_active_one_of_the_regions(bot, edit_id):
     bot.submit(_form_values(), edit_id=edit_id)
 
     bot.save.assert_not_called()
     assert bot.send_error.call_args.args[2] == "This achievement isn't one of your region's achievements."
+
+
+def test_edit_refuses_a_workspace_without_a_region_even_for_a_nation_wide_achievement(bot):
+    bot.submit(_form_values(), edit_id=8, org_id=None)
+
+    bot.save.assert_not_called()
+    assert "isn't linked to a region" in bot.send_error.call_args.args[2]
 
 
 def test_create_refuses_a_workspace_without_a_region(bot):
@@ -203,11 +214,35 @@ def test_delete_deactivates_the_regions_achievement_through_the_api(bot):
     bot.deactivate.assert_called_once_with(5)
 
 
-def test_delete_refuses_another_regions_achievement(bot):
-    bot.overflow("delete_6")
+@pytest.mark.parametrize("achievement_id", [6, 7, 8, 404], ids=["other_region", "deleted", "nation_wide", "missing"])
+def test_delete_refuses_an_achievement_that_is_not_an_active_one_of_the_regions(bot, achievement_id):
+    bot.overflow(f"delete_{achievement_id}")
 
     bot.deactivate.assert_not_called()
     assert bot.send_error.call_args.args[2] == "This achievement isn't one of your region's achievements."
+
+
+def test_delete_refuses_a_workspace_without_a_region_even_for_a_nation_wide_achievement(bot):
+    bot.overflow("delete_8", org_id=None)
+
+    bot.deactivate.assert_not_called()
+    assert "isn't linked to a region" in bot.send_error.call_args.args[2]
+
+
+def test_an_unrelated_lookup_error_is_not_shown_as_a_refusal(bot):
+    bot.save.side_effect = KeyError("id")
+
+    with pytest.raises(KeyError):
+        bot.submit(_form_values())
+
+    bot.send_error.assert_not_called()
+
+
+@pytest.mark.parametrize("rows, expected", [([], None), (["first"], "first")])
+def test_find_achievement_returns_none_for_a_missing_id(monkeypatch, rows, expected):
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=rows))
+
+    assert achievements._find_achievement(5) == expected
 
 
 def test_save_achievement_posts_to_the_achievement_endpoint_as_the_bot(monkeypatch):

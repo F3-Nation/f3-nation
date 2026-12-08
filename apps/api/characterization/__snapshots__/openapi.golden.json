@@ -2112,7 +2112,7 @@
                               "type": "integer"
                             },
                             "event_category": {
-                              "description": "Event categories (first_f, second_f, third_f)",
+                              "description": "Event categories: first_f, second_f, third_f",
                               "items": {
                                 "enum": [
                                   "first_f",
@@ -2196,7 +2196,7 @@
                               "type": "integer"
                             },
                             "event_category": {
-                              "description": "Event categories (first_f, second_f, third_f)",
+                              "description": "Event categories: first_f, second_f, third_f",
                               "items": {
                                 "enum": [
                                   "first_f",
