@@ -209,6 +209,34 @@ describe("Achievement Router", () => {
       });
     });
 
+    it("returns a deleted achievement", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        isActive: false,
+      });
+      await mockAuthWithSession(createNoPermissionSession());
+
+      const { achievement } = await createTestClient().achievement.byId({
+        id: row.id,
+      });
+
+      expect(achievement).toMatchObject({ id: row.id, isActive: false });
+    });
+
+    it("refuses an anonymous caller on both reads", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      await mockAuthWithSession(null);
+
+      await expect(
+        createTestClient().achievement.byId({ id: row.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      await expect(
+        createTestClient().achievement.byOrgId({ orgId: region.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
     it("returns NOT_FOUND for a missing id", async () => {
       await mockAuthWithSession(createNoPermissionSession());
       await expect(
@@ -415,12 +443,19 @@ describe("Achievement Router", () => {
       const otherType = await createEventType(otherRegion.id);
       const inactiveTag = await createEventTag(null, false);
       const otherAo = await createOrg("ao", { parentId: otherRegion.id });
+      const inactiveAo = await createOrg("ao", {
+        parentId: region.id,
+        isActive: false,
+      });
+      const childArea = await createOrg("area", { parentId: region.id });
       await editorOf(region);
 
       for (const clause of [
         { event_type_id: [otherType.id] },
         { event_tag_id: [inactiveTag.id] },
         { ao_org_id: otherAo.id },
+        { ao_org_id: inactiveAo.id },
+        { ao_org_id: childArea.id },
         { event_type_id: [2147483000] },
       ]) {
         const name = `Bad filter ${uniqueId()}`;
@@ -434,6 +469,41 @@ describe("Achievement Router", () => {
         ).rejects.toMatchObject({ code: "BAD_REQUEST" });
         expect(await achievementsNamed(name)).toEqual([]);
       }
+    });
+
+    it("lets a nation-wide achievement use only nation-wide types and tags", async () => {
+      const region = await createOrg("region");
+      const regionType = await createEventType(region.id);
+      const regionTag = await createEventTag(region.id);
+      const nationType = await createEventType(null);
+      await mockAuthWithSession(await createAdminSession());
+
+      for (const clause of [
+        { event_type_id: [regionType.id] },
+        { event_tag_id: [regionTag.id] },
+      ]) {
+        const name = `Nation filter ${uniqueId()}`;
+        await expect(
+          createTestClient().achievement.crupdate({
+            name,
+            specificOrgId: null,
+            ...autoFields,
+            autoFilters: { include: [clause] },
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await achievementsNamed(name)).toEqual([]);
+      }
+
+      const { achievement } = await createTestClient().achievement.crupdate({
+        name: `Nation filter ${uniqueId()}`,
+        specificOrgId: null,
+        ...autoFields,
+        autoFilters: { include: [{ event_type_id: [nationType.id] }] },
+      });
+      createdAchievementIds.push(achievement.id);
+      expect((await readAchievement(achievement.id))?.autoFilters).toEqual({
+        include: [{ event_type_id: [nationType.id] }],
+      });
     });
   });
 
@@ -559,6 +629,110 @@ describe("Achievement Router", () => {
         createTestClient().achievement.crupdate({ id: row.id, name: "Taken" }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
       expect((await readAchievement(row.id))?.name).toBe(row.name);
+    });
+  });
+
+  describe("crupdate: update, more cases", () => {
+    it("checks filter references on update against the stored org", async () => {
+      const region = await createOrg("region");
+      const otherRegion = await createOrg("region");
+      const ownType = await createEventType(region.id);
+      const otherType = await createEventType(otherRegion.id);
+      const stored = { include: [{ first_f_ind: 1 }] };
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        ...autoFields,
+        autoFilters: stored,
+      });
+      await editorOf(region);
+
+      await expect(
+        createTestClient().achievement.crupdate({
+          id: row.id,
+          autoFilters: { include: [{ event_type_id: [otherType.id] }] },
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await readAchievement(row.id))?.autoFilters).toEqual(stored);
+
+      await createTestClient().achievement.crupdate({
+        id: row.id,
+        autoFilters: { include: [{ event_type_id: [ownType.id] }] },
+      });
+      expect((await readAchievement(row.id))?.autoFilters).toEqual({
+        include: [{ event_type_id: [ownType.id] }],
+      });
+    });
+
+    it("accepts the stored org sent back unchanged", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      await editorOf(region);
+
+      await createTestClient().achievement.crupdate({
+        id: row.id,
+        specificOrgId: region.id,
+        name: "Same org",
+      });
+
+      expect(await readAchievement(row.id)).toMatchObject({
+        name: "Same org",
+        specificOrgId: region.id,
+      });
+    });
+
+    it("returns the stored achievement when nothing changes", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      await editorOf(region);
+
+      const { achievement } = await createTestClient().achievement.crupdate({
+        id: row.id,
+      });
+
+      expect(achievement).toMatchObject({ id: row.id, name: row.name });
+    });
+
+    it("accepts a stored non-http image URL sent back unchanged, but not a new one", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        imageUrl: "badge.png",
+      });
+      await editorOf(region);
+
+      await createTestClient().achievement.crupdate({
+        id: row.id,
+        imageUrl: "badge.png",
+        name: "Kept image",
+      });
+      expect(await readAchievement(row.id)).toMatchObject({
+        name: "Kept image",
+        imageUrl: "badge.png",
+      });
+
+      await expect(
+        createTestClient().achievement.crupdate({
+          id: row.id,
+          imageUrl: "other.png",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await readAchievement(row.id))?.imageUrl).toBe("badge.png");
+    });
+
+    it("lets a nation admin change and delete a nation-wide achievement", async () => {
+      const row = await insertAchievement({ specificOrgId: null });
+      await mockAuthWithSession(await createAdminSession());
+
+      await createTestClient().achievement.crupdate({
+        id: row.id,
+        name: "Nation renamed",
+      });
+      await createTestClient().achievement.delete({ id: row.id });
+
+      expect(await readAchievement(row.id)).toMatchObject({
+        name: "Nation renamed",
+        isActive: false,
+      });
     });
   });
 

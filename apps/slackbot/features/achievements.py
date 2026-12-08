@@ -9,6 +9,7 @@ This module provides:
 
 import copy
 import json
+import re
 from datetime import datetime
 from logging import Logger
 from typing import Any, Dict, List, Optional
@@ -144,6 +145,9 @@ class AchievementService:
         auto_filters: Optional[Dict[str, Any]] = None,
     ) -> dict:
         """Create a new region-specific achievement."""
+        if not org_id:
+            # Without a region the bot's nation-wide key would create a nation-wide achievement.
+            raise LookupError("This workspace isn't linked to a region, so the achievement can't be saved.")
         fields = _api_fields(
             name=name,
             description=description,
@@ -293,16 +297,33 @@ def _require_region_achievement(achievement_id: int, org_id: int) -> None:
         raise LookupError("This achievement isn't one of your region's achievements.")
 
 
-def _refusal_message(error: F3ApiError) -> str:
-    """The API's reason for a refused save, or a general one when it gives none or reports field issues."""
+def _log_token(value) -> str:
+    """``value`` when it is an API error or issue code (letters and underscores only), else ``?``."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z_]{1,40}", value) else "?"
+
+
+def _refusal(error: F3ApiError) -> tuple[str, str]:
+    """For a refused save: the API's reason, or a general one when it gives none or reports field issues, and a
+    log summary that names error codes and fields but never an input value."""
     try:
         payload = json.loads(error.detail)
     except ValueError:
-        return ACHIEVEMENT_SAVE_REFUSED
-    message = payload.get("message") if isinstance(payload, dict) else None
-    if not isinstance(message, str) or not message or safe_get(payload, "data", "issues"):
-        return ACHIEVEMENT_SAVE_REFUSED
-    return message
+        payload = None
+    if not isinstance(payload, dict):
+        return ACHIEVEMENT_SAVE_REFUSED, "code=?"
+    summary = f"code={_log_token(payload.get('code'))}"
+    issues = safe_get(payload, "data", "issues")
+    if isinstance(issues, list) and issues:
+        fields = [
+            f"{_log_token(safe_get(issue, 'path', 0))}:{_log_token(issue.get('code'))}"
+            for issue in issues
+            if isinstance(issue, dict)
+        ]
+        return ACHIEVEMENT_SAVE_REFUSED, f"{summary} issues={','.join(fields)}"
+    message = payload.get("message")
+    if not isinstance(message, str) or not message:
+        return ACHIEVEMENT_SAVE_REFUSED, summary
+    return message, summary
 
 
 # =============================================================================
@@ -935,11 +956,21 @@ def handle_new_achievement_form(
                 auto_threshold_type=metric,
                 auto_filters=auto_filters if auto_manual == "auto" else None,
             )
+    except LookupError as error:
+        logger.warning(
+            "slackbot.achievement.save_out_of_region "
+            f"org_id={region_record.org_id} achievement_id={edit_achievement_id}"
+        )
+        send_error_response(body, client, str(error))
     except F3ApiError as error:
         if error.status_code != 400:
             raise
-        logger.warning(f"slackbot.achievement.save_refused status={error.status_code}")
-        send_error_response(body, client, _refusal_message(error))
+        message, summary = _refusal(error)
+        logger.warning(
+            f"slackbot.achievement.save_refused status={error.status_code} {summary} "
+            f"org_id={region_record.org_id} achievement_id={edit_achievement_id}"
+        )
+        send_error_response(body, client, message)
 
 
 def build_manage_achievements_form(
@@ -976,7 +1007,14 @@ def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, contex
         build_edit_achievement_form(body, client, logger, context, region_record, achievement_id)
     elif action_type == "delete":
         service = AchievementService()
-        service.delete_achievement(achievement_id, region_record.org_id)
+        try:
+            service.delete_achievement(achievement_id, region_record.org_id)
+        except LookupError as error:
+            logger.warning(
+                "slackbot.achievement.delete_out_of_region "
+                f"org_id={region_record.org_id} achievement_id={achievement_id}"
+            )
+            send_error_response(body, client, str(error))
 
 
 # =============================================================================

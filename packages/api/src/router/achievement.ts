@@ -28,21 +28,15 @@ const filterClauseSchema = z
       .array(z.enum(EventCategory))
       .max(EventCategory.length)
       .optional()
-      .describe("Event categories to match"),
-    event_type_id: idListSchema.optional().describe("Event type ids to match"),
-    event_tag_id: idListSchema.optional().describe("Event tag ids to match"),
-    first_f_ind: flagSchema
-      .optional()
-      .describe("Match 1st F events (1) or not (0)"),
-    second_f_ind: flagSchema
-      .optional()
-      .describe("Match 2nd F events (1) or not (0)"),
-    third_f_ind: flagSchema
-      .optional()
-      .describe("Match 3rd F events (1) or not (0)"),
-    ao_org_id: idSchema.optional().describe("AO whose events match"),
+      .describe("Event categories (first_f, second_f, third_f)"),
+    event_type_id: idListSchema.optional().describe("Event type ids"),
+    event_tag_id: idListSchema.optional().describe("Event tag ids"),
+    first_f_ind: flagSchema.optional().describe("1st F indicator: 1 or 0"),
+    second_f_ind: flagSchema.optional().describe("2nd F indicator: 1 or 0"),
+    third_f_ind: flagSchema.optional().describe("3rd F indicator: 1 or 0"),
+    ao_org_id: idSchema.optional().describe("AO org id"),
   })
-  .describe("One filter dimension; unknown keys are rejected");
+  .describe("One filter clause; unknown keys are rejected");
 
 const autoFiltersSchema = z
   .strictObject({
@@ -50,14 +44,16 @@ const autoFiltersSchema = z
       .array(filterClauseSchema)
       .max(FILTER_CLAUSES_MAX)
       .optional()
-      .describe("Count only events matching every clause"),
+      .describe("Clauses describing events to count"),
     exclude: z
       .array(filterClauseSchema)
       .max(FILTER_CLAUSES_MAX)
       .optional()
-      .describe("Leave out events matching any clause"),
+      .describe("Clauses describing events to leave out"),
   })
-  .describe("Which events count toward an automatic award");
+  .describe(
+    "Event filters stored for the automatic award job, which decides how each key applies",
+  );
 
 type AutoFilters = z.infer<typeof autoFiltersSchema>;
 
@@ -85,9 +81,6 @@ const imageUrlSchema = z
   .trim()
   .max(2048)
   .transform((value) => value || null)
-  .refine((value) => value === null || isHttpUrl(value), {
-    error: "Must be an http(s) URL",
-  })
   .nullable()
   .optional();
 
@@ -119,7 +112,7 @@ const achievementOutputSchema = z.object({
   autoFilters: z
     .unknown()
     .nullable()
-    .describe("Which events count toward an automatic award"),
+    .describe("Event filters stored for the automatic award job"),
   created: z.string().describe("When the achievement was created"),
   updated: z.string().describe("When the achievement was last changed"),
 });
@@ -155,6 +148,19 @@ const getNationOrgId = async (ctx: Context): Promise<number> => {
 
 const badRequest = (message: string) =>
   new ORPCError("BAD_REQUEST", { message });
+
+/**
+ * A new or changed image URL must be http(s). Rows saved before this check
+ * may hold other image URLs, so resending the stored one unchanged is allowed.
+ */
+const assertImageUrl = (
+  imageUrl: string | null | undefined,
+  storedImageUrl: string | null | undefined,
+) => {
+  if (imageUrl && imageUrl !== storedImageUrl && !isHttpUrl(imageUrl)) {
+    throw badRequest("The image URL must be an http(s) URL");
+  }
+};
 
 /**
  * Event types and tags must be active and nation-wide or the achievement's
@@ -248,7 +254,9 @@ const crupdateInputSchema = z.object({
   description: optionalTextSchema(DESCRIPTION_MAX).describe(
     "Achievement description",
   ),
-  imageUrl: imageUrlSchema.describe("http(s) URL of the achievement's image"),
+  imageUrl: imageUrlSchema.describe(
+    "URL of the achievement's image; a new or changed one must be http(s)",
+  ),
   specificOrgId: idSchema
     .nullable()
     .optional()
@@ -351,7 +359,7 @@ export const achievementRouter = {
       tags: ["achievement"],
       summary: "Create or update an achievement",
       description:
-        "Creates an achievement, or with id updates one: fields left out are unchanged and null clears a field. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1",
+        "Creates an achievement, or with id updates one: fields left out are unchanged, null clears description, imageUrl, autoCadence, autoThresholdType or autoThreshold, and {} clears autoFilters. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1. A new or changed imageUrl must be an http(s) URL",
     })
     .output(z.object({ achievement: achievementOutputSchema }))
     .handler(async ({ context: ctx, input }) => {
@@ -418,11 +426,20 @@ export const achievementRouter = {
         );
       }
 
+      assertImageUrl(fields.imageUrl, existing?.imageUrl);
+
       if (fields.autoFilters) {
         await assertFilterReferences(ctx, fields.autoFilters, orgId);
       }
 
       const changes = stripUndefined(fields);
+      if (existing && Object.keys(changes).length === 0) {
+        const [unchanged] = await ctx.db
+          .select(achievementColumns)
+          .from(schema.achievements)
+          .where(eq(schema.achievements.id, existing.id));
+        if (unchanged) return { achievement: unchanged };
+      }
       const [achievement] = existing
         ? await ctx.db
             .update(schema.achievements)

@@ -58,23 +58,26 @@ def bot(monkeypatch):
     deactivate = MagicMock(return_value={"achievementId": 5})
     stored = {5: SimpleNamespace(id=5, specific_org_id=REGION_ID), 6: SimpleNamespace(id=6, specific_org_id=99)}
     send_error = MagicMock()
+    logger = MagicMock()
     monkeypatch.setattr(achievements, "save_achievement", save)
     monkeypatch.setattr(achievements, "deactivate_achievement", deactivate)
     monkeypatch.setattr(achievements.AchievementService, "get_achievement", staticmethod(stored.get))
     monkeypatch.setattr(achievements, "send_error_response", send_error)
     region = SimpleNamespace(org_id=REGION_ID)
 
-    def submit(values: dict, edit_id=None):
+    def submit(values: dict, edit_id=None, org_id=REGION_ID):
         metadata = json.dumps({"edit_achievement_id": edit_id}) if edit_id else "{}"
         body = {"view": {"state": {"values": values}, "private_metadata": metadata}}
-        achievements.handle_new_achievement_form(body, MagicMock(), MagicMock(), {}, region)
+        achievements.handle_new_achievement_form(body, MagicMock(), logger, {}, SimpleNamespace(org_id=org_id))
         return body
 
     def overflow(value: str):
         body = {"actions": [{"selected_option": {"value": value}}]}
-        achievements.handle_manage_overflow(body, MagicMock(), MagicMock(), {}, region)
+        achievements.handle_manage_overflow(body, MagicMock(), logger, {}, region)
 
-    return SimpleNamespace(save=save, deactivate=deactivate, send_error=send_error, submit=submit, overflow=overflow)
+    return SimpleNamespace(
+        save=save, deactivate=deactivate, send_error=send_error, logger=logger, submit=submit, overflow=overflow
+    )
 
 
 AUTO_FILTERS = {
@@ -130,10 +133,17 @@ def test_edit_sends_only_the_fields_the_form_supplied(bot):
 
 @pytest.mark.parametrize("edit_id", [6, 404])
 def test_edit_refuses_an_achievement_this_region_does_not_own(bot, edit_id):
-    with pytest.raises(LookupError):
-        bot.submit(_form_values(), edit_id=edit_id)
+    bot.submit(_form_values(), edit_id=edit_id)
 
     bot.save.assert_not_called()
+    assert bot.send_error.call_args.args[2] == "This achievement isn't one of your region's achievements."
+
+
+def test_create_refuses_a_workspace_without_a_region(bot):
+    bot.submit(_form_values(), org_id=None)
+
+    bot.save.assert_not_called()
+    assert "isn't linked to a region" in bot.send_error.call_args.args[2]
 
 
 def test_a_refused_save_shows_the_apis_reason(bot):
@@ -162,6 +172,22 @@ def test_a_refused_save_without_a_usable_reason_shows_a_general_one(bot, detail)
     assert bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_SAVE_REFUSED
 
 
+def test_a_refused_save_logs_codes_and_fields_but_no_input_values(bot):
+    detail = {
+        "code": "BAD_REQUEST",
+        "message": "Input validation failed",
+        "data": {"issues": [{"path": ["imageUrl"], "code": "custom", "message": "https://secret.test/x"}]},
+    }
+    bot.save.side_effect = F3ApiError(400, json.dumps(detail))
+
+    bot.submit(_form_values())
+
+    logged = bot.logger.warning.call_args.args[0]
+    assert "code=BAD_REQUEST issues=imageUrl:custom" in logged
+    assert f"org_id={REGION_ID}" in logged
+    assert "secret" not in logged and "Synthetic" not in logged
+
+
 def test_other_api_failures_go_to_the_shared_error_handler(bot):
     bot.save.side_effect = F3ApiError(500, "{}")
 
@@ -178,10 +204,10 @@ def test_delete_deactivates_the_regions_achievement_through_the_api(bot):
 
 
 def test_delete_refuses_another_regions_achievement(bot):
-    with pytest.raises(LookupError):
-        bot.overflow("delete_6")
+    bot.overflow("delete_6")
 
     bot.deactivate.assert_not_called()
+    assert bot.send_error.call_args.args[2] == "This achievement isn't one of your region's achievements."
 
 
 def test_save_achievement_posts_to_the_achievement_endpoint_as_the_bot(monkeypatch):

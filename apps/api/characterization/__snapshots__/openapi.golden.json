@@ -2061,7 +2061,7 @@
     },
     "/v1/achievement": {
       "post": {
-        "description": "Creates an achievement, or with id updates one: fields left out are unchanged and null clears a field. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "description": "Creates an achievement, or with id updates one: fields left out are unchanged, null clears description, imageUrl, autoCadence, autoThresholdType or autoThreshold, and {} clears autoFilters. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1. A new or changed imageUrl must be an http(s) URL\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "achievement.crupdate",
         "parameters": [
           {
@@ -2097,22 +2097,22 @@
                   },
                   "autoFilters": {
                     "additionalProperties": false,
-                    "description": "Which events count toward an automatic award",
+                    "description": "Event filters stored for the automatic award job, which decides how each key applies",
                     "properties": {
                       "exclude": {
-                        "description": "Leave out events matching any clause",
+                        "description": "Clauses describing events to leave out",
                         "items": {
                           "additionalProperties": false,
-                          "description": "One filter dimension; unknown keys are rejected",
+                          "description": "One filter clause; unknown keys are rejected",
                           "properties": {
                             "ao_org_id": {
-                              "description": "AO whose events match",
+                              "description": "AO org id",
                               "maximum": 2147483647,
                               "minimum": 1,
                               "type": "integer"
                             },
                             "event_category": {
-                              "description": "Event categories to match",
+                              "description": "Event categories (first_f, second_f, third_f)",
                               "items": {
                                 "enum": [
                                   "first_f",
@@ -2125,7 +2125,7 @@
                               "type": "array"
                             },
                             "event_tag_id": {
-                              "description": "Event tag ids to match",
+                              "description": "Event tag ids",
                               "items": {
                                 "maximum": 2147483647,
                                 "minimum": 1,
@@ -2135,7 +2135,7 @@
                               "type": "array"
                             },
                             "event_type_id": {
-                              "description": "Event type ids to match",
+                              "description": "Event type ids",
                               "items": {
                                 "maximum": 2147483647,
                                 "minimum": 1,
@@ -2153,7 +2153,7 @@
                                   "const": 1
                                 }
                               ],
-                              "description": "Match 1st F events (1) or not (0)"
+                              "description": "1st F indicator: 1 or 0"
                             },
                             "second_f_ind": {
                               "anyOf": [
@@ -2164,7 +2164,7 @@
                                   "const": 1
                                 }
                               ],
-                              "description": "Match 2nd F events (1) or not (0)"
+                              "description": "2nd F indicator: 1 or 0"
                             },
                             "third_f_ind": {
                               "anyOf": [
@@ -2175,7 +2175,7 @@
                                   "const": 1
                                 }
                               ],
-                              "description": "Match 3rd F events (1) or not (0)"
+                              "description": "3rd F indicator: 1 or 0"
                             }
                           },
                           "type": "object"
@@ -2184,19 +2184,19 @@
                         "type": "array"
                       },
                       "include": {
-                        "description": "Count only events matching every clause",
+                        "description": "Clauses describing events to count",
                         "items": {
                           "additionalProperties": false,
-                          "description": "One filter dimension; unknown keys are rejected",
+                          "description": "One filter clause; unknown keys are rejected",
                           "properties": {
                             "ao_org_id": {
-                              "description": "AO whose events match",
+                              "description": "AO org id",
                               "maximum": 2147483647,
                               "minimum": 1,
                               "type": "integer"
                             },
                             "event_category": {
-                              "description": "Event categories to match",
+                              "description": "Event categories (first_f, second_f, third_f)",
                               "items": {
                                 "enum": [
                                   "first_f",
@@ -2209,7 +2209,7 @@
                               "type": "array"
                             },
                             "event_tag_id": {
-                              "description": "Event tag ids to match",
+                              "description": "Event tag ids",
                               "items": {
                                 "maximum": 2147483647,
                                 "minimum": 1,
@@ -2219,7 +2219,7 @@
                               "type": "array"
                             },
                             "event_type_id": {
-                              "description": "Event type ids to match",
+                              "description": "Event type ids",
                               "items": {
                                 "maximum": 2147483647,
                                 "minimum": 1,
@@ -2237,7 +2237,7 @@
                                   "const": 1
                                 }
                               ],
-                              "description": "Match 1st F events (1) or not (0)"
+                              "description": "1st F indicator: 1 or 0"
                             },
                             "second_f_ind": {
                               "anyOf": [
@@ -2248,7 +2248,7 @@
                                   "const": 1
                                 }
                               ],
-                              "description": "Match 2nd F events (1) or not (0)"
+                              "description": "2nd F indicator: 1 or 0"
                             },
                             "third_f_ind": {
                               "anyOf": [
@@ -2259,7 +2259,7 @@
                                   "const": 1
                                 }
                               ],
-                              "description": "Match 3rd F events (1) or not (0)"
+                              "description": "3rd F indicator: 1 or 0"
                             }
                           },
                           "type": "object"
@@ -2328,7 +2328,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "http(s) URL of the achievement's image"
+                    "description": "URL of the achievement's image; a new or changed one must be http(s)"
                   },
                   "name": {
                     "description": "Achievement name; required to create",
@@ -2393,7 +2393,7 @@
                               "type": "null"
                             }
                           ],
-                          "description": "Which events count toward an automatic award"
+                          "description": "Event filters stored for the automatic award job"
                         },
                         "autoThreshold": {
                           "anyOf": [
@@ -2610,7 +2610,7 @@
                               "type": "null"
                             }
                           ],
-                          "description": "Which events count toward an automatic award"
+                          "description": "Event filters stored for the automatic award job"
                         },
                         "autoThreshold": {
                           "anyOf": [
@@ -2801,7 +2801,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "Which events count toward an automatic award"
+                            "description": "Event filters stored for the automatic award job"
                           },
                           "autoThreshold": {
                             "anyOf": [
