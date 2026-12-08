@@ -1115,7 +1115,14 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
     if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
         logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
         return False
-    service.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+    try:
+        service.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+    except F3ApiError:
+        # A simultaneous HC by the same user can save their record first; the API then fails this one.
+        if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+            logger.warning(f"User {user_id} HC'd event instance {event_instance_id} twice at once; ignoring the repeat")
+            return False
+        raise
     return True
 
 

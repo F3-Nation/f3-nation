@@ -1108,6 +1108,21 @@ def test_a_repeat_hc_writes_redraws_and_announces_nothing(monkeypatch, attendanc
     home.build_preblast_info.assert_not_called()
 
 
+def test_an_hc_that_loses_a_race_with_the_users_own_hc_is_ignored(monkeypatch):
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    service = home._build_attendance_service.return_value
+    saved = AttendanceData(id=9, event_instance_id=7, user_id=42, attendance_type=Attendance_Type.pax)
+    service.get_planned_for_event_instance.side_effect = [[], [saved]]
+    service.add_hc.side_effect = F3ApiError(500, "Failed to save attendance")
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert _attendance_writes() == ["add_hc"]
+    home.build_home_form.assert_not_called()
+    home.build_preblast_info.assert_not_called()
+
+
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
     from features.calendar import get_preblast_action_blocks, home
     from utilities import constants

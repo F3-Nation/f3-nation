@@ -1588,24 +1588,23 @@ describe("Attendance Router", () => {
       const eventInstance = await createTestEventInstance(ao!.id);
       const qUser = await createTestUser();
       if (!eventInstance || !qUser) throw new Error("Expected test data");
-      const before = "2020-01-01T00:00:00.000Z";
-      await db
-        .update(schema.eventInstances)
-        .set({ updated: before })
-        .where(eq(schema.eventInstances.id, eventInstance.id));
+      // A trigger stamps `updated` on every write, so the test reads it
+      // rather than setting it.
+      const readUpdated = async () => {
+        const [row] = await db
+          .select({ updated: schema.eventInstances.updated })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, eventInstance.id));
+        return row!.updated;
+      };
+      const before = await readUpdated();
 
       await createTestClient().attendance.assignQAndCoQs({
         eventInstanceId: eventInstance.id,
         qUserId: qUser.id,
       });
 
-      const [row] = await db
-        .select({ updated: schema.eventInstances.updated })
-        .from(schema.eventInstances)
-        .where(eq(schema.eventInstances.id, eventInstance.id));
-      expect(new Date(row!.updated).getTime()).toBeGreaterThan(
-        new Date(before).getTime(),
-      );
+      expect(await readUpdated()).not.toEqual(before);
       const [qAttendance] = await db
         .select({ id: schema.attendance.id })
         .from(schema.attendance)
