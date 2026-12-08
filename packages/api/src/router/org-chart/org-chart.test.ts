@@ -424,7 +424,11 @@ describe("Org Chart Router", () => {
         orgType: "region",
         parentId: nation.id,
       });
-      if (!region || !ao || !inactive) {
+      // Active itself, but under the inactive region.
+      const strandedAo = inactive
+        ? await createOrg({ orgType: "ao", parentId: inactive.id })
+        : null;
+      if (!region || !ao || !inactive || !strandedAo) {
         throw new Error("Failed to create org fixtures");
       }
       await db
@@ -516,10 +520,15 @@ describe("Org Chart Router", () => {
             homeRegionName: region.name,
           },
         ]);
-        // An inactive region's AOs aren't listed.
+        // An inactive region's AOs aren't listed, even active ones, alone or
+        // next to an active region.
         expect(
           await client.orgChart.leadershipAos({ regionIds: [inactive.id] }),
         ).toEqual({ orgs: [], positions: [], leaders: [] });
+        const both = await client.orgChart.leadershipAos({
+          regionIds: [region.id, inactive.id],
+        });
+        expect(both.orgs.map((o) => o.id)).toEqual([ao.id]);
       } finally {
         await db
           .delete(schema.positionsXOrgsXUsers)
@@ -583,9 +592,28 @@ describe("Org Chart Router", () => {
           },
         ])
         .returning();
-      const ao = await createOrg({ orgType: "ao", parentId: region.id });
-      if (!ao) throw new Error("Failed to create AO fixture");
       try {
+        const ao = await createOrg({ orgType: "ao", parentId: region.id });
+        const closedAo = await createOrg({
+          orgType: "ao",
+          parentId: closed.id,
+        });
+        if (!ao || !closedAo) throw new Error("Failed to create AO fixtures");
+        // Any level, owned by an AO (or by the closed region's AO).
+        created.push(
+          ...(await db
+            .insert(schema.positions)
+            .values([
+              { name: `AO any-level ${tag}`, orgId: ao.id, isActive: true },
+              {
+                name: `Closed AO any-level ${tag}`,
+                orgId: closedAo.id,
+                isActive: true,
+              },
+            ])
+            .returning()),
+        );
+
         // AO-level positions come with the AOs, per region.
         const aos = await createTestClient().orgChart.leadershipAos({
           regionIds: [region.id],
@@ -604,10 +632,16 @@ describe("Org Chart Router", () => {
               orgType: "ao",
               orgId: region.id,
             },
+            {
+              id: created[7]!.id,
+              name: `AO any-level ${tag}`,
+              orgType: null,
+              orgId: ao.id,
+            },
           ]),
         );
         expect(aos.positions.filter((p) => p.name.endsWith(tag))).toHaveLength(
-          2,
+          3,
         );
 
         // An inactive region named next to an active one adds nothing: not
@@ -618,9 +652,12 @@ describe("Org Chart Router", () => {
         expect(
           withClosed.positions.filter((p) => p.name.endsWith(tag)),
         ).toEqual(aos.positions.filter((p) => p.name.endsWith(tag)));
-        expect(withClosed.positions.some((p) => p.id === created[6]!.id)).toBe(
-          false,
-        );
+        expect(withClosed.orgs.map((o) => o.id)).toEqual([ao.id]);
+        expect(
+          withClosed.positions.some(
+            (p) => p.id === created[6]!.id || p.id === created[8]!.id,
+          ),
+        ).toBe(false);
 
         const result = await createTestClient().orgChart.leadership();
         const mine = result.positions.filter((p) => p.name.endsWith(tag));
@@ -813,17 +850,31 @@ describe("Org Chart Router", () => {
   });
 
   describe("leadershipAos", () => {
-    it("needs between 1 and 1000 regions", async () => {
+    it("needs between 1 and 1000 region ids, each a valid id", async () => {
       await mockAuthWithSession(null);
       const client = createTestClient();
-      await expect(
-        client.orgChart.leadershipAos({ regionIds: [] }),
-      ).rejects.toThrow();
-      await expect(
-        client.orgChart.leadershipAos({
-          regionIds: Array.from({ length: 1001 }, (_, i) => i + 1),
-        }),
-      ).rejects.toThrow();
+      // Ids no org has, to pad a request to its size.
+      const unused = (n: number) =>
+        Array.from({ length: n }, (_, i) => 2_000_000_000 + i);
+      for (const regionIds of [[], unused(1001), [0], [2_147_483_648]]) {
+        await expect(
+          client.orgChart.leadershipAos({ regionIds }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      const ao = region
+        ? await createOrg({ orgType: "ao", parentId: region.id })
+        : null;
+      if (!region || !ao) throw new Error("Failed to create org fixtures");
+      const result = await client.orgChart.leadershipAos({
+        regionIds: [region.id, ...unused(999)],
+      });
+      expect(result.orgs.map((o) => o.id)).toEqual([ao.id]);
     });
   });
 

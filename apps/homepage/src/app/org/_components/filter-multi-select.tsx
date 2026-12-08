@@ -70,7 +70,20 @@ function LabelHint({
   hint: string;
 }) {
   const [open, setOpen] = useState(false);
+  // Escape hides a hover-shown note too, until the pointer leaves and returns.
+  const [dismissed, setDismissed] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const wrapperRef = useRef<HTMLSpanElement>(null);
+
+  // Escape anywhere hides a hover-shown note (focus may be elsewhere).
+  useEffect(() => {
+    if (!hovered || dismissed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDismissed(true);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [hovered, dismissed]);
 
   useEffect(() => {
     if (!open) return;
@@ -84,6 +97,11 @@ function LabelHint({
   return (
     <span
       ref={wrapperRef}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => {
+        setHovered(false);
+        setDismissed(false);
+      }}
       className="group relative tracking-normal normal-case"
     >
       <button
@@ -91,7 +109,10 @@ function LabelHint({
         aria-label={`About ${label}`}
         aria-describedby={id}
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setDismissed(false);
+          setOpen((o) => !o);
+        }}
         onFocus={(e) => {
           // Keyboard focus opens it; a tap's focus is left to the click.
           if (e.currentTarget.matches(":focus-visible")) setOpen(true);
@@ -101,6 +122,7 @@ function LabelHint({
           if (e.key === "Escape" && open) {
             e.stopPropagation();
             setOpen(false);
+            setDismissed(true);
           }
         }}
         className="cursor-help font-semibold text-[#b3261e]"
@@ -112,7 +134,11 @@ function LabelHint({
         role="tooltip"
         data-open={open ? "" : undefined}
         className={`pointer-events-none absolute top-full left-0 z-30 mt-1 w-56 rounded-md bg-[#0b0d12] px-2 py-1 text-xs text-[#f6f3ea] shadow-md ${
-          open ? "visible" : "invisible group-hover:visible"
+          open
+            ? "visible"
+            : dismissed
+              ? "invisible"
+              : "invisible group-hover:visible"
         }`}
       >
         {hint}
@@ -212,6 +238,8 @@ export function FilterMultiSelect<Id extends number | string>({
       tiers: g.tiers
         .map((t) => ({
           ...t,
+          // The tier checkbox acts on the whole tier, not just the matches.
+          allIds: t.options.map((o) => o.id),
           // A tier whose own name matches keeps all its options.
           options:
             t.label && matches(t.label) && query.trim()
@@ -350,7 +378,7 @@ export function FilterMultiSelect<Id extends number | string>({
                       if (!grouped) {
                         return tier.options.map((o) => optionItem(o, false));
                       }
-                      const ids = tier.options.map((o) => o.id);
+                      const ids = tier.allIds;
                       const count = ids.filter((x) => selected.has(x)).length;
                       const all = count === ids.length;
                       return (

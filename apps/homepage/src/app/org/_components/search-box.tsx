@@ -90,8 +90,13 @@ export function SearchBox({
     }
   }
 
+  // Skip the query effect's next run, which only comes if the query changes.
+  function markSelected(name: string) {
+    justSelectedRef.current = name !== query;
+  }
+
   function handleSelect(org: Org) {
-    justSelectedRef.current = true;
+    markSelected(org.name);
     setAoNavigateFailed(false);
     setQuery(org.name);
     setOpen(false);
@@ -99,8 +104,9 @@ export function SearchBox({
   }
 
   function handleSelectAo(ao: AoSearchResult) {
-    justSelectedRef.current = true;
-    setQuery(ao.name ?? "");
+    const name = ao.name ?? "";
+    markSelected(name);
+    setQuery(name);
     setOpen(false);
     setAoNavigateFailed(!onSelectAo?.(ao));
   }

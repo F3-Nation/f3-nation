@@ -20,7 +20,6 @@ import {
 } from "@acme/db";
 import type { SQL } from "@acme/db";
 import { OrgType } from "@acme/shared/app/enums";
-import { arrayOrSingle } from "@acme/shared/app/functions";
 
 import {
   ancestorOrgsAreActive,
@@ -672,9 +671,19 @@ export const orgChartRouter = {
   leadershipAos: publicReadProcedure
     .input(
       z.object({
-        regionIds: arrayOrSingle(z.coerce.number().int())
-          .pipe(z.array(z.number()).min(1).max(MAX_LEADERSHIP_REGIONS))
-          .describe("Regions whose AOs to list"),
+        // One id or several. The bounds sit on the array itself (not after a
+        // pipe) so the OpenAPI spec shows them.
+        regionIds: z
+          .preprocess(
+            (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]),
+            z
+              .array(z.coerce.number().int().min(1).max(2_147_483_647))
+              .min(1)
+              .max(MAX_LEADERSHIP_REGIONS),
+          )
+          .describe(
+            `Regions whose AOs to list (1 to ${MAX_LEADERSHIP_REGIONS})`,
+          ),
       }),
     )
     .route({
@@ -703,6 +712,11 @@ export const orgChartRouter = {
         orgs.flatMap((o) => (o.parentId == null ? [o.id] : [o.id, o.parentId])),
       );
 
+      const aoIds = new Set(orgs.map((o) => o.id));
+
+      // AO-level positions (shared, or owned by these AOs or their regions),
+      // and any-level ones owned by these AOs: /leadership drops those, as
+      // their owner isn't one of its orgs.
       const positions = (
         await ctx.db
           .select(leadershipPositionColumns)
@@ -710,10 +724,17 @@ export const orgChartRouter = {
           .where(
             and(
               eq(schema.positions.isActive, true),
-              eq(schema.positions.orgType, "ao"),
+              or(
+                eq(schema.positions.orgType, "ao"),
+                isNull(schema.positions.orgType),
+              ),
             ),
           )
-      ).filter((p) => p.orgId == null || owners.has(p.orgId));
+      ).filter((p) =>
+        p.orgType == null
+          ? p.orgId != null && aoIds.has(p.orgId)
+          : p.orgId == null || owners.has(p.orgId),
+      );
 
       return {
         orgs,

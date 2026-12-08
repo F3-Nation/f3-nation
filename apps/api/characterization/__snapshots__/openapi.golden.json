@@ -14660,12 +14660,14 @@
             "name": "regionIds",
             "required": true,
             "schema": {
-              "description": "Regions whose AOs to list",
+              "description": "Regions whose AOs to list (1 to 1000)",
               "items": {
-                "maximum": 9007199254740991,
-                "minimum": -9007199254740991,
+                "maximum": 2147483647,
+                "minimum": 1,
                 "type": "integer"
               },
+              "maxItems": 1000,
+              "minItems": 1,
               "type": "array"
             },
             "style": "deepObject"

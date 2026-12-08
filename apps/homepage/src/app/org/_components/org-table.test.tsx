@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import type { LeaderEntry, Org, PositionDef } from "../_lib/types";
 import { fetchLeadership, fetchLeadershipAos } from "../_lib/api";
+import type { LeadershipData } from "../_lib/api";
 import { downloadCsv } from "../_lib/leadership-csv";
 import { useAoSearch } from "../_lib/use-ao-search";
 import { DEFAULT_TABLE_OPTIONS } from "../_lib/leadership-table";
@@ -402,23 +403,27 @@ describe("OrgTable", () => {
     ).toEqual([true, false, false]);
   });
 
-  it("offers positions in SLT tiers and roles in Roles tiers per level, and filters rows to the checked ones", async () => {
+  // The filter's group headings, and its options below the pinned settings.
+  const headingsIn = (d: HTMLElement) =>
+    [...d.querySelectorAll("[data-group-heading]")].map((h) => h.textContent);
+  const labelsIn = (d: HTMLElement) =>
+    within(d)
+      .getAllByRole("checkbox")
+      .filter((c) => !c.closest("[data-pinned]"))
+      .map((c) => c.closest("label")!.textContent);
+  // A checkbox under the filter's nth group heading.
+  const inGroup = (d: HTMLElement, n: number, name: string) =>
+    within(
+      d.querySelectorAll("[data-group-heading]")[n]!.parentElement!,
+    ).getByRole("checkbox", { name });
+
+  it("offers positions in SLT tiers per level, and a tier checks all of it", async () => {
     window.history.replaceState(null, "", "./");
     await renderWithPositions();
-    let dialog = openFilter("Position");
-    const headingsIn = (d: HTMLElement) =>
-      [...d.querySelectorAll("[data-group-heading]")].map((h) => h.textContent);
-    const headings = () => headingsIn(dialog);
-    // The options, below the pinned settings.
-    const labelsIn = (d: HTMLElement) =>
-      within(d)
-        .getAllByRole("checkbox")
-        .filter((c) => !c.closest("[data-pinned]"))
-        .map((c) => c.closest("label")!.textContent);
-    const labels = () => labelsIn(dialog);
+    const dialog = openFilter("Position");
     // Positions only: a heading per level with positions, each an SLT tier.
-    expect(headings()).toEqual(["Sector", "Region"]);
-    expect(labels()).toEqual([
+    expect(headingsIn(dialog)).toEqual(["Sector", "Region"]);
+    expect(labelsIn(dialog)).toEqual([
       "SLT",
       "Sector Q",
       "SLT",
@@ -428,11 +433,7 @@ describe("OrgTable", () => {
     ]);
 
     // Checking a tier checks all of it; unchecking clears it; some is "mixed".
-    const regionTier = (name: string) => {
-      const region = dialog.querySelectorAll("[data-group-heading]")[1]!
-        .parentElement!;
-      return within(region).getByRole("checkbox", { name });
-    };
+    const regionTier = (name: string) => inGroup(dialog, 1, name);
     fireEvent.click(regionTier("SLT"));
     expect(filterButton("Position").textContent).toContain("3 selected");
     expect(window.location.search).toBe("?view=table&positions=6,1,2");
@@ -441,9 +442,19 @@ describe("OrgTable", () => {
     fireEvent.click(regionTier("Site Q"));
     expect(regionTier("SLT").getAttribute("aria-checked")).toBe("mixed");
     fireEvent.click(regionTier("Site Q"));
-    fireEvent.click(document.body);
 
-    // Roles only, in their own filter: a Roles tier per level present.
+    // While searching, the tier checkbox still checks the whole tier.
+    fireEvent.change(within(dialog).getByRole("searchbox"), {
+      target: { value: "nant" },
+    });
+    fireEvent.click(inGroup(dialog, 0, "SLT"));
+    expect(filterButton("Position").textContent).toContain("3 selected");
+    expect(inGroup(dialog, 0, "SLT").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("offers roles in a Roles tier per level, and filters rows to the checked ones", async () => {
+    window.history.replaceState(null, "", "./");
+    await renderWithPositions();
     const roles = openFilter("Role");
     expect(headingsIn(roles)).toEqual([
       "Nation",
@@ -454,26 +465,25 @@ describe("OrgTable", () => {
     ]);
     expect(labelsIn(roles).slice(0, 3)).toEqual(["Roles", "Admin", "Editor"]);
     // Region Roles: role rows at regions only. Southeast's admin stays out.
-    const regionRoles = within(
-      roles.querySelectorAll("[data-group-heading]")[4]!.parentElement!,
-    ).getByRole("checkbox", { name: "Roles" });
-    fireEvent.click(regionRoles);
+    fireEvent.click(inGroup(roles, 4, "Roles"));
     expect(window.location.search).toBe(
       "?view=table&roles=region.admin,region.editor",
     );
     expect(
       screen.getByText("No positions or roles match these filters."),
     ).toBeTruthy();
-    fireEvent.click(regionRoles);
-    fireEvent.click(document.body);
-    dialog = openFilter("Position");
+  });
 
+  it("searches positions, and filters rows to the checked one nationwide", async () => {
+    window.history.replaceState(null, "", "./");
+    await renderWithPositions();
+    const dialog = openFilter("Position");
     // Searching hides tiers and headings with no match.
     fireEvent.change(within(dialog).getByRole("searchbox"), {
       target: { value: "nant" },
     });
-    expect(headings()).toEqual(["Region"]);
-    expect(labels()).toEqual(["SLT", "Nant'an"]);
+    expect(headingsIn(dialog)).toEqual(["Region"]);
+    expect(labelsIn(dialog)).toEqual(["SLT", "Nant'an"]);
 
     fireEvent.click(within(dialog).getByLabelText("Nant'an"));
     fireEvent.click(document.body);
@@ -486,18 +496,26 @@ describe("OrgTable", () => {
       expect.stringContaining("Coral Gables (Region)"),
     ]);
     expect(window.location.search).toBe("?view=table&positions=1");
+  });
+
+  it("clears the Position filter with its own Clear and with Clear filters", async () => {
+    window.history.replaceState(null, "", "./");
+    await renderWithPositions({
+      initialTableOptions: { ...DEFAULT_TABLE_OPTIONS, positionIds: [1] },
+    });
+    expect(filterButton("Position").textContent).toContain("Nant'an");
 
     // Checking and unchecking another position, then the filter's own Clear.
-    let again = openFilter("Position");
-    fireEvent.click(within(again).getByLabelText("Site Q"));
+    let dialog = openFilter("Position");
+    fireEvent.click(within(dialog).getByLabelText("Site Q"));
     expect(filterButton("Position").textContent).toContain("2 selected");
-    fireEvent.click(within(again).getByLabelText("Site Q"));
+    fireEvent.click(within(dialog).getByLabelText("Site Q"));
     expect(filterButton("Position").textContent).toContain("Nant'an");
-    fireEvent.click(within(again).getByRole("button", { name: "Clear" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
     expect(filterButton("Position").textContent).toContain("All");
     fireEvent.click(document.body);
-    again = openFilter("Position");
-    fireEvent.click(within(again).getByLabelText("Nant'an"));
+    dialog = openFilter("Position");
+    fireEvent.click(within(dialog).getByLabelText("Nant'an"));
     fireEvent.click(document.body);
 
     // Clear filters clears the Position filter too.
@@ -909,6 +927,18 @@ describe("OrgTable", () => {
     fireEvent.keyDown(star, { key: "Escape" });
     expect(note().hasAttribute("data-open")).toBe(false);
     fireEvent.keyDown(star, { key: "Escape" });
+    // Escape hides a hover-shown note too, until the pointer comes back.
+    const hoverable = () => note().classList.contains("group-hover:visible");
+    expect(hoverable()).toBe(false);
+    fireEvent.pointerLeave(star.parentElement!);
+    expect(hoverable()).toBe(true);
+    fireEvent.pointerEnter(star.parentElement!);
+    fireEvent.keyDown(document, { key: "a" });
+    expect(hoverable()).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(hoverable()).toBe(false);
+    fireEvent.pointerLeave(star.parentElement!);
+    expect(hoverable()).toBe(true);
     fireEvent.click(star);
     fireEvent.blur(star);
     expect(note().hasAttribute("data-open")).toBe(false);
@@ -1096,6 +1126,150 @@ describe("OrgTable", () => {
     await waitFor(() =>
       expect(screen.queryByText(/Couldn't load AOs/)).toBeNull(),
     );
+  });
+
+  it("keeps a link's AO picks in the URL while their region loads and after a failure", async () => {
+    window.history.replaceState(null, "", "./");
+    let reject: (err: Error) => void = () => undefined;
+    vi.mocked(fetchLeadershipAos).mockImplementationOnce(
+      () => new Promise((_, r) => (reject = r)),
+    );
+    await renderWithPositions({
+      initialOrgIds: [7, 20],
+      initialTableOptions: { ...DEFAULT_TABLE_OPTIONS, positionIds: [5] },
+    });
+    expect(screen.getByText(/Loading AOs…/)).toBeTruthy();
+    expect(window.location.search).toBe(
+      "?view=table&orgs=2,3,5,7,20&positions=5",
+    );
+    reject(new Error("API 500"));
+    await waitFor(() =>
+      expect(screen.getByText(/Couldn't load AOs/)).toBeTruthy(),
+    );
+    expect(window.location.search).toBe(
+      "?view=table&orgs=2,3,5,7,20&positions=5",
+    );
+    // Clearing drops them.
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(window.location.search).toBe("?view=table");
+  });
+
+  it("reports each region's AO load on its own", async () => {
+    window.history.replaceState(null, "", "./");
+    const pending = new Map<
+      number,
+      { resolve: (d: LeadershipData) => void; reject: (e: Error) => void }
+    >();
+    vi.mocked(fetchLeadershipAos).mockImplementation(
+      (regionIds) =>
+        new Promise((resolve, reject) =>
+          pending.set(regionIds[0]!, { resolve, reject }),
+        ),
+    );
+    await renderWithPositions({ initialOrgIds: [7] });
+    fireEvent.click(within(openFilter("Territory")).getByLabelText("Florida"));
+    fireEvent.click(document.body);
+    fireEvent.click(
+      within(openFilter("Region")).getByLabelText("Coral Gables"),
+    );
+    fireEvent.click(document.body);
+    // Coral Gables loads while Boone is still loading, then Boone fails.
+    pending.get(8)!.resolve({
+      orgs: [org(21, "Gator Run", "ao", 8)],
+      positions: [],
+      leaders: [],
+    });
+    await waitFor(() => expect(filterButton("AO")).toBeTruthy());
+    expect(screen.getByText(/Loading AOs…/)).toBeTruthy();
+    pending.get(7)!.reject(new Error("API 500"));
+    await waitFor(() =>
+      expect(screen.getByText(/Couldn't load AOs/)).toBeTruthy(),
+    );
+    expect(screen.queryByText(/Loading AOs…/)).toBeNull();
+  });
+
+  describe("an AO picked in search", () => {
+    const pickAo = (id: number, name: string, regionId: number) => {
+      vi.mocked(useAoSearch).mockImplementation((query) => ({
+        results: query
+          ? [
+              {
+                id,
+                name,
+                regionId,
+                regionName: null,
+                locationId: 1,
+                latitude: 0,
+                longitude: 0,
+                eventCount: 3,
+              },
+            ]
+          : [],
+        loading: false,
+        error: false,
+      }));
+      const box = screen.getByRole("searchbox");
+      fireEvent.change(box, { target: { value: "" } });
+      fireEvent.change(box, { target: { value: name } });
+      fireEvent.click(
+        within(screen.getByRole("listbox")).getByRole("option", {
+          name: new RegExp(name),
+        }),
+      );
+    };
+    const AOS = [org(20, "Duck Pond", "ao", 7), org(21, "Gator Run", "ao", 8)];
+
+    afterEach(() => {
+      vi.mocked(useAoSearch).mockImplementation(() => ({
+        results: [],
+        loading: false,
+        error: false,
+      }));
+    });
+
+    it("isn't checked if Clear filters runs before its region loads", async () => {
+      window.history.replaceState(null, "", "./");
+      let resolve: (d: LeadershipData) => void = () => undefined;
+      vi.mocked(fetchLeadershipAos).mockImplementationOnce(
+        () => new Promise((r) => (resolve = r)),
+      );
+      await renderWithPositions();
+      pickAo(21, "Gator Run", 8);
+      expect(filterButton("Region").textContent).toContain("Coral Gables");
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      resolve({ orgs: AOS.slice(1), positions: [], leaders: [] });
+      await waitFor(() =>
+        expect(screen.queryByText(/Loading AOs…/)).toBeNull(),
+      );
+      expect(filterButton("Region").textContent).toContain("All");
+      expect(screen.queryByRole("button", { name: /^AO / })).toBeNull();
+      expect(window.location.search).toBe("?view=table");
+    });
+
+    it("keeps the suggestions closed, and comes from the cache once loaded", async () => {
+      window.history.replaceState(null, "", "./");
+      vi.mocked(fetchLeadershipAos).mockImplementation((regionIds) =>
+        Promise.resolve({
+          orgs: AOS.filter((o) => regionIds.includes(o.parentId!)),
+          positions: [],
+          leaders: [],
+        }),
+      );
+      await renderWithPositions();
+      pickAo(21, "Gator Run", 8);
+      await waitFor(() =>
+        expect(filterButton("AO").textContent).toContain("Gator Run"),
+      );
+      // Its AOs loading doesn't reopen the suggestions.
+      expect(screen.queryByRole("listbox")).toBeNull();
+
+      // Its region unchecked, then the AO picked again: checked from the
+      // cache, with no second load.
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      pickAo(21, "Gator Run", 8);
+      expect(filterButton("AO").textContent).toContain("Gator Run");
+      expect(fetchLeadershipAos).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("pages the rows, 20 at a time, going back to page 1 when the view changes", async () => {

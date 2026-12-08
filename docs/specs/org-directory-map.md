@@ -279,7 +279,9 @@ unpopulated tier for one branch requires no per-level code.
   when only some are. Like the org filters the button shows "All", the
   option's name, or "N selected"; a search box narrows options by name
   (tiers and headings with no match hide); there is a Clear action and the
-  same Escape/blur behaviour (AC-27). WHEN positions are checked THEN only
+  same Escape/blur behaviour (AC-27). A tier's checkbox always acts on the
+  whole tier, even while a search hides some of its options. WHEN positions
+  are checked THEN only
   those positions' rows show, and WHEN roles are checked THEN only those
   roles at their levels show; each filter narrows its own kind of row only.
   WHEN no org filter is set THEN checked positions (or roles) are listed at
@@ -299,7 +301,8 @@ unpopulated tier for one branch requires no per-level code.
   background, muted italic uppercase "NO PAX LISTED").
   A position an org can hold is an active position at the org's level, or at
   no level, that is shared by every org (no org of its own), belongs to that
-  org, or — for an AO — belongs to the AO's region. With positions checked
+  org, or — for an AO — belongs to the AO's region (a no-level position an
+  AO owns loads with that AO, AC-47). With positions checked
   in the Position filter, only those positions' open rows show. Open rows
   sit in their
   default-order place (by title among that org's rows), sort by PAX after
@@ -419,7 +422,7 @@ unpopulated tier for one branch requires no per-level code.
   keep the first load small: with no region checked there is no AO filter, no
   AO rows, and no AO level in the Position or Role filter. The Region label
   reads "Region \*"; hovering, focusing or tapping the \* shows "Choose a region or
-  regions to load AO positions". Tapping the \* again, tapping elsewhere, Escape, or moving focus away closes the note; on touch screens, where nothing hovers, a tap is how it opens. WHEN one or more regions are checked THEN
+  regions to load AO positions". Tapping the \* again, tapping elsewhere, Escape, or moving focus away closes the note (Escape hides a hover-shown note too, until the pointer leaves and returns); on touch screens, where nothing hovers, a tap is how it opens. WHEN one or more regions are checked THEN
   the AOs of the newly checked ones are fetched in one request (AC-47) while
   the count line adds "· Loading AOs…"; once loaded, the AO filter appears
   after Region on the first line, the Position and Role filters gain an AO
@@ -428,10 +431,16 @@ unpopulated tier for one branch requires no per-level code.
   hides its AOs again; checking it again reuses what was loaded, with no new
   request. WHEN the request fails THEN the count line says "Couldn't load
   AOs; check the region again to retry", and checking the region again
-  retries. A link or URL naming AOs (AC-36) checks their regions first, then
-  the AOs once loaded; AO positions or roles picked while no region is
-  checked are set aside, not shown, and return when the region is checked
-  again.
+  retries; each region's load is reported on its own, so "Loading AOs…" and
+  the failure note show while any checked region is loading or has failed.
+  A link or URL naming AOs (AC-36) checks their regions first, then the AOs
+  once loaded; until every checked region's AOs are in, the URL keeps the
+  link's AO ids and AO position or role picks, so a refresh or retry can
+  still restore them. An AO picked in search (AC-28) checks its region, then
+  the AO once loaded, unless the region is unchecked or Clear filters runs
+  first; an AO of a region loaded earlier is checked at once, with no new
+  request. AO positions or roles picked while no region is checked are set
+  aside, not shown, and return when the region is checked again.
 
 ### Navigation & drill-down (depth-agnostic)
 
@@ -593,9 +602,11 @@ unpopulated tier for one branch requires no per-level code.
   1000 regions) THEN it returns, in the same shape as AC-30, the active AOs
   of those regions (none for an inactive region or one under an inactive
   ancestor); the active AO-level positions shared by every AO or owned by one
-  of those regions or AOs; and every position and admin/editor role holder
-  at those AOs, with the same exclusions as AC-30. No regions, or more than
-  1000, is a validation error.
+  of those regions or AOs, and the active no-level positions owned by those
+  AOs; and every position and admin/editor role holder at those AOs, with
+  the same exclusions as AC-30. No regions, more than 1000, or an id outside
+  1 to 2147483647 is a validation error, and the OpenAPI spec states those
+  bounds.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -664,10 +675,11 @@ caller.
     opens on the territory. Zoom the Map and refresh: the same territory opens
     at the same zoom. Refresh on the Table: the same filters stay checked
     (AC-33–AC-36).
-11. In the Table, pick a territory where some areas, regions or AOs have no
-    position holders: those orgs don't appear, and no row reads "NO
-    POSITION FILLED"; check Show open positions and they appear with a "NO
-    PAX LISTED" row per unfilled position (AC-38, AC-43).
+11. In the Table, pick a territory with an area or region that has no
+    position or role holders and at least one position it can hold: with
+    the open and nearest options off, that org has no rows, and no row reads
+    "NO POSITION FILLED"; check Show open positions and it appears with a
+    "NO PAX LISTED" row per unfilled position (AC-38, AC-43).
 12. Open the Position filter: each level with positions has an SLT tier
     (positions sorted by name, org-only ones labelled by org) and no roles.
     Checking Region SLT checks all its positions, and unchecking it clears
