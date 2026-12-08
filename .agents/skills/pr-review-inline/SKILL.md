@@ -124,8 +124,7 @@ git fetch origin "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
 # so fetch by full URL. These repos usually share history with the main repo, so this is fast.
 git fetch "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
 MERGE_BASE="$(git merge-base "$REF" "$REF-base")"
-# How far the PR is behind its base, and whether it would merge cleanly (the report gives both).
-BEHIND="$(git rev-list --count "$MERGE_BASE..$REF-base")"
+# Whether the PR would merge cleanly into its base (the report gives the result).
 git merge-tree --write-tree --name-only "$REF-base" "$REF"   # exit 1: conflicts, files listed
 
 # Create the worktree under /tmp explicitly, not bare `mktemp -d` (see Harness notes).
@@ -147,8 +146,12 @@ cd "$WORKTREE_PATH"
   `gh pr view <n> --repo {owner}/{name} --json mergeable` instead (`CONFLICTING` means
   conflicts; `UNKNOWN` means GitHub hasn't computed it yet, so report it as unknown). This
   fallback can't name the conflicting files, so the report says they weren't collected.
-- Being behind or conflicting doesn't stop the review. Review the PR as it is, and don't update
-  the branch yourself (Overview: authors fix).
+- Conflicts don't stop the review. Review the PR as it is, and don't update the branch
+  yourself (Overview: authors fix).
+- For PRs into this repository's `main`, how far the PR is behind doesn't matter: the merge
+  queue tests it against the latest `main` before merging it
+  ([CI pipeline](../../../docs/CI_PIPELINE.md)). For other repositories or base branches,
+  don't assume a queue: report only the checks you saw run.
 - Stay in `$WORKTREE_PATH` until Step 10. Reviewers started in Step 5 must be given the absolute
   worktree path and `HEAD_SHA` so they can't drift to the main checkout.
 
@@ -178,6 +181,16 @@ git diff --name-only <DIFF_BASE> HEAD | wc -l
 git diff --shortstat <DIFF_BASE> HEAD
 git diff <DIFF_BASE> HEAD
 ```
+
+Without `--rereview`, run the two `gh api` commands from the "Fetch existing feedback for
+dedup" section (the PR's inline comments and its conversation comments), exactly as written
+there, in the same command as this diff, so the diff and the existing comments arrive in one
+result: neither depends on the other, and every separate command sends this session's whole
+context again. With `--rereview` those fetches have already run, because they
+decide where the diff starts; don't repeat them. Either way, write the summary from the diff
+alone. If the tool saves a result to a file, read that file in full before going on. If it
+cuts a result short without saving it, run the commands again one at a time, in parts small
+enough to come back whole. Never work from a preview.
 
 Every claim in this summary traces to a specific hunk. If the diff does not show it, it is not
 in the summary.
@@ -224,6 +237,10 @@ real defect becomes an inline finding; the checklist itself is report content an
 posted. Mechanical lockfile churn is checked here before it is set aside.
 
 ## Step 4 — Fetch existing feedback for dedup (BEFORE running the review)
+
+Both fetches have already run while characterizing the diff: alongside the diff, or before it
+with `--rereview`. Build the dedup baseline and `OPEN_EXISTING` from that output; don't run
+them again here unless a result was cut short. These are the commands:
 
 ```bash
 # Inline (line-level) review comments already on the PR
@@ -309,6 +326,18 @@ than against the author's own description:
 filled brief, never this session's history, and run them in parallel where the tool allows.
 This holds for a light review too: a fresh reviewer carries none of this session's context, so
 it judges only the code.
+
+How to start more than one seat depends on how the tool runs sub-agents when you ask for
+nothing special. Use that default. Don't ask for background runs in a tool that waits by
+default: each background seat sends this session's whole context once more when it reports,
+which costs about what the staggered start saves.
+
+- **It runs them in the background** (the call returns at once): start the first seat alone,
+  then all the others together in your next message. Every seat begins with the same long
+  context, and a seat that starts after another has begun reads part of it from the cache at a
+  fraction of the cost; seats that start at the same moment each pay for it in full. Then run
+  no command while waiting, and say nothing until the last seat has reported.
+- **It waits for them** (the call returns when they finish): start them all in one message.
 
 - **Model:** seats run on this session's model or a stronger one, never a cheaper one. Reviewer
   quality is what this step is for. If the tool picks the sub-agent's model itself and won't
