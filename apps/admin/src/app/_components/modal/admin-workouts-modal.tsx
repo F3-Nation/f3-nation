@@ -279,8 +279,14 @@ export default function AdminWorkoutsModal({
     // }
 
     setIsSubmitting(true);
+    const { lastAnnualReview, ...eventFields } = data;
     await crupdateEvent.mutateAsync({
-      ...data,
+      ...eventFields,
+      // Sent only when edited, so saving other fields never writes back a
+      // review date someone else has since moved.
+      ...(lastAnnualReview !== event?.lastAnnualReview && {
+        lastAnnualReview,
+      }),
       startTime: convertHH_mmToHHmm(startTime),
       endTime: convertHH_mmToHHmm(endTime),
     });

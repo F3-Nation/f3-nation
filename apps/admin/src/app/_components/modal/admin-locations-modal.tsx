@@ -196,8 +196,14 @@ export default function AdminLocationsModal({
                     setIsSubmitting(false);
                     return;
                   }
+                  const { lastAnnualReview, ...locationFields } = data;
                   await crupdateLocation.mutateAsync({
-                    ...data,
+                    ...locationFields,
+                    // Sent only when edited, so saving other fields never
+                    // writes back a review date someone else has since moved.
+                    ...(lastAnnualReview !== location?.lastAnnualReview && {
+                      lastAnnualReview,
+                    }),
                     orgId: data.regionId,
                     latitude: safeParseFloat(data.latitude),
                     longitude: safeParseFloat(data.longitude),

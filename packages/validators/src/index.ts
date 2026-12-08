@@ -52,8 +52,8 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
-// The error for a location or event save that sends a null review date, and
-// for an admin edit form whose stored review date was emptied.
+// A stored review date can be moved to a new date but never cleared; this is
+// the message for any attempt to clear one.
 export const LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE =
   "A review date can't be removed. Pick a new date instead.";
 

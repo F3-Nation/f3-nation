@@ -198,6 +198,20 @@ describe("AdminWorkoutsModal", () => {
       );
     });
 
+    it("leaves an untouched stored date out of the save", async () => {
+      await loadEvent("2025-01-01");
+
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "The Grind North" },
+      });
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]?.[0];
+      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+      expect(sent).not.toHaveProperty("lastAnnualReview");
+    });
+
     it("refuses to save an emptied stored date", async () => {
       await loadEvent("2025-01-01");
 
