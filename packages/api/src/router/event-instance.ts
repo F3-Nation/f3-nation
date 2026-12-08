@@ -1400,9 +1400,9 @@ export const eventInstanceRouter = {
     }),
 
   // Public so a region's website can show its schedule and who is Q without a
-  // credential. Anonymous callers see only what `publicInstanceFilter`
-  // allows, never `meta`, and no per-user data: without a session nothing
-  // shows the caller is the user `userId` names, so it is ignored.
+  // credential. Callers without a session user see only what
+  // `publicInstanceFilter` allows, never `meta`, and no per-user data:
+  // `userId` is ignored for them.
   calendarHomeSchedule: publicReadProcedure
     .input(
       z.object({
@@ -1442,7 +1442,7 @@ export const eventInstanceRouter = {
           .optional()
           .default(false)
           .describe(
-            "Only events the user has planned attendance at. Lists nothing for callers with no session.",
+            "Only events the user has planned attendance at. Needs userId from a caller with a session; lists nothing for callers with no session.",
           ),
         limit: z.coerce
           .number()
@@ -1512,7 +1512,7 @@ export const eventInstanceRouter = {
                 .string()
                 .nullable()
                 .describe(
-                  "F3 names of the planned Q and Co-Qs that have one, comma-separated; null if no planned Q or Co-Q has an F3 name",
+                  'F3 names of the planned Q and Co-Qs, comma-separated, with "Unnamed" for one who has no F3 name; null only when the event has no planned Q or Co-Q',
                 ),
               userAttending: z
                 .boolean()
@@ -1538,7 +1538,14 @@ export const eventInstanceRouter = {
       // exists.
       if (isAnonymous) void logIfOrgTreeExceedsMaxDepth(ctx.db);
       const userId = isAnonymous ? undefined : input.userId;
-      if (input.onlyUserEvents && userId === undefined) return { events: [] };
+      if (input.onlyUserEvents && userId === undefined) {
+        if (!isAnonymous) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: "onlyUserEvents needs userId",
+          });
+        }
+        return { events: [] };
+      }
 
       const startDate =
         input.startDate ?? new Date().toISOString().split("T")[0]!;
@@ -1665,7 +1672,7 @@ export const eventInstanceRouter = {
             )}
           )`,
           plannedQs: sql<string | null>`(
-            SELECT string_agg(u.f3_name, ', ')
+            SELECT string_agg(COALESCE(u.f3_name, 'Unnamed'), ', ')
             FROM attendance a
             JOIN users u ON u.id = a.user_id
             WHERE a.event_instance_id = ${instanceId}

@@ -291,6 +291,45 @@ describe.runIf(target.sharesDatabase)("boolean query options", () => {
     expect(body.eventInstances.map(({ id }) => id)).toEqual(eventInstanceIds);
   });
 
+  it("reads one AO id and one event type id sent over REST as lists", async () => {
+    const [eventType] = await db
+      .insert(schema.eventTypes)
+      .values({ name: `${prefix} Type`, eventCategory: "first_f" })
+      .returning({ id: schema.eventTypes.id });
+    if (!eventType) throw new Error("failed to insert fixture event type");
+    try {
+      await db.insert(schema.eventInstancesXEventTypes).values({
+        eventInstanceId: standaloneInstanceId,
+        eventTypeId: eventType.id,
+      });
+      // No credential: the path a region's website takes.
+      const query = new URLSearchParams({
+        regionOrgId: String(orgIds[0]),
+        aoOrgIds: String(orgIds[0]),
+        eventTypeIds: String(eventType.id),
+        startDate: "2026-01-01",
+      });
+      const res = await target.invoke(
+        req(`/v1/event-instance/calendar-home-schedule?${query.toString()}`, {
+          headers: {
+            client: "characterization",
+            "x-forwarded-for": `10.97.0.${++requestIndex}`,
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as EventList;
+      expect(body.events.map(({ id }) => id)).toEqual([standaloneInstanceId]);
+    } finally {
+      await db
+        .delete(schema.eventInstancesXEventTypes)
+        .where(eq(schema.eventInstancesXEventTypes.eventTypeId, eventType.id));
+      await db
+        .delete(schema.eventTypes)
+        .where(eq(schema.eventTypes.id, eventType.id));
+    }
+  });
+
   it.each(booleanCases)(
     "scopes map events with REST onlyMine=%s",
     async (value, onlyMine) => {

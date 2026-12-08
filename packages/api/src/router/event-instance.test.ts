@@ -3658,6 +3658,62 @@ describe("Event Instance Router", () => {
         });
 
       expect(result.events.map((e) => e.id)).toEqual([open.id]);
+
+      // The names agree with the filter: a nameless Q still fills the slot.
+      const all = await createTestClient().eventInstance.calendarHomeSchedule({
+        regionOrgId: region.id,
+        startDate,
+      });
+      expect(
+        all.events.find((e) => e.id === namelessQEvent.id)?.plannedQs,
+      ).toBe("Unnamed");
+    });
+
+    it("calendarHomeSchedule counts only planned attendance", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { region, ao } = await createRegionWithAo();
+      const startDate = daysFromToday(5);
+      // Its only Q is actual (backblast) attendance, so it has no planned Q.
+      const actualQOnly = await createInstance(ao.id, startDate);
+      const user = await createUser();
+      await attend(actualQOnly.id, user.id, "q", false);
+      const client = createTestClient();
+
+      const openQ = await client.eventInstance.calendarHomeSchedule({
+        regionOrgId: region.id,
+        startDate,
+        openQOnly: true,
+      });
+      expect(openQ.events.map((e) => e.id)).toEqual([actualQOnly.id]);
+
+      const mine = await client.eventInstance.calendarHomeSchedule({
+        userId: user.id,
+        regionOrgId: region.id,
+        startDate,
+        onlyUserEvents: true,
+      });
+      expect(mine.events).toEqual([]);
+
+      const all = await client.eventInstance.calendarHomeSchedule({
+        userId: user.id,
+        regionOrgId: region.id,
+        startDate,
+      });
+      const row = all.events.find((e) => e.id === actualQOnly.id);
+      expect(row?.userAttending).toBe(false);
+      expect(row?.userIsQ).toBe(false);
+    });
+
+    it("calendarHomeSchedule rejects onlyUserEvents without userId from a signed-in caller", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { region } = await createRegionWithAo();
+
+      await expect(
+        createTestClient().eventInstance.calendarHomeSchedule({
+          regionOrgId: region.id,
+          onlyUserEvents: true,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     });
 
     it("calendarHomeSchedule fills the page when attendance filters skip many events", async () => {
