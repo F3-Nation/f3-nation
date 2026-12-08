@@ -1,0 +1,488 @@
+import { ORPCError } from "@orpc/server";
+import { z } from "zod";
+
+import type { InferInsertModel } from "@acme/db";
+import { and, asc, eq, inArray, isNull, or, schema } from "@acme/db";
+import { AchievementCadence, EventCategory } from "@acme/shared/app/enums";
+import { queryBooleanSchema } from "@acme/shared/app/functions";
+import { Permission } from "@acme/shared/app/permissions";
+
+import type { Context } from "../shared";
+import { permissionProcedure, protectedProcedure } from "../shared";
+
+/** The metrics the automatic award job can count. */
+const THRESHOLD_TYPES = ["posts", "qs", "unique_aos", "posts_at_ao"] as const;
+
+const NAME_MAX = 100;
+const DESCRIPTION_MAX = 500;
+const FILTER_IDS_MAX = 100;
+const FILTER_CLAUSES_MAX = 20;
+
+const idSchema = z.number().int().min(1).max(2147483647);
+const idListSchema = z.array(idSchema).max(FILTER_IDS_MAX);
+const flagSchema = z.union([z.literal(0), z.literal(1)]);
+
+const filterClauseSchema = z
+  .strictObject({
+    event_category: z
+      .array(z.enum(EventCategory))
+      .max(EventCategory.length)
+      .optional()
+      .describe("Event categories to match"),
+    event_type_id: idListSchema.optional().describe("Event type ids to match"),
+    event_tag_id: idListSchema.optional().describe("Event tag ids to match"),
+    first_f_ind: flagSchema
+      .optional()
+      .describe("Match 1st F events (1) or not (0)"),
+    second_f_ind: flagSchema
+      .optional()
+      .describe("Match 2nd F events (1) or not (0)"),
+    third_f_ind: flagSchema
+      .optional()
+      .describe("Match 3rd F events (1) or not (0)"),
+    ao_org_id: idSchema.optional().describe("AO whose events match"),
+  })
+  .describe("One filter dimension; unknown keys are rejected");
+
+const autoFiltersSchema = z
+  .strictObject({
+    include: z
+      .array(filterClauseSchema)
+      .max(FILTER_CLAUSES_MAX)
+      .optional()
+      .describe("Count only events matching every clause"),
+    exclude: z
+      .array(filterClauseSchema)
+      .max(FILTER_CLAUSES_MAX)
+      .optional()
+      .describe("Leave out events matching any clause"),
+  })
+  .describe("Which events count toward an automatic award");
+
+type AutoFilters = z.infer<typeof autoFiltersSchema>;
+
+/** Trimmed; an empty string becomes null. */
+const optionalTextSchema = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .transform((value) => value || null)
+    .nullable()
+    .optional();
+
+const isHttpUrl = (value: string) => {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .transform((value) => value || null)
+  .refine((value) => value === null || isHttpUrl(value), {
+    error: "Must be an http(s) URL",
+  })
+  .nullable()
+  .optional();
+
+const achievementOutputSchema = z.object({
+  id: z.number().describe("Achievement id"),
+  name: z.string().describe("Achievement name"),
+  description: z.string().nullable().describe("Achievement description"),
+  imageUrl: z.string().nullable().describe("URL of the achievement's image"),
+  specificOrgId: z
+    .number()
+    .nullable()
+    .describe("Region the achievement belongs to; null for nation-wide"),
+  isActive: z.boolean().describe("False once the achievement is deleted"),
+  autoAward: z
+    .boolean()
+    .describe("Whether the daily job awards it automatically"),
+  autoCadence: z
+    .enum(AchievementCadence)
+    .nullable()
+    .describe(`Award period: ${AchievementCadence.join(", ")}`),
+  autoThresholdType: z
+    .string()
+    .nullable()
+    .describe(`Metric counted: ${THRESHOLD_TYPES.join(", ")}`),
+  autoThreshold: z
+    .number()
+    .nullable()
+    .describe("Metric value needed in one period to earn it"),
+  autoFilters: z
+    .unknown()
+    .nullable()
+    .describe("Which events count toward an automatic award"),
+  created: z.string().describe("When the achievement was created"),
+  updated: z.string().describe("When the achievement was last changed"),
+});
+
+const achievementColumns = {
+  id: schema.achievements.id,
+  name: schema.achievements.name,
+  description: schema.achievements.description,
+  imageUrl: schema.achievements.imageUrl,
+  specificOrgId: schema.achievements.specificOrgId,
+  isActive: schema.achievements.isActive,
+  autoAward: schema.achievements.autoAward,
+  autoCadence: schema.achievements.autoCadence,
+  autoThresholdType: schema.achievements.autoThresholdType,
+  autoThreshold: schema.achievements.autoThreshold,
+  autoFilters: schema.achievements.autoFilters,
+  created: schema.achievements.created,
+  updated: schema.achievements.updated,
+};
+
+const getNationOrgId = async (ctx: Context): Promise<number> => {
+  const [nation] = await ctx.db
+    .select({ id: schema.orgs.id })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.orgType, "nation"));
+  if (!nation) {
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "Nation organization not found",
+    });
+  }
+  return nation.id;
+};
+
+const badRequest = (message: string) =>
+  new ORPCError("BAD_REQUEST", { message });
+
+/**
+ * Event types and tags must be active and nation-wide or the achievement's
+ * region's own; an AO must be active and, for a region's achievement, in that
+ * region. A nation-wide achievement may use only nation-wide types and tags.
+ */
+const assertFilterReferences = async (
+  ctx: Context,
+  filters: AutoFilters,
+  orgId: number | null,
+) => {
+  const clauses = [...(filters.include ?? []), ...(filters.exclude ?? [])];
+  const typeIds = [...new Set(clauses.flatMap((c) => c.event_type_id ?? []))];
+  const tagIds = [...new Set(clauses.flatMap((c) => c.event_tag_id ?? []))];
+  const aoIds = [
+    ...new Set(clauses.flatMap((c) => (c.ao_org_id ? [c.ao_org_id] : []))),
+  ];
+  const usableBy = (specificOrgId: number | null, isActive: boolean) =>
+    isActive && (specificOrgId === null || specificOrgId === orgId);
+
+  if (typeIds.length) {
+    const rows = await ctx.db
+      .select({
+        id: schema.eventTypes.id,
+        specificOrgId: schema.eventTypes.specificOrgId,
+        isActive: schema.eventTypes.isActive,
+      })
+      .from(schema.eventTypes)
+      .where(inArray(schema.eventTypes.id, typeIds));
+    const usable = new Set(
+      rows
+        .filter((r) => usableBy(r.specificOrgId, r.isActive))
+        .map((r) => r.id),
+    );
+    if (typeIds.some((id) => !usable.has(id))) {
+      throw badRequest(
+        "A filter names an event type this achievement can't use",
+      );
+    }
+  }
+
+  if (tagIds.length) {
+    const rows = await ctx.db
+      .select({
+        id: schema.eventTags.id,
+        specificOrgId: schema.eventTags.specificOrgId,
+        isActive: schema.eventTags.isActive,
+      })
+      .from(schema.eventTags)
+      .where(inArray(schema.eventTags.id, tagIds));
+    const usable = new Set(
+      rows
+        .filter((r) => usableBy(r.specificOrgId, r.isActive))
+        .map((r) => r.id),
+    );
+    if (tagIds.some((id) => !usable.has(id))) {
+      throw badRequest(
+        "A filter names an event tag this achievement can't use",
+      );
+    }
+  }
+
+  if (aoIds.length) {
+    const rows = await ctx.db
+      .select({ id: schema.orgs.id })
+      .from(schema.orgs)
+      .where(
+        and(
+          inArray(schema.orgs.id, aoIds),
+          eq(schema.orgs.orgType, "ao"),
+          eq(schema.orgs.isActive, true),
+          orgId === null ? undefined : eq(schema.orgs.parentId, orgId),
+        ),
+      );
+    const usable = new Set(rows.map((r) => r.id));
+    if (aoIds.some((id) => !usable.has(id))) {
+      throw badRequest("A filter names an AO this achievement can't use");
+    }
+  }
+};
+
+const crupdateInputSchema = z.object({
+  id: idSchema.optional().describe("Achievement to update; omit to create"),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(NAME_MAX)
+    .optional()
+    .describe("Achievement name; required to create"),
+  description: optionalTextSchema(DESCRIPTION_MAX).describe(
+    "Achievement description",
+  ),
+  imageUrl: imageUrlSchema.describe("http(s) URL of the achievement's image"),
+  specificOrgId: idSchema
+    .nullable()
+    .optional()
+    .describe(
+      "Active region the achievement belongs to, or null for nation-wide. Set on create only",
+    ),
+  autoAward: z
+    .boolean()
+    .optional()
+    .describe("Whether the daily job awards it automatically"),
+  autoCadence: z
+    .enum(AchievementCadence)
+    .nullable()
+    .optional()
+    .describe("Award period"),
+  autoThresholdType: z
+    .enum(THRESHOLD_TYPES)
+    .nullable()
+    .optional()
+    .describe("Metric counted"),
+  autoThreshold: z
+    .number()
+    .int()
+    .min(1)
+    .max(2147483647)
+    .nullable()
+    .optional()
+    .describe("Metric value needed in one period to earn it"),
+  autoFilters: autoFiltersSchema.optional(),
+});
+
+export const achievementRouter = {
+  byOrgId: protectedProcedure
+    .input(
+      z.object({
+        orgId: z.coerce.number().int().min(1).max(2147483647),
+        ignoreNationAchievements: queryBooleanSchema.optional(),
+      }),
+    )
+    .route({
+      method: "GET",
+      path: "/org/{orgId}",
+      tags: ["achievement"],
+      summary: "List an org's achievements",
+      description:
+        "Active achievements of the org, plus nation-wide ones unless ignoreNationAchievements is true, ordered by name",
+    })
+    .output(
+      z.object({
+        achievements: z
+          .array(achievementOutputSchema)
+          .describe("The org's achievements"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const achievements = await ctx.db
+        .select(achievementColumns)
+        .from(schema.achievements)
+        .where(
+          and(
+            eq(schema.achievements.isActive, true),
+            input.ignoreNationAchievements
+              ? eq(schema.achievements.specificOrgId, input.orgId)
+              : or(
+                  eq(schema.achievements.specificOrgId, input.orgId),
+                  isNull(schema.achievements.specificOrgId),
+                ),
+          ),
+        )
+        .orderBy(asc(schema.achievements.name), asc(schema.achievements.id));
+      return { achievements };
+    }),
+
+  byId: protectedProcedure
+    .input(z.object({ id: z.coerce.number().int().min(1).max(2147483647) }))
+    .route({
+      method: "GET",
+      path: "/id/{id}",
+      tags: ["achievement"],
+      summary: "Get an achievement",
+      description: "One achievement, active or deleted",
+    })
+    .output(z.object({ achievement: achievementOutputSchema }))
+    .handler(async ({ context: ctx, input }) => {
+      const [achievement] = await ctx.db
+        .select(achievementColumns)
+        .from(schema.achievements)
+        .where(eq(schema.achievements.id, input.id));
+      if (!achievement) {
+        throw new ORPCError("NOT_FOUND", { message: "Achievement not found" });
+      }
+      return { achievement };
+    }),
+
+  crupdate: permissionProcedure(Permission.EntitiesManage)
+    .input(crupdateInputSchema)
+    .route({
+      method: "POST",
+      path: "/",
+      tags: ["achievement"],
+      summary: "Create or update an achievement",
+      description:
+        "Creates an achievement, or with id updates one: fields left out are unchanged and null clears a field. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1",
+    })
+    .output(z.object({ achievement: achievementOutputSchema }))
+    .handler(async ({ context: ctx, input }) => {
+      const { id, specificOrgId, ...fields } = input;
+      const nationOrgId = await getNationOrgId(ctx);
+
+      const [existing] = id
+        ? await ctx.db
+            .select()
+            .from(schema.achievements)
+            .where(eq(schema.achievements.id, id))
+        : [];
+      if (id && !existing) {
+        throw new ORPCError("NOT_FOUND", { message: "Achievement not found" });
+      }
+
+      let orgId: number | null;
+      if (existing) {
+        orgId = existing.specificOrgId;
+        if (specificOrgId !== undefined && specificOrgId !== orgId) {
+          throw badRequest("An achievement's org can't be changed");
+        }
+        await ctx.assertPermissionsOnOrg(orgId ?? nationOrgId);
+      } else {
+        orgId = specificOrgId ?? null;
+        if (orgId !== null) {
+          const [org] = await ctx.db
+            .select({
+              orgType: schema.orgs.orgType,
+              isActive: schema.orgs.isActive,
+            })
+            .from(schema.orgs)
+            .where(eq(schema.orgs.id, orgId));
+          if (!org) {
+            throw new ORPCError("NOT_FOUND", {
+              message: "Organization not found",
+            });
+          }
+          await ctx.assertPermissionsOnOrg(orgId);
+          if (org.orgType !== "region" || !org.isActive) {
+            throw badRequest("An achievement belongs to an active region");
+          }
+        } else {
+          await ctx.assertPermissionsOnOrg(nationOrgId);
+        }
+        if (fields.name === undefined) {
+          throw badRequest("Name is required");
+        }
+      }
+
+      const merged = { ...existing, ...stripUndefined(fields) };
+      if (
+        merged.autoAward &&
+        (!merged.autoCadence ||
+          !merged.autoThresholdType ||
+          !(THRESHOLD_TYPES as readonly string[]).includes(
+            merged.autoThresholdType,
+          ) ||
+          !merged.autoThreshold ||
+          merged.autoThreshold < 1)
+      ) {
+        throw badRequest(
+          "An automatic achievement needs a period, a metric and a threshold of at least 1",
+        );
+      }
+
+      if (fields.autoFilters) {
+        await assertFilterReferences(ctx, fields.autoFilters, orgId);
+      }
+
+      const changes = stripUndefined(fields);
+      const [achievement] = existing
+        ? await ctx.db
+            .update(schema.achievements)
+            .set(changes)
+            .where(eq(schema.achievements.id, existing.id))
+            .returning(achievementColumns)
+        : await ctx.db
+            .insert(schema.achievements)
+            .values({
+              autoFilters: {},
+              ...changes,
+              name: fields.name ?? "",
+              specificOrgId: orgId,
+            } satisfies InferInsertModel<typeof schema.achievements>)
+            .returning(achievementColumns);
+      if (!achievement) {
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: "Achievement was not saved",
+        });
+      }
+      return { achievement };
+    }),
+
+  delete: permissionProcedure(Permission.EntitiesManage)
+    .input(z.object({ id: z.coerce.number().int().min(1).max(2147483647) }))
+    .route({
+      method: "DELETE",
+      path: "/id/{id}",
+      tags: ["achievement"],
+      summary: "Delete an achievement",
+      description:
+        "Soft delete: marks the achievement inactive and keeps the awards already given",
+    })
+    .output(
+      z.object({
+        achievementId: z.number().describe("The achievement that was deleted"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const [existing] = await ctx.db
+        .select({ specificOrgId: schema.achievements.specificOrgId })
+        .from(schema.achievements)
+        .where(eq(schema.achievements.id, input.id));
+      if (!existing) {
+        throw new ORPCError("NOT_FOUND", { message: "Achievement not found" });
+      }
+      await ctx.assertPermissionsOnOrg(
+        existing.specificOrgId ?? (await getNationOrgId(ctx)),
+      );
+
+      await ctx.db
+        .update(schema.achievements)
+        .set({ isActive: false })
+        .where(eq(schema.achievements.id, input.id));
+
+      return { achievementId: input.id };
+    }),
+};
+
+const stripUndefined = <T extends Record<string, unknown>>(value: T) =>
+  Object.fromEntries(
+    Object.entries(value).filter(([, v]) => v !== undefined),
+  ) as { [K in keyof T]?: Exclude<T[K], undefined> };

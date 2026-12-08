@@ -45,7 +45,9 @@ from slack_sdk.models.blocks.block_elements import (
 from slack_sdk.web import WebClient
 from sqlalchemy import or_
 
-from utilities.builders import add_loading_form
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+from utilities.builders import add_loading_form, send_error_response
 from utilities.constants import ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
@@ -140,24 +142,24 @@ class AchievementService:
         auto_threshold: Optional[int] = None,
         auto_threshold_type: Optional[str] = None,
         auto_filters: Optional[Dict[str, Any]] = None,
-    ) -> Achievement:
+    ) -> dict:
         """Create a new region-specific achievement."""
-        achievement = Achievement(
+        fields = _api_fields(
             name=name,
             description=description,
             image_url=image_url,
-            specific_org_id=org_id,
             auto_award=auto_award,
             auto_cadence=auto_cadence,
             auto_threshold=auto_threshold,
             auto_threshold_type=auto_threshold_type,
             auto_filters=auto_filters or {},
         )
-        return DbManager.create_record(achievement)
+        return save_achievement({**fields, "specificOrgId": org_id})
 
     @staticmethod
     def update_achievement(
         achievement_id: int,
+        org_id: int,
         name: Optional[str] = None,
         description: Optional[str] = None,
         image_url: Optional[str] = None,
@@ -167,32 +169,26 @@ class AchievementService:
         auto_threshold_type: Optional[str] = None,
         auto_filters: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Update an existing achievement."""
-        fields = {}
-        if name is not None:
-            fields[Achievement.name] = name
-        if description is not None:
-            fields[Achievement.description] = description
-        if image_url is not None:
-            fields[Achievement.image_url] = image_url
-        if auto_award is not None:
-            fields[Achievement.auto_award] = auto_award
-        if auto_cadence is not None:
-            fields[Achievement.auto_cadence] = auto_cadence
-        if auto_threshold is not None:
-            fields[Achievement.auto_threshold] = auto_threshold
-        if auto_threshold_type is not None:
-            fields[Achievement.auto_threshold_type] = auto_threshold_type
-        if auto_filters is not None:
-            fields[Achievement.auto_filters] = auto_filters
-
+        """Update one of the region's own achievements; fields left as None keep their stored value."""
+        _require_region_achievement(achievement_id, org_id)
+        fields = _api_fields(
+            name=name,
+            description=description,
+            image_url=image_url,
+            auto_award=auto_award,
+            auto_cadence=auto_cadence,
+            auto_threshold=auto_threshold,
+            auto_threshold_type=auto_threshold_type,
+            auto_filters=auto_filters,
+        )
         if fields:
-            DbManager.update_record(Achievement, achievement_id, fields)
+            save_achievement({**fields, "id": achievement_id})
 
     @staticmethod
-    def delete_achievement(achievement_id: int) -> None:
-        """Soft-delete an achievement by setting is_active = False."""
-        DbManager.update_record(Achievement, achievement_id, {Achievement.is_active: False})
+    def delete_achievement(achievement_id: int, org_id: int) -> None:
+        """Soft-delete one of the region's own achievements."""
+        _require_region_achievement(achievement_id, org_id)
+        deactivate_achievement(achievement_id)
 
     @staticmethod
     def get_event_types(org_id: int) -> List[EventType]:
@@ -246,6 +242,67 @@ class AchievementService:
                 Achievement_x_User.date_awarded <= datetime(year, 12, 31),
             ],
         )
+
+
+# =============================================================================
+# F3 API calls
+# =============================================================================
+ACHIEVEMENT_PATH = "/v1/achievement"
+ACHIEVEMENT_SAVE_REFUSED = "The achievement couldn't be saved. Check its name, image URL and auto-award settings."
+
+
+def save_achievement(fields: dict) -> dict:
+    """Creates an achievement, or updates the one ``fields["id"]`` names, through the API as the bot, and
+    returns what the API sent."""
+    return get_f3_api_client().post(ACHIEVEMENT_PATH, json=fields)
+
+
+def deactivate_achievement(achievement_id: int) -> dict:
+    """Soft-deletes an achievement through the API as the bot, and returns what the API sent."""
+    return get_f3_api_client().delete(f"{ACHIEVEMENT_PATH}/id/{achievement_id}")
+
+
+def _api_fields(
+    name: Optional[str],
+    description: Optional[str],
+    image_url: Optional[str],
+    auto_award: Optional[bool],
+    auto_cadence: Optional[Achievement_Cadence],
+    auto_threshold: Optional[int],
+    auto_threshold_type: Optional[str],
+    auto_filters: Optional[Dict[str, Any]],
+) -> dict:
+    """The API's field names for every value that isn't None; the API leaves an omitted field unchanged."""
+    fields = {
+        "name": name,
+        "description": description,
+        "imageUrl": image_url,
+        "autoAward": auto_award,
+        "autoCadence": auto_cadence.name.lower() if auto_cadence else None,
+        "autoThreshold": auto_threshold,
+        "autoThresholdType": auto_threshold_type,
+        "autoFilters": auto_filters,
+    }
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def _require_region_achievement(achievement_id: int, org_id: int) -> None:
+    """The bot calls the API with nation-wide rights, so it refuses an achievement this region doesn't own."""
+    achievement = AchievementService.get_achievement(achievement_id)
+    if achievement is None or achievement.specific_org_id != org_id:
+        raise LookupError("This achievement isn't one of your region's achievements.")
+
+
+def _refusal_message(error: F3ApiError) -> str:
+    """The API's reason for a refused save, or a general one when it gives none or reports field issues."""
+    try:
+        payload = json.loads(error.detail)
+    except ValueError:
+        return ACHIEVEMENT_SAVE_REFUSED
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if not isinstance(message, str) or not message or safe_get(payload, "data", "issues"):
+        return ACHIEVEMENT_SAVE_REFUSED
+    return message
 
 
 # =============================================================================
@@ -852,22 +909,21 @@ def handle_new_achievement_form(
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     edit_achievement_id = safe_convert(metadata.get("edit_achievement_id"), int)
 
-    if edit_achievement_id:
-        # Update existing
-        service.update_achievement(
-            achievement_id=edit_achievement_id,
-            name=name,
-            description=description,
-            image_url=image_url,
-            auto_award=(auto_manual == "auto"),
-            auto_cadence=auto_cadence,
-            auto_threshold=threshold,
-            auto_threshold_type=metric,
-            auto_filters=auto_filters if auto_manual == "auto" else None,
-        )
-    else:
-        # Create new
-        if name:
+    try:
+        if edit_achievement_id:
+            service.update_achievement(
+                achievement_id=edit_achievement_id,
+                org_id=region_record.org_id,
+                name=name,
+                description=description,
+                image_url=image_url,
+                auto_award=(auto_manual == "auto"),
+                auto_cadence=auto_cadence,
+                auto_threshold=threshold,
+                auto_threshold_type=metric,
+                auto_filters=auto_filters if auto_manual == "auto" else None,
+            )
+        elif name:
             service.create_achievement(
                 name=name,
                 org_id=region_record.org_id,
@@ -879,6 +935,11 @@ def handle_new_achievement_form(
                 auto_threshold_type=metric,
                 auto_filters=auto_filters if auto_manual == "auto" else None,
             )
+    except F3ApiError as error:
+        if error.status_code != 400:
+            raise
+        logger.warning(f"slackbot.achievement.save_refused status={error.status_code}")
+        send_error_response(body, client, _refusal_message(error))
 
 
 def build_manage_achievements_form(
@@ -915,7 +976,7 @@ def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, contex
         build_edit_achievement_form(body, client, logger, context, region_record, achievement_id)
     elif action_type == "delete":
         service = AchievementService()
-        service.delete_achievement(achievement_id)
+        service.delete_achievement(achievement_id, region_record.org_id)
 
 
 # =============================================================================
