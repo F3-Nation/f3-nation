@@ -86,3 +86,11 @@ pr.md
 
 # superpowers subagent-driven-development scratch workspaces
 .superpowers/
+
+# opentofu
+.terraform/
+*.tfplan
+tfplan
+*.tfstate
+*.tfstate.*
+backend_override.tf

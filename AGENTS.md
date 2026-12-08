@@ -122,7 +122,7 @@ follow
 
 ## Project Structure & Module Organization
 
-- Deployable apps live in `apps/`, shared code in `packages/`, config in `tooling/`, and Turbo generators in `turbo/`.
+- Deployable apps live in `apps/`, shared code in `packages/`, config in `tooling/`, Turbo generators in `turbo/`, and OpenTofu infrastructure in `infra/` ([`infra/AGENTS.md`](infra/AGENTS.md)).
 - `packages/health/package.json` uses source-first entrypoints for monorepo workspace consumers and a `publishConfig` override for published `dist` artifacts. Do not remove `publishConfig` unless the workspace build orchestration guarantees `dist` artifacts exist before any consumer resolves the package.
 
 ## Environment Setup
