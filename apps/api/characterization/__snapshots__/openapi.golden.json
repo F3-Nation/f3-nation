@@ -2556,7 +2556,7 @@
         ]
       },
       "get": {
-        "description": "One achievement, active or deleted\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "description": "One achievement, active or deleted. For a nation-wide achievement, the permission on any org is enough\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "achievement.byId",
         "parameters": [
           {

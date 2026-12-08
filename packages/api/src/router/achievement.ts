@@ -350,7 +350,8 @@ export const achievementRouter = {
       path: "/id/{id}",
       tags: ["achievement"],
       summary: "Get an achievement",
-      description: "One achievement, active or deleted",
+      description:
+        "One achievement, active or deleted. For a nation-wide achievement, the permission on any org is enough",
     })
     .output(z.object({ achievement: achievementOutputSchema }))
     .handler(async ({ context: ctx, input }) => {
