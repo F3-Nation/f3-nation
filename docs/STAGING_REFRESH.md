@@ -729,8 +729,9 @@ grants, overriding default privileges.
 The coverage gate covers every table, partitioned table and materialized view
 in every non-system schema (not just `public` and `auth`), so a new schema
 stops the run until it's classified here. Excluded: `drizzle` (migration
-bookkeeping) and the `refresh_keep*` holding schemas the staging scripts
-create.
+bookkeeping), the `refresh_keep*` holding schemas the staging scripts create,
+and `codex` (never copied by staging refresh; drop it before any manual
+scrub).
 
 ### `auth` schema (OAuth/OIDC provider, apps/auth)
 

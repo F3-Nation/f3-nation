@@ -114,6 +114,7 @@ DECLARE
 	spec record;
 	existing_cols text[];
 	existing text;
+	existing_is_constraint boolean;
 	columns text;
 	bad bigint;
 BEGIN
@@ -157,14 +158,14 @@ BEGIN
 				FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
 				JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
 			) INTO existing, existing_cols FROM pg_constraint c
-			WHERE c.conrelid = format('codex.%I', spec.tbl)::regclass AND c.contype = 'p';
+			WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl) AND c.contype = 'p';
 		ELSE
 			SELECT c.conname, (
 				SELECT array_agg(a.attname::text ORDER BY k.ord)
 				FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
 				JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
 			) INTO existing, existing_cols FROM pg_constraint c
-			WHERE c.conrelid = format('codex.%I', spec.tbl)::regclass AND c.contype = 'u' AND c.conname = spec.conname;
+			WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl) AND c.contype = 'u' AND c.conname = spec.conname;
 		END IF;
 		IF existing = spec.conname THEN
 			IF existing_cols IS DISTINCT FROM spec.cols THEN
@@ -175,7 +176,40 @@ BEGIN
 		END IF;
 		IF existing IS NOT NULL THEN
 			RAISE EXCEPTION 'codex.% has primary key % but migration 0045 expects %. Rename it as the schema owner (ALTER TABLE codex.% RENAME CONSTRAINT % TO %) and rerun.',
-				spec.tbl, existing, spec.conname, spec.tbl, existing, spec.conname;
+				spec.tbl, existing, spec.conname, format('%I', spec.tbl), format('%I', existing), format('%I', spec.conname);
+		END IF;
+
+		-- A unique constraint or index over the same columns under another name
+		-- already enforces the key; adding a second one would be maintained on
+		-- every write. A constraint is renamed; a bare index is adopted with
+		-- USING INDEX, since renaming it alone creates no constraint.
+		IF spec.contype = 'u' THEN
+			existing_is_constraint := NULL;
+			SELECT ic.relname, EXISTS (
+				SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype = 'u'
+			) INTO existing, existing_is_constraint
+			FROM pg_index i
+			JOIN pg_class ic ON ic.oid = i.indexrelid
+			WHERE i.indrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl)
+			  AND i.indisunique AND i.indisvalid AND NOT i.indisprimary
+			  AND i.indpred IS NULL AND i.indexprs IS NULL
+			  AND (
+				SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+				FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+				JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+				WHERE k.ord <= i.indnkeyatts
+			  ) = (SELECT array_agg(x ORDER BY x) FROM unnest(spec.cols) AS x)
+			LIMIT 1;
+			IF existing IS NOT NULL THEN
+				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0045 expects constraint %. As the schema owner run: % and rerun.',
+					spec.tbl,
+					CASE WHEN existing_is_constraint THEN 'constraint' ELSE 'index' END,
+					existing, array_to_string(spec.cols, ', '), spec.conname,
+					CASE WHEN existing_is_constraint
+						THEN format('ALTER TABLE codex.%I RENAME CONSTRAINT %I TO %I', spec.tbl, existing, spec.conname)
+						ELSE format('ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE USING INDEX %I', spec.tbl, spec.conname, existing)
+					END;
+			END IF;
 		END IF;
 
 		-- ADD PRIMARY KEY / UNIQUE fails on NULL or duplicate values with an
@@ -191,7 +225,10 @@ BEGIN
 					spec.tbl, bad, columns, spec.conname;
 			END IF;
 		END IF;
-		EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM codex.%I GROUP BY %s HAVING count(*) > 1) AS d', spec.tbl, columns)
+		EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM codex.%I WHERE %s GROUP BY %s HAVING count(*) > 1) AS d',
+			spec.tbl,
+			(SELECT string_agg(format('%I IS NOT NULL', c), ' AND ') FROM unnest(spec.cols) AS c),
+			columns)
 		INTO bad;
 		IF bad > 0 THEN
 			RAISE EXCEPTION 'codex.%: % duplicate value(s) in (%), so % cannot be added. Deduplicate them as the schema owner, then rerun migration 0045.',
@@ -214,7 +251,7 @@ BEGIN
 		FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
 		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
 	) INTO existing_cols FROM pg_constraint c
-	WHERE c.conrelid = 'codex.entry_tags'::regclass AND c.conname = 'unique_entry_tag' AND c.contype = 'u';
+	WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = 'entry_tags') AND c.conname = 'unique_entry_tag' AND c.contype = 'u';
 	IF FOUND THEN
 		-- Column order does not change what a unique constraint enforces.
 		IF NOT (existing_cols @> ARRAY['entry_id', 'tag_id'] AND cardinality(existing_cols) = 2) THEN

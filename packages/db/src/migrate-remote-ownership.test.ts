@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { readOwnershipGaps } from "./migrate-remote";
 
@@ -26,27 +26,43 @@ afterAll(async () => {
 });
 
 describe("readOwnershipGaps and the codex schema", () => {
+  const createCodexOwnedByApp = () =>
+    db.exec(`
+      CREATE SCHEMA codex AUTHORIZATION app_codex;
+      CREATE TABLE codex.entries (id text);
+      ALTER TABLE codex.entries OWNER TO app_codex;
+    `);
+
   const asMigrator = async () => {
     await db.exec("SET ROLE migrator");
-    const gaps = await readOwnershipGaps(ro);
-    await db.exec("RESET ROLE");
-    return gaps;
+    try {
+      return await readOwnershipGaps(ro);
+    } finally {
+      await db.exec("RESET ROLE");
+    }
   };
+
+  beforeEach(async () => {
+    await db.exec("RESET ROLE");
+    await db.exec("DROP SCHEMA IF EXISTS codex CASCADE");
+    await db.exec("REVOKE app_codex FROM migrator");
+  });
 
   it("passes when there is no codex schema", async () => {
     expect(await asMigrator()).toMatchObject({ n: 0, missing: "" });
   });
 
   it("reports codex objects the login cannot own", async () => {
-    await db.exec(`
-      CREATE SCHEMA codex AUTHORIZATION app_codex;
-      CREATE TABLE codex.entries (id text);
-      ALTER TABLE codex.entries OWNER TO app_codex;
-    `);
-    expect(await asMigrator()).toMatchObject({ n: 1, owners: "app_codex" });
+    await createCodexOwnedByApp();
+    expect(await asMigrator()).toMatchObject({
+      n: 1,
+      owners: "app_codex",
+      missing: "codex",
+    });
   });
 
   it("passes once the login is a member of the owner role", async () => {
+    await createCodexOwnedByApp();
     await db.exec("GRANT app_codex TO migrator");
     expect(await asMigrator()).toMatchObject({ n: 0, missing: "" });
   });

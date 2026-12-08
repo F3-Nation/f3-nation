@@ -214,15 +214,59 @@ describe("migration 0045_codex_schema", () => {
     );
   });
 
-  it("fails verification when a same-named constraint has the wrong type", async () => {
+  it("refuses a same-named CHECK where a UNIQUE key is expected", async () => {
     await db.exec(LEGACY_SCHEMA);
-    // A CHECK constraint named like the unique key must not satisfy either the
-    // repair guard (which then tries to add the UNIQUE and collides) or the
-    // final verifier.
+    // The repair guard does not count a CHECK as the key, so adding the UNIQUE
+    // collides with the name.
     await db.exec(
       "ALTER TABLE codex.tags ADD CONSTRAINT tags_name_unique CHECK (name <> '')",
     );
-    await expect(migrate()).rejects.toThrow(/tags_name_unique/);
+    await expect(migrate()).rejects.toThrow(/tags_name_unique.*already exists/);
+  });
+
+  it("refuses a unique constraint over the same columns under another name", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "ALTER TABLE codex.tags ADD CONSTRAINT tags_name_key UNIQUE (name)",
+    );
+    await expect(migrate()).rejects.toThrow(
+      /codex\.tags: unique constraint tags_name_key already covers \(name\).*RENAME CONSTRAINT tags_name_key TO tags_name_unique/,
+    );
+  });
+
+  it("refuses a bare unique index and names the statement that adopts it", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "CREATE UNIQUE INDEX admins_email_idx ON codex.admins (email)",
+    );
+    await expect(migrate()).rejects.toThrow(
+      /codex\.admins: unique index admins_email_idx already covers \(email\).*ADD CONSTRAINT admins_email_unique UNIQUE USING INDEX admins_email_idx/,
+    );
+    await db.exec(
+      "ALTER TABLE codex.admins ADD CONSTRAINT admins_email_unique UNIQUE USING INDEX admins_email_idx",
+    );
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
+
+  it("does not count NULLs as duplicates of a unique key", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(`
+      ALTER TABLE codex.tags ALTER COLUMN name DROP NOT NULL;
+      INSERT INTO codex.tags (name, id) VALUES (NULL, 'a'), (NULL, 'b');
+    `);
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
+
+  it("quotes identifiers in the rename hint", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      'ALTER TABLE codex."references" ADD CONSTRAINT references_id_key PRIMARY KEY (id)',
+    );
+    await expect(migrate()).rejects.toThrow(
+      /ALTER TABLE codex\."references" RENAME CONSTRAINT references_id_key TO references_pkey/,
+    );
   });
 
   it("refuses a primary key with the expected name over other columns", async () => {
@@ -261,6 +305,56 @@ describe("migration 0045_codex_schema", () => {
     ]);
   });
 
+  it("refuses a wider unique_entry_tag and keeps it", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(`
+      ALTER TABLE codex.entry_tags ADD COLUMN note text;
+      ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag;
+      ALTER TABLE codex.entry_tags ADD CONSTRAINT unique_entry_tag UNIQUE (entry_id, tag_id, note);
+    `);
+    await expect(migrate()).rejects.toThrow(
+      /constraint unique_entry_tag covers \(entry_id, tag_id, note\)/,
+    );
+    expect(await constraints()).toContainEqual([
+      "entry_tags",
+      "unique_entry_tag",
+      "u",
+    ]);
+  });
+
+  it("drops a unique_entry_tag declared in the other column order", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(`
+      ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag;
+      ALTER TABLE codex.entry_tags ADD CONSTRAINT unique_entry_tag UNIQUE (tag_id, entry_id);
+    `);
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
+
+  // Each of these holds the expected name on the expected column but is not the
+  // plain single-column btree the migration requires.
+  const WRONG_SHAPE_INDEXES = [
+    ["partial", "(tag_id) WHERE tag_id <> ''"],
+    ["multi-column", "(tag_id, entry_id)"],
+    ["hash", "USING hash (tag_id)"],
+  ] as const;
+  const createTagIndex = (definition: string) =>
+    db.exec(
+      `CREATE INDEX idx_entry_tags_tag_id ON codex.entry_tags ${definition}`,
+    );
+
+  it.each(WRONG_SHAPE_INDEXES)(
+    "refuses a %s index under an expected name",
+    async (_shape, definition) => {
+      await db.exec(LEGACY_SCHEMA);
+      await createTagIndex(definition);
+      await expect(migrate()).rejects.toThrow(
+        /codex\.idx_entry_tags_tag_id exists but is not a valid btree index/,
+      );
+    },
+  );
+
   it("refuses an expected index name that sits on another column", async () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec(
@@ -297,6 +391,29 @@ describe("migration 0045_codex_schema", () => {
         /missing constraints required by migration 0045: tags_pkey/,
       );
     });
+
+    it("fails when a key's name is held by another constraint type", async () => {
+      await migrate();
+      await db.exec(`
+        ALTER TABLE codex.tags DROP CONSTRAINT tags_name_unique;
+        ALTER TABLE codex.tags ADD CONSTRAINT tags_name_unique CHECK (name <> '');
+      `);
+      await expect(verify()).rejects.toThrow(
+        /missing constraints required by migration 0045: tags_name_unique/,
+      );
+    });
+
+    it.each(WRONG_SHAPE_INDEXES)(
+      "fails on a %s index under an expected name",
+      async (_shape, definition) => {
+        await migrate();
+        await db.exec("DROP INDEX codex.idx_entry_tags_tag_id");
+        await createTagIndex(definition);
+        await expect(verify()).rejects.toThrow(
+          /missing indexes required by migration 0045: idx_entry_tags_tag_id/,
+        );
+      },
+    );
 
     it("fails when an index name sits on another column", async () => {
       await migrate();
@@ -369,6 +486,23 @@ describe("migration 0045_codex_schema", () => {
         ALTER TABLE codex.tags OWNER TO app_codex;
         ALTER TABLE codex.user_submissions OWNER TO app_codex;
         GRANT app_codex TO migrator;
+        SET ROLE migrator;
+      `);
+      await migrate();
+      await db.exec("RESET ROLE");
+      expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+      expect(await indexes()).toEqual(EXPECTED_INDEXES);
+    });
+
+    // Prod's state. Postgres checks privileges before IF NOT EXISTS
+    // short-circuits, so this fails if a catalog guard is replaced by one.
+    it("runs no DDL on a fully provisioned schema", async () => {
+      await asMigrator(true);
+      await migrate();
+      await db.exec(`
+        RESET ROLE;
+        REVOKE app_codex FROM migrator;
+        REVOKE CREATE ON DATABASE postgres FROM migrator;
         SET ROLE migrator;
       `);
       await migrate();

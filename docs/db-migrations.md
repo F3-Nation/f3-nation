@@ -101,7 +101,7 @@ nothing is changed until every check passes:
   4. Read-only first: the server's `current_database()` must be that database;
      the login must own (directly or through role membership) every table,
      type and function in schemas tracked by drizzle (`public`, `auth`,
-     `slackbot` and `drizzle`; extension members aside), and may create
+     `slackbot`, `drizzle` and `codex`; extension members aside), and may create
      objects in them and new schemas (see [Database roles](#database-roles));
      and the database's migration rows must agree with the checkout's
      journal:
@@ -200,13 +200,17 @@ GRANT CREATE ON DATABASE f3_staging TO db_migrator;   -- f3_prod on prod
 
 On a database that has an `app_codex` role but no `codex` schema, migration
 `0045_codex_schema` hands the new schema to `app_codex`. Postgres allows that
-only if `app_codex` can also create schemas, so grant it first:
+only while `app_codex` holds `CREATE` on the database, so grant it before the
+migration and revoke it afterward (ownership of `codex` stays with
+`app_codex`):
 
 ```sql
-GRANT CREATE ON DATABASE f3_staging TO app_codex;    -- f3_prod on prod
+GRANT CREATE ON DATABASE f3_staging TO app_codex;      -- f3_prod on prod
+-- After migration 0045_codex_schema succeeds:
+REVOKE CREATE ON DATABASE f3_staging FROM app_codex;
 ```
 
-Its URL (ending exactly in `/f3_staging` or `/f3_prod`) goes into
+The `db_migrator` login's URL (ending exactly in `/f3_staging` or `/f3_prod`) goes into
 `MIGRATE_DATABASE_URL_STAGING` / `MIGRATE_DATABASE_URL_PROD`. If a migration
 later creates objects owned by a new role, the command names the role it is
 missing.
