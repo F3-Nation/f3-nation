@@ -194,6 +194,25 @@ const commentEnd = (html: string, from: number): number => {
 const decodeEntities = (value: string): string =>
   value.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, decodeEntity);
 
+function implicitlyClosesBlock(previous: string | undefined, next: string) {
+  switch (previous) {
+    case "p":
+      return true;
+    case "li":
+    case "tr":
+      return previous === next;
+    case "dt":
+    case "dd":
+      return next === "dt" || next === "dd";
+    case "thead":
+    case "tbody":
+    case "tfoot":
+      return next === "thead" || next === "tbody" || next === "tfoot";
+    default:
+      return false;
+  }
+}
+
 /**
  * Plain text of `value`, read in one pass the way a browser tokenizes HTML:
  * `<br>` and the tags in `BLOCK_TAGS` become newlines, other tags and comments drop
@@ -212,6 +231,7 @@ const readHtml = (value: string) => {
     emptyLinkHref = undefined;
   };
   const parts: (string | BlockBoundary)[] = [];
+  let previousBlockStart: string | undefined;
   let text = "";
   let i = 0;
   while (i < value.length) {
@@ -256,11 +276,16 @@ const readHtml = (value: string) => {
         next = blockEnd(value, next, endTag);
       } else if (next >= 0 && (name === "br" || BLOCK_TAGS.has(name))) {
         emptyLinkHref = undefined;
-        const boundary = isEndTag ? blockEndBoundary : blockStart;
-        parts.push(
-          ...splitTextEdges(decodeEntities(text)),
-          name === "br" ? "\n" : boundary,
-        );
+        parts.push(...splitTextEdges(decodeEntities(text)));
+        if (name === "br") {
+          parts.push("\n");
+        } else {
+          if (!isEndTag && implicitlyClosesBlock(previousBlockStart, name)) {
+            parts.push(blockEndBoundary);
+          }
+          parts.push(isEndTag ? blockEndBoundary : blockStart);
+          previousBlockStart = isEndTag ? undefined : name;
+        }
         text = "";
       }
     } else if (isEndTag && nameStart === value.length) {
@@ -351,7 +376,7 @@ function normalizeGap(gap: Part[]): ContentNode[] {
   let current: ContentNode[] = [];
   for (const part of gap) {
     if (typeof part === "symbol") {
-      if (previousBoundary === blockStart) {
+      if (previousBoundary === blockStart && part === blockEndBoundary) {
         for (const node of current) emptyBlockBreaks.push(node);
       }
       if (current.length > longest.length) longest = current;
