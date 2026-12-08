@@ -415,9 +415,10 @@ classify='
       | ($lastLocalBody | test("Needs changes before approval|Don.t approve yet")) as $localFailed
       # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
       | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
-      # The Result column of the report'"'"'s results table, one cell per check row.
+      # The Result column of the report'"'"'s results table, one cell per check row. An escaped
+      # pipe is cell text, not a column break.
       | ([$lastLocalBody | split("\n")[] | select(startswith("|"))
-          | split("|") | .[1:-1] | map(gsub("^\\s+|\\s+$"; ""))] as $rows
+          | split("\\|") | join("\u0001") | split("|") | .[1:-1] | map(gsub("^\\s+|\\s+$"; ""))] as $rows
          | ([$rows[] | index("Result") | select(. != null)] | first) as $col
          | if $col == null then []
            else [$rows[] | select(length > $col) | .[$col]
