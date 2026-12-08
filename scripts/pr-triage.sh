@@ -429,7 +429,7 @@ classify='
       # and no line outside the table names a 🔴 or 🟠 problem. A report without its table never
       # qualifies.
       | ($localFailed
-          and ($lastLocalBody | test("(^|\\n)❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\."))
+          and ($lastLocalBody | test("(^|\\n)❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\.[ \\t]*(\\n|$)"))
           and $mismatchReported and ($results | length) > 0
           and all($results[]; test("^(✅|➖)"))
           and ([$lastLocalBody | split("\n")[] | select(startswith("|") | not)

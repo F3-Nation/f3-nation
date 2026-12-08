@@ -382,6 +382,11 @@ jq -n '
           "❌ **Needs changes before approval:** sign-out leaks the session; correct the description.";
           "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
       | edited_after_report),
+    (pr(110; "description-only verdict followed by a named code problem, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "❌ **Needs changes before approval:** only the description, listed below. Sign-out leaks the session.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
     (pr(106; "failed only on the description, bot edits since, older edits cut off"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
       | .descriptionEdits = {pageInfo: {hasNextPage: true},
@@ -569,6 +574,8 @@ assert_eq "an escaped pipe in a check name doesn't shift the Result column" "MAN
 assert_eq "a 🔴 in a passing row's notes isn't a named problem" "MANUAL" "$(bucket_of 108)"
 assert_eq "a ❌ without the description-only verdict still waits on a push after a description edit" \
   "local test asked for changes; waiting on a push" "$(note_of 109)"
+assert_eq "text after the description-only verdict still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 110)"
 assert_eq "cut-off edit history doesn't answer a description-only failure" "LOCAL" "$(bucket_of 106)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 106 authorOwes)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
