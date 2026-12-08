@@ -234,9 +234,10 @@ preview.
 Resolved threads are already excluded by #1 — on long-running PRs that is most of them. Within an
 unresolved thread, plan against the **latest** comment from someone other than us, not just the
 first; if the last comment in a thread is our own reply, the thread is awaiting the reviewer and
-needs no new action, unless the comment just above that reply, or one edited after it, raises
-something the reply doesn't answer. A reviewer can write while a run is replying, and Step 5d
-leaves the thread open for that case, so read the reply against the comments before it. A reviewer who disagrees with a thread this skill resolved reopens it and
+needs no new action only when every request in it from someone other than us, wherever it sits
+and including one edited after our reply, is answered by one of our replies, withdrawn, or
+superseded by a later comment. A reviewer can write while a run is replying, and Step 5d leaves
+the thread open for that case, so read every reply against the comments before it. A reviewer who disagrees with a thread this skill resolved reopens it and
 replies with what is still missing; the reply is what brings it back as work. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
@@ -563,10 +564,12 @@ query($thread: ID!) {
 If `hasNextPage` is true, fetch the rest with `comments(first: 100, after: "<endCursor>")` until
 it is false: an edit to any comment counts. Call a comment **unchecked** when it is neither one
 Step 3 fetched nor this run's own reply, or when its `lastEditedAt` differs from the value Step 3
-fetched for it. Compare GitHub's own values, never the local clock. Leave a thread with an
-unchecked comment open, and list it in 6b with the comment's `url`, since its last comment may
-now be this run's reply. If the re-read or any page of it fails, or returns no thread, leave the
-thread open too, and list it in 6b as unchecked.
+fetched for it. Compare GitHub's own values, never the local clock. The re-read must also still
+contain this run's reply, matched by the URL 5c printed: that reply is what tells a reader what
+changed. Leave a thread open when it has an unchecked comment, and list it in 6b with the
+comment's `url`, since its last comment may now be this run's reply; when this run's reply is
+missing, leave it open and list it in 6b as missing its reply. If the re-read or any page of it
+fails, or returns no thread, leave the thread open too, and list it in 6b as unchecked.
 
 Then resolve it with its `nodeId` from Step 3 #1:
 
@@ -581,8 +584,9 @@ It prints `true`. If it prints anything else or fails, keep going: the reply is 
 List the thread in 6b as one the user must resolve by hand.
 
 A comment can still land between the re-read and the mutation. After it prints `true`, run the
-re-read once more. If it finds an unchecked comment, reopen the thread and list it in 6b as
-reopened, with the comment's link:
+re-read once more. If it finds an unchecked comment, or this run's reply is gone, reopen the
+thread and list it in 6b as reopened, with the comment's link or a note that the reply is
+missing:
 
 ```bash
 gh api graphql -f query='
