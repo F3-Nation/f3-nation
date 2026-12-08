@@ -150,10 +150,13 @@ describe("AdminWorkoutsModal", () => {
     }
   });
 
-  describe("Last Annual Review", () => {
+  describe("saving an existing event", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
-    const loadEvent = async (lastAnnualReview: string | null) => {
+    const loadEvent = async (
+      lastAnnualReview: string | null,
+      meta: Record<string, unknown> | null = null,
+    ) => {
       mocks.byId.mockResolvedValue({
         event: {
           id: 12,
@@ -172,7 +175,7 @@ describe("AdminWorkoutsModal", () => {
           regions: [{ regionId: 5 }],
           aos: [{ aoId: 8 }],
           eventTypes: [{ eventTypeId: 3 }],
-          meta: null,
+          meta,
           lastAnnualReview,
         },
       });
@@ -182,6 +185,20 @@ describe("AdminWorkoutsModal", () => {
     };
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    it("leaves stored metadata out of a workout rename", async () => {
+      await loadEvent(null, { mapSeed: true, note: "keep" });
+
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "The Grind North" },
+      });
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]?.[0];
+      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+      expect(sent).not.toHaveProperty("meta");
+    });
 
     it("shows the stored date and saves a new one", async () => {
       await loadEvent("2025-01-01");
