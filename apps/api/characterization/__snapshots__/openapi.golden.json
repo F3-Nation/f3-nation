@@ -4244,15 +4244,8 @@
                     "type": "boolean"
                   },
                   "lastAnnualReview": {
-                    "anyOf": [
-                      {
-                        "format": "date",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "format": "date",
+                    "type": "string"
                   },
                   "locationId": {
                     "anyOf": [
@@ -8101,6 +8094,17 @@
                               "description": "Whether the event is private",
                               "type": "boolean"
                             },
+                            "lastAnnualReview": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Last annual review date"
+                            },
                             "location": {
                               "anyOf": [
                                 {
@@ -8203,6 +8207,7 @@
                             "created",
                             "meta",
                             "isPrivate",
+                            "lastAnnualReview",
                             "aos",
                             "regions",
                             "eventTypes",
@@ -8682,15 +8687,8 @@
                     "type": "boolean"
                   },
                   "lastAnnualReview": {
-                    "anyOf": [
-                      {
-                        "format": "date",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "format": "date",
+                    "type": "string"
                   },
                   "latitude": {
                     "anyOf": [
@@ -9155,6 +9153,17 @@
                               "description": "Whether the location is active",
                               "type": "boolean"
                             },
+                            "lastAnnualReview": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Last annual review date"
+                            },
                             "latitude": {
                               "anyOf": [
                                 {
@@ -9241,7 +9250,8 @@
                             "addressState",
                             "addressZip",
                             "addressCountry",
-                            "meta"
+                            "meta",
+                            "lastAnnualReview"
                           ],
                           "type": "object"
                         },
