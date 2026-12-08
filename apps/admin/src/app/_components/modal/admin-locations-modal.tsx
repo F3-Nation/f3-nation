@@ -355,8 +355,12 @@ export default function AdminLocationsModal({
                     <GoogleMapSimple
                       apiKey={googleApiKey}
                       onCenterChanged={(center) => {
-                        form.setValue("latitude", center.lat.toString());
-                        form.setValue("longitude", center.lng.toString());
+                        form.setValue("latitude", center.lat.toString(), {
+                          shouldDirty: true,
+                        });
+                        form.setValue("longitude", center.lng.toString(), {
+                          shouldDirty: true,
+                        });
                       }}
                       latitude={safeParseFloat(formLatitude)}
                       longitude={safeParseFloat(formLongitude)}
@@ -611,8 +615,12 @@ export default function AdminLocationsModal({
             <GoogleMapSimple
               apiKey={googleApiKey}
               onCenterChanged={(center) => {
-                form.setValue("latitude", center.lat.toString());
-                form.setValue("longitude", center.lng.toString());
+                form.setValue("latitude", center.lat.toString(), {
+                  shouldDirty: true,
+                });
+                form.setValue("longitude", center.lng.toString(), {
+                  shouldDirty: true,
+                });
               }}
               latitude={safeParseFloat(formLatitude)}
               longitude={safeParseFloat(formLongitude)}

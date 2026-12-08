@@ -36,8 +36,20 @@ vi.mock("@acme/ui/dialog", () => ({
   DialogHeader: ({ children }: { children: ReactNode }) => <>{children}</>,
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
 }));
+// Stand-in for dragging the marker: report a new position like onDragEnd does.
 vi.mock("~/app/_components/map/google-map-simple", () => ({
-  GoogleMapSimple: () => null,
+  GoogleMapSimple: ({
+    onCenterChanged,
+  }: {
+    onCenterChanged?: (center: { lat: number; lng: number }) => void;
+  }) => (
+    <button
+      type="button"
+      onClick={() => onCenterChanged?.({ lat: 36.5, lng: -81.25 })}
+    >
+      Drag marker
+    </button>
+  ),
 }));
 // Replace only the virtualized UI; clearing uses its real [] callback value.
 vi.mock("@acme/ui/virtualized-combobox", () => ({
@@ -221,5 +233,44 @@ describe("AdminLocationsModal", () => {
       ),
     );
     expect(name().value).toBe("Unsaved Name");
+  });
+
+  it("keeps a dragged marker position when the location refetches", async () => {
+    mount(9);
+    const lat = () => screen.getByPlaceholderText<HTMLInputElement>("Latitude");
+    const lng = () =>
+      screen.getByPlaceholderText<HTMLInputElement>("Longitude");
+    await waitFor(() => expect(lat().value).toBe("35"));
+
+    // The map renders twice (mobile and desktop); either one moves the pin.
+    const [marker] = screen.getAllByRole("button", { name: "Drag marker" });
+    if (!marker) throw new Error("map stand-in not rendered");
+    fireEvent.click(marker);
+    expect(lat().value).toBe("36.5");
+    expect(lng().value).toBe("-81.25");
+
+    mocks.byId.mockResolvedValue({
+      location: {
+        id: 9,
+        locationName: "The Park",
+        email: "site-q@example.com",
+        regionId: 5,
+        latitude: 40,
+        longitude: -70,
+        addressCountry: "US",
+        isActive: true,
+      },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(lat().value).toBe("36.5");
+    expect(lng().value).toBe("-81.25");
   });
 });
