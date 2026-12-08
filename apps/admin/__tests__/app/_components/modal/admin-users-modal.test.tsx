@@ -219,6 +219,27 @@ describe("AdminUsersModal", () => {
     await screen.findByDisplayValue("NoRoles");
     expect(screen.queryByPlaceholderText("Email")).toBeNull();
   });
+
+  it("explains a locked profile above the fields and points to Manage Access", async () => {
+    mocks.byId.mockResolvedValue({
+      user: { ...roleLessUser, homeRegionId: 20 },
+      includePii: false,
+    });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+
+    const name = await screen.findByDisplayValue("NoRoles");
+    const notice = screen.getByText(/only admins and editors.*can edit/i);
+    expect(notice.compareDocumentPosition(name)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice.textContent).toContain("Manage Access");
+    expect(screen.getByRole("button", { name: "Manage Access" })).toBeTruthy();
+    expect(
+      screen.queryByText(/you do not have permission to edit this user/i),
+    ).toBeNull();
+  });
+
   const loadMember = async () => {
     mocks.byId.mockResolvedValue({
       user: { ...roleLessUser, homeRegionId: 10, email: "member@example.com" },
@@ -230,6 +251,13 @@ describe("AdminUsersModal", () => {
     await screen.findByRole("option", { name: "Destination" });
     return queryClient;
   };
+
+  it("does not show the locked-profile notice for an editable profile", async () => {
+    await loadMember();
+
+    await screen.findByRole("heading", { name: "Edit User" });
+    expect(screen.queryByText(/only admins and editors.*can edit/i)).toBeNull();
+  });
 
   it("requests eligible destinations and keeps a filtered-out current region visible", async () => {
     mocks.orgAll.mockResolvedValue({
@@ -625,6 +653,8 @@ describe("AdminUsersModal", () => {
 
   it("creates a user without a correction confirmation", async () => {
     render(withProviders(<AdminUsersModal data={{}} />));
+    expect(screen.queryByText(/only admins and editors.*can edit/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Manage Access" })).toBeNull();
     fireEvent.change(screen.getByPlaceholderText("F3 Name"), {
       target: { value: "NewMember" },
     });
