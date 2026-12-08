@@ -158,8 +158,13 @@ const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
 // an anonymous request's IN list small.
 const MAX_FILTER_IDS = 1000;
 
-// One id or a list, as a query string gives either, capped like the lists
-// above.
+// A YYYY-MM-DD date Postgres can store: it rejects year 0000, which the ISO
+// format allows, and would fail the query with a 500.
+const dbDateSchema = z.iso
+  .date()
+  .refine((date) => !date.startsWith("0000"), "Year 0000 is not a valid date");
+
+// A query string sends one id as a scalar and several as a list; accept both.
 const idListSchema = z.preprocess(
   (val) => (val === undefined || Array.isArray(val) ? val : [val]),
   z.array(dbIdSchema).max(MAX_FILTER_IDS),
@@ -168,6 +173,16 @@ const idListSchema = z.preprocess(
 // The series an instance belongs to. Queries that use `publicInstanceFilter`
 // left-join it on the instance's seriesId.
 const seriesEvent = aliasedTable(schema.events, "series_event");
+
+/**
+ * The event types a caller without a session may see, as `eventType.all`
+ * lists them: active, with an active owner org chain (national types pass).
+ */
+const publicEventTypeFilter = () =>
+  and(
+    eq(schema.eventTypes.isActive, true),
+    orgAndAncestorsAreActive(schema.eventTypes.specificOrgId),
+  );
 
 /**
  * The instances a caller without a credential may see: active, non-private,
@@ -203,7 +218,7 @@ const publicInstanceFilter = () =>
     ),
   );
 
-// Largest calendar home page a caller can ask for; the default is 45.
+// Bounds the number of events one public request can return.
 const MAX_CALENDAR_HOME_LIMIT = 200;
 
 /**
@@ -240,14 +255,12 @@ export const eventInstanceRouter = {
             .max(MAX_FILTER_IDS)
             .optional()
             .describe(`AO org IDs to filter by (at most ${MAX_FILTER_IDS})`),
-          startDate: z.iso
-            .date()
+          startDate: dbDateSchema
             .optional()
             .describe(
               "Inclusive lower bound on the instance start date (YYYY-MM-DD). Only instances starting on or after this date are returned.",
             ),
-          startDateTo: z.iso
-            .date()
+          startDateTo: dbDateSchema
             .optional()
             .describe(
               "Inclusive upper bound on the instance start date (YYYY-MM-DD). Only instances starting on or before this date are returned.",
@@ -1396,7 +1409,7 @@ export const eventInstanceRouter = {
         userId: dbIdSchema
           .optional()
           .describe(
-            "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers without a credential.",
+            "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers with no session (no credential, or an API key holding no role).",
           ),
         regionOrgId: dbIdSchema.describe(
           "Region whose AOs' events are listed when aoOrgIds is not given",
@@ -1406,8 +1419,7 @@ export const eventInstanceRouter = {
           .describe(
             `AO org IDs to list events for, in place of the region's AOs (at most ${MAX_FILTER_IDS})`,
           ),
-        startDate: z.iso
-          .date()
+        startDate: dbDateSchema
           .optional()
           .describe(
             "First date to list events from (YYYY-MM-DD); defaults to today (UTC)",
@@ -1430,7 +1442,7 @@ export const eventInstanceRouter = {
           .optional()
           .default(false)
           .describe(
-            "Only events the user has planned attendance at. Lists nothing for callers without a credential.",
+            "Only events the user has planned attendance at. Lists nothing for callers with no session.",
           ),
         limit: z.coerce
           .number()
@@ -1450,7 +1462,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Get calendar home schedule",
       description:
-        "Get events for calendar home view with Q info and user attendance status. Needs no credential. Without one, only active, non-private instances under active orgs, series and locations are listed, `meta` is null, and `userId` is ignored.",
+        "Get events for calendar home view with Q info and user attendance status. Needs no credential. A caller with no session (no credential, or an API key holding no role) gets only active, non-private instances under active orgs, series and locations, and only their active event types under active orgs; `meta` is null and `userId` is ignored.",
     })
     .output(
       z.object({
@@ -1483,7 +1495,7 @@ export const eventInstanceRouter = {
                 .unknown()
                 .nullable()
                 .describe(
-                  "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers without a credential.",
+                  "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers with no session.",
                 ),
               hasPreblast: z
                 .boolean()
@@ -1505,12 +1517,12 @@ export const eventInstanceRouter = {
               userAttending: z
                 .boolean()
                 .describe(
-                  "Whether the user has planned attendance. False for callers without a credential.",
+                  "Whether the user has planned attendance. False for callers with no session.",
                 ),
               userIsQ: z
                 .boolean()
                 .describe(
-                  "Whether the user is a planned Q or Co-Q. False for callers without a credential.",
+                  "Whether the user is a planned Q or Co-Q. False for callers with no session.",
                 ),
             }),
           )
@@ -1546,9 +1558,10 @@ export const eventInstanceRouter = {
       const isUser =
         userId === undefined ? undefined : eq(schema.attendance.userId, userId);
 
-      // Every filter, the attendance ones included, runs in SQL before the
-      // limit, so the page is always full when enough events match, and
-      // attendance and event types are read only for the events on it.
+      // Every filter, the attendance and event-type ones included, runs before
+      // the limit so events that don't match never take a place on the page.
+      // The response's event types and attendance are then read only for the
+      // events on the page.
       const page = ctx.db.$with("home_page").as(
         ctx.db
           .select({ id: instanceId })
@@ -1577,6 +1590,13 @@ export const eventInstanceRouter = {
                     ctx.db
                       .select({ one: sql`1` })
                       .from(schema.eventInstancesXEventTypes)
+                      .innerJoin(
+                        schema.eventTypes,
+                        eq(
+                          schema.eventTypes.id,
+                          schema.eventInstancesXEventTypes.eventTypeId,
+                        ),
+                      )
                       .where(
                         and(
                           eq(
@@ -1587,6 +1607,7 @@ export const eventInstanceRouter = {
                             schema.eventInstancesXEventTypes.eventTypeId,
                             input.eventTypeIds,
                           ),
+                          isAnonymous ? publicEventTypeFilter() : undefined,
                         ),
                       ),
                   )
@@ -1627,14 +1648,21 @@ export const eventInstanceRouter = {
           eventTypes: sql<{ id: number; name: string }[]>`(
             SELECT COALESCE(
               json_agg(
-                json_build_object('id', et.id, 'name', et.name)
-                ORDER BY et.name, et.id
+                json_build_object(
+                  'id', ${schema.eventTypes.id},
+                  'name', ${schema.eventTypes.name}
+                )
+                ORDER BY ${schema.eventTypes.name}, ${schema.eventTypes.id}
               ),
               '[]'::json
             )
-            FROM event_instances_x_event_types x
-            JOIN event_types et ON et.id = x.event_type_id
-            WHERE x.event_instance_id = ${instanceId}
+            FROM ${schema.eventInstancesXEventTypes}
+            JOIN ${schema.eventTypes}
+              ON ${schema.eventTypes.id} = ${schema.eventInstancesXEventTypes.eventTypeId}
+            WHERE ${and(
+              eq(schema.eventInstancesXEventTypes.eventInstanceId, instanceId),
+              isAnonymous ? publicEventTypeFilter() : undefined,
+            )}
           )`,
           plannedQs: sql<string | null>`(
             SELECT string_agg(u.f3_name, ', ')

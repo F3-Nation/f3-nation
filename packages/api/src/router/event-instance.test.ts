@@ -3698,14 +3698,24 @@ describe("Event Instance Router", () => {
       await mockAuthWithSession(await createAdminSession());
       const { region, ao } = await createRegionWithAo();
       const startDate = daysFromToday(5);
-      const bootcamp = (await createTestEventType())!;
-      const ruck = (await createTestEventType())!;
+      // Created in reverse name order, so ids alone would list them wrongly.
+      const [ruck, bootcamp] = await db
+        .insert(schema.eventTypes)
+        .values(
+          ["Ruck", "Bootcamp"].map((name) => ({
+            name: `${name} ${uniqueId()}`,
+            eventCategory: "first_f" as const,
+          })),
+        )
+        .returning();
+      createdEventTypeIds.push(ruck!.id, bootcamp!.id);
       const both = await createInstance(ao.id, startDate);
       const ruckOnly = await createInstance(ao.id, startDate);
       await db.insert(schema.eventInstancesXEventTypes).values([
-        { eventInstanceId: both.id, eventTypeId: bootcamp.id },
-        { eventInstanceId: both.id, eventTypeId: ruck.id },
-        { eventInstanceId: ruckOnly.id, eventTypeId: ruck.id },
+        // Linked in reverse name order too.
+        { eventInstanceId: both.id, eventTypeId: ruck!.id },
+        { eventInstanceId: both.id, eventTypeId: bootcamp!.id },
+        { eventInstanceId: ruckOnly.id, eventTypeId: ruck!.id },
       ]);
       const client = createTestClient();
 
@@ -3713,13 +3723,15 @@ describe("Event Instance Router", () => {
         const result = await client.eventInstance.calendarHomeSchedule({
           regionOrgId: region.id,
           startDate,
-          eventTypeIds: [bootcamp.id],
+          eventTypeIds: [bootcamp!.id],
           ...filters,
         });
         expect(result.events.map((e) => e.id)).toEqual([both.id]);
-        expect(
-          result.events[0]?.eventTypes.map((type) => type.id).sort(),
-        ).toEqual([bootcamp.id, ruck.id].sort());
+        // Sorted by name.
+        expect(result.events[0]?.eventTypes.map((type) => type.id)).toEqual([
+          bootcamp!.id,
+          ruck!.id,
+        ]);
       }
     });
   });

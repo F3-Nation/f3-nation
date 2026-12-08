@@ -5419,7 +5419,7 @@
     },
     "/v1/event-instance/calendar-home-schedule": {
       "get": {
-        "description": "Get events for calendar home view with Q info and user attendance status. Needs no credential. Without one, only active, non-private instances under active orgs, series and locations are listed, `meta` is null, and `userId` is ignored.",
+        "description": "Get events for calendar home view with Q info and user attendance status. Needs no credential. A caller with no session (no credential, or an API key holding no role) gets only active, non-private instances under active orgs, series and locations, and only their active event types under active orgs; `meta` is null and `userId` is ignored.",
         "operationId": "eventInstance.calendarHomeSchedule",
         "parameters": [
           {
@@ -5432,7 +5432,7 @@
             "name": "userId",
             "required": false,
             "schema": {
-              "description": "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers without a credential.",
+              "description": "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers with no session (no credential, or an API key holding no role).",
               "maximum": 2147483647,
               "minimum": 1,
               "type": "integer"
@@ -5536,7 +5536,7 @@
                 }
               ],
               "default": false,
-              "description": "Only events the user has planned attendance at. Lists nothing for callers without a credential."
+              "description": "Only events the user has planned attendance at. Lists nothing for callers with no session."
             }
           },
           {
@@ -5600,7 +5600,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers without a credential."
+                            "description": "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers with no session."
                           },
                           "name": {
                             "description": "Event instance name",
@@ -5686,11 +5686,11 @@
                             "description": "Start time (HHMM)"
                           },
                           "userAttending": {
-                            "description": "Whether the user has planned attendance. False for callers without a credential.",
+                            "description": "Whether the user has planned attendance. False for callers with no session.",
                             "type": "boolean"
                           },
                           "userIsQ": {
-                            "description": "Whether the user is a planned Q or Co-Q. False for callers without a credential.",
+                            "description": "Whether the user is a planned Q or Co-Q. False for callers with no session.",
                             "type": "boolean"
                           }
                         },

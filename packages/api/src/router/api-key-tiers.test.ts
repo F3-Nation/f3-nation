@@ -551,6 +551,9 @@ describe("API-key access tiers", () => {
     const eventIds: number[] = [];
     // Every AO the fixtures sit under, for filters that need AO ids.
     const aoIds: number[] = [];
+    // Event types on the public instance: one public, one retired, one owned
+    // by an inactive AO.
+    const types = {} as Record<"live" | "retired" | "inactiveOrg", number>;
     // Instances an anonymous caller may see; every other fixture is hidden.
     const publicIds = () => [fx.publicInstance, fx.publicSeriesInstance].sort();
 
@@ -683,6 +686,27 @@ describe("API-key access tiers", () => {
         liveAo,
         await insertLocation(inactiveAo),
       );
+      const insertType = async (isActive: boolean, specificOrgId?: number) => {
+        const [type] = await db
+          .insert(schema.eventTypes)
+          .values({
+            name: `${tag} Type ${randomUUID()}`,
+            eventCategory: "first_f",
+            isActive,
+            specificOrgId,
+          })
+          .returning();
+        return type!.id;
+      };
+      types.live = await insertType(true);
+      types.retired = await insertType(false);
+      types.inactiveOrg = await insertType(true, inactiveAo);
+      await db.insert(schema.eventInstancesXEventTypes).values(
+        Object.values(types).map((eventTypeId) => ({
+          eventInstanceId: fx.publicInstance,
+          eventTypeId,
+        })),
+      );
       // The key owner is the planned Q of the public instance.
       await db.insert(schema.attendance).values({
         eventInstanceId: fx.publicInstance,
@@ -700,6 +724,9 @@ describe("API-key access tiers", () => {
         .delete(schema.eventInstances)
         .where(inArray(schema.eventInstances.id, instanceIds));
       await db.delete(schema.events).where(inArray(schema.events.id, eventIds));
+      await db
+        .delete(schema.eventTypes)
+        .where(inArray(schema.eventTypes.id, Object.values(types)));
       await db
         .delete(schema.locations)
         .where(inArray(schema.locations.id, locationIds));
@@ -755,6 +782,7 @@ describe("API-key access tiers", () => {
         { seriesId: 1.5 },
         { startDate: "not-a-date" },
         { startDateTo: "2026-13-40" },
+        { startDate: "0000-01-01" },
         { aoOrgIds: Array.from({ length: 1001 }, (_, i) => i + 1) },
       ]) {
         await expect(client.eventInstance.all(input)).rejects.toMatchObject({
@@ -787,7 +815,7 @@ describe("API-key access tiers", () => {
     describe("calendar home schedule", () => {
       const schedule = (
         client: Client,
-        input: { onlyUserEvents?: boolean } = {},
+        input: { onlyUserEvents?: boolean; eventTypeIds?: number[] } = {},
       ) =>
         client.eventInstance.calendarHomeSchedule({
           regionOrgId: regionA.id,
@@ -818,6 +846,18 @@ describe("API-key access tiers", () => {
           expect(
             (await schedule(client, { onlyUserEvents: true })).events,
           ).toEqual([]);
+          // Retired types, and types under an inactive org, are neither
+          // listed nor matched by the type filter, as in `eventType.all`.
+          expect(publicRow?.eventTypes.map((type) => type.id)).toEqual([
+            types.live,
+          ]);
+          expect(
+            (
+              await schedule(client, {
+                eventTypeIds: [types.retired, types.inactiveOrg],
+              })
+            ).events,
+          ).toEqual([]);
         },
       );
 
@@ -828,6 +868,7 @@ describe("API-key access tiers", () => {
           { regionOrgId: 2_147_483_648 },
           { regionOrgId: 1, userId: 1.5 },
           { regionOrgId: 1, startDate: "2026-13-40" },
+          { regionOrgId: 1, startDate: "0000-01-01" },
           { regionOrgId: 1, limit: 0 },
           { regionOrgId: 1, limit: 201 },
           {
@@ -864,6 +905,14 @@ describe("API-key access tiers", () => {
           );
           expect(publicRow?.meta).toEqual({ slack_channel_id: "C0TIERTEST" });
           expect(publicRow?.userIsQ).toBe(true);
+          expect(publicRow?.eventTypes.map((type) => type.id).sort()).toEqual(
+            Object.values(types).sort(),
+          );
+          expect(
+            (
+              await schedule(client, { eventTypeIds: [types.retired] })
+            ).events.map((event) => event.id),
+          ).toEqual([fx.publicInstance]);
           expect(
             (await schedule(client, { onlyUserEvents: true })).events.map(
               (event) => event.id,
