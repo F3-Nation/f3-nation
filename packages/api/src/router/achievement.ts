@@ -151,8 +151,8 @@ const badRequest = (message: string) =>
   new ORPCError("BAD_REQUEST", { message });
 
 /**
- * A new or changed image URL must be http(s). Rows saved before this check
- * may hold other image URLs, so resending the stored one unchanged is allowed.
+ * Require http(s) for changed image URLs, while allowing stored URLs to be
+ * resubmitted unchanged so unrelated edits remain possible.
  */
 const assertImageUrl = (
   imageUrl: string | null | undefined,
