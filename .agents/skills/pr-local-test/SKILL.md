@@ -390,6 +390,10 @@ them than a short error message.
   `✅ **Recommend approving; the suggestions below are optional.**`,
   `❌ **Needs changes before approval:** <the blocking problem in a few words>.`, or
   `⏸️ **Can't recommend yet:** <what wasn't tested, or "<OPEN_THREADS> review conversations are still open">.`
+  When a description mismatch is the only reason for ❌, write exactly
+  `❌ **Needs changes before approval:** only the description, listed below.` pr-triage reads
+  that wording, and only that wording, to let a person's description edit answer the ❌
+  without a push; any other ❌ waits on a push.
   If the user authored the PR, leave this line out.
 - **Below the table:** the conflicts line if the PR has conflicts, and one
   **How this was checked** line: which tools ran the checks (browser automation, HTTP, database,

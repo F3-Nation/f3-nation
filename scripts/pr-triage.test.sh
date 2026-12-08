@@ -90,10 +90,12 @@ jq -n '
     + "<!-- pr-local-test -->\n_written by Model_"; []);
   def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
   # A failing report whose only blocking problem is the description, or with a failed check too.
-  def failed_mismatch_body($table): review("andy"; "2026-10-22T02:00:00Z";
-    "❌ **Needs changes before approval:** correct the description.\n**Description mismatch:** the body is stale.\n"
+  def failed_mismatch_verdict($verdict; $table): review("andy"; "2026-10-22T02:00:00Z";
+    $verdict + "\n**Description mismatch:** the body is stale.\n"
     + $table + "\n✅ Passed · ❌ Failed · ⚠️ Passed with warnings\n"
     + "<!-- pr-local-test -->\n_written by Model_"; []);
+  def failed_mismatch_body($table): failed_mismatch_verdict(
+    "❌ **Needs changes before approval:** only the description, listed below."; $table);
   def failed_mismatch_review($row): failed_mismatch_body(
     "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | \($row) | |\n");
   def edited_after_report: .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")];
@@ -375,6 +377,11 @@ jq -n '
       | .reviews.nodes = [inline_review, failed_mismatch_body(
           "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Overdue | ✅ Passed | The 🔴 dot appears. |\n")]
       | edited_after_report),
+    (pr(109; "failed on a code problem in plain words and the description, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "❌ **Needs changes before approval:** sign-out leaks the session; correct the description.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
     (pr(106; "failed only on the description, bot edits since, older edits cut off"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
       | .descriptionEdits = {pageInfo: {hasNextPage: true},
@@ -560,6 +567,8 @@ assert_eq "a named 🟠 problem still waits on a push after a description edit" 
   "local test asked for changes; waiting on a push" "$(note_of 105)"
 assert_eq "an escaped pipe in a check name doesn't shift the Result column" "MANUAL" "$(bucket_of 107)"
 assert_eq "a 🔴 in a passing row's notes isn't a named problem" "MANUAL" "$(bucket_of 108)"
+assert_eq "a ❌ without the description-only verdict still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 109)"
 assert_eq "cut-off edit history doesn't answer a description-only failure" "LOCAL" "$(bucket_of 106)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 106 authorOwes)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
