@@ -22,7 +22,6 @@ from f3_data_models.models import (
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
 
 from application.preblast.service import PreblastService
 from features.backblast import build_backblast_form
@@ -43,7 +42,9 @@ from features.calendar.other_region_preblast import (
     open_other_region_preblast_form,
     user_label_in_workspace,
 )
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import constants, storage
+from utilities.builders import send_error_response
 from utilities.constants import (
     LEADER_ATTENDANCE_TYPES,
     MAX_CALENDAR_WEEKS,
@@ -51,7 +52,6 @@ from utilities.constants import (
     WEEK_SCHEDULE_LABELS,
 )
 from utilities.database.orm import SlackSettings
-from utilities.database.planned_q import is_second_planned_q
 from utilities.database.special_queries import (
     CalendarHomeQuery,
     calendar_scope_filter,
@@ -1046,68 +1046,16 @@ def handle_assign_q_form(
     # Both pickers accept the same user; one picked in both is the Q, not also a Co-Q.
     co_qs_user_ids = [co_q_user_id for co_q_user_id in co_qs_user_ids if co_q_user_id != q_user_id]
 
-    # Existing attendance records
-    existing_attendance_records = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
-    )
-
-    # Delete existing Q / Co-Q attendance records entirely
-    q_changed = False
-    for ea in existing_attendance_records:
-        if ea.attendance_type in LEADER_ATTENDANCE_TYPES:
-            q_changed = True
-            DbManager.delete_records(
-                cls=Attendance,
-                filters=[Attendance.id == ea.id],
-            )
-
-    # Touch EventInstance.updated so calendar images are regenerated when Q changes
-    if q_changed or q_user_id or co_qs_user_ids:
-        DbManager.update_record(
-            EventInstance, event_instance_id, fields={"updated": datetime.datetime.now(datetime.timezone.utc)}
-        )
-
-    # Existing attendance records again (probably a better way to do this)
-    existing_attendance_records = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
-    )
-
-    if q_user_id:
-        if q_user_id in [ea.user_id for ea in existing_attendance_records]:
-            attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == q_user_id), None)
-            if attendance_record and attendance_record.attendance_type != Attendance_Type.q:
-                DbManager.update_record(
-                    Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.q}
-                )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=q_user_id,
-                    is_planned=True,
-                    attendance_type=Attendance_Type.q,
-                )
-            )
-
-    if co_qs_user_ids:
-        for co_q_user_id in co_qs_user_ids:
-            if co_q_user_id in [ea.user_id for ea in existing_attendance_records]:
-                attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == co_q_user_id), None)
-                if attendance_record and attendance_record.attendance_type != Attendance_Type.co_q:
-                    DbManager.update_record(
-                        Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.co_q}
-                    )
-            else:
-                DbManager.create_record(
-                    Attendance(
-                        event_instance_id=event_instance_id,
-                        user_id=co_q_user_id,
-                        is_planned=True,
-                        attendance_type=Attendance_Type.co_q,
-                    )
-                )
+    # One API call replaces the event's Q and Co-Qs; leaders not picked again stay as PAX. The API also moves the
+    # event's `updated` time, so its calendar image is regenerated.
+    try:
+        _build_attendance_service().assign_qs(event_instance_id, q_user_id, co_qs_user_ids)
+    except F3ApiError as error:
+        if error.status_code != 409:
+            raise
+        logger.warning(f"Calendar Home Assign Q on event instance {event_instance_id} refused: someone took Q")
+        send_error_response(body=body, client=client, error=ASSIGN_Q_TAKEN_TEXT)
+        return
 
     # Update the home view if needed
     update_view_id = safe_get(metadata, "update_view_id")
@@ -1146,58 +1094,29 @@ def handle_assign_q_form(
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
 OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
 Q_TAKEN_TEXT = "Someone has already taken this Q."
+ASSIGN_Q_TAKEN_TEXT = "Someone else took this Q while you were assigning it, so nothing was changed. Please try again."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
 
 
 def _take_q(event_instance_id: int, user_id: int) -> bool:
     """Make the user the event's planned Q. False, with nothing written, when someone else's Q was saved first."""
-    attendance_record = DbManager.find_records(
-        Attendance,
-        filters=[
-            Attendance.event_instance_id == event_instance_id,
-            Attendance.user_id == user_id,
-            Attendance.is_planned,
-        ],
-    )
     try:
-        if attendance_record:
-            if attendance_record[0].attendance_type != Attendance_Type.q:
-                DbManager.update_record(
-                    Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
-                )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=user_id,
-                    attendance_type=Attendance_Type.q,
-                    is_planned=True,
-                )
-            )
-    except IntegrityError as error:
-        if not is_second_planned_q(error):
+        _build_attendance_service().take_q(event_instance_id, user_id)
+    except F3ApiError as error:
+        if error.status_code != 409:
             raise
         return False
     return True
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
-    """Record the user's HC; False when they already have an attendance record for the event."""
-    try:
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user_id,
-                attendance_type=Attendance_Type.pax,
-                is_planned=True,
-            )
-        )
-        return True
-    except IntegrityError as e:
-        logger.warning(
-            f"User {user_id} already has an attendance record for event instance {event_instance_id}, ignoring HC: {e}"  # noqa
-        )
+    """Record the user's HC, as themself; False, writing nothing, when they already have a planned record."""
+    service = _build_attendance_service()
+    if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+        logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
         return False
+    service.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+    return True
 
 
 def _un_hc(event_instance_id: int, user_id: int) -> bool:
