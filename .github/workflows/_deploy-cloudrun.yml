@@ -90,6 +90,11 @@ on:
         required: false
         type: string
         default: ""
+      infra_stack:
+        description: "The app's OpenTofu stacks (apps/<app>/infra), with staging/ and production/ in it. When set, each deploy job applies its environment's stack for the release as the environment's TOFU_APPLY_SA, then changes only the service's image; flags, staging_flags and prod_flags must be empty, since the stack owns every other setting"
+        required: false
+        type: string
+        default: ""
       revalidate_after_deploy:
         description: "POST /api/revalidate after a healthy deploy to warm the static cache"
         required: false
@@ -131,6 +136,16 @@ jobs:
     outputs:
       sha: ${{ steps.release.outputs.sha }}
     steps:
+      - name: Reject deploy flags when a stack owns the service
+        if: inputs.infra_stack != ''
+        env:
+          FLAGS: ${{ inputs.flags }}${{ inputs.staging_flags }}${{ inputs.prod_flags }}
+        run: |
+          if [[ -n "${FLAGS}" ]]; then
+            echo "::error::a deploy with infra_stack takes no flags: the stack owns the service's settings"
+            exit 1
+          fi
+
       - name: Validate deploy ref is an existing release tag
         if: inputs.ref != ''
         env:
@@ -298,7 +313,7 @@ jobs:
 
   # ── Deploy to staging ──
   deploy-staging:
-    needs: build
+    needs: [ci-gate, build]
     # Serialize deploys per target (project + region + service), not per
     # release tag: two tags dispatched close together would otherwise both
     # deploy this service at once and the slower, possibly older one would win.
@@ -316,6 +331,47 @@ jobs:
       name: ${{ inputs.staging_environment }}
       url: ${{ inputs.staging_url }}
     steps:
+      # The stack is applied before the image deploys, so a setting the new
+      # code needs is live when it starts. The release tag is recorded in
+      # the stack's state, where the drift run reads it.
+      - name: Check out the release (infra)
+        if: inputs.infra_stack != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.ci-gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Read the OpenTofu version
+        if: inputs.infra_stack != ''
+        id: tofu
+        run: echo "version=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
+
+      - name: Set up OpenTofu
+        if: inputs.infra_stack != ''
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ steps.tofu.outputs.version }}
+          tofu_wrapper: false
+
+      - name: Authenticate to GCP as the staging apply account
+        if: inputs.infra_stack != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.TOFU_APPLY_SA }}
+
+      # The stack's untracked-API check lists APIs through gcloud.
+      - name: Set up Cloud SDK (infra)
+        if: inputs.infra_stack != ''
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Apply the staging stack
+        if: inputs.infra_stack != ''
+        env:
+          STACK: ${{ inputs.infra_stack }}/staging
+          RELEASE: ${{ inputs.ref || github.ref_name }}
+        run: bash infra/scripts/release-apply.sh "${STACK}" "${RELEASE}" "${GITHUB_STEP_SUMMARY}"
+
       - name: Authenticate to GCP (staging)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
@@ -323,6 +379,7 @@ jobs:
           service_account: ${{ vars.WIF_SA }}
 
       - name: Deploy to Cloud Run (staging)
+        if: inputs.infra_stack == ''
         uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
         with:
           service: ${{ inputs.service_name }}
@@ -334,8 +391,18 @@ jobs:
           flags: ${{ inputs.staging_flags || inputs.flags }}
           # Env vars are set via Cloud Run secrets / env config (see scripts/cloud-run-env.sh)
 
+      # gcloud waits for the new revision to be ready and fails if it isn't.
+      - name: Deploy the image to Cloud Run (staging)
+        if: inputs.infra_stack != ''
+        env:
+          SERVICE: ${{ inputs.service_name }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          REGION: ${{ inputs.region }}
+          PROJECT: ${{ inputs.staging_project }}
+        run: gcloud run services update "${SERVICE}" --image="${IMAGE}" --region="${REGION}" --project="${PROJECT}" --quiet
+
       - name: Set up Cloud SDK (staging revalidation)
-        if: inputs.revalidate_after_deploy
+        if: inputs.revalidate_after_deploy && inputs.infra_stack == ''
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Warm static cache (staging)
@@ -360,7 +427,7 @@ jobs:
 
   # ── Deploy to production (requires approval) ──
   deploy-prod:
-    needs: [build, deploy-staging]
+    needs: [ci-gate, build, deploy-staging]
     # Same per-target serialization as deploy-staging.
     concurrency:
       group: cloudrun-deploy-${{ inputs.prod_project }}-${{ inputs.region }}-${{ inputs.service_name }}
@@ -373,6 +440,47 @@ jobs:
       name: ${{ inputs.prod_environment }}
       url: ${{ inputs.prod_url }}
     steps:
+      # The stack is applied before the image deploys, so a setting the new
+      # code needs is live when it starts. The release tag is recorded in
+      # the stack's state, where the drift run reads it.
+      - name: Check out the release (infra)
+        if: inputs.infra_stack != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.ci-gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Read the OpenTofu version
+        if: inputs.infra_stack != ''
+        id: tofu
+        run: echo "version=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
+
+      - name: Set up OpenTofu
+        if: inputs.infra_stack != ''
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ steps.tofu.outputs.version }}
+          tofu_wrapper: false
+
+      - name: Authenticate to GCP as the production apply account
+        if: inputs.infra_stack != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.TOFU_APPLY_SA }}
+
+      # The stack's untracked-API check lists APIs through gcloud.
+      - name: Set up Cloud SDK (infra)
+        if: inputs.infra_stack != ''
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Apply the production stack
+        if: inputs.infra_stack != ''
+        env:
+          STACK: ${{ inputs.infra_stack }}/production
+          RELEASE: ${{ inputs.ref || github.ref_name }}
+        run: bash infra/scripts/release-apply.sh "${STACK}" "${RELEASE}" "${GITHUB_STEP_SUMMARY}"
+
       - name: Authenticate to GCP (staging — pull image from staging AR)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
@@ -398,6 +506,7 @@ jobs:
           echo "prod_image=${PROD_IMAGE}" >> "$GITHUB_ENV"
 
       - name: Deploy to Cloud Run (prod)
+        if: inputs.infra_stack == ''
         uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
         with:
           service: ${{ inputs.service_name }}
@@ -407,6 +516,15 @@ jobs:
           # deploy-cloudrun v3 defaults wait to false; keep waiting for the revision to be healthy
           wait: "true"
           flags: ${{ inputs.prod_flags || inputs.flags }}
+
+      # gcloud waits for the new revision to be ready and fails if it isn't.
+      - name: Deploy the image to Cloud Run (prod)
+        if: inputs.infra_stack != ''
+        env:
+          SERVICE: ${{ inputs.service_name }}
+          REGION: ${{ inputs.region }}
+          PROJECT: ${{ inputs.prod_project }}
+        run: gcloud run services update "${SERVICE}" --image="${prod_image}" --region="${REGION}" --project="${PROJECT}" --quiet
 
       - name: Warm static cache (prod)
         if: inputs.revalidate_after_deploy

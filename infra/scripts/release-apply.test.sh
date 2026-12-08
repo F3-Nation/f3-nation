@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Tests for release-apply.sh: it applies only the plan it listed, passes the
+# release tag, stops at the first failed step, and never prints an error's
+# detail.
+# `tofu` is replaced by a stub that logs each subcommand with its arguments
+# to calls.log, prints $PLAN_JSON for `show -json`, and for the subcommand in
+# $TOFU_FAIL prints an error diagnostic whose detail is secret and fails.
+# Run directly: bash infra/scripts/release-apply.test.sh
+set -uo pipefail
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "FAIL: jq is required" >&2
+  exit 1
+fi
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+failures=0
+
+tmp_dir=""
+trap 'if [[ -n "$tmp_dir" ]]; then rm -rf "$tmp_dir"; fi' EXIT
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/release-apply-test.XXXXXX")" || exit 1
+mkdir -p "$tmp_dir/bin" "$tmp_dir/stack"
+
+cat >"$tmp_dir/bin/tofu" <<'STUB'
+#!/usr/bin/env bash
+shift # -chdir=...
+cmd="$1"
+shift
+echo "${cmd} $*" >>"$(dirname "$0")/calls.log"
+if [[ "${cmd}" == "${TOFU_FAIL:-none}" ]]; then
+  echo '{"@level":"error","diagnostic":{"summary":"Error creating Service","detail":"member-name@example.iam lacks permission","address":"module.app.google_cloud_run_v2_service.this"}}'
+  exit 1
+fi
+if [[ "${cmd}" == show ]]; then
+  echo "${PLAN_JSON}"
+fi
+exit 0
+STUB
+chmod +x "$tmp_dir/bin/tofu"
+
+plan='{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}}]}'
+
+# Runs release-apply.sh; sets $status, $out (stdout), $summary and $calls.
+run() {
+  : >"$tmp_dir/bin/calls.log"
+  : >"$tmp_dir/summary"
+  status=0
+  out="$(PATH="$tmp_dir/bin:$PATH" PLAN_JSON="${2-$plan}" TOFU_FAIL="${1-none}" \
+    bash "$script_dir/release-apply.sh" "$tmp_dir/stack" me@1.2.3 "$tmp_dir/summary" 2>&1)" || status=$?
+  summary="$(cat "$tmp_dir/summary")"
+  calls="$(cut -d' ' -f1 "$tmp_dir/bin/calls.log" | tr '\n' ';')"
+}
+
+assert_eq() {
+  if [[ "$2" != "$3" ]]; then
+    echo "FAIL: $1"
+    echo "  expected: $2"
+    echo "  actual:   $3"
+    failures=$((failures + 1))
+  else
+    echo "PASS: $1"
+  fi
+}
+
+assert_contains() {
+  if [[ "$3" != *"$2"* ]]; then
+    echo "FAIL: $1 (missing: $2)"
+    sed 's/^/    /' <<<"$3"
+    failures=$((failures + 1))
+  else
+    echo "PASS: $1"
+  fi
+}
+
+run
+assert_eq "plans, lists and applies the plan" "0 init;plan;show;apply;" "$status $calls"
+assert_contains "the summary lists the changes" "update module.app.google_cloud_run_v2_service.this" "$summary"
+logged="$(cat "$tmp_dir/bin/calls.log")"
+assert_contains "init refuses to change the lock file" "init -input=false -lockfile=readonly" "$logged"
+assert_contains "the plan gets the release tag" "-var release=me@1.2.3 -out=tfplan" "$logged"
+assert_contains "apply applies the saved plan, not a new one" "apply -input=false -json tfplan" "$logged"
+
+run none '{}'
+assert_contains "a plan with no changes says so" "No changes." "$summary"
+
+run init
+assert_eq "a failed init stops before planning" "1 init;" "$status $calls"
+assert_contains "a failed init is reported" "tofu init failed" "$summary"
+
+run plan
+assert_eq "a failed plan stops before applying" "1 init;plan;" "$status $calls"
+assert_contains "a failed plan lists each error and its address" \
+  "- Error creating Service (module.app.google_cloud_run_v2_service.this)" "$summary"
+
+run apply
+assert_eq "a failed apply fails" "1 init;plan;show;apply;" "$status $calls"
+assert_contains "a failed apply is reported" "apply failed for me@1.2.3" "$summary"
+if [[ "$out$summary" == *"member-name@example.iam"* ]]; then
+  echo "FAIL: the output carries an error's detail"
+  failures=$((failures + 1))
+else
+  echo "PASS: the output never carries an error's detail"
+fi
+
+if [[ "$failures" -ne 0 ]]; then
+  echo "${failures} test(s) failed"
+  exit 1
+fi

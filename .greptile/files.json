@@ -38,8 +38,8 @@
     },
     {
       "path": "infra/AGENTS.md",
-      "description": "Conventions for infra/ (OpenTofu stacks and modules).",
-      "scope": ["infra/**"]
+      "description": "Conventions for OpenTofu stacks and modules: infra/ and each app's apps/<app>/infra/.",
+      "scope": ["infra/**", "apps/*/infra/**"]
     },
     {
       "path": "apps/AGENTS.md",

@@ -1,0 +1,258 @@
+# One Cloud Run app's environment, in a project of its own: the service and
+# everything it runs as, deploys with and reads. A release changes only the
+# image (the deploy workflow runs `gcloud run services update --image`), so
+# tofu ignores the image and owns every other setting.
+
+locals {
+  # Secrets the service reads get the runtime account as a reader.
+  secret_readers = {
+    for id, members in var.secrets :
+    id => setunion(members, contains(values(var.env_secrets), id) ? [google_service_account.runtime.member] : [])
+  }
+}
+
+module "project" {
+  source = "../project"
+
+  project_id   = var.project_id
+  services     = var.services
+  iam_bindings = var.project_iam_bindings
+  service_accounts = setunion(
+    [google_service_account.runtime.email, google_service_account.deploy.email],
+    var.extra_service_accounts,
+  )
+  secrets = keys(var.secrets)
+}
+
+resource "google_service_account" "runtime" {
+  project      = module.project.project_id
+  account_id   = "cloudrun-${var.service_name}"
+  display_name = "Cloud Run runtime: ${var.service_name}"
+}
+
+resource "google_service_account" "deploy" {
+  project      = module.project.project_id
+  account_id   = "github-actions-deploy"
+  display_name = "GitHub Actions Deploy"
+}
+
+# Only jobs in the one GitHub environment can act as the deploy account.
+data "google_iam_policy" "deploy" {
+  binding {
+    role    = "roles/iam.workloadIdentityUser"
+    members = ["principal://iam.googleapis.com/${var.workload_identity_pool}/subject/repo:${var.github_repository}:environment:${var.github_environment}"]
+  }
+}
+
+resource "google_service_account_iam_policy" "deploy" {
+  service_account_id = google_service_account.deploy.name
+  policy_data        = data.google_iam_policy.deploy.policy_data
+}
+
+# A new revision runs as the runtime account, so the deploy account must be
+# able to act as it.
+data "google_iam_policy" "runtime" {
+  binding {
+    role    = "roles/iam.serviceAccountUser"
+    members = [google_service_account.deploy.member]
+  }
+}
+
+resource "google_service_account_iam_policy" "runtime" {
+  service_account_id = google_service_account.runtime.name
+  policy_data        = data.google_iam_policy.runtime.policy_data
+}
+
+resource "google_artifact_registry_repository" "builds" {
+  project       = module.project.project_id
+  location      = var.region
+  repository_id = "cloud-run-builds"
+  format        = "DOCKER"
+
+  # Keeps the 30 newest images, enough to roll back well past any release
+  # still in use, and deletes the rest.
+  cleanup_policy_dry_run = false
+
+  cleanup_policies {
+    id     = "Keep latest 30"
+    action = "KEEP"
+    most_recent_versions {
+      keep_count = 30
+    }
+  }
+
+  cleanup_policies {
+    id     = "Delete Rest"
+    action = "DELETE"
+    condition {
+      tag_state = "ANY"
+    }
+  }
+}
+
+data "google_iam_policy" "builds" {
+  binding {
+    role    = "roles/artifactregistry.writer"
+    members = [google_service_account.deploy.member]
+  }
+
+  dynamic "binding" {
+    for_each = length(var.artifact_readers) > 0 ? [1] : []
+    content {
+      role    = "roles/artifactregistry.reader"
+      members = sort(tolist(var.artifact_readers))
+    }
+  }
+}
+
+resource "google_artifact_registry_repository_iam_policy" "builds" {
+  project     = google_artifact_registry_repository.builds.project
+  location    = google_artifact_registry_repository.builds.location
+  repository  = google_artifact_registry_repository.builds.name
+  policy_data = data.google_iam_policy.builds.policy_data
+}
+
+resource "google_secret_manager_secret" "this" {
+  for_each = var.secrets
+
+  project   = module.project.project_id
+  secret_id = each.key
+
+  replication {
+    auto {}
+  }
+}
+
+data "google_iam_policy" "secret" {
+  for_each = local.secret_readers
+
+  dynamic "binding" {
+    for_each = length(each.value) > 0 ? [1] : []
+    content {
+      role    = "roles/secretmanager.secretAccessor"
+      members = sort(tolist(each.value))
+    }
+  }
+}
+
+resource "google_secret_manager_secret_iam_policy" "this" {
+  for_each = google_secret_manager_secret.this
+
+  project     = each.value.project
+  secret_id   = each.value.secret_id
+  policy_data = data.google_iam_policy.secret[each.key].policy_data
+}
+
+resource "google_cloud_run_v2_service" "this" {
+  project  = module.project.project_id
+  location = var.region
+  name     = var.service_name
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  deletion_protection = true
+
+  template {
+    service_account                  = google_service_account.runtime.email
+    timeout                          = "300s"
+    max_instance_request_concurrency = 80
+
+    scaling {
+      min_instance_count = var.min_instances
+      max_instance_count = var.max_instances
+    }
+
+    containers {
+      name  = var.container_name
+      image = var.initial_image
+
+      ports {
+        name           = "http1"
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = var.cpu
+          memory = var.memory
+        }
+        cpu_idle          = var.cpu_idle
+        startup_cpu_boost = true
+      }
+
+      startup_probe {
+        period_seconds    = 240
+        timeout_seconds   = 240
+        failure_threshold = 1
+        tcp_socket {
+          port = 8080
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.env_secrets
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.this[env.value].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  traffic {
+    type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
+    percent = 100
+  }
+
+  depends_on = [google_secret_manager_secret_iam_policy.this]
+
+  lifecycle {
+    # The release owns the image; gcloud records itself as the client.
+    ignore_changes = [
+      client,
+      client_version,
+      template[0].containers[0].image,
+    ]
+  }
+}
+
+data "google_iam_policy" "invoker" {
+  binding {
+    role    = "roles/run.invoker"
+    members = ["allUsers"]
+  }
+}
+
+# The app is public; it handles its own sign-in.
+resource "google_cloud_run_v2_service_iam_policy" "this" {
+  project     = google_cloud_run_v2_service.this.project
+  location    = google_cloud_run_v2_service.this.location
+  name        = google_cloud_run_v2_service.this.name
+  policy_data = data.google_iam_policy.invoker.policy_data
+}
+
+resource "google_cloud_run_domain_mapping" "this" {
+  project  = module.project.project_id
+  location = var.region
+  name     = var.domain
+
+  metadata {
+    namespace = module.project.project_id
+  }
+
+  spec {
+    route_name = google_cloud_run_v2_service.this.name
+  }
+}

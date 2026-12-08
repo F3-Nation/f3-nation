@@ -1,7 +1,8 @@
 # infra (OpenTofu)
 
-These rules apply to files under `infra/`. How the stacks fit together and how
-to run them: [`README.md`](README.md).
+These rules apply to files under `infra/` and to each app's stacks under
+`apps/<app>/infra/`. How the stacks fit together and how to run them:
+[`README.md`](README.md).
 
 - Declare everything a stack owns, IAM included. Never make or ask for a
   change by hand (`gcloud`, the console) that a stack could make; a resource
@@ -20,14 +21,24 @@ to run them: [`README.md`](README.md).
   never `tofu import` on the command line, so a fresh state can be rebuilt
   from the config.
 - Keep secret values out of state: declare `google_secret_manager_secret`
-  and its IAM, never a `google_secret_manager_secret_version` with the value.
+  and its IAM, and add values with `gcloud secrets versions add`.
+  [`scripts/check.sh`](scripts/check.sh) fails on any block that would store
+  a secret value, such as a secret version or a service account key.
 - Give every root a `backend "gcs"` in the `f3-tofu-state` bucket with its own
   `prefix`, and commit its `.terraform.lock.hcl` locked for `linux_amd64`,
   `darwin_arm64` and `darwin_amd64`
   (`tofu providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`).
-- Add each new root to the `drift` job's `matrix.root` and `outputs`, and to
-  the `drift-issue` job's `ROOTS`, in
+- Add each new root to the `drift` job's `matrix.include` and `outputs`, and
+  its key to the `drift-issue` job's `ROOTS`, in
   [`.github/workflows/infra.yml`](../.github/workflows/infra.yml).
+- Give an app's Cloud Run environments one stack each, in
+  `apps/<app>/infra/staging` and `apps/<app>/infra/production`, built on
+  [`modules/cloud-run-app`](modules/cloud-run-app/main.tf), so Release Please
+  counts a change to them as a change to the app. Each takes a `release`
+  variable and outputs it, and is marked `released: true` in the drift
+  matrix. Add its apply account to `apply_accounts` in
+  [`bootstrap/main.tf`](bootstrap/main.tf), list that account as an owner in
+  the stack, and pass `infra_stack` to the app's deploy workflow.
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its
   `tests/` directory with mocked providers.
 - Put the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) for

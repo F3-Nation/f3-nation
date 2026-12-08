@@ -26,6 +26,11 @@ LICENSE
 /aws
 /scripts
 
+# OpenTofu stacks configure the cloud around the images, never run inside
+# them, and tofu init downloads providers into .terraform.
+/infra
+apps/*/infra
+
 .env*
 !.env.vault
 

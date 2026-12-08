@@ -4,6 +4,8 @@ Run these steps once when wiring a new (or migrated) app into the GCP Cloud Run 
 
 The Workload Identity pool (`github-actions`) and provider (`github`) live in the shared **`f3-github`** GCP project and are reused by every app. You **do not** re-create them — only create new service accounts and bind them.
 
+An app with stacks under `apps/<app>/infra/` is set up and changed only through them: they declare everything this walkthrough creates in the app's projects, and its releases apply them. Build a new app's stacks on [`infra/modules/cloud-run-app`](../infra/modules/cloud-run-app/main.tf) as [`infra/AGENTS.md`](../infra/AGENTS.md) describes.
+
 ---
 
 ## 1. Set Your Variables

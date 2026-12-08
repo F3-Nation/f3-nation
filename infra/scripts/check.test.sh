@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests for check.sh: which directories it validates and tests, and that it
 # fails when there are none or when a tofu call fails.
-# `tofu` is replaced by a stub that logs "<directory> <command>" and fails
-# for the command in $TOFU_FAIL.
+# `tofu` is replaced by a stub that logs "<directory> <command>", with
+# everything up to the last /infra/ in the directory removed, and fails for
+# the command in $TOFU_FAIL.
 # Run directly: bash infra/scripts/check.test.sh
 set -uo pipefail
 
@@ -23,11 +24,12 @@ exit 0
 STUB
 chmod +x "$tmp_dir/bin/tofu"
 
-# Runs check.sh on $1; sets $status and $calls (the logged tofu calls).
+# Runs check.sh from $tmp_dir with the given arguments; sets $status and
+# $calls (the logged tofu calls).
 run() {
   : >"$tmp_dir/bin/calls.log"
   status=0
-  PATH="$tmp_dir/bin:$PATH" bash "$script_dir/check.sh" "$1" >/dev/null 2>&1 || status=$?
+  (cd "$tmp_dir" && PATH="$tmp_dir/bin:$PATH" bash "$script_dir/check.sh" "$@" >/dev/null 2>&1) || status=$?
   calls="$(tr '\n' ';' <"$tmp_dir/bin/calls.log")"
 }
 
@@ -53,6 +55,23 @@ assert_eq "validates every directory with a .tf file once, and tests only those 
 
 TOFU_FAIL=validate run "$infra"
 assert_eq "stops at the first failed tofu call" "1 modules/m init;modules/m validate;" "$status $calls"
+
+mkdir -p "$tmp_dir/apps/a/infra/staging" "$tmp_dir/apps/b/src"
+touch "$tmp_dir/apps/a/infra/staging/main.tf"
+run
+assert_eq "with no directory, checks infra and every app's stacks" \
+  "0 staging init;staging validate;infra/modules/m init;infra/modules/m validate;infra/modules/m test;infra/root init;infra/root validate;" "$status $calls"
+
+mkdir -p "$tmp_dir/secret"
+printf 'data "google_secret_manager_secret_version" "v" {\n  secret = "s"\n}\n' >"$tmp_dir/secret/main.tf"
+run "$tmp_dir/secret"
+assert_eq "fails before any tofu call when a block would put a secret in state" "1 " "$status $calls"
+printf '  resource "google_service_account_key" "k" {}\n' >"$tmp_dir/secret/main.tf"
+run "$tmp_dir/secret"
+assert_eq "an indented service account key fails too" "1 " "$status $calls"
+printf 'resource "google_secret_manager_secret" "s" {}\n# google_service_account_key is never declared\n' >"$tmp_dir/secret/main.tf"
+run "$tmp_dir/secret"
+assert_eq "a secret without its value, and a comment naming a key, pass" "0 $tmp_dir/secret init;$tmp_dir/secret validate;" "$status $calls"
 
 mkdir -p "$tmp_dir/empty"
 run "$tmp_dir/empty"

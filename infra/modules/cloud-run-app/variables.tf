@@ -1,0 +1,119 @@
+variable "project_id" {
+  description = "GCP project that holds only this app's environment."
+  type        = string
+}
+
+variable "region" {
+  description = "Region of the Cloud Run service and Artifact Registry repository."
+  type        = string
+  default     = "us-central1"
+}
+
+variable "service_name" {
+  description = "Cloud Run service name."
+  type        = string
+}
+
+variable "container_name" {
+  description = "Name of the service's only container."
+  type        = string
+}
+
+variable "github_repository" {
+  description = "owner/name of the repository whose deploy jobs may act as the deploy account."
+  type        = string
+}
+
+variable "github_environment" {
+  description = "GitHub environment whose jobs may act as the deploy account. Only jobs in it get a token with this subject."
+  type        = string
+}
+
+variable "workload_identity_pool" {
+  description = "Full resource name of the GitHub Actions Workload Identity pool (projects/<number>/locations/global/workloadIdentityPools/<id>)."
+  type        = string
+}
+
+variable "services" {
+  description = "Every API that may be enabled in the project."
+  type        = set(string)
+}
+
+variable "project_iam_bindings" {
+  description = "The project's whole IAM policy, role => members, Google's service agents included. The module adds no project-level grant of its own."
+  type        = map(set(string))
+}
+
+variable "extra_service_accounts" {
+  description = "Emails of the project's service accounts that this module doesn't create, such as the default compute account or one the calling stack declares."
+  type        = set(string)
+  default     = []
+}
+
+variable "secrets" {
+  description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read the secrets env_secrets uses. Values are added outside tofu so they never reach state."
+  type        = map(set(string))
+  default     = {}
+}
+
+variable "env" {
+  description = "Plain environment variables on the service."
+  type        = map(string)
+}
+
+variable "env_secrets" {
+  description = "Environment variables read from Secret Manager, variable => secret ID. Each ID must be a key of secrets."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for id in values(var.env_secrets) : contains(keys(var.secrets), id)])
+    error_message = "Every secret env_secrets uses must be declared in secrets."
+  }
+}
+
+variable "min_instances" {
+  description = "Fewest instances the service keeps running."
+  type        = number
+  default     = 0
+}
+
+variable "max_instances" {
+  description = "Most instances the service scales to."
+  type        = number
+}
+
+variable "cpu" {
+  description = "CPU limit per instance."
+  type        = string
+  default     = "1000m"
+}
+
+variable "memory" {
+  description = "Memory limit per instance."
+  type        = string
+  default     = "512Mi"
+}
+
+variable "cpu_idle" {
+  description = "Whether CPU is allocated only while a request is being handled."
+  type        = bool
+  default     = true
+}
+
+variable "initial_image" {
+  description = "Image used only when tofu creates the service. Releases deploy every later image, so tofu ignores the image after that."
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "domain" {
+  description = "Custom domain mapped to the service. Its DNS record is managed with the zone, not here."
+  type        = string
+}
+
+variable "artifact_readers" {
+  description = "Members that may pull from this environment's image repository, such as the next environment's deploy account promoting an image."
+  type        = set(string)
+  default     = []
+}

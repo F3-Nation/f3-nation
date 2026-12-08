@@ -1,0 +1,116 @@
+# Checks the access the module grants: who can act as each account, read each
+# secret and pull images. The untracked-resource checks are tested in the
+# project module.
+
+mock_provider "google" {
+  mock_data "google_iam_policy" {
+    defaults = { policy_data = "{}" }
+  }
+  mock_data "google_service_accounts" {
+    defaults = { accounts = [] }
+  }
+  mock_data "google_secret_manager_secrets" {
+    defaults = { secrets = [] }
+  }
+}
+
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+  }
+}
+
+override_resource {
+  target = google_service_account.deploy
+  values = {
+    name   = "projects/p/serviceAccounts/deploy@p.iam.gserviceaccount.com"
+    email  = "deploy@p.iam.gserviceaccount.com"
+    member = "serviceAccount:deploy@p.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target = google_service_account.runtime
+  values = {
+    name   = "projects/p/serviceAccounts/runtime@p.iam.gserviceaccount.com"
+    email  = "runtime@p.iam.gserviceaccount.com"
+    member = "serviceAccount:runtime@p.iam.gserviceaccount.com"
+  }
+}
+
+variables {
+  project_id             = "p"
+  service_name           = "f3-app"
+  container_name         = "f3-app-1"
+  github_repository      = "F3-Nation/f3-nation"
+  github_environment     = "app-staging"
+  workload_identity_pool = "projects/1/locations/global/workloadIdentityPools/github-actions"
+  services               = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
+  project_iam_bindings   = { "roles/owner" = ["user:a@example.com"] }
+  domain                 = "staging.app.example.com"
+  max_instances          = 5
+  env                    = { F3_CHANNEL = "staging" }
+  secrets = {
+    "oauth-client-secret" = ["serviceAccount:other@p.iam.gserviceaccount.com"]
+    "unused-secret"       = []
+  }
+  env_secrets      = { OAUTH_CLIENT_SECRET = "oauth-client-secret" }
+  artifact_readers = ["serviceAccount:prod-deploy@q.iam.gserviceaccount.com"]
+}
+
+run "grants_only_what_the_app_needs" {
+  command = plan
+
+  assert {
+    condition     = one(data.google_iam_policy.deploy.binding).members == toset(["principal://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/github-actions/subject/repo:F3-Nation/f3-nation:environment:app-staging"])
+    error_message = "Only jobs in the app's GitHub environment may act as the deploy account."
+  }
+
+  assert {
+    condition     = one(data.google_iam_policy.runtime.binding).members == toset(["serviceAccount:deploy@p.iam.gserviceaccount.com"])
+    error_message = "Only the deploy account may act as the runtime account."
+  }
+
+  assert {
+    condition     = local.secret_readers["oauth-client-secret"] == toset(["serviceAccount:other@p.iam.gserviceaccount.com", "serviceAccount:runtime@p.iam.gserviceaccount.com"])
+    error_message = "A secret the service reads keeps its declared readers and gains the runtime account."
+  }
+
+  assert {
+    condition     = length(data.google_iam_policy.secret["unused-secret"].binding) == 0
+    error_message = "A secret the service doesn't read gets no reader it wasn't given."
+  }
+
+  assert {
+    condition     = toset([for b in data.google_iam_policy.builds.binding : b.role]) == toset(["roles/artifactregistry.writer", "roles/artifactregistry.reader"])
+    error_message = "The deploy account writes images and the readers pull them."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service.this.template[0].containers[0].env) == 2
+    error_message = "The service should get the plain and the secret env var."
+  }
+}
+
+run "omits_the_reader_binding_with_no_readers" {
+  command = plan
+
+  variables {
+    artifact_readers = []
+  }
+
+  assert {
+    condition     = length(data.google_iam_policy.builds.binding) == 1
+    error_message = "With no readers the repository policy holds only the deploy account's writer grant."
+  }
+}
+
+run "rejects_an_env_secret_that_isnt_declared" {
+  command = plan
+
+  variables {
+    env_secrets = { SESSION_SECRET = "session-secret" }
+  }
+
+  expect_failures = [var.env_secrets]
+}
