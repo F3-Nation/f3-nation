@@ -197,6 +197,8 @@ describe("server text decoding", () => {
     ['<p>A</p><a href="/join"><br>B</a>', "A\nB"],
     ['before<a href="/x"><p>A</p></a>after', "before\nA\nafter"],
     ["<div><h2>A</h2>\n  <ul><li>B</li><li>C</li></ul></div>", "A\nB\nC"],
+    ["A<div>\n  <br>\n  <div><br></div></div>B", "A\n\nB"],
+    ["A<div><br><div><br>B</div></div>", "A\n\nB"],
     [
       "<p>A</p>\n<ul>\n  <li>\n    <ul>\n      <li>B</li>\n    </ul>\n  </li>\n</ul>",
       "A\nB",

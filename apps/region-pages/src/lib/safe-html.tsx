@@ -50,9 +50,11 @@ const BLOCK_TAGS = new Set([
 
 const blockStart = Symbol("block start");
 const blockEndBoundary = Symbol("block end");
+const explicitBreak = Symbol("br");
 type BlockBoundary = typeof blockStart | typeof blockEndBoundary;
+type TextPart = string | BlockBoundary | typeof explicitBreak;
 type ContentNode = string | ReactElement;
-type Part = ContentNode | BlockBoundary;
+type Part = TextPart | ReactElement;
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
@@ -230,7 +232,7 @@ const readHtml = (value: string) => {
       hasEmptyLink = true;
     emptyLinkHref = undefined;
   };
-  const parts: (string | BlockBoundary)[] = [];
+  const parts: TextPart[] = [];
   let previousBlockStart: string | undefined;
   let text = "";
   let i = 0;
@@ -278,7 +280,7 @@ const readHtml = (value: string) => {
         emptyLinkHref = undefined;
         parts.push(...splitTextEdges(decodeEntities(text)));
         if (name === "br") {
-          parts.push("\n");
+          parts.push(explicitBreak);
         } else {
           if (!isEndTag && implicitlyClosesBlock(previousBlockStart, name)) {
             parts.push(blockEndBoundary);
@@ -374,22 +376,36 @@ function normalizeGap(gap: Part[]): ContentNode[] {
   let previousBoundary: BlockBoundary | undefined;
   let longest: ContentNode[] = [];
   let current: ContentNode[] = [];
-  for (const part of gap) {
-    if (typeof part === "symbol") {
-      if (previousBoundary === blockStart && part === blockEndBoundary) {
-        for (const node of current) emptyBlockBreaks.push(node);
-      }
-      if (current.length > longest.length) longest = current;
-      previousBoundary = part;
-      current = [];
-    } else if (typeof part === "string") {
-      for (const char of part) if (char === "\n") current.push("\n");
-    } else {
-      current.push(part);
+  let start = 0;
+  for (let end = 0; end <= gap.length; end++) {
+    const boundary = gap[end];
+    if (
+      end < gap.length &&
+      boundary !== blockStart &&
+      boundary !== blockEndBoundary
+    )
+      continue;
+    const nestedStart =
+      previousBoundary === blockStart && boundary === blockStart;
+    for (const part of gap.slice(start, end)) {
+      if (part === explicitBreak) current.push("\n");
+      else if (typeof part === "string") {
+        if (!previousBoundary && end === gap.length) current.push(part);
+        else if (!nestedStart) {
+          for (const char of part) if (char === "\n") current.push("\n");
+        }
+      } else if (isValidElement(part)) current.push(part);
     }
+    start = end + 1;
+    if (nestedStart) continue;
+    if (previousBoundary === blockStart && boundary === blockEndBoundary) {
+      for (const node of current) emptyBlockBreaks.push(node);
+    }
+    if (current.length > longest.length) longest = current;
+    if (boundary === blockStart || boundary === blockEndBoundary)
+      previousBoundary = boundary;
+    current = [];
   }
-  if (!previousBoundary) return gap.filter((part) => typeof part !== "symbol");
-  if (current.length > longest.length) longest = current;
   if (emptyBlockBreaks.length > longest.length) return emptyBlockBreaks;
   return longest.length ? longest : ["\n"];
 }
@@ -408,7 +424,7 @@ function splitTextEdges(text: string): string[] {
   ].filter(Boolean);
 }
 
-function normalizeNodes(nodes: (string | BlockBoundary)[]): string[];
+function normalizeNodes(nodes: TextPart[]): string[];
 function normalizeNodes(nodes: Part[]): ContentNode[];
 function normalizeNodes(nodes: Part[]): ContentNode[] {
   const result: ContentNode[] = [];
