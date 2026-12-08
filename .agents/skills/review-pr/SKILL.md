@@ -224,7 +224,10 @@ feedback; any other path goes through Step 4 first, whose wait returns at once w
 holds the PR.
 
 Run `--checkpoints` again and read the PR's head (`gh pr view <PR> --repo <REPO> --json
-headRefOid --jq .headRefOid`). Take the first row that holds:
+headRefOid --jq .headRefOid`). When that head isn't the `head:` the `ready` result reported, the
+author pushed after the wait checked their feedback: go back to
+[Step 4](#step-4-wait-for-the-authors-turn-to-end), so the new commit's feedback and bots are
+checked before anything reviews or tests it. Otherwise take the first row that holds:
 
 | Condition                                                                                                        | Next                                                                                                                                               |
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
