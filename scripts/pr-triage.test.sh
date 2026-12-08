@@ -90,10 +90,13 @@ jq -n '
     + "<!-- pr-local-test -->\n_written by Model_"; []);
   def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
   # A failing report whose only blocking problem is the description, or with a failed check too.
-  def failed_mismatch_review($row): review("andy"; "2026-10-22T02:00:00Z";
+  def failed_mismatch_body($table): review("andy"; "2026-10-22T02:00:00Z";
     "❌ **Needs changes before approval:** correct the description.\n**Description mismatch:** the body is stale.\n"
-    + "| # | Check | Result |\n| --- | --- | --- |\n| 1 | Sign-in | \($row) |\n\n✅ Passed · ❌ Failed\n"
+    + $table + "\n✅ Passed · ❌ Failed · ⚠️ Passed with warnings\n"
     + "<!-- pr-local-test -->\n_written by Model_"; []);
+  def failed_mismatch_review($row): failed_mismatch_body(
+    "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | \($row) | |\n");
+  def edited_after_report: .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")];
   # GitHub dates the push by the check suites it creates when the push arrives.
   def suites_at($at): .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: $at}]};
 
@@ -351,7 +354,24 @@ jq -n '
       | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
     (pr(101; "failed a check and the description, then the author edited it"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_review("❌ Failed")]
-      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")])
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(102; "failed with a warning row and the description, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("⚠️ Passed with warnings")] | edited_after_report),
+    (pr(103; "failed on the description with no results table, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body("")] | edited_after_report),
+    (pr(104; "failed only on the description, a passing row mentions ❌, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Bad input | ✅ Passed | The ❌ icon shows. |\n")]
+      | edited_after_report),
+    (pr(105; "failed on the description and a named problem, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n\n🟠 Sign-out leaks the session.\n")]
+      | edited_after_report),
+    (pr(106; "failed only on the description, bot edits since, older edits cut off"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+            edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]})
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -523,6 +543,15 @@ assert_eq "a person's description edit answers a failure only on the description
 assert_eq "...and owes the author nothing" "false" "$(field_of 100 authorOwes)"
 assert_eq "a failed check still waits on a push after a description edit" \
   "local test asked for changes; waiting on a push" "$(note_of 101)"
+assert_eq "a warning row still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 102)"
+assert_eq "a failure with no results table still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 103)"
+assert_eq "a ❌ in a passing row's notes doesn't count as a failed check" "MANUAL" "$(bucket_of 104)"
+assert_eq "a named 🟠 problem still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 105)"
+assert_eq "cut-off edit history doesn't answer a description-only failure" "LOCAL" "$(bucket_of 106)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 106 authorOwes)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"

@@ -415,9 +415,19 @@ classify='
       | ($lastLocalBody | test("Needs changes before approval|Don.t approve yet")) as $localFailed
       # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
       | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
-      # A results-table row marked ❌. A failing report with a description mismatch and no such
-      # row asks only for a description edit, which needs no push.
-      | ($lastLocalBody | test("(^|\\n)\\|[^\\n]*❌")) as $checkFailed
+      # The Result column of the report'"'"'s results table, one cell per check row.
+      | ([$lastLocalBody | split("\n")[] | select(startswith("|"))
+          | split("|") | .[1:-1] | map(gsub("^\\s+|\\s+$"; ""))] as $rows
+         | ([$rows[] | index("Result") | select(. != null)] | first) as $col
+         | if $col == null then []
+           else [$rows[] | select(length > $col) | .[$col]
+             | select(. != "Result" and (test("^:?-+:?$") | not))] end) as $results
+      # A ❌ asks only for a description edit when it reports a mismatch, every check it ran
+      # passed or was covered by automated tests (a ⚠️ can be the blocking error), and it names
+      # no 🔴 or 🟠 problem. A report without its table never qualifies.
+      | ($localFailed and $mismatchReported and ($results | length) > 0
+          and all($results[]; test("^(✅|➖)"))
+          and ($lastLocalBody | test("🔴|🟠") | not)) as $descriptionOnly
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
       # Only a hand-recorded `mark` made after that report clears it: the skill logs every run,
       # held ones included, just after posting the report.
@@ -434,10 +444,10 @@ classify='
       | ($hasNotNeeded and $notNeededAt > 0 and ($lastLocal == null or $notNeededAt > $lastLocalAt))
         as $notNeededClears
       | (($localBlocked or $localFailed) and ($markedLocalAt <= $lastLocalAt)) as $localHeld
-      # A ❌ asks the author for changes, so until they push it is their turn, unless it failed no
-      # check and asked only for a description edit. Each review records
-      # the commit it was made on; a commit date can predate the push that delivers it.
-      | ($localHeld and $localFailed and ($checkFailed or ($mismatchReported | not))
+      # A ❌ asks the author for changes, so until they push it is their turn, unless it asked
+      # only for a description edit. Each review records the commit it was made on; a commit
+      # date can predate the push that delivers it.
+      | ($localHeld and $localFailed and ($descriptionOnly | not)
           and ($notNeededClears | not)
           and $lastLocal.commit.oid != null and $lastLocal.commit.oid == $head.oid) as $awaitingFixes
       | (($head.checkSuites.nodes // []) | map(.createdAt | ts)
@@ -453,9 +463,9 @@ classify='
           and all($edits[]; (.editedAt | ts) > $lastLocalAt)) as $editsCutOff
       | ($mismatchReported and $describedAt <= $lastLocalAt and ($editsCutOff | not))
         as $descriptionAwaitingAuthor
-      # A ❌ that asked only for a description edit is answered once the description is edited.
-      | ($localHeld and $localFailed and $mismatchReported and ($checkFailed | not)
-          and ($descriptionAwaitingAuthor | not)) as $descriptionFixed
+      # A ❌ that asked only for a description edit is answered by a person'"'"'s edit after it. Cut-off
+      # edit history leaves whose turn it is alone but is no proof of that edit.
+      | ($localHeld and $descriptionOnly and $describedAt > $lastLocalAt) as $descriptionFixed
       | (($localRan and (($localHeld | not) or $descriptionFixed)) or $notNeededClears) as $localTested
       # A codeowner'"'"'s conversation comment after the author'"'"'s last push, comment and thread
       # reply asks something of the author, whatever it says; any of those answers it, since a
