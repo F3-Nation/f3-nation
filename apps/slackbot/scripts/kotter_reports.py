@@ -7,7 +7,6 @@ from datetime import date, datetime, timedelta
 import pytz
 from f3_data_models.models import (
     Attendance,
-    Attendance_x_AttendanceType,
     EventInstance,
     Org,
     Org_x_SlackSpace,
@@ -23,12 +22,14 @@ from sqlalchemy import and_, func, or_
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+from utilities.constants import LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_admin_users, get_site_q_slack_ids_by_ao
+from utilities.helper_functions import log_error_event
+from utilities.slack_tokens.client import slack_client_for_team
 
 logger = logging.getLogger(__name__)
 
-Q_ATTENDANCE_TYPE_IDS = [2, 3]
 DEFAULT_NO_POST_WEEKS = 2
 DEFAULT_HOME_AO_WEEKS = 8
 DEFAULT_NO_Q_WEEKS = 12
@@ -51,7 +52,6 @@ class KotterConfig:
     enabled: bool
     org_id: int | None
     team_id: str
-    bot_token: str | None
     recipient_users: list[str]
     include_admins: bool
     include_site_qs: bool
@@ -145,7 +145,6 @@ def get_kotter_config(settings: SlackSettings) -> KotterConfig:
         enabled=enabled,
         org_id=settings.org_id,
         team_id=settings.team_id,
-        bot_token=settings.bot_token,
         recipient_users=_unique_truthy_strings(settings.kotter_report_recipient_users),
         include_admins=bool(settings.kotter_report_include_admins),
         include_site_qs=bool(
@@ -161,7 +160,7 @@ def get_kotter_config(settings: SlackSettings) -> KotterConfig:
         no_q_weeks=_positive_int(settings.NO_Q_THRESHOLD_WEEKS, DEFAULT_NO_Q_WEEKS),
         no_q_posts=_positive_int(settings.NO_Q_THRESHOLD_POSTS, DEFAULT_NO_Q_POSTS),
     )
-    config.enabled = bool(config.enabled and config.org_id and config.bot_token)
+    config.enabled = bool(config.enabled and config.org_id)
     return config
 
 
@@ -226,12 +225,11 @@ def get_kotter_rows(config: KotterConfig, today: date | None = None) -> list[Kot
             .join(EventInstance, EventInstance.id == Attendance.event_instance_id)
             .join(Org, Org.id == EventInstance.org_id)
             .join(User, User.id == Attendance.user_id)
-            .join(Attendance_x_AttendanceType, Attendance_x_AttendanceType.attendance_id == Attendance.id)
             .filter(
                 *base_filters,
                 User.home_region_id == config.org_id,
                 EventInstance.start_date >= no_q_cutoff,
-                Attendance_x_AttendanceType.attendance_type_id.in_(Q_ATTENDANCE_TYPE_IDS),
+                Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
             )
             .group_by(Attendance.user_id)
             .all()
@@ -244,11 +242,10 @@ def get_kotter_rows(config: KotterConfig, today: date | None = None) -> list[Kot
             .join(EventInstance, EventInstance.id == Attendance.event_instance_id)
             .join(Org, Org.id == EventInstance.org_id)
             .join(User, User.id == Attendance.user_id)
-            .join(Attendance_x_AttendanceType, Attendance_x_AttendanceType.attendance_id == Attendance.id)
             .filter(
                 *base_filters,
                 User.home_region_id == config.org_id,
-                Attendance_x_AttendanceType.attendance_type_id.in_(Q_ATTENDANCE_TYPE_IDS),
+                Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
             )
             .group_by(Attendance.user_id)
             .all()
@@ -724,12 +721,13 @@ def _send_delivery(client: WebClient, delivery: Delivery, stats_url: str | None,
             e.response.get("error"),
         )
     except ValueError as e:
-        logger.error(
-            "Error sending Kotter Report (org_id=%s, destination=%s, error=%s)",
-            org_id,
-            destination_label,
-            e,
+        # A group DM's label lists its recipients' Slack IDs; this event records only how many there are.
+        destination = (
+            {"destination": delivery.destination}
+            if delivery.destination
+            else {"destination": "group_dm", "recipients": len(delivery.destination_users or [])}
         )
+        log_error_event(logger, "slack.kotter_reports.delivery_failed", e, org_id=org_id, **destination)
 
 
 def send_kotter_reports(
@@ -750,7 +748,7 @@ def send_kotter_reports(
         try:
             settings = SlackSettings(**slack.settings)
             config = get_kotter_config(settings)
-            if sample_report and config.org_id and config.bot_token:
+            if sample_report and config.org_id:
                 config.enabled = True
             if not config.enabled:
                 continue
@@ -785,7 +783,10 @@ def send_kotter_reports(
                 continue
             retry_handlers = default_retry_handlers()
             retry_handlers.append(RateLimitErrorRetryHandler())
-            client = WebClient(token=config.bot_token, retry_handlers=retry_handlers)
+            client = slack_client_for_team(config.team_id, retry_handlers=retry_handlers)
+            if client is None:
+                logger.warning("Skipping Kotter Reports for org_id=%s: no Slack installation", config.org_id)
+                continue
             for delivery in deliveries:
                 try:
                     _send_delivery(client, delivery, stats_url=stats_url, org_id=config.org_id)
@@ -797,7 +798,7 @@ def send_kotter_reports(
                         type(e).__name__,
                     )
         except Exception as e:
-            print(f"Error processing Kotter Reports for org {org.name} ({org.id}): {e}")
+            log_error_event(logger, "slack.kotter_reports.region_failed", e, org_id=org.id)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import copy
 from datetime import datetime, timedelta
 from logging import Logger
 
-from f3_data_models.models import Attendance, Attendance_x_AttendanceType
+from f3_data_models.models import Attendance, Attendance_Type
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
@@ -66,6 +66,7 @@ EVENT_CLOSE_CALLBACK_ID = "event_close_callback_id"
 META_DO_NOT_SEND_AUTO_PREBLASTS = "do_not_send_auto_preblasts"
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
 META_PREBLAST_CHANNEL_ID = "preblast_channel_id"
+CLEAR_LOCATION_OPTION_VALUE = "clear_location"
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +131,8 @@ def build_event_instance_add_form(
 
     title_text = "Add an Event"
     form = copy.deepcopy(INSTANCE_FORM)
-    if new_preblast or (safe_get(view_metadata, "is_preblast") == "True"):
+    is_preblast = new_preblast or safe_get(view_metadata, "is_preblast") == "True"
+    if is_preblast:
         # Add a preblast block if this is a new event
         form.blocks.insert(
             -1,
@@ -158,10 +160,21 @@ def build_event_instance_add_form(
     event_type_service = _build_event_type_service()
     event_tag_service = _build_event_tag_service()
 
-    aos = ao_service.get_region_aos(region_record.org_id)
-    locations = location_service.get_org_locations(region_record.org_id)
+    aos = sorted(ao_service.get_region_aos(region_record.org_id), key=lambda ao: (ao.name or "").casefold())
+    locations = sorted(
+        location_service.get_org_locations(region_record.org_id),
+        key=lambda loc: get_location_display_name(loc).casefold(),
+    )
     event_types = event_type_service.get_all_event_types_for_org(region_record.org_id)
     event_tags = event_tag_service.get_all_tags_for_org(region_record.org_id)
+
+    location_options = [
+        *orm.as_selector_options(names=["Clear selection"], values=[CLEAR_LOCATION_OPTION_VALUE]),
+        *orm.as_selector_options(
+            names=[get_location_display_name(loc) for loc in locations],
+            values=[str(loc.id) for loc in locations],
+        ),
+    ]
 
     form.set_options(
         {
@@ -169,10 +182,7 @@ def build_event_instance_add_form(
                 names=[ao.name for ao in aos],
                 values=[str(ao.id) for ao in aos],
             ),
-            CALENDAR_ADD_EVENT_INSTANCE_LOCATION: orm.as_selector_options(
-                names=[get_location_display_name(loc) for loc in locations],
-                values=[str(loc.id) for loc in locations],
-            ),
+            CALENDAR_ADD_EVENT_INSTANCE_LOCATION: location_options,
             CALENDAR_ADD_EVENT_INSTANCE_TYPE: orm.as_selector_options(
                 names=[et.name for et in event_types],
                 values=[str(et.id) for et in event_types],
@@ -340,7 +350,10 @@ def handle_event_instance_add(
     view_blocks = safe_get(body, "view", "blocks")
     location_block = [block for block in view_blocks if block["block_id"] == CALENDAR_ADD_EVENT_INSTANCE_LOCATION][0]
     location_initial_value = safe_get(location_block, "element", "initial_option", "value")
-    location_id = form_data.get(CALENDAR_ADD_EVENT_INSTANCE_LOCATION) or location_initial_value
+    selected_location_id = form_data.get(CALENDAR_ADD_EVENT_INSTANCE_LOCATION)
+    location_id = (
+        None if selected_location_id == CLEAR_LOCATION_OPTION_VALUE else selected_location_id or location_initial_value
+    )
     event_type_block = [block for block in view_blocks if block["block_id"] == CALENDAR_ADD_EVENT_INSTANCE_TYPE][0]
     event_type_initial_value = safe_get(event_type_block, "element", "initial_option", "value")
     event_type_id = form_data.get(CALENDAR_ADD_EVENT_INSTANCE_TYPE) or event_type_initial_value
@@ -403,6 +416,7 @@ def handle_event_instance_add(
             preblast_rich=preblast_rich,
             preblast=preblast_text,
             existing_instance=existing,
+            clear_location_id=selected_location_id == CLEAR_LOCATION_OPTION_VALUE,
         )
         post_bot_log(
             client=client,
@@ -443,7 +457,7 @@ def handle_event_instance_add(
                 event_instance_id=record.id,
                 user_id=q_user_id,
                 is_planned=True,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # 2 = Q
+                attendance_type=Attendance_Type.q,
             )
         )
         event_preblast.send_preblast(body, client, logger, context, region_record, record.id)
@@ -655,7 +669,7 @@ INSTANCE_FORM = orm.BlockView(
         orm.InputBlock(
             label="Location",
             action=CALENDAR_ADD_EVENT_INSTANCE_LOCATION,
-            element=orm.StaticSelectElement(placeholder="Select the location"),
+            element=orm.StaticSelectElement(placeholder="Select the location", option_group_label="Locations"),
             optional=True,
         ),
         orm.InputBlock(

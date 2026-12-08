@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from logging import Logger
@@ -10,7 +11,7 @@ from typing import Dict, List
 import pytz
 from f3_data_models.models import (
     Attendance,
-    Attendance_x_AttendanceType,
+    Attendance_Type,
     EventInstance,
     Org,
     Series_Exception,
@@ -20,13 +21,16 @@ from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
 from slack_sdk.models.metadata import Metadata
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 
 from scripts.preblast_reminders import PreblastItem, PreblastList
 from utilities import storage
 from utilities.database.orm import SlackSettings
+from utilities.database.planned_q import is_second_planned_q
 from utilities.helper_functions import (
     current_date_cst,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
 )
@@ -39,11 +43,20 @@ from utilities.slack.orm import (
     ImageBlock,
     SectionBlock,
 )
+from utilities.slack_tokens.client import slack_client_for_team
 
 
 def send_lineups(force: bool = False):
+    """
+    Post next week's Q lineup for each region (or each AO) that has lineups scheduled now.
+
+    A send that raises, including a failed token lookup, is logged and recorded, the remaining
+    regions and AOs are still sent, and a ``RuntimeError`` afterward reports how many workspaces
+    failed so the hourly runner records the incomplete run.
+    """
     # get the current time in US/Central timezone
     current_time = datetime.now(pytz.timezone("US/Central"))
+    failed_team_ids: set[str] = set()
     slack_spaces = DbManager.find_records(SlackSpace, filters=[True])
     slack_settings_list: List[SlackSettings] = [
         SlackSettings(**s.settings) for s in slack_spaces if safe_get(s.settings, "org_id")
@@ -107,8 +120,9 @@ def send_lineups(force: bool = False):
                                 start_of_next_week,
                                 end_of_next_week,
                             )
-                        except Exception:
-                            print(f"Error sending Q lineup for AO {org_record.name} ({org_record.id})")
+                        except Exception as e:
+                            print(f"Error sending Q lineup for AO {org_record.id}: {type(e).__name__}")
+                            failed_team_ids.add(slack_settings.team_id)
                             continue
             elif slack_settings.send_q_lineups_method == "yes_for_all":
                 # Send combined for region
@@ -138,8 +152,12 @@ def send_lineups(force: bool = False):
                         end_of_next_week,
                     )
                 except Exception as e:
-                    print(f"Error sending Q lineup for region {region_record.name} ({region_record.id}): {e}")
+                    print(f"Error sending Q lineup for region {region_record.id}: {type(e).__name__}")
+                    failed_team_ids.add(slack_settings.team_id)
                     continue
+
+    if failed_team_ids:
+        raise RuntimeError(f"Q lineups skipped for {len(failed_team_ids)} workspace(s)")
 
 
 def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
@@ -220,15 +238,20 @@ def send_q_lineup_message(
     ).as_form_field()
     blocks.append(calendar_button_block)
 
-    slack_bot_token = slack_settings.bot_token
     metadata = Metadata(
         event_type="q_lineup", event_payload={"send_q_lineups_method": slack_settings.send_q_lineups_method}
     )
     if week_start and week_end:
         metadata.event_payload["week_start"] = week_start.strftime("%y-%m-%d")
         metadata.event_payload["week_end"] = week_end.strftime("%y-%m-%d")
-    if slack_bot_token:
-        slack_client = WebClient(slack_bot_token)
+    try:
+        slack_client = slack_client_for_team(slack_settings.team_id)
+    except Exception as e:
+        # Re-raised so the scheduled run records the workspace as failed; a missing installation
+        # (None) is not an error and is skipped below.
+        print(f"Error getting Slack client for team {slack_settings.team_id}: {type(e).__name__}")
+        raise
+    if slack_client:
         if update_channel_id:
             channel_id = update_channel_id
         if slack_settings.send_q_lineups_method == "yes_per_ao" and safe_get(org.meta, "slack_channel_id"):
@@ -261,11 +284,18 @@ def send_q_lineup_message(
                         DbManager.update_record(Org, org.id, {Org.meta: org.meta})
                 break  # successfully sent, break out of retry loop
             except Exception as e:
+                context = {"team_id": slack_settings.team_id, "org_id": org.id}
                 if channel_id and attempt == 0:
-                    print(f"Error sending message to channel {channel_id}, trying to join channel and resend: {e}")
+                    log_error_event(
+                        logging.getLogger(__name__),
+                        "slack.q_lineups.send_failed_retrying",
+                        e,
+                        level=logging.WARNING,
+                        **context,
+                    )
                     slack_client.conversations_join(channel=channel_id)
                 else:
-                    print(f"Error sending Q lineup message for org {org.name} ({org.id}): {e}")
+                    log_error_event(logging.getLogger(__name__), "slack.q_lineups.send_failed", e, **context)
                     break  # ran out of tries, break out of retry loop
 
 
@@ -295,7 +325,6 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
     attendance_record = DbManager.find_records(
         Attendance,
         filters=[Attendance.event_instance_id == event_instance_id, Attendance.user_id == user_id],
-        joinedloads=[Attendance.attendance_x_attendance_types],
     )
     if event_info.q_name:
         client.chat_postEphemeral(
@@ -304,19 +333,29 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
             text=f"Sorry, {event_info.q_name} already signed up for this event.",
         )
     else:
-        if attendance_record:
-            if 2 not in attendance_record[0].attendance_x_attendance_types:
+        try:
+            if attendance_record:
+                if attendance_record[0].attendance_type != Attendance_Type.q:
+                    DbManager.update_record(
+                        Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
+                    )
+            else:
                 DbManager.create_record(
-                    Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
+                    Attendance(
+                        event_instance_id=event_instance_id,
+                        user_id=user_id,
+                        attendance_type=Attendance_Type.q,
+                        is_planned=True,
+                    )
                 )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=user_id,
-                    attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
-                    is_planned=True,
-                )
+        except IntegrityError as error:
+            # Someone else's Q was saved after the check above.
+            if not is_second_planned_q(error):
+                raise
+            client.chat_postEphemeral(
+                user=slack_user_id,
+                channel=slack_channel_id,
+                text="Sorry, someone else already signed up for this event.",
             )
     # Update the Q Lineup
     if send_q_lineup_method == "yes_per_ao":

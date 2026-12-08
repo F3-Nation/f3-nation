@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/server";
 
 import { eq, schema } from "@acme/db";
 
+import { isOrgInDelegationScope } from "../acting-user";
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import type { Context } from "../shared";
 
@@ -70,9 +71,13 @@ export async function assertSelfOrEditorOnEventOrg({
 }): Promise<{ orgId: number }> {
   const orgId = await requireEventInstanceOrgId(ctx.db, eventInstanceId);
 
-  // An API key's session.id is its owner, so keys never act as "self".
-  if (!ctx.session?.apiKey && Number(ctx.session?.id) === targetUserId) {
-    return { orgId };
+  if (Number(ctx.session?.id) === targetUserId) {
+    // An API key is not a person, so it never acts as "self". A delegated
+    // call is the acting user, but only on an event inside its scope.
+    if (!ctx.session?.apiKey) return { orgId };
+    if (ctx.session.delegation && (await isOrgInDelegationScope(ctx, orgId))) {
+      return { orgId };
+    }
   }
 
   const { success } = await checkHasRoleOnOrg({

@@ -750,6 +750,10 @@ export const eventRouter = {
               .nullable()
               .describe("Event metadata"),
             isPrivate: z.boolean().describe("Whether the event is private"),
+            lastAnnualReview: z
+              .string()
+              .nullable()
+              .describe("Last annual review date"),
             aos: z
               .array(
                 z.object({
@@ -804,6 +808,7 @@ export const eventRouter = {
           created: schema.events.created,
           meta: schema.events.meta,
           isPrivate: schema.events.isPrivate,
+          lastAnnualReview: schema.events.lastAnnualReview,
           aos: sql<{ aoId: number; aoName: string }[]>`COALESCE(
             json_agg(
               DISTINCT jsonb_build_object(
@@ -1355,7 +1360,10 @@ export const eventRouter = {
                         : effectiveEventTagIds,
                   },
                   undefined,
-                  { fields: instanceUpdateFields },
+                  {
+                    fields: instanceUpdateFields,
+                    previous: transactionExistingEvent,
+                  },
                 );
               }
             }
@@ -1393,16 +1401,22 @@ export const eventRouter = {
                 ...seriesData,
               });
             } else {
-              // Non-structural change: update future instances in place
-              await updateFutureInstances(transactionDb, {
-                ...seriesData,
-                // An omitted tag field must not overwrite per-instance
-                // overrides during an in-place series update.
-                eventTagIds:
-                  normalizedEventTagIds === undefined
-                    ? undefined
-                    : effectiveEventTagIds,
-              });
+              // Non-structural change: update future instances in place,
+              // preserving differing overridable fields on marked exceptions.
+              await updateFutureInstances(
+                transactionDb,
+                {
+                  ...seriesData,
+                  // An omitted tag field must not overwrite per-instance
+                  // overrides during an in-place series update.
+                  eventTagIds:
+                    normalizedEventTagIds === undefined
+                      ? undefined
+                      : effectiveEventTagIds,
+                },
+                undefined,
+                { previous: transactionExistingEvent },
+              );
             }
           } else {
             // Converting a non-series event to a series: create instances from series start date

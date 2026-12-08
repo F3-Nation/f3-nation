@@ -692,7 +692,6 @@ const str = (v: unknown): string | null =>
 const KEPT_TABLES = new Set([
   "public.achievements_x_users",
   "public.alembic_version",
-  "public.attendance_x_attendance_types",
   "public.event_instances_x_event_types",
   "public.event_tags_x_event_instances",
   "public.event_tags_x_events",
@@ -741,7 +740,6 @@ const AUDIT_HISTORY_TABLES = [
 
 const TOUCHED_TABLES = new Set([
   ...AUDIT_HISTORY_TABLES,
-  "public.attendance_types",
   "public.event_tags",
   "public.event_types",
   "public.users",
@@ -1203,6 +1201,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- locations ---------------------------------------------------------------
+  // locations.last_annual_review is kept: a review date, not PII.
   await transformTable(sql, {
     table: "locations",
     pk: "id",
@@ -1230,6 +1229,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- events --------------------------------------------------------------------
+  // events.last_annual_review is kept: a review date, not PII.
   await transformTable(sql, {
     table: "events",
     pk: "id",
@@ -1419,6 +1419,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- attendance / positions / achievements (free text & meta sweeps) ----
+  // attendance.attendance_type (pax / q / co_q) is kept: a role, not PII.
   await transformTable(sql, {
     table: "attendance",
     pk: "id",
@@ -1472,10 +1473,9 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   // ---- lookup tables with free-text descriptions ----------------------------
-  // Real-data finding (2026-07-10): regions define custom event types and put
-  // contact emails in the descriptions. Same risk shape for tags/attendance
-  // types, so all three get the text scrub.
-  for (const table of ["event_types", "event_tags", "attendance_types"]) {
+  // Regions write their own event types and tags, and put contact emails and
+  // phone numbers in the free-text descriptions.
+  for (const table of ["event_types", "event_tags"]) {
     await transformTable(sql, {
       table,
       pk: "id",

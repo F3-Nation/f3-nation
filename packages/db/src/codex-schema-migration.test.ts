@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-// Migration 0038 has to behave differently depending on what it finds: no
+// Migration 0045 has to behave differently depending on what it finds: no
 // codex schema (bootstrap), a codex schema from the Codex dump that lacks keys
 // (repair), or a fully provisioned one (no-op). A real Postgres runs each path
 // so the catalog-guarded plpgsql is exercised as written. The ownership rules
 // the header describes are driven with SET ROLE to a non-superuser that is, or
 // is not, a member of app_codex.
 const MIGRATION = readFileSync(
-  new URL("../drizzle/0038_codex_schema.sql", import.meta.url),
+  new URL("../drizzle/0045_codex_schema.sql", import.meta.url),
   "utf8",
 );
 const STATEMENTS = MIGRATION.split("--> statement-breakpoint");
@@ -125,7 +125,7 @@ beforeEach(async () => {
   `);
 });
 
-describe("migration 0038_codex_schema", () => {
+describe("migration 0045_codex_schema", () => {
   it("bootstraps a database without a codex schema", async () => {
     await migrate();
     expect(await tables()).toEqual([
@@ -177,7 +177,7 @@ describe("migration 0038_codex_schema", () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec("DROP TABLE codex.entry_tags, codex.tags");
     await expect(migrate()).rejects.toThrow(
-      /missing tables: entry_tags, tags\. migration 0038 does not create tables/,
+      /missing tables: entry_tags, tags\. migration 0045 does not create tables/,
     );
   });
 
@@ -187,7 +187,7 @@ describe("migration 0038_codex_schema", () => {
       "ALTER TABLE codex.entries ADD CONSTRAINT entries_id_key PRIMARY KEY (id)",
     );
     await expect(migrate()).rejects.toThrow(
-      /codex\.entries has primary key entries_id_key but migration 0038 expects entries_pkey\. Rename it/,
+      /codex\.entries has primary key entries_id_key but migration 0045 expects entries_pkey\. Rename it/,
     );
     // Nothing else was touched: the first failure aborts the block.
     expect(await indexes()).toEqual([]);
@@ -231,7 +231,7 @@ describe("migration 0038_codex_schema", () => {
       "ALTER TABLE codex.tags ADD CONSTRAINT tags_pkey PRIMARY KEY (name)",
     );
     await expect(migrate()).rejects.toThrow(
-      /codex\.tags: constraint tags_pkey covers \(name\) but migration 0038 expects \(id\)/,
+      /codex\.tags: constraint tags_pkey covers \(name\) but migration 0045 expects \(id\)/,
     );
   });
 
@@ -241,7 +241,7 @@ describe("migration 0038_codex_schema", () => {
       "ALTER TABLE codex.entry_references ADD CONSTRAINT unique_source_target UNIQUE (source_entry_id)",
     );
     await expect(migrate()).rejects.toThrow(
-      /constraint unique_source_target covers \(source_entry_id\) but migration 0038 expects \(source_entry_id, target_entry_id\)/,
+      /constraint unique_source_target covers \(source_entry_id\) but migration 0045 expects \(source_entry_id, target_entry_id\)/,
     );
   });
 
@@ -278,7 +278,7 @@ describe("migration 0038_codex_schema", () => {
         ALTER TABLE codex.tags ADD CONSTRAINT tags_pkey PRIMARY KEY (name);
       `);
       await expect(verify()).rejects.toThrow(
-        /missing constraints required by migration 0038: tags_pkey/,
+        /missing constraints required by migration 0045: tags_pkey/,
       );
     });
 
@@ -289,7 +289,7 @@ describe("migration 0038_codex_schema", () => {
         CREATE INDEX idx_entry_tags_tag_id ON codex.entry_tags (entry_id);
       `);
       await expect(verify()).rejects.toThrow(
-        /missing indexes required by migration 0038: idx_entry_tags_tag_id/,
+        /missing indexes required by migration 0045: idx_entry_tags_tag_id/,
       );
     });
   });

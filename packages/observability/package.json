@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./browser": "./src/browser.ts"
+    "./browser": "./src/browser.ts",
+    "./next-config": "./src/next-config.js"
   },
   "license": "AGPL-3.0-or-later",
   "scripts": {
@@ -23,6 +24,7 @@
     "@opentelemetry/resources": "catalog:",
     "@opentelemetry/sdk-logs": "catalog:",
     "@opentelemetry/semantic-conventions": "catalog:",
+    "@posthog/nextjs-config": "catalog:",
     "posthog-js": "catalog:",
     "posthog-node": "catalog:"
   },
@@ -30,6 +32,7 @@
     "@acme/eslint-config": "workspace:*",
     "@acme/prettier-config": "workspace:*",
     "@acme/tsconfig": "workspace:*",
+    "@acme/vitest-config": "workspace:*",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "drizzle-orm": "catalog:",

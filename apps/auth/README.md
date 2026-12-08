@@ -105,20 +105,21 @@ For the full canonical recipe (CSRF token, triggering a send, pulling the code f
 
 Defined and validated in `src/env.ts` using `@t3-oss/env-nextjs`. Variables prefixed with `NEXT_PUBLIC_` are exposed to the browser; all others are server-side only.
 
-| Variable               | Description                                                                         | Required                       |
-| ---------------------- | ----------------------------------------------------------------------------------- | ------------------------------ |
-| `AUTH_JWT_PRIVATE_KEY` | RSA private key (PEM) for signing JWT access tokens (see below)                     | Yes                            |
-| `AUTH_SECRET`          | Secret for signing/encrypting session JWTs. Generate with `openssl rand -base64 32` | Yes                            |
-| `DATABASE_HOST`        | PostgreSQL host, or a Unix socket path when connecting through Cloud SQL            | Yes                            |
-| `DATABASE_USER`        | PostgreSQL username                                                                 | Yes                            |
-| `DATABASE_PASSWORD`    | PostgreSQL password                                                                 | Yes                            |
-| `DATABASE_NAME`        | PostgreSQL database name                                                            | Yes                            |
-| `NEXT_PUBLIC_AUTH_URL` | Base URL of the auth server (e.g. `https://<auth-host>`)                            | Yes                            |
-| `NEXT_PUBLIC_API_URL`  | F3 API endpoint for user management (e.g. `https://<api-host>`)                     | Yes                            |
-| `API_KEY`              | API key for authenticating calls to the F3 API                                      | Yes                            |
-| `EMAIL_SERVER`         | SMTP connection string (e.g. `smtp://apikey:<key>@smtp.sendgrid.net:587`)           | Yes                            |
-| `EMAIL_FROM`           | Sender email address (e.g. `noreply@<your-domain>`)                                 | Yes                            |
-| `NODE_ENV`             | `development`, `production`, or `test`                                              | No (defaults to `development`) |
+| Variable               | Description                                                                                        | Required                       |
+| ---------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `AUTH_JWT_PRIVATE_KEY` | RSA private key (PEM) for signing JWT access tokens (see below)                                    | Yes                            |
+| `AUTH_SECRET`          | Secret for signing/encrypting session JWTs. Generate with `openssl rand -base64 32`                | Yes                            |
+| `DATABASE_HOST`        | PostgreSQL host, or a Unix socket path when connecting through Cloud SQL                           | Yes                            |
+| `DATABASE_USER`        | PostgreSQL username                                                                                | Yes                            |
+| `DATABASE_PASSWORD`    | PostgreSQL password                                                                                | Yes                            |
+| `DATABASE_NAME`        | PostgreSQL database name                                                                           | Yes                            |
+| `NEXT_PUBLIC_AUTH_URL` | Base URL of the auth server (e.g. `https://<auth-host>`)                                           | Yes                            |
+| `NEXT_PUBLIC_API_URL`  | F3 API endpoint for user management (e.g. `https://<api-host>`)                                    | Yes                            |
+| `API_KEY`              | API key for authenticating calls to the F3 API                                                     | Yes                            |
+| `EMAIL_SERVER`         | SMTP connection string (e.g. `smtp://apikey:<key>@smtp.sendgrid.net:587`)                          | Yes                            |
+| `EMAIL_FROM`           | Sender email address (e.g. `noreply@<your-domain>`)                                                | Yes                            |
+| `F3_CHANNEL`           | Deployment channel (`local`, `ci`, `branch`, `dev`, `staging`, `prod`) used to tag error reporting | No (falls back to `NODE_ENV`)  |
+| `NODE_ENV`             | `development`, `production`, or `test`                                                             | No (defaults to `development`) |
 
 Set `SKIP_ENV_VALIDATION=1` to bypass validation during CI builds.
 
@@ -219,7 +220,6 @@ apps/auth/
 │   ├── add-client.ts                          # Interactive OAuth client CLI
 │   └── cloud-run-env.sh                       # GCP Secret Manager setup
 ├── public/
-├── Dockerfile                                 # Multi-stage Docker build
 ├── SEED.md                                    # Architectural specification
 ├── package.json
 ├── next.config.js
@@ -239,6 +239,7 @@ User → /login → /login/email → enters email
                                     │
                                     ▼
                           POST /api/verify-email (action=send)
+                          → refuses (429) past 5 codes/hour or 1 per 30 s for the address
                           → generates 6-digit code
                           → SHA-256 hashes and stores in DB (10 min TTL)
                           → sends email via SendGrid with code + magic link
@@ -333,16 +334,16 @@ Client App → GET /api/oauth/userinfo
 
 ### Internal Endpoints
 
-| Method     | Path                      | Description                                                                                                                                |
-| ---------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET/POST` | `/api/auth/[...nextauth]` | NextAuth.js dynamic handler. Manages sessions, CSRF, sign-in/sign-out.                                                                     |
-| `POST`     | `/api/verify-email`       | Send or verify an email MFA code. Body: `{ email, action?, code? }`. Rate-limited: 10 req/min per IP.                                      |
-| `POST`     | `/api/check-user`         | Check if an email exists in `public.users`. Body: `{ email }`. Returns `{ exists: boolean }`.                                              |
-| `GET`      | `/api/regions`            | Returns active regions with active ancestors for registration and onboarding. Returns `[{ id, name }]`.                                    |
-| `POST`     | `/api/register`           | Create a new user via the F3 API. Body: `{ email, code, firstName, lastName, ... }`. 401 unless `code` is the emailed sign-in code. 5/min. |
-| `POST`     | `/api/onboarding`         | Save profile and optional home region, requiring an active region with active ancestors; mark onboarding complete. Requires a session.     |
-| `GET`      | `/api/session`            | Returns enriched user profile data (f3Name, firstName, lastName, email, avatarUrl, onboardingCompleted).                                   |
-| `GET`      | `/api/health`             | Returns `{ status: "ok" }`. Used as a Cloud Run liveness probe.                                                                            |
+| Method     | Path                      | Description                                                                                                                                      |
+| ---------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET/POST` | `/api/auth/[...nextauth]` | NextAuth.js dynamic handler. Manages sessions, CSRF, sign-in/sign-out.                                                                           |
+| `POST`     | `/api/verify-email`       | Send or verify an email MFA code. Body: `{ email, action?, code? }`. Rate-limited: 10 req/min per IP; 5 codes/hour and one per 30 s per address. |
+| `POST`     | `/api/check-user`         | Check if an email exists in `public.users`. Body: `{ email }`. Returns `{ exists: boolean }`.                                                    |
+| `GET`      | `/api/regions`            | Returns active regions with active ancestors for registration and onboarding. Returns `[{ id, name }]`.                                          |
+| `POST`     | `/api/register`           | Create a new user via the F3 API. Body: `{ email, code, firstName, lastName, ... }`. 401 unless `code` is the emailed sign-in code. 5/min.       |
+| `POST`     | `/api/onboarding`         | Save profile and optional home region, requiring an active region with active ancestors; mark onboarding complete. Requires a session.           |
+| `GET`      | `/api/session`            | Returns enriched user profile data (f3Name, firstName, lastName, email, avatarUrl, onboardingCompleted).                                         |
+| `GET`      | `/api/health`             | Returns `{ status: "ok" }`. Used as a Cloud Run liveness probe.                                                                                  |
 
 ### OIDC Discovery
 
@@ -550,15 +551,11 @@ All tables are defined in `packages/db/drizzle/schema.ts` using Drizzle ORM's `p
 
 ### Docker
 
-The Dockerfile uses a 3-stage build:
-
-1. **Builder**: `node` alpine image (same version as `.nvmrc`) + corepack/pnpm + turbo prune for minimal workspace
-2. **Installer**: `pnpm install --frozen-lockfile` + `turbo build`
-3. **Runner**: Standalone Next.js output, non-root user (`auth`, UID 1001), port 8080 (Cloud Run default)
+Auth builds from the shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=auth`; that file describes its stages.
 
 ```bash
 # Build locally
-docker build -f apps/auth/Dockerfile -t f3-auth .
+docker build -f apps/Dockerfile.nextjs --build-arg APP=auth -t f3-auth .
 
 # Run (Cloud Run injects $PORT; locally default is 8080)
 docker run -p 8080:8080 --env-file .env f3-auth

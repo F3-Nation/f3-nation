@@ -230,7 +230,8 @@ describe("captureException root cause", () => {
     // a closed port makes drizzle-orm wrap postgres.js's ECONNREFUSED in its
     // own `Failed query: …\nparams: …` error — the shape every api/map
     // database failure arrives in, and the one a connection-failure alert
-    // has to see through.
+    // has to see through. Cold-loading the driver under coverage on a busy
+    // runner can pass Vitest's 5s default, hence the longer timeout.
     const { default: postgres } = await import("postgres");
     const { drizzle } = await import("drizzle-orm/postgres-js");
     const { sql } = await import("drizzle-orm");
@@ -268,7 +269,7 @@ describe("captureException root cause", () => {
     ).not.toContain("pii@example.com");
     // The cause attributes are folded into root_cause_*, not duplicated.
     expect(properties).not.toHaveProperty("exception.cause.message");
-  });
+  }, 15_000);
 
   it("drops a stack it cannot safely redact instead of sending the params", async () => {
     const { registerObservability, captureException } = await freshModule();

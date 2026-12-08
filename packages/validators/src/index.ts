@@ -12,7 +12,7 @@ import {
   updateRequests,
   users,
 } from "@acme/db/schema/schema";
-import { DayOfWeek, GrantableUserRole } from "@acme/shared/app/enums";
+import { DayOfWeek, UserRole } from "@acme/shared/app/enums";
 
 // USER SCHEMA
 export const UserSelectSchema = createSelectSchema(users);
@@ -24,20 +24,19 @@ export type UserInsertType = z.infer<typeof UserInsertSchema>;
 export const CrupdateUserSchema = UserInsertSchema.extend({
   id: z.number().optional(),
 
+  // A user may hold several roles on one org; each org + role pair once.
   roles: z
     .object({
       orgId: z.number(),
-      // Only currently-active roles are assignable; password_* roles are
-      // dormant (see GrantableUserRole) and intentionally rejected here.
-      roleName: z.enum(GrantableUserRole),
+      roleName: z.enum(UserRole),
     })
     .array()
     .refine(
       (roles) => {
-        const orgIds = roles.map((r) => r.orgId);
-        return new Set(orgIds).size === orgIds.length;
+        const pairs = roles.map((r) => `${r.orgId}:${r.roleName}`);
+        return new Set(pairs).size === pairs.length;
       },
-      { error: "A user can only have one role per organization" },
+      { error: "A user can only hold each role once per organization" },
     ),
   f3Name: z.string().optional(),
   email: z
@@ -53,10 +52,32 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
+// A stored review date can be moved to a new date but never cleared; this is
+// the message for any attempt to clear one.
+export const LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE =
+  "A review date can't be removed. Pick a new date instead.";
+
+// The `last_annual_review` date on location and event inputs: a save may set
+// it or leave it out, never clear it. Added with `.extend()`, because a
+// drizzle-zod refinement of a nullable column also accepts null.
+const lastAnnualReview = () =>
+  z.iso
+    .date({
+      error: (issue) =>
+        issue.input === null
+          ? LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE
+          : "Last annual review must be in ISO format (YYYY-MM-DD)",
+    })
+    // Zod accepts year 0000, which Postgres rejects as out of range.
+    .refine((value) => !value.startsWith("0000-"), {
+      error: "Last annual review year must be 0001 or later",
+    })
+    .optional();
+
 // LOCATION SCHEMA
 export const LocationInsertSchema = createInsertSchema(locations, {
   name: (s: z.ZodString) => s.min(1, { error: "Name is required" }),
-});
+}).extend({ lastAnnualReview: lastAnnualReview() });
 export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
@@ -64,7 +85,7 @@ export const EventTypeInsertSchema = createInsertSchema(eventTypes, {
   id: z.coerce.number().optional(),
   specificOrgId: z.coerce.number().nullish(),
   isActive: z.coerce.boolean().optional(),
-  name: (s: z.ZodString) => s.min(1, { message: "Required" }),
+  name: (s: z.ZodString) => s.min(1, { error: "Required" }),
 });
 export const EventTypeSelectSchema = createSelectSchema(eventTypes);
 
@@ -103,6 +124,7 @@ export const EventInsertSchema = createInsertSchema(events, {
       .optional(),
 })
   .extend({
+    lastAnnualReview: lastAnnualReview(),
     regionId: z.number(),
     aoId: z.number(),
     eventTypeIds: z
@@ -385,10 +407,10 @@ export const RequestInsertSchema = createInsertSchema(updateRequests, {
   // eventDescription: (s) => s.min(1, { message: "Description is required" }),
   eventDayOfWeek: z
     .enum(DayOfWeek, {
-      message: "Day of the week is required",
+      error: "Day of the week is required",
     })
     .nullish(),
-  aoName: (s: z.ZodString) => s.min(1, { message: "AO name is required" }),
+  aoName: (s: z.ZodString) => s.min(1, { error: "AO name is required" }),
   // Location fields are optional
   // locationAddress: (s) => s.min(1, { error: "Location address is required" }),
   // locationCity: (s) => s.min(1, { error: "Location city is required" }),

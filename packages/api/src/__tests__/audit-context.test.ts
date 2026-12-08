@@ -17,7 +17,7 @@ import { env } from "@acme/env";
 const prefix = `audit-context-${randomUUID()}-`;
 const name = (label: string) => `${prefix}${label}`;
 
-const table = schema.attendanceTypes;
+const table = schema.eventTags;
 const actor = { userId: 41, source: null };
 let production: ReturnType<typeof createDbClient>;
 let client: postgres.Sql;
@@ -38,18 +38,18 @@ beforeAll(() => {
 
 afterAll(async () => {
   try {
-    await client`delete from attendance_types where type like ${prefix + "%"}`;
+    await client`delete from event_tags where name like ${prefix + "%"}`;
   } finally {
     await Promise.all([production.close(), client.end()]);
   }
 });
 
-async function history(type: string) {
+async function history(label: string) {
   return client<
     { op: string; changed_by: number | null; changed_via: string | null }[]
   >`
-    select op, changed_by, changed_via from public_history.attendance_types
-    where coalesce(new_row, old_row)->>'type' = ${name(type)} order by id`;
+    select op, changed_by, changed_via from public_history.event_tags
+    where coalesce(new_row, old_row)->>'name' = ${name(label)} order by id`;
 }
 
 describe("database audit attribution", () => {
@@ -57,10 +57,10 @@ describe("database audit attribution", () => {
     const inserted = await runWithAuditContext(actor, async () =>
       production.db
         .insert(table)
-        .values({ type: name("factory") })
-        .returning({ id: table.id, type: table.type }),
+        .values({ name: name("factory") })
+        .returning({ id: table.id, name: table.name }),
     );
-    expect(inserted.map((row) => row.type)).toEqual([name("factory")]);
+    expect(inserted.map((row) => row.name)).toEqual([name("factory")]);
     const id = inserted[0]!.id;
     expect(id).toBeGreaterThan(0);
     expect(
@@ -90,13 +90,13 @@ describe("database audit attribution", () => {
   it("attributes raw Drizzle execute and resolves after commit", async () => {
     const result = await runWithAuditContext(actor, async () =>
       production.db.execute(
-        sql`insert into attendance_types(type) values (${name("raw")}) returning type`,
+        sql`insert into event_tags(name) values (${name("raw")}) returning name`,
       ),
     );
-    expect([...result]).toEqual([{ type: name("raw") }]);
+    expect([...result]).toEqual([{ name: name("raw") }]);
     await runWithAuditContext(actor, async () =>
       production.db.execute(
-        sql`update attendance_types set description = 'raw update' where type = ${name("raw")}`,
+        sql`update event_tags set description = 'raw update' where name = ${name("raw")}`,
       ),
     );
     expect(await history("raw")).toEqual([
@@ -110,9 +110,9 @@ describe("database audit attribution", () => {
     expect(
       await runWithAuditContext(actor, () =>
         db.transaction(async (tx) => {
-          await tx.insert(table).values({ type: name("outer") });
+          await tx.insert(table).values({ name: name("outer") });
           return tx.transaction(async (nested) => {
-            await nested.insert(table).values({ type: name("nested") });
+            await nested.insert(table).values({ name: name("nested") });
             return 23;
           });
         }),
@@ -129,15 +129,25 @@ describe("database audit attribution", () => {
 
   it("records source-only context and keeps transaction-entry attribution across ambient changes", async () => {
     await runWithAuditContext({ userId: null, source: "job" }, async () =>
-      production.db.insert(table).values({ type: name("source-only") }),
+      production.db.insert(table).values({ name: name("source-only") }),
     );
+    await runWithAuditContext({ userId: null, source: "admin" }, () =>
+      production.db.transaction(async (tx) => {
+        await tx
+          .insert(table)
+          .values({ name: name("source-only-transaction") });
+      }),
+    );
+    expect(await history("source-only-transaction")).toEqual([
+      { op: "I", changed_by: null, changed_via: "admin" },
+    ]);
     await runWithAuditContext(actor, () =>
       production.db.transaction(async (tx) => {
         await runWithAuditContext({ userId: 99, source: "other" }, async () =>
-          tx.insert(table).values({ type: name("ambient-change") }),
+          tx.insert(table).values({ name: name("ambient-change") }),
         );
         await auditContext.exit(async () =>
-          tx.insert(table).values({ type: name("ambient-exit") }),
+          tx.insert(table).values({ name: name("ambient-exit") }),
         );
       }),
     );
@@ -160,7 +170,7 @@ describe("database audit attribution", () => {
               sql`select current_setting('transaction_isolation') as isolation, current_setting('transaction_deferrable') as deferrable`,
             )),
           ]).toEqual([{ isolation: "serializable", deferrable: "on" }]);
-          await tx.insert(table).values({ type: name("serializable") });
+          await tx.insert(table).values({ name: name("serializable") });
         },
         { isolationLevel: "serializable", deferrable: true },
       ),
@@ -170,61 +180,74 @@ describe("database audit attribution", () => {
     ]);
   });
 
-  it("rolls back both source and history and clears pooled attribution after commit and rollback", async () => {
-    const single = postgres(env.TEST_DATABASE_URL!, { max: 1, prepare: false });
-    withAuditContext(single);
-    const singleDb = drizzle(single);
-    try {
-      const [first] = await single<
-        { pid: number }[]
-      >`select pg_backend_pid() as pid`;
-      await runWithAuditContext({ userId: 54, source: "committed" }, async () =>
-        singleDb.insert(table).values({ type: name("committed") }),
-      );
-      await singleDb.insert(table).values({ type: name("after-commit") });
-      await expect(
-        runWithAuditContext({ userId: 55, source: "rolled-back" }, () =>
-          singleDb.transaction(async (tx) => {
-            await tx.insert(table).values({ type: name("rolled-back") });
-            tx.rollback();
-          }),
-        ),
-      ).rejects.toThrow("Rollback");
-      await singleDb.insert(table).values({ type: name("after-rollback") });
-      expect(
+  it.each([54, null])(
+    "clears pooled attribution after source-only or personal commit and rollback (actor %s)",
+    async (userId) => {
+      const single = postgres(env.TEST_DATABASE_URL!, {
+        max: 1,
+        prepare: false,
+      });
+      withAuditContext(single);
+      const singleDb = drizzle(single);
+      try {
+        const [first] = await single<
+          { pid: number }[]
+        >`select pg_backend_pid() as pid`;
+        await runWithAuditContext({ userId, source: "map" }, async () =>
+          singleDb.insert(table).values({ name: name(`committed-${userId}`) }),
+        );
         await singleDb
-          .select({ type: table.type })
-          .from(table)
-          .where(eq(table.type, name("rolled-back"))),
-      ).toEqual([]);
-      expect(await history("rolled-back")).toEqual([]);
-      expect(await history("committed")).toEqual([
-        { op: "I", changed_by: 54, changed_via: "committed" },
-      ]);
-      expect(await history("after-commit")).toEqual([
-        { op: "I", changed_by: null, changed_via: null },
-      ]);
-      expect(await history("after-rollback")).toEqual([
-        { op: "I", changed_by: null, changed_via: null },
-      ]);
-      const [last] = await single<
-        { pid: number }[]
-      >`select pg_backend_pid() as pid`;
-      expect(first?.pid).toEqual(expect.any(Number));
-      expect(last?.pid).toBe(first?.pid);
-    } finally {
-      await single.end();
-    }
-  });
+          .insert(table)
+          .values({ name: name(`after-commit-${userId}`) });
+        await expect(
+          runWithAuditContext({ userId, source: "admin" }, () =>
+            singleDb.transaction(async (tx) => {
+              await tx
+                .insert(table)
+                .values({ name: name(`rolled-back-${userId}`) });
+              tx.rollback();
+            }),
+          ),
+        ).rejects.toThrow("Rollback");
+        await singleDb
+          .insert(table)
+          .values({ name: name(`after-rollback-${userId}`) });
+        expect(
+          await singleDb
+            .select({ name: table.name })
+            .from(table)
+            .where(eq(table.name, name(`rolled-back-${userId}`))),
+        ).toEqual([]);
+        expect(await history(`rolled-back-${userId}`)).toEqual([]);
+        expect(await history(`committed-${userId}`)).toEqual([
+          { op: "I", changed_by: userId, changed_via: "map" },
+        ]);
+        expect(await history(`after-commit-${userId}`)).toEqual([
+          { op: "I", changed_by: null, changed_via: null },
+        ]);
+        expect(await history(`after-rollback-${userId}`)).toEqual([
+          { op: "I", changed_by: null, changed_via: null },
+        ]);
+        const [last] = await single<
+          { pid: number }[]
+        >`select pg_backend_pid() as pid`;
+        expect(first?.pid).toEqual(expect.any(Number));
+        expect(last?.pid).toBe(first?.pid);
+      } finally {
+        await single.end();
+      }
+    },
+  );
 
   it("isolates 200 writes by 50 users over two pooled connections with complete NULL-safe verification", async () => {
     await Promise.all(
       Array.from({ length: 200 }, (_, index) => {
-        const userId = (index % 50) + 1;
-        return runWithAuditContext({ userId, source: `u${userId}` }, async () =>
+        const userId = index % 3 === 0 ? null : (index % 50) + 1;
+        const source = ["map", "admin", "me", null][index % 4]!;
+        return runWithAuditContext({ userId, source }, async () =>
           db.insert(table).values({
-            type: name(`concurrent-${index}`),
-            description: String(userId),
+            name: name(`concurrent-${index}`),
+            description: JSON.stringify({ userId, source }),
           }),
         );
       }),
@@ -233,15 +256,15 @@ describe("database audit attribution", () => {
       { count: number; distinct_writes: number; mismatches: number }[]
     >`
       select count(*)::int as count,
-        count(distinct new_row->>'type')::int as distinct_writes,
+        count(distinct new_row->>'name')::int as distinct_writes,
         count(*) filter (where
-          changed_by is distinct from (new_row->>'description')::int
-          or changed_via is distinct from 'u' || (new_row->>'description'))::int as mismatches
-      from public_history.attendance_types where new_row->>'type' like ${name("concurrent-%")}`;
+          changed_by is distinct from ((new_row->>'description')::jsonb->>'userId')::int
+          or changed_via is distinct from ((new_row->>'description')::jsonb->>'source'))::int as mismatches
+      from public_history.event_tags where new_row->>'name' like ${name("concurrent-%")}`;
     expect(result).toEqual({ count: 200, distinct_writes: 200, mismatches: 0 });
     const [source] = await client<
       { count: number }[]
-    >`select count(*)::int as count from attendance_types where type like ${name("concurrent-%")}`;
+    >`select count(*)::int as count from event_tags where name like ${name("concurrent-%")}`;
     expect(source).toEqual({ count: 200 });
   });
 
@@ -249,13 +272,13 @@ describe("database audit attribution", () => {
     await client`select 1`;
     statements.length = 0;
     await runWithAuditContext(actor, async () =>
-      db.select({ type: table.type }).from(table).limit(1),
+      db.select({ name: table.name }).from(table).limit(1),
     );
     expect(statements).toHaveLength(1);
     expect(statements[0]).toMatch(/^select /i);
     statements.length = 0;
     await runWithAuditContext({ userId: null, source: null }, async () =>
-      db.insert(table).values({ type: name("inactive") }),
+      db.insert(table).values({ name: name("inactive") }),
     );
     expect(statements).toHaveLength(1);
     expect(statements[0]).toMatch(/^insert /i);
@@ -272,7 +295,7 @@ describe("database audit attribution", () => {
     ] as const) {
       await expect(
         runWithAuditContext(context, async () =>
-          db.insert(table).values({ type: name("invalid") }),
+          db.insert(table).values({ name: name("invalid") }),
         ),
       ).rejects.toMatchObject({ cause: { message } });
       const rejected = runWithAuditContext(context, () =>
@@ -292,8 +315,8 @@ describe("database audit attribution", () => {
     await runWithAuditContext(actor, async () => {
       const builder = db
         .insert(table)
-        .values({ type: name("lazy") })
-        .returning({ type: table.type });
+        .values({ name: name("lazy") })
+        .returning({ name: table.name });
       expect(statements).toEqual([]);
       return builder;
     });
@@ -306,7 +329,7 @@ describe("database audit attribution", () => {
     statements.length = 0;
     await runWithAuditContext(actor, async () => {
       const query = client.unsafe(
-        "insert into attendance_types(type) values ($1) returning type",
+        "insert into event_tags(name) values ($1) returning name",
         [name("native-once")],
       );
       const values = query.values();
@@ -327,9 +350,7 @@ describe("database audit attribution", () => {
   it("memoizes a rejected native write without retrying it", async () => {
     statements.length = 0;
     await runWithAuditContext(actor, async () => {
-      const query = client.unsafe(
-        "insert into attendance_types(type) values (null)",
-      );
+      const query = client.unsafe("insert into event_tags(name) values (null)");
       await expect(query).rejects.toMatchObject({ code: "23502" });
       await expect(query.values()).rejects.toMatchObject({ code: "23502" });
     });
@@ -344,10 +365,9 @@ describe("database audit attribution", () => {
       client.begin(
         "isolation level serializable read write deferrable",
         (tx) => [
-          tx.unsafe(
-            "insert into attendance_types(type) values ($1) returning type",
-            [name("native-array")],
-          ),
+          tx.unsafe("insert into event_tags(name) values ($1) returning name", [
+            name("native-array"),
+          ]),
           tx.unsafe(
             "select current_setting('transaction_isolation') as isolation, current_setting('transaction_deferrable') as deferrable",
           ),
@@ -355,7 +375,7 @@ describe("database audit attribution", () => {
       ),
     );
     expect(result.map((rows) => [...rows])).toEqual([
-      [{ type: name("native-array") }],
+      [{ name: name("native-array") }],
       [{ isolation: "serializable", deferrable: "on" }],
     ]);
     expect(await history("native-array")).toEqual([
@@ -379,7 +399,7 @@ describe("database audit attribution", () => {
       ).rejects.toThrow(/pool-wait\/execution timeout/);
       await runWithAuditContext(actor, async () =>
         bounded.unsafe(
-          "insert into attendance_types(type) select $1 from pg_sleep(0.1)",
+          "insert into event_tags(name) select $1 from pg_sleep(0.1)",
           [name("timeout-composition")],
         ),
       );

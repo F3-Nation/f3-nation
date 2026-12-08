@@ -57,7 +57,7 @@ const DEFAULT_ORG_TYPES = ["region"] as const satisfies readonly OrgType[];
 const orgFilterSchema = z.object({
   orgTypes: arrayOrSingle(z.enum(OrgType))
     .refine((val) => val.length >= 1, {
-      message: "At least one orgType is required",
+      error: "At least one orgType is required",
     })
     .default([...DEFAULT_ORG_TYPES])
     .describe(
@@ -147,16 +147,13 @@ async function resolveEditableOrgIds(params: {
   return { editableOrgIds: [], isNationAdmin };
 }
 
-// publicReadProcedure lets an anonymous caller reach `all`/`byId`.
-// email/phone/meta/lastAnnualReview are org-entered contact/admin details
-// that the public map never surfaces — masked out below for a caller with
-// no session, without changing what an authenticated caller (e.g. the
-// admin UI) sees.
+// publicReadProcedure lets signed-out callers reach `all` and `byId`, so both
+// hide private org details from them. Review freshness is public, so
+// lastAnnualReview isn't masked.
 const SENSITIVE_ORG_FIELD_MASK = {
   email: null,
   phone: null,
   meta: null,
-  lastAnnualReview: null,
 } as const;
 
 /**
@@ -407,9 +404,6 @@ export const orgRouter = {
         ? await withPagination(query.$dynamic(), sortedColumns, offset, limit)
         : await query.orderBy(...sortedColumns).limit(limit);
 
-      // publicReadProcedure lets an anonymous caller reach `all` --
-      // the `select` above pulls email/phone/meta/lastAnnualReview for
-      // every row, same as `byId` does, so mask them the same way here.
       const isAnonymousAll = !ctx.session?.user;
       const orgs = isAnonymousAll
         ? orgs_untyped.map((o) =>
@@ -840,6 +834,19 @@ export const orgRouter = {
       if (!orgIdToCheck) {
         throw new ORPCError("BAD_REQUEST", {
           message: "Parent ID or ID is required",
+        });
+      }
+      // The vault sync treats only a literal true as enabled, so a string or
+      // number here would turn the vault off while looking like a yes. Null,
+      // like a missing key, means off.
+      if (
+        input.meta &&
+        Object.hasOwn(input.meta, "password_vault_enabled") &&
+        input.meta.password_vault_enabled !== null &&
+        typeof input.meta.password_vault_enabled !== "boolean"
+      ) {
+        throw new ORPCError("BAD_REQUEST", {
+          message: "meta.password_vault_enabled must be true, false or null",
         });
       }
 

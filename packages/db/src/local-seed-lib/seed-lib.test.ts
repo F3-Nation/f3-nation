@@ -38,16 +38,18 @@ describe("resetAllSequences", () => {
 });
 
 describe("seedApiKeys", () => {
-  const roleIds = { adminId: 1, editorId: 2 };
+  const roleIds = { adminId: 1, editorId: 2, actForUsersId: 9 };
   const scoped = LOCAL_API_KEYS.filter((k) => k.regionName);
 
   // A db whose inserts record the keys they were given.
   const fakeDb = () => {
     const inserted: string[] = [];
+    const grants: unknown[] = [];
     const chain = (rows: unknown[]) => {
       const q: Record<string, unknown> = {};
-      q.values = (v: { key?: string }) => {
+      q.values = (v: { key?: string; roleId?: number }) => {
         if (v.key) inserted.push(v.key);
+        if (v.roleId !== undefined) grants.push(v);
         return q;
       };
       q.onConflictDoNothing = () => q;
@@ -57,9 +59,20 @@ describe("seedApiKeys", () => {
     };
     return {
       inserted,
+      grants,
       db: { insert: () => chain([{ id: 7 }]) } as never,
     };
   };
+
+  it("lets only the keys marked actsForUsers act for users, on their org", async () => {
+    const { db, grants } = fakeDb();
+    await seedApiKeys(db, 1, 1, roleIds, { Boone: 5 });
+    const actingKeys = LOCAL_API_KEYS.filter((k) => k.actsForUsers);
+    expect(actingKeys.map((k) => k.key)).toEqual(["local-slackbot-key"]);
+    expect(
+      grants.filter((g) => (g as { roleId: number }).roleId === 9),
+    ).toEqual([{ apiKeyId: 7, roleId: 9, orgId: 1 }]);
+  });
 
   it("throws on a missing region by default", async () => {
     const { db } = fakeDb();
@@ -109,14 +122,6 @@ describe("LOCAL_API_KEYS", () => {
     );
     expect(unprefixed.map((k) => k.key)).toEqual([]);
   });
-
-  it("seeds the homepage org-chart key read-only", () => {
-    const orgMap = LOCAL_API_KEYS.find((k) => k.key === "local-org-map-key");
-    expect(orgMap).toBeDefined();
-    // Read-only = no role association (see seedApiKeys); the homepage only
-    // needs the public directory reads.
-    expect(orgMap?.role).toBeNull();
-  });
 });
 
 // A drizzle-like fake: every builder step returns the same thenable, and each
@@ -152,9 +157,14 @@ function fakeDb(selectResults: unknown[][] = []) {
 }
 
 describe("seedDevUsers", () => {
+  // Every role seedDevUsers seeds, so a test that passes these as existing
+  // rows sees no role insert.
   const roles = [
     { id: 1, name: "admin" },
     { id: 2, name: "editor" },
+    { id: 3, name: "password_manager" },
+    { id: 4, name: "password_reader" },
+    { id: 5, name: "act_for_users" },
   ];
 
   it("inserts missing roles, upserts each dev user and attaches roles", async () => {
@@ -164,20 +174,42 @@ describe("seedDevUsers", () => {
       [{ id: 10 }],
       [{ id: 11 }],
       [{ id: 12 }],
+      [{ id: 13 }],
     ]);
-    const result = await seedDevUsers(db, 1);
+    const result = await seedDevUsers(db, 1, { Boone: 5 });
     expect(result).toEqual({
       adminUserId: 10,
-      roleIds: { adminId: 1, editorId: 2 },
+      roleIds: { adminId: 1, editorId: 2, actForUsersId: 5 },
     });
-    // roles, 3 users, and a role link for the admin and the editor only.
-    expect(inserts).toHaveLength(1 + 3 + 2);
+    // roles, 4 users, and a role link for every user but the role-less one.
+    expect(inserts).toHaveLength(1 + 4 + 3);
+    expect(inserts[0]).toEqual([
+      { name: "editor" },
+      { name: "admin" },
+      { name: "password_manager" },
+      { name: "password_reader" },
+      { name: "act_for_users" },
+    ]);
   });
 
-  it("skips role inserts when both exist and users that can't be read back", async () => {
-    const { db, inserts } = fakeDb([roles, roles, [{ id: 10 }], [], []]);
+  it("gives a region-scoped dev user no role when its region is missing", async () => {
+    const { db, inserts } = fakeDb([
+      roles,
+      roles,
+      [{ id: 10 }],
+      [{ id: 11 }],
+      [{ id: 12 }],
+      [{ id: 13 }],
+    ]);
     await seedDevUsers(db, 1);
-    expect(inserts).toHaveLength(3 + 1);
+    // 4 users, and role links for the nation admin and editor only.
+    expect(inserts).toHaveLength(4 + 2);
+  });
+
+  it("skips role inserts when every role exists and users that can't be read back", async () => {
+    const { db, inserts } = fakeDb([roles, roles, [{ id: 10 }], [], [], []]);
+    await seedDevUsers(db, 1);
+    expect(inserts).toHaveLength(4 + 1);
   });
 
   it("throws when the roles are missing after the insert", async () => {
@@ -186,7 +218,7 @@ describe("seedDevUsers", () => {
   });
 
   it("throws when the admin dev user can't be found", async () => {
-    const { db } = fakeDb([roles, roles, [], [], []]);
+    const { db } = fakeDb([roles, roles, [], [], [], []]);
     await expect(seedDevUsers(db, 1)).rejects.toThrow(/Admin dev user missing/);
   });
 });
@@ -214,15 +246,15 @@ describe("seedOAuthClients", () => {
 describe("resetSequences", () => {
   it("sets a sequence for each table that has rows", async () => {
     const { db, execute } = fakeDb(
-      Array.from({ length: 7 }, () => [{ max: 5 }]),
+      Array.from({ length: 6 }, () => [{ max: 5 }]),
     );
     await resetSequences(db);
-    expect(execute).toHaveBeenCalledTimes(7);
+    expect(execute).toHaveBeenCalledTimes(6);
   });
 
   it("leaves sequences alone for empty tables", async () => {
     const { db, execute } = fakeDb(
-      Array.from({ length: 7 }, () => [{ max: 0 }]),
+      Array.from({ length: 6 }, () => [{ max: 0 }]),
     );
     await resetSequences(db);
     expect(execute).not.toHaveBeenCalled();

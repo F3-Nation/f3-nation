@@ -1,0 +1,62 @@
+[
+  {
+    "app": "admin",
+    "dockerfile": "apps/Dockerfile.nextjs",
+    "packages": ["f3-admin"],
+    "paths": []
+  },
+  {
+    "app": "analytics",
+    "dockerfile": "apps/analytics/Dockerfile",
+    "packages": ["f3-analytics", "f3-data-models"],
+    "paths": ["apps/slackbot/pyproject.toml", "apps/slackbot/README.md"]
+  },
+  {
+    "app": "api",
+    "dockerfile": "apps/api/Dockerfile",
+    "packages": ["f3-api"],
+    "paths": []
+  },
+  {
+    "app": "auth",
+    "dockerfile": "apps/Dockerfile.nextjs",
+    "packages": ["f3-auth"],
+    "paths": []
+  },
+  {
+    "app": "map",
+    "dockerfile": "apps/Dockerfile.nextjs",
+    "packages": ["f3-map"],
+    "paths": []
+  },
+  {
+    "app": "me",
+    "dockerfile": "apps/Dockerfile.nextjs",
+    "packages": ["f3-me"],
+    "paths": []
+  },
+  {
+    "app": "region-pages",
+    "dockerfile": "apps/Dockerfile.nextjs",
+    "packages": ["f3-region-pages"],
+    "paths": []
+  },
+  {
+    "app": "slackbot",
+    "dockerfile": "apps/slackbot/Dockerfile",
+    "packages": ["f3-slackbot", "f3-data-models"],
+    "paths": ["apps/analytics/pyproject.toml", "apps/analytics/README.md"]
+  },
+  {
+    "app": "slackbot-scripts",
+    "dockerfile": "apps/slackbot/scripts/Dockerfile",
+    "packages": ["f3-slackbot", "f3-data-models"],
+    "paths": ["apps/analytics/pyproject.toml"]
+  },
+  {
+    "app": "staging-refresh",
+    "dockerfile": "tooling/scripts/Dockerfile.staging-refresh",
+    "packages": ["@acme/scripts"],
+    "paths": ["packages/db/drizzle/meta/_journal.json"]
+  }
+]

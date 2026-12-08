@@ -25,6 +25,7 @@ vi.mock("../lib/first-event-service", () => ({
 }));
 
 import { eq, inArray, schema, sql } from "@acme/db";
+import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { waitForEventRegionNotificationTasks } from "./event";
 import {
@@ -1607,6 +1608,164 @@ describe("Event Router", () => {
   });
 
   describe("crupdate", () => {
+    describe("lastAnnualReview", () => {
+      const createEditableSeries = async () => {
+        const region = await createTestRegion();
+        if (!region) throw new Error("test region not created");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("test AO not created");
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("test event type not created");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: ao.id, orgName: ao.name }),
+        );
+        const [series] = await db
+          .insert(schema.events)
+          .values({
+            name: `Review series ${uniqueId()}`,
+            orgId: ao.id,
+            locationId: null,
+            dayOfWeek: "monday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2020-01-06",
+            endDate: null,
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            isActive: true,
+            highlight: false,
+            isPrivate: false,
+            lastAnnualReview: "2025-01-01",
+          })
+          .returning();
+        if (!series) throw new Error("test series not created");
+        createdEventIds.push(series.id);
+        return {
+          id: series.id,
+          name: series.name,
+          aoId: ao.id,
+          regionId: region.id,
+          locationId: null,
+          dayOfWeek: "monday" as const,
+          startTime: "0530",
+          endTime: "0615",
+          startDate: series.startDate,
+          endDate: null,
+          recurrencePattern: "weekly" as const,
+          recurrenceInterval: 1,
+          indexWithinInterval: null,
+          highlight: false,
+          isActive: true,
+          eventTypeIds: [eventType.id],
+          email: null,
+        };
+      };
+
+      const storedReview = async (id: number) => {
+        const [row] = await db
+          .select({ lastAnnualReview: schema.events.lastAnnualReview })
+          .from(schema.events)
+          .where(eq(schema.events.id, id));
+        return row?.lastAnnualReview;
+      };
+
+      it("stores an ISO date", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate({
+          ...input,
+          lastAnnualReview: "2026-06-01",
+        });
+
+        expect(await storedReview(input.id)).toBe("2026-06-01");
+      });
+
+      it.each([
+        ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
+        ["0000-01-01", "Last annual review year must be 0001 or later"],
+      ])(
+        "rejects %s with its own message and leaves the row unchanged",
+        async (lastAnnualReview, message) => {
+          const input = await createEditableSeries();
+
+          await expect(
+            createTestClient().event.crupdate({
+              ...input,
+              lastAnnualReview,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            cause: { issues: [expect.objectContaining({ message })] },
+          });
+
+          expect(await storedReview(input.id)).toBe("2025-01-01");
+        },
+      );
+
+      it("keeps the stored date when the field is omitted", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate(input);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it("refuses null and leaves the stored date unchanged", async () => {
+        const input = await createEditableSeries();
+
+        await expect(
+          createTestClient().event.crupdate({
+            ...input,
+            // @ts-expect-error -- a review date can be replaced but never removed
+            lastAnnualReview: null,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [
+              expect.objectContaining({
+                message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+              }),
+            ],
+          },
+        });
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it("refuses an editor of another AO and leaves the stored date unchanged", async () => {
+        const input = await createEditableSeries();
+        const otherRegion = await createTestRegion();
+        if (!otherRegion) throw new Error("other region not created");
+        const otherAo = await createTestAO(otherRegion.id);
+        if (!otherAo) throw new Error("other AO not created");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: otherAo.id, orgName: otherAo.name }),
+        );
+
+        await expect(
+          createTestClient().event.crupdate({
+            ...input,
+            lastAnnualReview: "2026-06-01",
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it.each(["a signed-in", "an anonymous"])(
+        "is returned by byId to %s caller",
+        async (caller) => {
+          const input = await createEditableSeries();
+          if (caller === "an anonymous") await mockAuthWithSession(null);
+
+          const result = await createTestClient().event.byId({ id: input.id });
+
+          expect(result.event?.lastAnnualReview).toBe("2025-01-01");
+        },
+      );
+    });
+
     it("soft deletes future instances without recreating them on deactivation", async () => {
       const region = await createTestRegion();
       if (!region) return;
@@ -1931,7 +2090,10 @@ describe("Event Router", () => {
         const [instance] = await db
           .insert(schema.eventInstances)
           .values({
-            name: `Reactivation Instance ${uniqueId()}`,
+            // Generated instances carry the series name. On the closed
+            // instance a differing name would count as that date's own and
+            // be kept, so the fixture matches the series.
+            name: series.name,
             orgId: ao.id,
             locationId: null,
             startTime: "0530",
@@ -2132,6 +2294,108 @@ describe("Event Router", () => {
         .from(schema.attendance)
         .where(eq(schema.attendance.eventInstanceId, futureInactive.id));
       expect(retainedAttendance).toEqual([{ userId: attendanceUser.id }]);
+    });
+
+    it("keeps a marked date's own description when a series is reactivated with a new description", async () => {
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const location = await createTestLocation(region.id);
+      if (!location) throw new Error("Failed to create test location");
+      const eventType = await createTestEventType();
+      if (!eventType) throw new Error("Failed to create test event type");
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+
+      const [series] = await db
+        .insert(schema.events)
+        .values({
+          name: `Reactivated Description Series ${uniqueId()}`,
+          description: "Meet at the track",
+          orgId: ao.id,
+          locationId: location.id,
+          dayOfWeek: "monday",
+          startTime: "0530",
+          endTime: "0615",
+          startDate: "2020-01-06",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+          isActive: false,
+          highlight: false,
+          isPrivate: false,
+        })
+        .returning();
+      if (!series) throw new Error("Failed to create test series");
+      createdEventIds.push(series.id);
+
+      const instanceBase = {
+        name: series.name,
+        orgId: ao.id,
+        locationId: location.id,
+        startTime: "0630",
+        endTime: "0715",
+        isActive: false,
+        highlight: false,
+        seriesId: series.id,
+        isPrivate: false,
+        seriesException: "different-time" as const,
+      };
+      const [custom, matching] = await db
+        .insert(schema.eventInstances)
+        .values([
+          {
+            ...instanceBase,
+            description: "Turkey Bowl at the park",
+            startDate: nextFutureMonday(2),
+          },
+          {
+            ...instanceBase,
+            description: "Meet at the track",
+            startDate: nextFutureMonday(3),
+          },
+        ])
+        .returning();
+      if (!custom || !matching) throw new Error("Failed to create instances");
+
+      await createTestClient().event.crupdate({
+        id: series.id,
+        name: series.name,
+        description: "Meet at the new track",
+        aoId: ao.id,
+        regionId: region.id,
+        locationId: location.id,
+        dayOfWeek: "monday",
+        startTime: "0530",
+        endTime: "0615",
+        startDate: series.startDate,
+        endDate: null,
+        recurrencePattern: "weekly",
+        recurrenceInterval: 1,
+        indexWithinInterval: null,
+        highlight: false,
+        isActive: true,
+        eventTypeIds: [eventType.id],
+        email: null,
+      });
+
+      const rows = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(inArray(schema.eventInstances.id, [custom.id, matching.id]));
+      const byId = new Map(rows.map((row) => [row.id, row]));
+
+      expect(byId.get(custom.id)).toMatchObject({
+        isActive: true,
+        startTime: "0630",
+        description: "Turkey Bowl at the park",
+      });
+      expect(byId.get(matching.id)).toMatchObject({
+        isActive: true,
+        startTime: "0630",
+        description: "Meet at the new track",
+      });
     });
 
     it("preserves omitted metadata on reactivation and allows explicit metadata clearing", async () => {
@@ -4781,6 +5045,109 @@ describe("Event Router", () => {
           expect(updatedInstance?.startTime).toBe("0600");
           expect(updatedInstance?.seriesId).toBe(seriesEvent.id);
         }
+      });
+
+      it("should keep a different-time date's time and note when only the series description changes", async () => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create test region");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create test AO");
+        const location = await createTestLocation(region.id);
+        if (!location) throw new Error("Failed to create test location");
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("Failed to create test event type");
+
+        const [seriesEvent] = await db
+          .insert(schema.events)
+          .values({
+            name: `Thursday Series ${uniqueId()}`,
+            description: "Meet at the track",
+            orgId: ao.id,
+            locationId: location.id,
+            dayOfWeek: "monday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2026-01-01",
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            indexWithinInterval: null,
+            isActive: true,
+            highlight: false,
+          })
+          .returning();
+        if (!seriesEvent) throw new Error("Failed to create series");
+        createdEventIds.push(seriesEvent.id);
+
+        const instanceBase = {
+          name: seriesEvent.name,
+          orgId: ao.id,
+          locationId: location.id,
+          isActive: true,
+          highlight: false,
+          seriesId: seriesEvent.id,
+          isPrivate: false,
+        };
+        const [plain, moved] = await db
+          .insert(schema.eventInstances)
+          .values([
+            {
+              ...instanceBase,
+              description: "Meet at the track",
+              startTime: "0530",
+              endTime: "0615",
+              startDate: nextFutureMonday(2),
+            },
+            {
+              ...instanceBase,
+              description: "Turkey Bowl at the park",
+              seriesException: "different-time",
+              startTime: "0630",
+              endTime: "0715",
+              startDate: nextFutureMonday(3),
+            },
+          ])
+          .returning();
+        if (!plain || !moved) throw new Error("Failed to create instances");
+
+        await mockAuthWithSession(
+          createEditorSession({ orgId: ao.id, orgName: ao.name }),
+        );
+        await createTestClient().event.crupdate({
+          id: seriesEvent.id,
+          name: seriesEvent.name,
+          description: "Meet at the new track",
+          aoId: ao.id,
+          regionId: region.id,
+          locationId: location.id,
+          dayOfWeek: "monday",
+          startTime: "0530",
+          endTime: "0615",
+          startDate: "2026-01-01",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+          indexWithinInterval: null,
+          highlight: false,
+          isActive: true,
+          eventTypeIds: [eventType.id],
+          email: null,
+        });
+
+        const rows = await db
+          .select()
+          .from(schema.eventInstances)
+          .where(inArray(schema.eventInstances.id, [plain.id, moved.id]));
+        const byId = new Map(rows.map((row) => [row.id, row]));
+
+        expect(byId.get(plain.id)?.description).toBe("Meet at the new track");
+        expect(byId.get(moved.id)).toMatchObject({
+          seriesException: "different-time",
+          startTime: "0630",
+          endTime: "0715",
+          description: "Turkey Bowl at the park",
+        });
       });
 
       it("should recreate future instances for structural changes", async () => {

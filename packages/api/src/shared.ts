@@ -28,14 +28,32 @@ import { getTrustedClientIp } from "@acme/shared/common/client-ip";
 import { isDevelopment } from "@acme/shared/common/constants";
 import { Client, Header } from "@acme/shared/common/enums";
 
+import {
+  ACT_FOR_USERS_ROLE,
+  actingUserNotAllowed,
+  delegationCoversRoot,
+  parseActingUserId,
+  resolveDelegatedSession,
+} from "./acting-user";
 import { checkHasPermissionsOnOrg } from "./check-has-role-on-org";
+import { toAuditSource } from "./audit-source";
 import { jwksFetchFailure } from "./jwks-failure";
-import { logError, logWarn } from "./logger";
+import { logError, logInfo, logWarn } from "./logger";
 import { getProxiedClientIp } from "./proxied-client-ip";
 import { trustedClientIds } from "./trusted-client-ids";
 import { trustedIssuers } from "./trusted-issuers";
 
 type BaseContext = RequestHeadersPluginContext;
+
+/**
+ * Per-procedure settings, set with `.meta()`. `actsForUser: true` opts a
+ * procedure in to delegated calls (an API key naming the acting F3 user,
+ * ADR 0006); without it a request carrying the acting-user header is
+ * refused. Never set it on API-key management or nation-admin procedures.
+ */
+interface ProcedureMeta {
+  actsForUser?: boolean;
+}
 
 export interface Context extends BaseContext {
   session: Session | null;
@@ -52,6 +70,13 @@ export interface Context extends BaseContext {
  * its anonymous branches run locally exactly as in production.
  */
 const DEV_MOCK_SESSION_ID = 0;
+
+/**
+ * `session.id` of every API-key session. A key is not a person, so its session
+ * names no user: this matches no `users` row, and each check that compares the
+ * caller with a user id treats a key as nobody in particular.
+ */
+export const API_KEY_SESSION_USER_ID = -1;
 
 const getDevMockSession = (): Session => ({
   id: DEV_MOCK_SESSION_ID,
@@ -156,27 +181,54 @@ export const getClientIP = (headers: Headers | null): string =>
   headers?.get("x-real-ip") ??
   "anonymous";
 
-const base = os.$context<BaseContext>().use(async ({ context, next }) => {
-  const key = getClientIP(context.reqHeaders ?? null);
+const base = os
+  .$context<BaseContext>()
+  .$meta<ProcedureMeta>({})
+  .use(async ({ context, next, procedure }) => {
+    // Refused before any other work, so a procedure that hasn't opted in is
+    // never reached through delegation, whatever its tier.
+    if (
+      context.reqHeaders?.has(Header.ActingUser) &&
+      procedure["~orpc"].meta.actsForUser !== true
+    ) {
+      throw actingUserNotAllowed(
+        "This endpoint doesn't accept calls made on behalf of a user",
+      );
+    }
 
-  const result = await limiter.limit(key);
+    const key = getClientIP(context.reqHeaders ?? null);
 
-  if (!result.success) {
-    const retryAfterMs = result.reset
-      ? result.reset - Date.now()
-      : RATE_LIMIT_WINDOW_MS;
-    throw new ORPCError("TOO_MANY_REQUESTS", {
-      message: `Rate limit exceeded. Try again in ${Math.ceil(retryAfterMs / 1000)}s`,
-    });
-  }
+    const result = await limiter.limit(key);
 
-  return next({ context });
-});
+    if (!result.success) {
+      const retryAfterMs = result.reset
+        ? result.reset - Date.now()
+        : RATE_LIMIT_WINDOW_MS;
+      throw new ORPCError("TOO_MANY_REQUESTS", {
+        message: `Rate limit exceeded. Try again in ${Math.ceil(retryAfterMs / 1000)}s`,
+      });
+    }
 
-const withSessionAndDb = base.use(async ({ context, next }) => {
+    return next({ context });
+  });
+
+const withSessionAndDb = base.use(async ({ context, next, path }) => {
   const session = await getSession({ context });
   const newContext: Context = { ...context, session, db };
   const userId = toAuditUserId(session?.id);
+  if (session?.delegation) {
+    logInfo("api.auth.delegated_call", {
+      apiKeyId: session.delegation.apiKeyId,
+      actingUserId: session.id,
+      procedure: path.join("."),
+    });
+    // The acting user made the change. `changed_via` stays empty: the calling
+    // app is taken only from the key's own record, never from the client
+    // header, and keys don't record an app yet.
+    return runWithAuditContext({ userId, source: null }, () =>
+      next({ context: newContext }),
+    );
+  }
   // An unmarked cookie for user 1 may be a person or a Development Mode login.
   const ambiguousLegacyIdentity =
     userId === 1 && session?.devMode === undefined;
@@ -186,7 +238,7 @@ const withSessionAndDb = base.use(async ({ context, next }) => {
         session?.apiKey || session?.devMode || ambiguousLegacyIdentity
           ? null
           : userId,
-      source: null,
+      source: toAuditSource(context.reqHeaders?.get(Header.Client)),
     },
     () => next({ context: newContext }),
   );
@@ -241,8 +293,12 @@ export const personalUserProcedure = protectedProcedure.use(
     }
     // `apiKey` is only set on the result of `getSession` when auth fell
     // through session/JWT resolution to an API-key lookup — never for a
-    // real user session or Auth access token.
-    if (context.session!.apiKey) {
+    // real user session or Auth access token. A delegated call acts on the
+    // acting user's own record, which needs the grant on the root org.
+    if (
+      context.session!.apiKey &&
+      !(context.session!.delegation && delegationCoversRoot(context.session))
+    ) {
       logWarn("api.auth.personal_endpoint_api_key_denied", {
         apiKeyId: context.session!.apiKey.id,
       });
@@ -390,6 +446,13 @@ export const revalidateAuthProcedure = withSessionAndDb.use(
 
 export const nationAdminProcedure = withSessionAndDb.use(
   ({ context, next }) => {
+    // Nation-admin actions are never taken on a user's behalf, even if a
+    // procedure on this tier opts in by mistake.
+    if (context.session?.delegation) {
+      throw actingUserNotAllowed(
+        "Nation admin endpoints don't accept calls made on behalf of a user",
+      );
+    }
     if (!isNationAdminFromSession(context.session)) {
       throw new ORPCError("UNAUTHORIZED", {
         message: "This action requires F3 Nation admin privileges",
@@ -401,6 +464,16 @@ export const nationAdminProcedure = withSessionAndDb.use(
 
 const getSession = async ({ context }: { context: BaseContext }) => {
   let session: Session | null = null;
+  // Read once: a header that is present but empty still names no valid user
+  // and is refused, never treated as absent.
+  const actingUserHeader = context.reqHeaders?.get(Header.ActingUser) ?? null;
+  const refuseActingUserWith = (credential: string) => {
+    if (actingUserHeader !== null) {
+      throw actingUserNotAllowed(
+        `The acting-user-id header is accepted only with an API key that may act for users, not with ${credential}`,
+      );
+    }
+  };
 
   // Skip session resolution for SSG requests to allow static generation.
   // The SSG client sends no credential, so SSG calls are anonymous and may
@@ -409,7 +482,10 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     context.reqHeaders?.get(Header.Client) === Client.ORPC_SSG;
   if (!isSSGRequest) {
     session = await getSessionFromHeaders(context.reqHeaders ?? new Headers());
-    if (session) return session;
+    if (session) {
+      refuseActingUserWith("a signed-in session");
+      return session;
+    }
   }
 
   // Extract bearer token from Authorization header
@@ -424,6 +500,7 @@ const getSession = async ({ context }: { context: BaseContext }) => {
 
   // No session or bearer token provided
   if (!bearerToken) {
+    refuseActingUserWith("no credential");
     return null;
   }
 
@@ -431,7 +508,10 @@ const getSession = async ({ context }: { context: BaseContext }) => {
   // Try f3-nation-auth JWT (RS256, verified via remote JWKS)
   // -----------------------------------------------------------------------
   session = await getSessionFromJWT(bearerToken);
-  if (session) return session;
+  if (session) {
+    refuseActingUserWith("a user access token");
+    return session;
+  }
 
   // -----------------------------------------------------------------------
   // Try API key auth (Scalar, scripts, custom apps)
@@ -450,9 +530,7 @@ const getSession = async ({ context }: { context: BaseContext }) => {
       apiKeyId: schema.apiKeys.id,
       ownerId: schema.apiKeys.ownerId,
       apiKey: schema.apiKeys.key,
-      userId: schema.users.id,
-      email: schema.users.email,
-      f3Name: schema.users.f3Name,
+      name: schema.apiKeys.name,
       revokedAt: schema.apiKeys.revokedAt,
       expiresAt: schema.apiKeys.expiresAt,
     })
@@ -474,11 +552,12 @@ const getSession = async ({ context }: { context: BaseContext }) => {
       apiKey: `${bearerToken.slice(0, 4)}...${bearerToken.slice(-4)}`,
       appClient,
     });
+    refuseActingUserWith("an unknown API key");
     return null;
   }
 
   // Get orgs and roles associated with this API key via join table
-  const orgRoles = await db
+  const grants = await db
     .select({
       orgId: schema.orgs.id,
       orgName: schema.orgs.name,
@@ -492,33 +571,77 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     )
     .where(eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyRecord.apiKeyId));
 
-  const roles =
-    orgRoles.length > 0
-      ? orgRoles.map((or) => ({
-          orgId: or.orgId,
-          orgName: or.orgName,
-          roleName: or.roleName,
-        }))
-      : [];
+  const apiKeyInfo = (orgIds: number[]) => ({
+    id: apiKeyRecord.apiKeyId,
+    key: `${apiKeyRecord.apiKey.slice(0, 4)}...${apiKeyRecord.apiKey.slice(-4)}`,
+    ownerId: apiKeyRecord.ownerId,
+    revokedAt: apiKeyRecord.revokedAt,
+    expiresAt: apiKeyRecord.expiresAt,
+    orgIds,
+  });
 
+  if (actingUserHeader !== null) {
+    // Compared in TypeScript, never as an enum literal in SQL, so a database
+    // without the role yet still serves every other key.
+    const scopeOrgIds = [
+      ...new Set(
+        grants
+          .filter((grant) => grant.roleName === ACT_FOR_USERS_ROLE)
+          .map((grant) => grant.orgId),
+      ),
+    ];
+    if (scopeOrgIds.length === 0) {
+      logWarn("api.auth.acting_user_without_grant", {
+        apiKeyId: apiKeyRecord.apiKeyId,
+        appClient,
+      });
+      throw actingUserNotAllowed("This API key may not act for users");
+    }
+    // The key's own grants add nothing to a delegated call: the session holds
+    // only the acting user's roles, narrowed to the delegation's scope.
+    return resolveDelegatedSession({
+      db,
+      actingUserId: parseActingUserId(actingUserHeader),
+      apiKey: apiKeyInfo(scopeOrgIds),
+      scopeOrgIds,
+    });
+  }
+
+  // Only editor and admin grants authorize anything, matching what `create`
+  // accepts; other role names on a key are ignored.
+  const orgRoles = grants.filter(
+    (grant) => grant.roleName === "editor" || grant.roleName === "admin",
+  );
+
+  // A key with no role grants authorizes nothing, so it resolves to no
+  // session and its caller is treated as anonymous. A session here would pass
+  // `protectedProcedure` and see the fields reads hide from anonymous callers.
+  if (orgRoles.length === 0) {
+    logInfo("api.auth.api_key_without_roles", {
+      apiKeyId: apiKeyRecord.apiKeyId,
+      appClient,
+    });
+    return null;
+  }
+
+  const roles = orgRoles.map((or) => ({
+    orgId: or.orgId,
+    orgName: or.orgName,
+    roleName: or.roleName,
+  }));
+
+  // The key acts only through its own role grants, never as its owner:
+  // `ownerId` records whose key it is, but the session carries no user id or
+  // email, so nothing that reads the caller's identity gets the owner.
   session = {
-    id: apiKeyRecord.userId,
-    email: apiKeyRecord.email,
+    id: API_KEY_SESSION_USER_ID,
+    email: undefined,
     roles,
     user: {
-      id: apiKeyRecord.ownerId?.toString() ?? undefined,
-      email: apiKeyRecord.email,
-      name: apiKeyRecord.f3Name ?? undefined,
+      name: apiKeyRecord.name,
       roles,
     },
-    apiKey: {
-      id: apiKeyRecord.apiKeyId,
-      key: `${apiKeyRecord.apiKey.slice(0, 4)}...${apiKeyRecord.apiKey.slice(-4)}`,
-      ownerId: apiKeyRecord.ownerId,
-      revokedAt: apiKeyRecord.revokedAt,
-      expiresAt: apiKeyRecord.expiresAt,
-      orgIds: orgRoles.map((or) => or.orgId),
-    },
+    apiKey: apiKeyInfo(orgRoles.map((or) => or.orgId)),
     expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(),
   };
   return session;

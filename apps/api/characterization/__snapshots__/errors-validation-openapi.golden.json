@@ -4,13 +4,10 @@
     "data": {
       "issues": [
         {
-          "code": "invalid_type",
-          "expected": "number",
           "message": "Invalid input: expected number, received NaN",
           "path": [
             "orgId"
-          ],
-          "received": "NaN"
+          ]
         }
       ]
     },

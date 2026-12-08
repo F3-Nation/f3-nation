@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./coverage.ts",
+    ".": "./config.ts",
     "./eslint": "./vitest.js"
   },
   "license": "AGPL-3.0-or-later",

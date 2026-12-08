@@ -37,6 +37,11 @@ on:
         description: "Path to the app Dockerfile"
         required: true
         type: string
+      app:
+        description: "Directory under apps/ that apps/Dockerfile.nextjs builds (its APP build arg); empty for an app with its own Dockerfile"
+        required: false
+        type: string
+        default: ""
       build_context:
         description: "Docker build context path"
         required: false
@@ -103,9 +108,17 @@ on:
         # z.enum(["true","false"]).optional(), which rejects an empty
         # string. An omitted input must still produce a schema-valid value.
         default: "false"
+      posthog_project_id:
+        description: "PostHog project ID for build-time source map uploads (paired with posthog_personal_api_key)"
+        required: false
+        type: string
+        default: ""
     secrets:
       posthog_key:
         description: "NEXT_PUBLIC_POSTHOG_KEY build-arg — Next.js inlines NEXT_PUBLIC_* vars into the bundle at build time, so this must be supplied here, not as a Cloud Run runtime env var. Exception: the api image (Hono bundle) turns it into an image ENV read at runtime, so a Cloud Run runtime value, even an empty one, overrides it"
+        required: false
+      posthog_personal_api_key:
+        description: "PostHog personal API key (error-tracking write only) mounted as a BuildKit secret during docker build for source map uploads; never baked into image layers"
         required: false
 
 jobs:
@@ -172,8 +185,7 @@ jobs:
 
       # lint-title is deliberately excluded: it never runs on `push`
       # (pr-title.yml triggers only on `pull_request` and `merge_group`), so a
-      # commit that reached main outside the merge queue has no check-run for
-      # it -- waiting on it here would hang until timeout, not deploy.
+      # commit that reached main outside the merge queue has no check-run for it.
       #
       # NOTE: wait-on-check-action only fails when the filtered check list is
       # completely empty (fail-on-no-checks). Redeploying a tag older than the
@@ -185,7 +197,7 @@ jobs:
         with:
           ref: ${{ steps.release.outputs.sha }}
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-          check-regexp: "^(build|lint|typecheck|format-check|test-coverage|security-audit|db-schema-sync)$"
+          check-regexp: "^(build|lint|typecheck|format-check|test-coverage|test-suites|test-slackbot-postgres|security-audit|db-schema-sync)$"
           wait-interval: 15
           allowed-conclusions: success
 
@@ -236,13 +248,17 @@ jobs:
 
       - name: Build and push Docker image
         env:
+          DOCKER_BUILDKIT: "1"
           DOCKERFILE: ${{ inputs.dockerfile }}
+          APP: ${{ inputs.app }}
           BUILD_CONTEXT: ${{ inputs.build_context }}
           IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
           POSTHOG_KEY: ${{ secrets.posthog_key }}
           POSTHOG_SESSION_RECORDING: ${{ inputs.posthog_session_recording }}
+          POSTHOG_PROJECT_ID: ${{ inputs.posthog_project_id }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.posthog_personal_api_key }}
         run: |
-          TURBO_VERSION=$(grep '^  turbo:' pnpm-workspace.yaml | awk '{print $2}')
           # Cloud Run only runs linux/amd64. The Dockerfile FROM lines no longer
           # pin --platform (BuildKit lint), so the target arch is set here.
           #
@@ -257,12 +273,25 @@ jobs:
           # Dockerfile turns the key build arg into an image ENV that the
           # bundle reads from process.env at runtime, so a Cloud Run runtime
           # value (even an empty one) overrides it.
+          #
+          # APP picks the app apps/Dockerfile.nextjs builds; the other
+          # Dockerfiles ignore it.
+          #
+          # Pass the PostHog personal API key only as a BuildKit secret so it
+          # never enters image layers or `docker history`.
+          SECRET_ARGS=()
+          if [[ -n "${POSTHOG_PERSONAL_API_KEY}" ]]; then
+            SECRET_ARGS=(--secret "id=posthog_personal_api_key,env=POSTHOG_PERSONAL_API_KEY")
+          fi
           docker build \
             --platform=linux/amd64 \
             --file "${DOCKERFILE}" \
-            --build-arg TURBO_VERSION="${TURBO_VERSION}" \
+            --build-arg APP="${APP}" \
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${POSTHOG_KEY}" \
             --build-arg NEXT_PUBLIC_POSTHOG_SESSION_RECORDING="${POSTHOG_SESSION_RECORDING}" \
+            --build-arg POSTHOG_PROJECT_ID="${POSTHOG_PROJECT_ID}" \
+            --build-arg RELEASE_VERSION="${VERSION}" \
+            "${SECRET_ARGS[@]}" \
             --tag "${IMAGE}" \
             "${BUILD_CONTEXT}"
           docker push "${IMAGE}"

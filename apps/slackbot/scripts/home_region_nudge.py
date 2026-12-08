@@ -1,4 +1,5 @@
 import argparse
+import logging
 import os
 import sys
 from collections import defaultdict
@@ -15,9 +16,11 @@ from sqlalchemy import case, func
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
-from utilities.database.orm import SlackSettings
-from utilities.helper_functions import safe_get
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.pagination import fetch_all_pages
+from utilities.helper_functions import log_error_event, safe_get
 from utilities.slack import actions, orm
+from utilities.slack_tokens.client import slack_client_for_team
 
 # --- Configuration via environment variables ---
 NUDGE_DAY = int(os.getenv("HOME_REGION_NUDGE_DAY", "21"))
@@ -71,6 +74,13 @@ def _build_dm_blocks(f3_name: str, home_region_name: str, other_region_name: str
 
 
 def send_home_region_nudges(force: bool = False):
+    """
+    DM users who mostly post outside their home region, offering to switch it.
+
+    A workspace with no installation is skipped. A workspace whose token lookup raises is logged
+    and recorded, the remaining users are still nudged, and a ``RuntimeError`` afterward reports
+    how many workspaces failed so the hourly runner records the incomplete run.
+    """
     current_time = datetime.now(pytz.timezone("US/Central"))
     if not force and (current_time.day != NUDGE_DAY or current_time.hour != NUDGE_HOUR):
         return
@@ -79,10 +89,11 @@ def send_home_region_nudges(force: bool = False):
     cutoff_90 = (datetime.now() - timedelta(days=90)).date()
     cutoff_30 = (datetime.now() - timedelta(days=30)).date()
 
-    # Derive region_id: if the org is already a region use its id, otherwise use parent_id (AO -> region)
+    # Above-region activity cannot identify a home region.
     region_id_case = case(
         (Org.org_type == "region", Org.id),
-        else_=Org.parent_id,
+        (Org.org_type == "ao", Org.parent_id),
+        else_=None,
     )
 
     with get_session() as session:
@@ -119,25 +130,33 @@ def send_home_region_nudges(force: bool = False):
             continue
         user_rows[row.user_id].append(row)
 
-    # Build Slack client lookup: org_id -> team_id, team_id -> SlackSettings
+    # Build lookup: org_id -> team_id
     slack_space_records: list[tuple[SlackSpace, Org_x_SlackSpace]] = DbManager.find_join_records2(
         SlackSpace,
         Org_x_SlackSpace,
         filters=[True],
     )
     org_to_team_id: dict[int, str] = {}
-    team_id_to_settings: dict[str, SlackSettings] = {}
     for ss, oxss in slack_space_records:
-        settings = SlackSettings(**ss.settings)
         org_to_team_id[oxss.org_id] = ss.team_id
-        team_id_to_settings[ss.team_id] = settings
 
-    # Cache all region names upfront to avoid repeated DB calls
-    all_regions: list[Org] = DbManager.find_records(Org, filters=[Org.org_type == "region"])
-    region_names: dict[int, str] = {r.id: r.name for r in all_regions}
+    api_client = get_f3_api_client()
+    # The protected lookup fails closed and preserves names for inactive current homes.
+    all_regions = api_client.get("/v1/me/regions")["orgs"]
+    region_names: dict[int, str] = {r["id"]: r["name"] for r in all_regions}
+    # The API owns destination eligibility, including the full active ancestor chain.
+    eligible_regions = fetch_all_pages(
+        api_client,
+        "/v1/org",
+        {"orgTypes": ["region"], "statuses": ["active"], "activeAncestorsOnly": "true"},
+        items_key="orgs",
+        total_key="total",
+    )
+    eligible_region_ids = {r["id"] for r in eligible_regions}
 
     print(f"Found {len(user_rows)} users with recent activity. Checking qualification...")
     sent_count = 0
+    failed_team_ids: set[str] = set()
 
     for user_id, activity_rows in user_rows.items():
         home_region_id = activity_rows[0].home_region_id
@@ -145,7 +164,7 @@ def send_home_region_nudges(force: bool = False):
         total_30 = sum(r.posts_30 for r in activity_rows)
 
         # Posts in regions other than the user's home region
-        other_rows = [r for r in activity_rows if r.region_id != home_region_id]
+        other_rows = [r for r in activity_rows if r.region_id != home_region_id and r.region_id in eligible_region_ids]
         if not other_rows:
             continue
 
@@ -176,11 +195,6 @@ def send_home_region_nudges(force: bool = False):
             print(f"No Slack workspace found for region {home_region_id}, skipping user {user_id}")
             continue
 
-        settings = team_id_to_settings.get(team_id)
-        if not settings or not settings.bot_token:
-            print(f"No bot token for team {team_id}, skipping user {user_id}")
-            continue
-
         slack_user = DbManager.find_first_record(
             SlackUser,
             filters=[SlackUser.user_id == user_id, SlackUser.slack_team_id == team_id],
@@ -204,7 +218,15 @@ def send_home_region_nudges(force: bool = False):
             f"you post a lot in {other_region_name}. Would you like to switch your home region?"
         )
 
-        client = WebClient(token=settings.bot_token)
+        try:
+            client = slack_client_for_team(team_id)
+        except Exception as e:
+            print(f"Error getting Slack client for team {team_id}: {type(e).__name__}")
+            failed_team_ids.add(team_id)
+            continue
+        if client is None:
+            print(f"No Slack installation for team {team_id}, skipping user {user_id}")
+            continue
         try:
             client.chat_postMessage(
                 channel=slack_user.slack_id,
@@ -213,15 +235,23 @@ def send_home_region_nudges(force: bool = False):
             )
             sent_count += 1
         except SlackApiError as e:
-            print(f"Error sending DM to user {user_id} ({slack_user.slack_id}): {e.response['error']}")
+            log_error_event(
+                logging.getLogger(__name__), "slack.home_region_nudge.dm_failed", e, team_id=team_id, user_id=user_id
+            )
 
     print(f"Home region nudge complete. Sent {sent_count} DMs.")
+    if failed_team_ids:
+        raise RuntimeError(f"Home region nudges skipped for {len(failed_team_ids)} workspace(s)")
+
+
+def _team_id_from_body(body: dict) -> Optional[str]:
+    return safe_get(body, "user", "team_id") or safe_get(body, "team", "id")
 
 
 def _get_user_from_body(body: dict) -> tuple[Optional[User], Optional[SlackUser]]:
     """Look up User and SlackUser records from a Slack action body."""
     slack_user_id = safe_get(body, "user", "id")
-    team_id = safe_get(body, "user", "team_id") or safe_get(body, "team", "id")
+    team_id = _team_id_from_body(body)
     if not slack_user_id or not team_id:
         return None, None
     slack_user = DbManager.find_first_record(
@@ -255,7 +285,13 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
             blocks=[orm.SectionBlock(label=msg).as_form_field()],
         )
     except Exception as e:
-        logger.error(f"Error updating DM after home region switch: {e}")
+        log_error_event(
+            logger,
+            "slack.home_region_nudge.switch_update_failed",
+            e,
+            team_id=_team_id_from_body(body),
+            user_id=user_record.id,
+        )
 
 
 def handle_home_region_dismiss(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
@@ -268,7 +304,7 @@ def handle_home_region_dismiss(body: dict, client: WebClient, logger: Logger, co
             blocks=[orm.SectionBlock(label=MSG_DISMISSED).as_form_field()],
         )
     except Exception as e:
-        logger.error(f"Error updating DM after home region dismiss: {e}")
+        log_error_event(logger, "slack.home_region_nudge.dismiss_update_failed", e, team_id=_team_id_from_body(body))
 
 
 def handle_home_region_opt_out(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
@@ -290,7 +326,13 @@ def handle_home_region_opt_out(body: dict, client: WebClient, logger: Logger, co
             blocks=[orm.SectionBlock(label=MSG_OPT_OUT).as_form_field()],
         )
     except Exception as e:
-        logger.error(f"Error updating DM after home region opt-out: {e}")
+        log_error_event(
+            logger,
+            "slack.home_region_nudge.opt_out_update_failed",
+            e,
+            team_id=_team_id_from_body(body),
+            user_id=user_record.id,
+        )
 
 
 if __name__ == "__main__":

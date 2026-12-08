@@ -5,7 +5,13 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
+from f3_data_models.models import Attendance_Type
+
 from infrastructure.api_client.attendance_repository import ApiAttendanceRepository
+
+
+def _attendance(**overrides):
+    return {"id": 1, "eventInstanceId": 10, "userId": 20, "isPlanned": True, **overrides}
 
 
 class ApiAttendanceRepositoryTest(unittest.TestCase):
@@ -22,56 +28,27 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
                     "userId": 20,
                     "user": {"id": 20, "f3Name": "Dredd"},
                     "isPlanned": True,
-                    "attendanceTypes": [{"id": 2}],
+                    "attendanceType": "co_q",
+                    "attendanceTypes": [{"id": 1}],
                 }
             ]
         }
         result = self.repo.get_planned_for_event_instance(10)
         self.client.get.assert_called_once_with("/v1/attendance/event-instance/10", params={"isPlanned": "true"})
-        self.assertEqual(result[0].attendance_type_ids, [2])
+        self.assertEqual(result[0].attendance_type, Attendance_Type.co_q)
         self.assertEqual(result[0].f3_name, "Dredd")
 
-    def test_add_hc_preserves_existing_q_and_co_q(self):
-        self.client.get.return_value = {
-            "attendances": [
-                {
-                    "id": 1,
-                    "eventInstanceId": 10,
-                    "userId": 20,
-                    "isPlanned": True,
-                    "attendanceTypes": [{"id": 2}, {"id": 3}],
-                }
-            ]
-        }
-        self.client.patch.return_value = {
-            "attendance": {
-                "id": 1,
-                "eventInstanceId": 10,
-                "userId": 20,
-                "isPlanned": True,
-                "attendanceTypes": [{"id": 1}, {"id": 2}, {"id": 3}],
-            }
-        }
-        self.repo.add_hc(10, 20)
-        self.client.post.assert_not_called()
-        self.client.patch.assert_called_once_with("/v1/attendance/1/types", json={"attendanceTypeIds": [1, 2, 3]})
-
-    def test_add_hc_handles_success_only_patch_response(self):
-        self.client.get.return_value = {
-            "attendances": [
-                {
-                    "id": 1,
-                    "eventInstanceId": 10,
-                    "userId": 20,
-                    "isPlanned": True,
-                    "attendanceTypes": [{"id": 2}],
-                }
-            ]
-        }
-        self.client.patch.return_value = {"success": True}
-        result = self.repo.add_hc(10, 20)
-        self.assertEqual(result.attendance_type_ids, [1, 2])
-        self.assertEqual(result.id, 1)
+    def test_add_hc_keeps_an_existing_record_without_writing(self):
+        for attendance_type in ("pax", "q", "co_q"):
+            with self.subTest(attendance_type=attendance_type):
+                self.client.reset_mock()
+                self.client.get.return_value = {"attendance": [_attendance(attendanceType=attendance_type)]}
+                result = self.repo.add_hc(10, 20, acting_user_id=20)
+                self.client.post.assert_not_called()
+                self.client.patch.assert_not_called()
+                self.client.delete.assert_not_called()
+                self.assertEqual(result.id, 1)
+                self.assertEqual(result.attendance_type, Attendance_Type[attendance_type])
 
     def test_add_hc_creates_when_no_existing_attendance(self):
         self.client.get.return_value = {"attendances": []}
@@ -81,34 +58,22 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
         self.repo.add_hc(10, 20)
         self.client.post.assert_called_once_with(
             "/v1/attendance",
-            json={"eventInstanceId": 10, "userId": 20, "attendanceTypeIds": [1]},
+            json={"eventInstanceId": 10, "userId": 20, "attendanceType": "pax"},
         )
 
-    def test_remove_hc_preserves_q_and_co_q(self):
-        self.client.get.return_value = {
-            "attendances": [
-                {
-                    "id": 1,
-                    "eventInstanceId": 10,
-                    "userId": 20,
-                    "isPlanned": True,
-                    "attendanceTypes": [{"id": 1}, {"id": 2}, {"id": 3}],
-                }
-            ]
+    def test_add_hc_creates_on_behalf_of_the_acting_user(self):
+        self.client.get.return_value = {"attendances": []}
+        self.client.post.return_value = {
+            "attendance": {"id": 2, "eventInstanceId": 10, "userId": 20, "attendanceTypes": [{"id": 1}]}
         }
-        self.client.patch.return_value = {
-            "attendance": {
-                "id": 1,
-                "eventInstanceId": 10,
-                "userId": 20,
-                "isPlanned": True,
-                "attendanceTypes": [{"id": 2}, {"id": 3}],
-            }
-        }
-        self.repo.remove_hc(10, 20)
-        self.client.patch.assert_called_once_with("/v1/attendance/1/types", json={"attendanceTypeIds": [2, 3]})
+        self.repo.add_hc(10, 20, acting_user_id=20)
+        self.client.post.assert_called_once_with(
+            "/v1/attendance",
+            json={"eventInstanceId": 10, "userId": 20, "attendanceType": "pax"},
+            acting_user_id=20,
+        )
 
-    def test_remove_hc_deletes_attendance_when_no_types_remain(self):
+    def test_remove_hc_deletes_a_pax_record(self):
         self.client.get.return_value = {
             "attendance": [
                 {
@@ -124,6 +89,37 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
         self.assertIsNone(result)
         self.client.patch.assert_not_called()
         self.client.delete.assert_called_once_with("/v1/attendance/event-instance/10/user/20")
+
+    def test_parse_falls_back_to_highest_linked_type_without_attendance_type(self):
+        cases = [
+            ([{"id": 1}, {"id": 3}], Attendance_Type.co_q),
+            ([{"id": 3}, {"id": 2}, {"id": 1}], Attendance_Type.q),
+            ([{"id": 1}], Attendance_Type.pax),
+            ([], Attendance_Type.pax),
+        ]
+        for types, expected in cases:
+            with self.subTest(types=types):
+                self.client.get.return_value = {"attendance": [_attendance(attendanceTypes=types)]}
+                self.assertEqual(self.repo.get_planned_for_event_instance(10)[0].attendance_type, expected)
+
+    def test_remove_hc_leaves_a_leader_record_untouched(self):
+        for attendance_type in ("q", "co_q"):
+            with self.subTest(attendance_type=attendance_type):
+                self.client.reset_mock()
+                self.client.get.return_value = {"attendance": [_attendance(attendanceType=attendance_type)]}
+                result = self.repo.remove_hc(10, 20)
+                self.client.patch.assert_not_called()
+                self.client.delete.assert_not_called()
+                self.assertEqual(result.attendance_type, Attendance_Type[attendance_type])
+
+    def test_remove_hc_without_a_record_writes_nothing(self):
+        self.client.get.return_value = {"attendance": []}
+        self.assertIsNone(self.repo.remove_hc(10, 20))
+        self.client.delete.assert_not_called()
+
+    def test_take_q_without_attendance_body_returns_a_q(self):
+        self.client.post.return_value = {"success": True, "attendanceId": 7}
+        self.assertEqual(self.repo.take_q(10, 20).attendance_type, Attendance_Type.q)
 
     def test_q_endpoint_payloads(self):
         self.client.post.return_value = {"success": True, "attendanceId": 1}

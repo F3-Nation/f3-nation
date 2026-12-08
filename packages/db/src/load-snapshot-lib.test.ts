@@ -263,6 +263,60 @@ describe("assertColumns", () => {
       /public\.orgs has no local column name; public\.users does not exist locally/,
     );
   });
+
+  it("refuses attendance without attendance_type, which would load every record as pax", () => {
+    // Every snapshot from before the column also carries the link table.
+    const old = manifest({
+      tables: {
+        "public.attendance": { rows: 3, columns: ["id", "user_id"] },
+        "public.attendance_x_attendance_types": {
+          rows: 3,
+          columns: ["attendance_id", "attendance_type_id"],
+        },
+      },
+    });
+    const withColumn = {
+      "public.attendance": ["id", "user_id", "attendance_type"],
+    };
+    expect(() => assertColumns(old, withColumn)).toThrow(
+      /predates attendance\.attendance_type/,
+    );
+    expect(() =>
+      assertColumns(
+        manifest({
+          tables: {
+            "public.attendance": {
+              rows: 3,
+              columns: ["id", "user_id", "attendance_type"],
+            },
+          },
+        }),
+        withColumn,
+      ),
+    ).not.toThrow();
+  });
+
+  it("names the retired tables, instead of asking for a migration, for a snapshot that still lists them", () => {
+    const beforeDrop = manifest({
+      tables: {
+        "public.attendance": {
+          rows: 3,
+          columns: ["id", "user_id", "attendance_type"],
+        },
+        "public.attendance_types": { rows: 3, columns: ["id", "type"] },
+        "public.attendance_x_attendance_types": {
+          rows: 3,
+          columns: ["attendance_id", "attendance_type_id"],
+        },
+      },
+    });
+    const migrated = {
+      "public.attendance": ["id", "user_id", "attendance_type"],
+    };
+    expect(() => assertColumns(beforeDrop, migrated)).toThrow(
+      "The snapshot predates the removal of public.attendance_types, public.attendance_x_attendance_types. Load a newer snapshot.",
+    );
+  });
 });
 
 describe("assertMigration", () => {
@@ -434,11 +488,13 @@ function harness(over: Partial<LoadDeps> = {}) {
       regionIdsByName: rec("regionIds", () => Promise.resolve({ Boone: 9 })),
     },
     seeders: {
-      seedDevUsers: rec("seedUsers", () =>
-        Promise.resolve({
-          adminUserId: 1,
-          roleIds: { adminId: 1, editorId: 2 },
-        }),
+      seedDevUsers: vi.fn(
+        rec("seedUsers", () =>
+          Promise.resolve({
+            adminUserId: 1,
+            roleIds: { adminId: 1, editorId: 2, actForUsersId: 3 },
+          }),
+        ),
       ),
       seedApiKeys: vi.fn(
         rec("seedKeys", () => Promise.resolve(["local-boone-editor-key"])),
@@ -475,8 +531,8 @@ describe("runLoad", () => {
       "aoCounts",
       "sequences",
       "nationIds",
-      "seedUsers",
       "regionIds",
+      "seedUsers",
       "seedKeys",
       "seedOAuth",
       "rmTmp",
@@ -509,15 +565,16 @@ describe("runLoad", () => {
     expect(deps.confirm).not.toHaveBeenCalled();
   });
 
-  it("builds region ids from the dev keys' region names", async () => {
+  it("builds region ids from the dev users' and keys' region names", async () => {
     const { deps } = harness();
     const regionIdsByName = vi.spyOn(deps.db, "regionIdsByName");
     await runLoad({ ...ARGS, yes: true }, deps);
     expect(regionIdsByName).toHaveBeenCalledWith(["Boone"]);
+    expect(deps.seeders.seedDevUsers).toHaveBeenCalledWith(1, { Boone: 9 });
     expect(deps.seeders.seedApiKeys).toHaveBeenCalledWith(
       1,
       1,
-      { adminId: 1, editorId: 2 },
+      { adminId: 1, editorId: 2, actForUsersId: 3 },
       { Boone: 9 },
     );
   });

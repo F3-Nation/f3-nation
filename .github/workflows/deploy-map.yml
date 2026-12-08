@@ -33,7 +33,8 @@ jobs:
       staging_project: f3-map-app-staging
       prod_project: f3-map-app
       tag_prefix: map@
-      dockerfile: apps/map/Dockerfile
+      dockerfile: apps/Dockerfile.nextjs
+      app: map
       staging_environment: map-staging
       prod_environment: map-production
       staging_url: https://staging.map.f3nation.com
@@ -48,9 +49,11 @@ jobs:
       # into the CLIENT bundle, where skipValidation's CI/SKIP_ENV_VALIDATION
       # escape hatches are both absent, it throws in the browser on import.
       posthog_session_recording: ${{ vars.POSTHOG_SESSION_RECORDING || 'false' }}
+      posthog_project_id: ${{ vars.POSTHOG_PROJECT_ID }}
       flags: "--max-instances=15"
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}
+      posthog_personal_api_key: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
 
   # Production must never register the dev-mode sign-in (a nation-admin login).
   # The image is promoted unchanged from Staging, so assert it

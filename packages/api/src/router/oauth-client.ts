@@ -44,19 +44,17 @@ import { nationAdminProcedure } from "../shared";
 /**
  * A client registered with a scope auth3 doesn't serve can't use it: the
  * plugin only issues scopes it supports, and auth3 rejects an authorize
- * request without `openid`. The allowlist also keeps an admin from
- * registering the reserved `openid_required` marker apps/auth uses
- * internally to force invalid_scope.
+ * request without `openid`.
  */
 const clientScopesSchema = z
   .array(z.enum(SUPPORTED_OAUTH_SCOPES))
   .min(1)
   .refine((scopes) => scopes.includes("openid"), {
-    message:
+    error:
       "scopes must include openid: auth3 only serves OpenID Connect requests",
   })
   .refine((scopes) => new Set(scopes).size === scopes.length, {
-    message: "scopes must not repeat",
+    error: "scopes must not repeat",
   })
   .describe(
     `Scopes the client may request. Each must be one of ${SUPPORTED_OAUTH_SCOPES.join(", ")}, and openid is required.`,

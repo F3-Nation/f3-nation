@@ -6,7 +6,6 @@
 
 import { db } from "./client";
 import { logError, logInfo } from "./lib/logging";
-import { seedAttendanceTypes } from "./local-seed-lib/attendance";
 import { DEV_LOGIN_HINT } from "./local-seed-lib/data";
 import { seedEventTags } from "./local-seed-lib/event-tags";
 import {
@@ -25,11 +24,10 @@ import {
 async function seed() {
   logInfo("db.seed.start", {});
   const { nationId, regionIds, aoIds } = await seedOrgHierarchy(db);
-  await seedAttendanceTypes(db);
   const allEventTypes = await seedEventTypes(db);
   await seedEventTags(db);
   await seedAoLocationsAndEvents(db, aoIds, regionIds, allEventTypes);
-  const { adminUserId, roleIds } = await seedDevUsers(db, nationId);
+  const { adminUserId, roleIds } = await seedDevUsers(db, nationId, regionIds);
   await seedApiKeys(db, adminUserId, nationId, roleIds, regionIds);
   await seedOAuthClients(db);
   await seedPositions(db);

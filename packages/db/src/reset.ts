@@ -94,8 +94,8 @@ export const reset = async (db?: AppDb) => {
 
   // Every destructive step runs in one transaction so a denied or failed drop
   // rolls the whole reset back instead of leaving the database without its
-  // schemas. codex is bootstrapped by migration 0038; it is dropped too so
-  // local/test resets start clean and 0038 recreates it instead of skipping
+  // schemas. codex is bootstrapped by migration 0045; it is dropped too so
+  // local/test resets start clean and 0045 recreates it instead of skipping
   // surviving tables.
   await dbToUse.transaction(async (tx) => {
     await tx.execute(sql`DROP SCHEMA IF EXISTS codex CASCADE`);

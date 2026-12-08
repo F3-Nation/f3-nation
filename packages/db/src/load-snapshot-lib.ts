@@ -17,7 +17,7 @@ import type { AppDb } from "./client";
 import type { LocalTargetAction } from "./migrate-guards";
 import { logInfo, logWarn } from "./lib/logging";
 import { LOCAL_PG_CONTAINER } from "./local-docker";
-import { LOCAL_API_KEY_REGION_NAMES } from "./local-seed-lib/data";
+import { LOCAL_SEED_REGION_NAMES } from "./local-seed-lib/data";
 import { resetAllSequences } from "./local-seed-lib/sequences";
 import { DISPOSABLE_MARKER, DISPOSABLE_REMEDY } from "./migrate-guards";
 
@@ -208,6 +208,15 @@ export function assertDumpMatchesManifest(
 }
 
 /**
+ * Tables a migration dropped. A snapshot that lists one missing locally needs
+ * replacing with a newer snapshot: migrating can't bring the table back.
+ */
+const RETIRED_TABLES = new Set([
+  "public.attendance_types",
+  "public.attendance_x_attendance_types",
+]);
+
+/**
  * Every manifest column must exist locally. A local database that is ahead of
  * the snapshot (extra columns) still loads: the dump names its columns.
  */
@@ -215,11 +224,22 @@ export function assertColumns(
   manifest: SnapshotManifest,
   local: Record<string, string[]>,
 ): void {
+  // Attendance from a snapshot without the column would take its `pax`
+  // default, so every Q and Co-Q would load as a regular attendee. Such a
+  // snapshot also lists retired tables, so this is checked first.
+  const attendance = manifest.tables["public.attendance"];
+  if (attendance && !attendance.columns.includes("attendance_type")) {
+    throw new Error(
+      "The snapshot predates attendance.attendance_type, so its Qs and Co-Qs would load as PAX. Load a newer snapshot.",
+    );
+  }
   const problems: string[] = [];
+  const retired: string[] = [];
   for (const [table, { columns }] of Object.entries(manifest.tables)) {
     const have = local[table];
     if (!have || have.length === 0) {
-      problems.push(`${table} does not exist locally`);
+      if (RETIRED_TABLES.has(table)) retired.push(table);
+      else problems.push(`${table} does not exist locally`);
       continue;
     }
     const missing = columns.filter((c) => !have.includes(c));
@@ -230,6 +250,11 @@ export function assertColumns(
   if (problems.length > 0) {
     throw new Error(
       `The snapshot does not fit your local schema (${problems.join("; ")}). Update your checkout and run \`pnpm db:migrate:local\`.`,
+    );
+  }
+  if (retired.length > 0) {
+    throw new Error(
+      `The snapshot predates the removal of ${retired.join(", ")}. Load a newer snapshot.`,
     );
   }
 }
@@ -369,14 +394,17 @@ export interface LoadDb {
 }
 
 export interface Seeders {
-  seedDevUsers: (nationId: number) => Promise<{
+  seedDevUsers: (
+    nationId: number,
+    regionIds: Record<string, number>,
+  ) => Promise<{
     adminUserId: number;
-    roleIds: { adminId: number; editorId: number };
+    roleIds: { adminId: number; editorId: number; actForUsersId: number };
   }>;
   seedApiKeys: (
     adminUserId: number,
     nationId: number,
-    roleIds: { adminId: number; editorId: number },
+    roleIds: { adminId: number; editorId: number; actForUsersId: number },
     regionIds: Record<string, number>,
   ) => Promise<string[]>;
   seedOAuthClients: () => Promise<void>;
@@ -505,8 +533,11 @@ async function seedDevLogins(deps: LoadDeps): Promise<void> {
       `Expected exactly one nation org in the snapshot, found ${nations.length}.`,
     );
   }
-  const { adminUserId, roleIds } = await deps.seeders.seedDevUsers(nationId);
-  const regionIds = await deps.db.regionIdsByName(LOCAL_API_KEY_REGION_NAMES);
+  const regionIds = await deps.db.regionIdsByName(LOCAL_SEED_REGION_NAMES);
+  const { adminUserId, roleIds } = await deps.seeders.seedDevUsers(
+    nationId,
+    regionIds,
+  );
   const skipped = await deps.seeders.seedApiKeys(
     adminUserId,
     nationId,

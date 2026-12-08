@@ -1,5 +1,69 @@
 # Changelog
 
+## [7.12.1](https://github.com/F3-Nation/f3-nation/compare/map@7.12.0...map@7.12.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **map,api:** show a date's own note on the map ([#1751](https://github.com/F3-Nation/f3-nation/issues/1751)) ([669188a](https://github.com/F3-Nation/f3-nation/commit/669188a97600f187767f07119cf14a2d4eaf383c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.19.1
+
+## [7.12.0](https://github.com/F3-Nation/f3-nation/compare/map@7.11.0...map@7.12.0) (2026-11-29)
+
+
+### Features
+
+* **api,map,admin:** preserve client names in audit history ([#1795](https://github.com/F3-Nation/f3-nation/issues/1795)) ([9e54526](https://github.com/F3-Nation/f3-nation/commit/9e545263bf4dad35c89e168b18d0eb9662877e0e))
+* **map:** add robots.ts and sitemap.ts ([#1660](https://github.com/F3-Nation/f3-nation/issues/1660)) ([2cffc9c](https://github.com/F3-Nation/f3-nation/commit/2cffc9cfb2e7683a7f2ccb820984af9294b34c33))
+
+
+### Bug Fixes
+
+* **api:** recover silent database connections ([#1804](https://github.com/F3-Nation/f3-nation/issues/1804)) ([a8bf075](https://github.com/F3-Nation/f3-nation/commit/a8bf075928fd61f26cae0193dece85e0372618ec))
+* **map:** stop shared-location AO rows borrowing another AO's logo ([#1577](https://github.com/F3-Nation/f3-nation/issues/1577)) ([18f2708](https://github.com/F3-Nation/f3-nation/commit/18f2708129c213687ef06e73a68cd798c1f7eae0))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.19.0
+    * @acme/auth bumped to 0.3.2
+    * @acme/shared bumped to 0.9.0
+    * @acme/ui bumped to 0.3.3
+    * @acme/validators bumped to 0.6.1
+
+## [7.11.0](https://github.com/F3-Nation/f3-nation/compare/map@7.10.0...map@7.11.0) (2026-11-24)
+
+
+### Features
+
+* **api,shared:** accept originating app claims before client rollout ([#1778](https://github.com/F3-Nation/f3-nation/issues/1778)) ([612b277](https://github.com/F3-Nation/f3-nation/commit/612b277ec1fcda8336803d3b0e5bee139051a5a6))
+
+
+### Bug Fixes
+
+* **map:** fail a proxied API response that stalls after its headers ([#1585](https://github.com/F3-Nation/f3-nation/issues/1585)) ([c8d4e8c](https://github.com/F3-Nation/f3-nation/commit/c8d4e8c893e8cb92ac0c629b3bd82e7c9f8b44d6))
+* **map:** let Next.js compress the /api/orpc proxy; move to next 16.4.6 ([#1709](https://github.com/F3-Nation/f3-nation/issues/1709)) ([f83b071](https://github.com/F3-Nation/f3-nation/commit/f83b071ed218e9b0b73778dab59c6e30f4874077))
+* **map:** resolve 10 suppressed react-hooks lint violations ([#1513](https://github.com/F3-Nation/f3-nation/issues/1513)) ([4175e91](https://github.com/F3-Nation/f3-nation/commit/4175e91035601c448284ab2fb8fed980df6c015b))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 0.18.0
+    * @acme/auth bumped to 0.3.1
+    * @acme/shared bumped to 0.8.0
+    * @acme/ui bumped to 0.3.2
+    * @acme/validators bumped to 0.6.0
+
 ## [7.10.0](https://github.com/F3-Nation/f3-nation/compare/map@7.9.0...map@7.10.0) (2026-11-17)
 
 

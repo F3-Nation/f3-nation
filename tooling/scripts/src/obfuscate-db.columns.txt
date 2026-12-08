@@ -291,6 +291,7 @@ public.api_keys.name:character varying
 public.api_keys.owner_id:integer
 public.api_keys.revoked_at:timestamp without time zone
 public.api_keys.updated:timestamp without time zone
+public.attendance.attendance_type:USER-DEFINED
 public.attendance.created:timestamp without time zone
 public.attendance.event_instance_id:integer
 public.attendance.id:integer
@@ -298,13 +299,6 @@ public.attendance.is_planned:boolean
 public.attendance.meta:jsonb
 public.attendance.updated:timestamp without time zone
 public.attendance.user_id:integer
-public.attendance_types.created:timestamp without time zone
-public.attendance_types.description:character varying
-public.attendance_types.id:integer
-public.attendance_types.type:character varying
-public.attendance_types.updated:timestamp without time zone
-public.attendance_x_attendance_types.attendance_id:integer
-public.attendance_x_attendance_types.attendance_type_id:integer
 public.auth_accounts.access_token:character varying
 public.auth_accounts.created:timestamp without time zone
 public.auth_accounts.expires_at:timestamp without time zone
@@ -391,6 +385,7 @@ public.events.id:integer
 public.events.index_within_interval:integer
 public.events.is_active:boolean
 public.events.is_private:boolean
+public.events.last_annual_review:date
 public.events.location_id:integer
 public.events.meta:jsonb
 public.events.name:character varying
@@ -427,6 +422,7 @@ public.locations.description:character varying
 public.locations.email:character varying
 public.locations.id:integer
 public.locations.is_active:boolean
+public.locations.last_annual_review:date
 public.locations.latitude:double precision
 public.locations.longitude:double precision
 public.locations.meta:jsonb
@@ -485,7 +481,12 @@ public.roles_x_permissions.role_id:integer
 public.roles_x_users_x_org.org_id:integer
 public.roles_x_users_x_org.role_id:integer
 public.roles_x_users_x_org.user_id:integer
+public.slack_spaces.bot_id:character varying
+public.slack_spaces.bot_refresh_token_encrypted:text
+public.slack_spaces.bot_scopes:character varying
 public.slack_spaces.bot_token:character varying
+public.slack_spaces.bot_token_expires_at:timestamp with time zone
+public.slack_spaces.bot_user_id:character varying
 public.slack_spaces.created:timestamp without time zone
 public.slack_spaces.id:integer
 public.slack_spaces.settings:jsonb

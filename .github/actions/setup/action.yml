@@ -33,9 +33,9 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
-        version: "0.13.7"
+        version: "0.13.10"
 
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -67,7 +67,7 @@ runs:
       # The pinned GitHub provider uses @actions/cache save/restore with the
       # runner's cache-service credentials. It has no github-token input and
       # does not call the Actions Cache REST list/delete APIs.
-      uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2
+      uses: rharkor/caching-for-turbo@74fd4fd6e8e7771af315fea79708a924fa9107f5 # v2.5.4
       with:
         provider: github
         cache-prefix: turbo-

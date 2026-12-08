@@ -137,13 +137,13 @@ so on a tie use the lowest id, unless the PR's code or other test data points at
 Use that same id for every key, user, and child org in the check, and record it in `notes.md`.
 
 Seed each key with this snippet. Keep the key in a file and never print it. `role` is
-`editor`, `admin`, or `user`; any other value (e.g. `none`) makes a read-only key with no role.
+`editor` or `admin`; any other value, `user` included, makes a key the API treats as anonymous.
 Remove the indentation when you copy it: the closing `SQL` must start at column 0. psql prints
 one line per insert (user, key, role):
 
 - user: `INSERT 0 1` the first time, then `INSERT 0 0` because the user already exists
 - key: always `INSERT 0 1`, or the key wasn't created
-- role: `INSERT 0 1` for a role key, `INSERT 0 0` for a read-only key
+- role: `INSERT 0 1` for a role key, `INSERT 0 0` for a role-less key
 
 Run it directly in the agent's shell, not inside `bash -c '…'` (the quoting breaks). If your
 shell tool can't take a heredoc, write the SQL to `$RUN/<label>.sql` and pass it on stdin.
@@ -173,19 +173,23 @@ answers with a 308 redirect, which plain `curl` reports in place of the real res
 
 - Results say the apps are still up, with `<S> info` URLs.
 - **New commits:** `<S> update $RUN` fetches the PR's newest commits, stops the servers, moves
-  the worktree, reinstalls, and applies new migrations. For a fork PR it stops at
-  `NEEDS_APPROVAL <old> -> <new>` (exit code 6) before running anything: scan
-  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist, wait for a new
-  "go, run it", then run `<S> update $RUN --approved <new>` with the exact commit you scanned;
-  if the PR moved again meanwhile, it prints `NEEDS_APPROVAL` for the newer head. If it prints
+  the worktree, reinstalls, and applies new migrations. For a gated PR it stops at
+  `NEEDS_SCAN <old> -> <new>` (exit code 6) before running anything: scan
+  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist and put what you
+  find in the fresh results. Pass `--scanned` only after a complete scan of that exact commit:
+  if the diff can't be read or fully checked, or something looks built to do harm, stop as
+  Phase 2c says. Otherwise run `<S> update $RUN --scanned <new>` without asking the user.
+  If the PR moved again meanwhile, it prints `NEEDS_SCAN` for the newer head. If it prints
   `EXISTING_MIGRATIONS_CHANGED`, rebuild the database: `<S> down-db $RUN`, then `setup` (with
   `--at-base` if 2a called for it). Then restart the servers you need, re-run the checks
   touched by the new diff (`git -C "$RUN/wt" diff <old> <new>`), re-run every `SKILL.md` Phase 2a
-  command against the new `HEAD` (the merge-base diff, `gh pr checks`, branch currency, and open
-  conversations), update the test plan for anything new, and produce fresh results and drafts.
+  command against the new `HEAD` (the merge-base diff against the `MERGE_BASE` that `update` printed, `gh pr checks`, conflicts, and open
+  conversations), update the test plan for anything new, then follow `SKILL.md` Phase 5 in keep-running mode:
+  it waits for any new 🙋 outcomes, works out the verdict, and goes on to Phase 6 without
+  asking.
   Without `down --keep-drafts`, the drafts sit in `$RUN` beside the worktree. On
   `NO_NEW_COMMITS`, the base may still have moved (`update` refetches it), so re-run the Phase 2a
-  branch-currency commands and refresh the behind/conflict line before reporting.
+  conflict commands and refresh the conflicts line before reporting.
 - **Done:** on "done" or "clean up", run Phase 6 → **Finish**.
 
 ## Cleanup

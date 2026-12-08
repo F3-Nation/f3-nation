@@ -1,0 +1,159 @@
+name: Infra (OpenTofu)
+
+# Checks every OpenTofu root and module under infra/ on each PR, and runs a
+# daily drift plan of every root against live state.
+#
+# PR jobs get no cloud credentials: a tofu config can run commands (external
+# data sources, provisioners), so a credentialed plan of PR-branch code would
+# hand the plan account to anyone who can push a branch. Authors post a local
+# plan's change list in the PR instead (infra/README.md).
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  schedule:
+    # Daily, off the hour to dodge the scheduler's peak.
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Drift runs from main queue one at a time, so a slower, older plan can't
+# report after a newer one and close or reopen the drift issue with a stale
+# result. Every other run, including a manual run from a branch, which runs no
+# drift job, queues per ref, so it can't displace a pending drift run.
+concurrency:
+  group: infra-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'drift' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the OpenTofu version
+        id: version
+        run: echo "tofu=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ steps.version.outputs.tofu }}
+          tofu_wrapper: false
+
+      - name: Check formatting
+        run: tofu fmt -check -recursive -diff infra
+
+      # Validates every root and module, and runs each module's tests, with
+      # -backend=false and no credentials.
+      - name: Validate and test
+        run: bash infra/scripts/check.sh infra
+
+  drift:
+    # Forks inherit the schedule but have no credentials for F3's projects.
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The tofu-plan environment deploys only from main, and the tofu-plan
+    # account trusts only this environment's jobs.
+    environment: tofu-plan
+    permissions:
+      contents: read
+      id-token: write # GCP OIDC through Workload Identity Federation
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [bootstrap]
+    outputs:
+      # One output per root: matrix jobs share outputs, so each writes its own key.
+      bootstrap: ${{ steps.plan.outputs.bootstrap }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the OpenTofu version
+        id: version
+        run: echo "tofu=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ steps.version.outputs.tofu }}
+          tofu_wrapper: false
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.TOFU_PLAN_SA }}
+
+      # The untracked-API check lists APIs through gcloud.
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      # infra/scripts/drift-result.sh classifies the plan and writes the run
+      # summary. The repository is public, and so are run logs: tofu's own
+      # output goes to /dev/null, since plan text prints IAM members and
+      # attribute values.
+      - name: Plan
+        id: plan
+        shell: bash
+        env:
+          ROOT: ${{ matrix.root }}
+        run: |
+          set -uo pipefail
+          dir="infra/${ROOT}"
+          # The step's shell runs with errexit, so each exit code is captured
+          # on the same line or bash would stop before recording a result.
+          log="${RUNNER_TEMP}/plan.json"
+          code=0
+          if tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
+            tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -json -out=tfplan >"${log}" 2>/dev/null || code=$?
+          else
+            # init has no -json output, so its failure gets a fixed line.
+            code=1
+            echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}' >"${log}"
+          fi
+          status=0
+          result="$(bash infra/scripts/drift-result.sh "${dir}" "${code}" tfplan "${GITHUB_STEP_SUMMARY}" "${log}")" || status=$?
+          echo "${ROOT}=${result:-error}" >>"$GITHUB_OUTPUT"
+          exit "${status}"
+
+  drift-issue:
+    needs: drift
+    if: ${{ !cancelled() && needs.drift.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open, comment on or close the drift issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: infra/scripts
+
+      - name: Open, update or close the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # Every root in the drift job's matrix, so one that died before
+          # reporting a result still shows in the issue.
+          ROOTS: '["bootstrap"]'
+          RESULTS: ${{ toJSON(needs.drift.outputs) }}
+          JOB_RESULT: ${{ needs.drift.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash infra/scripts/drift-issue.sh
