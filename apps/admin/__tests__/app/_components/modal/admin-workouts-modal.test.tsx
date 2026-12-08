@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -138,5 +145,49 @@ describe("AdminWorkoutsModal", () => {
       consoleError.mockRestore();
       consoleWarn.mockRestore();
     }
+  });
+  it("keeps an unsaved edit when the event refetches", async () => {
+    const event = {
+      id: 12,
+      name: "The Grind",
+      locationId: null,
+      email: "grind@example.com",
+      startTime: "0530",
+      endTime: "0615",
+      startDate: "2026-01-05",
+      endDate: null,
+      dayOfWeek: "monday",
+      isActive: true,
+      highlight: false,
+      regions: [{ regionId: 5 }],
+      aos: [{ aoId: 8 }],
+      eventTypes: [{ eventTypeId: 3 }],
+      meta: null,
+    };
+    mocks.byId.mockResolvedValue({ event });
+    mount(12);
+    const name = () => screen.getByPlaceholderText<HTMLInputElement>("Name");
+    await waitFor(() => expect(name().value).toBe("The Grind"));
+
+    fireEvent.change(name(), { target: { value: "Unsaved Name" } });
+
+    mocks.byId.mockResolvedValue({
+      event: {
+        ...event,
+        name: "Renamed Elsewhere",
+        email: "site-q@example.com",
+      },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    // Untouched fields pick up the refetched values; the edited one stays.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(name().value).toBe("Unsaved Name");
   });
 });

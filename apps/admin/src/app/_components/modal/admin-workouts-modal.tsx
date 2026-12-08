@@ -179,28 +179,33 @@ export default function AdminWorkoutsModal({
     },
   });
 
+  // A background refetch hands back a new `event`; keep fields the admin has
+  // edited and refresh only the untouched ones.
   useEffect(() => {
-    form.reset({
-      id: event?.id,
-      name: event?.name ?? "",
-      locationId: event?.locationId ?? null,
-      email: event?.email, // must keep undefined as "" is broken email
-      startTime: convertHHmmToHH_mm(event?.startTime ?? ""),
-      endTime: convertHHmmToHH_mm(event?.endTime ?? ""),
-      startDate: event?.startDate ?? "",
-      endDate: event?.endDate ?? null,
-      dayOfWeek: event?.dayOfWeek ?? undefined,
-      isActive: event?.isActive ?? true,
-      highlight: event?.highlight ?? false,
-      regionId: event?.regions[0]?.regionId ?? undefined,
-      aoId: event?.aos[0]?.aoId ?? undefined,
-      eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
-      meta: {
-        mapSeed: !!event?.meta?.mapSeed,
+    form.reset(
+      {
+        id: event?.id,
+        name: event?.name ?? "",
+        locationId: event?.locationId ?? null,
+        email: event?.email, // must keep undefined as "" is broken email
+        startTime: convertHHmmToHH_mm(event?.startTime ?? ""),
+        endTime: convertHHmmToHH_mm(event?.endTime ?? ""),
+        startDate: event?.startDate ?? "",
+        endDate: event?.endDate ?? null,
+        dayOfWeek: event?.dayOfWeek ?? undefined,
+        isActive: event?.isActive ?? true,
+        highlight: event?.highlight ?? false,
+        regionId: event?.regions[0]?.regionId ?? undefined,
+        aoId: event?.aos[0]?.aoId ?? undefined,
+        eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
+        meta: {
+          mapSeed: !!event?.meta?.mapSeed,
+        },
+        description: event?.description ?? "",
+        isPrivate: event?.isPrivate ?? false,
       },
-      description: event?.description ?? "",
-      isPrivate: event?.isPrivate ?? false,
-    });
+      { keepDirtyValues: true },
+    );
   }, [form, event]);
 
   const crupdateEvent = useMutation(

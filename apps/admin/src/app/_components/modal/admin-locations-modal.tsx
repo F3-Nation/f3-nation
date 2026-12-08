@@ -104,28 +104,33 @@ export default function AdminLocationsModal({
   const formLatitude = form.watch("latitude");
   const formLongitude = form.watch("longitude");
 
+  // A background refetch hands back a new `location`; keep fields the admin
+  // has edited and refresh only the untouched ones.
   useEffect(() => {
-    form.reset({
-      id: location?.id ?? undefined,
-      name: location?.locationName ?? "",
-      email: location?.email ?? "",
-      description: location?.description ?? "",
-      isActive: location?.isActive ?? true,
-      regionId: location?.regionId ?? undefined,
-      latitude: location?.latitude
-        ? location.latitude.toString()
-        : DEFAULT_CENTER[0].toString(),
-      longitude: location?.longitude
-        ? location.longitude.toString()
-        : DEFAULT_CENTER[1].toString(),
-      addressStreet: location?.addressStreet ?? null,
-      addressStreet2: location?.addressStreet2 ?? null,
-      addressCity: location?.addressCity ?? null,
-      addressState: location?.addressState ?? null,
-      addressZip: location?.addressZip ?? null,
-      addressCountry: location?.addressCountry ?? null,
-      // meta: location?.meta ?? null,
-    });
+    form.reset(
+      {
+        id: location?.id ?? undefined,
+        name: location?.locationName ?? "",
+        email: location?.email ?? "",
+        description: location?.description ?? "",
+        isActive: location?.isActive ?? true,
+        regionId: location?.regionId ?? undefined,
+        latitude: location?.latitude
+          ? location.latitude.toString()
+          : DEFAULT_CENTER[0].toString(),
+        longitude: location?.longitude
+          ? location.longitude.toString()
+          : DEFAULT_CENTER[1].toString(),
+        addressStreet: location?.addressStreet ?? null,
+        addressStreet2: location?.addressStreet2 ?? null,
+        addressCity: location?.addressCity ?? null,
+        addressState: location?.addressState ?? null,
+        addressZip: location?.addressZip ?? null,
+        addressCountry: location?.addressCountry ?? null,
+        // meta: location?.meta ?? null,
+      },
+      { keepDirtyValues: true },
+    );
   }, [form, location]);
 
   const isEditing = !!location?.id;

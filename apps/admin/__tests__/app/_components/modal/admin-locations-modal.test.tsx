@@ -191,4 +191,35 @@ describe("AdminLocationsModal", () => {
       ),
     );
   });
+  it("keeps an unsaved edit when the location refetches", async () => {
+    mount(9);
+    const name = () => screen.getByPlaceholderText<HTMLInputElement>("Name");
+    await waitFor(() => expect(name().value).toBe("The Park"));
+
+    fireEvent.change(name(), { target: { value: "Unsaved Name" } });
+
+    mocks.byId.mockResolvedValue({
+      location: {
+        id: 9,
+        locationName: "Renamed Elsewhere",
+        email: "site-q@example.com",
+        regionId: 5,
+        latitude: 35,
+        longitude: -80,
+        addressCountry: "US",
+        isActive: true,
+      },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    // Untouched fields pick up the refetched values; the edited one stays.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(name().value).toBe("Unsaved Name");
+  });
 });
