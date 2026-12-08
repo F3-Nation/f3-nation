@@ -2,7 +2,14 @@
 
 import { UserPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  
+  useCallback,
+  useEffect,
+  useMemo,
+  useState
+} from "react";
+import type {ComponentProps} from "react";
 import { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
@@ -74,6 +81,24 @@ function unauthorizedMessage(message: string) {
   return message && message !== DEFAULT_UNAUTHORIZED_MESSAGE
     ? message
     : "You are not authorized to update this user";
+}
+
+function ProfileInput({
+  locked,
+  className,
+  ...props
+}: ComponentProps<typeof Input> & { locked: boolean }) {
+  return (
+    <Input
+      {...props}
+      readOnly={locked}
+      aria-disabled={locked}
+      className={cn(
+        locked && "cursor-text bg-muted text-muted-foreground",
+        className,
+      )}
+    />
+  );
 }
 
 export default function UserModal({
@@ -409,9 +434,9 @@ export default function UserModal({
                     <FormItem>
                       <FormLabel>F3 Name</FormLabel>
                       <FormControl>
-                        <Input
+                        <ProfileInput
                           placeholder="F3 Name"
-                          disabled={!canEditUser}
+                          locked={!canEditUser}
                           {...field}
                           value={field.value ?? ""}
                         />
@@ -430,9 +455,9 @@ export default function UserModal({
                     <FormItem>
                       <FormLabel>First Name</FormLabel>
                       <FormControl>
-                        <Input
+                        <ProfileInput
                           placeholder="First Name"
-                          disabled={!canEditUser}
+                          locked={!canEditUser}
                           {...field}
                           value={field.value ?? ""}
                         />
@@ -450,9 +475,9 @@ export default function UserModal({
                     <FormItem>
                       <FormLabel>Last Name</FormLabel>
                       <FormControl>
-                        <Input
+                        <ProfileInput
                           placeholder="Last Name"
-                          disabled={!canEditUser}
+                          locked={!canEditUser}
                           {...field}
                           value={field.value ?? ""}
                         />
@@ -473,10 +498,10 @@ export default function UserModal({
                         <FormItem>
                           <FormLabel>Email</FormLabel>
                           <FormControl>
-                            <Input
+                            <ProfileInput
                               placeholder="Email"
                               type="email"
-                              disabled={!canEditUser || !canChangeEmail}
+                              locked={!canEditUser || !canChangeEmail}
                               {...field}
                               value={field.value ?? ""}
                             />
@@ -498,9 +523,9 @@ export default function UserModal({
                         <FormItem>
                           <FormLabel>Phone</FormLabel>
                           <FormControl>
-                            <Input
+                            <ProfileInput
                               placeholder="Phone"
-                              disabled={!canEditUser}
+                              locked={!canEditUser}
                               {...field}
                               value={field.value ?? ""}
                             />
@@ -520,22 +545,29 @@ export default function UserModal({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Status</FormLabel>
-                      <Select
-                        onValueChange={field.onChange}
-                        defaultValue={field.value}
-                        value={field.value}
-                        disabled={!canEditUser}
-                      >
+                      {!canEditUser ? (
                         <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select a status" />
-                          </SelectTrigger>
+                          <div className="flex h-9 w-full cursor-text items-center rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground">
+                            {field.value === "active" ? "Active" : "Inactive"}
+                          </div>
                         </FormControl>
-                        <SelectContent>
-                          <SelectItem value="active">Active</SelectItem>
-                          <SelectItem value="inactive">Inactive</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      ) : (
+                        <Select
+                          onValueChange={field.onChange}
+                          defaultValue={field.value}
+                          value={field.value}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select a status" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="active">Active</SelectItem>
+                            <SelectItem value="inactive">Inactive</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )}
