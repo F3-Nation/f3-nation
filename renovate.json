@@ -37,13 +37,13 @@
   ],
   "packageRules": [
     {
-      "description": "Group first-party GitHub Actions (actions/*); auto-merge minor and patch — low supply-chain risk",
+      "description": "Group first-party GitHub Actions (actions/*) minor and patch updates; require manual review — they also run in the release and deploy workflows",
       "groupName": "GitHub Actions (first-party)",
       "groupSlug": "github-actions-first-party",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchPackageNames": ["actions/*"],
-      "automerge": true,
+      "automerge": false,
       "matchUpdateTypes": ["minor", "patch"]
     },
     {
