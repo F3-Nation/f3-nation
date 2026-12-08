@@ -408,7 +408,7 @@ describe("Org Chart Router", () => {
       expect(result.orgs.map((org) => org.id)).toContain(region!.id);
     });
 
-    it("lists position and role holders at active non-AO orgs only", async () => {
+    it("lists position and role holders at active non-AO orgs; AOs come per region", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
 
@@ -489,7 +489,37 @@ describe("Org Chart Router", () => {
             },
           ]),
         );
+        // Not the inactive region's position, nor the AO's.
         expect(mine).toHaveLength(2);
+        expect(result.orgs.some((o) => o.id === ao.id)).toBe(false);
+
+        const aos = await client.orgChart.leadershipAos({
+          regionIds: [region.id],
+        });
+        expect(aos.orgs).toEqual([
+          {
+            id: ao.id,
+            name: ao.name,
+            orgType: "ao",
+            parentId: region.id,
+          },
+        ]);
+        expect(aos.leaders.filter((l) => l.userId === user.id)).toEqual([
+          {
+            orgId: ao.id,
+            kind: "position",
+            id: position.id,
+            title: position.name,
+            userId: user.id,
+            f3Name: "Table Leader",
+            avatarUrl: null,
+            homeRegionName: region.name,
+          },
+        ]);
+        // An inactive region's AOs aren't listed.
+        expect(
+          await client.orgChart.leadershipAos({ regionIds: [inactive.id] }),
+        ).toEqual({ orgs: [], positions: [], leaders: [] });
       } finally {
         await db
           .delete(schema.positionsXOrgsXUsers)
@@ -501,6 +531,111 @@ describe("Org Chart Router", () => {
           .delete(schema.positions)
           .where(eq(schema.positions.id, position.id));
         await cleanup.user(user.id);
+      }
+    });
+
+    it("lists every active position an active org can hold, AO-level ones per region", async () => {
+      await mockAuthWithSession(null);
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      const closed = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      if (!region || !closed) throw new Error("Failed to create org fixtures");
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, closed.id));
+      const tag = uniqueId();
+      const created = await db
+        .insert(schema.positions)
+        .values([
+          { name: `Shared ${tag}`, orgType: "region", isActive: true },
+          {
+            name: `Own ${tag}`,
+            orgType: "region",
+            orgId: region.id,
+            isActive: true,
+          },
+          {
+            name: `Closed org ${tag}`,
+            orgType: "region",
+            orgId: closed.id,
+            isActive: true,
+          },
+          { name: `Retired ${tag}`, orgType: "region", isActive: false },
+          { name: `AO shared ${tag}`, orgType: "ao", isActive: true },
+          {
+            name: `AO own ${tag}`,
+            orgType: "ao",
+            orgId: region.id,
+            isActive: true,
+          },
+          {
+            name: `AO other ${tag}`,
+            orgType: "ao",
+            orgId: closed.id,
+            isActive: true,
+          },
+        ])
+        .returning();
+      const ao = await createOrg({ orgType: "ao", parentId: region.id });
+      if (!ao) throw new Error("Failed to create AO fixture");
+      try {
+        // AO-level positions come with the AOs, per region.
+        const aos = await createTestClient().orgChart.leadershipAos({
+          regionIds: [region.id],
+        });
+        expect(aos.positions.filter((p) => p.name.endsWith(tag))).toEqual(
+          expect.arrayContaining([
+            {
+              id: created[4]!.id,
+              name: `AO shared ${tag}`,
+              orgType: "ao",
+              orgId: null,
+            },
+            {
+              id: created[5]!.id,
+              name: `AO own ${tag}`,
+              orgType: "ao",
+              orgId: region.id,
+            },
+          ]),
+        );
+        expect(aos.positions.filter((p) => p.name.endsWith(tag))).toHaveLength(
+          2,
+        );
+
+        const result = await createTestClient().orgChart.leadership();
+        const mine = result.positions.filter((p) => p.name.endsWith(tag));
+        expect(mine).toEqual(
+          expect.arrayContaining([
+            {
+              id: created[0]!.id,
+              name: `Shared ${tag}`,
+              orgType: "region",
+              orgId: null,
+            },
+            {
+              id: created[1]!.id,
+              name: `Own ${tag}`,
+              orgType: "region",
+              orgId: region.id,
+            },
+          ]),
+        );
+        expect(mine).toHaveLength(2);
+      } finally {
+        await db.delete(schema.positions).where(
+          inArray(
+            schema.positions.id,
+            created.map((p) => p.id),
+          ),
+        );
       }
     });
 
@@ -612,6 +747,7 @@ describe("Org Chart Router", () => {
           parentId: nation.id,
         });
         const orgIds = new Set(result.orgs.map((o) => o.id));
+        expect(orgIds.has(nation.id)).toBe(true);
         expect(orgIds.has(ao.id)).toBe(false);
         expect(orgIds.has(inactive.id)).toBe(false);
         expect(orgIds.has(deadSector.id)).toBe(false);
@@ -661,6 +797,21 @@ describe("Org Chart Router", () => {
         await cleanup.user(gone.id);
         await cleanup.user(orphanHome.id);
       }
+    });
+  });
+
+  describe("leadershipAos", () => {
+    it("needs between 1 and 1000 regions", async () => {
+      await mockAuthWithSession(null);
+      const client = createTestClient();
+      await expect(
+        client.orgChart.leadershipAos({ regionIds: [] }),
+      ).rejects.toThrow();
+      await expect(
+        client.orgChart.leadershipAos({
+          regionIds: Array.from({ length: 1001 }, (_, i) => i + 1),
+        }),
+      ).rejects.toThrow();
     });
   });
 

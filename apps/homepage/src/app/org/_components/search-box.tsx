@@ -9,7 +9,10 @@ interface SearchBoxProps {
   presentLayers: readonly OrgType[];
   onSelect: (org: Org) => void;
   getResults: (query: string) => Org[];
-  /** Omit to search orgs only (no server-side AO search). */
+  /**
+   * Omit to search orgs only (no server-side AO search). Return false when
+   * the AO can't be shown.
+   */
   onSelectAo?: (ao: AoSearchResult) => boolean;
   disabled?: boolean;
 }
@@ -150,6 +153,9 @@ export function SearchBox({
           role="listbox"
           className="absolute top-full z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-lg"
         >
+          {results.length > 0 && aoResults.length > 0 && (
+            <GroupHeading>Orgs</GroupHeading>
+          )}
           {results.map((org) => (
             <button
               key={`org-${org.id}`}
@@ -165,6 +171,7 @@ export function SearchBox({
               </span>
             </button>
           ))}
+          {aoResults.length > 0 && <GroupHeading>AOs</GroupHeading>}
           {aoResults.map((ao) => (
             <button
               key={`ao-${ao.id}`}
@@ -208,9 +215,21 @@ export function SearchBox({
       )}
       {aoNavigateFailed && (
         <div className="absolute top-full z-20 mt-1 w-full rounded-xl border border-border bg-card p-3 text-sm text-muted-foreground shadow-lg">
-          Couldn't locate that AO on the map
+          Couldn't show that AO
         </div>
       )}
+    </div>
+  );
+}
+
+/** A heading between groups of suggestions (e.g. "Orgs", "AOs"). */
+function GroupHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      role="presentation"
+      className="px-2 pt-2 pb-1 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase first:pt-0.5"
+    >
+      {children}
     </div>
   );
 }

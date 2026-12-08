@@ -1,24 +1,31 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 
 import type {
   LayerFilters,
   LeaderRow,
+  TableOptions,
   SortColumn,
   SortState,
 } from "../_lib/leadership-table";
-import type { Org, OrgType } from "../_lib/types";
-import { fetchLeadership } from "../_lib/api";
+import type { LeadershipData } from "../_lib/api";
+import type {
+  AoSearchResult,
+  LeaderEntry,
+  Org,
+  OrgType,
+  PositionDef,
+} from "../_lib/types";
+import { fetchLeadership, fetchLeadershipAos } from "../_lib/api";
 import { fuzzyScore } from "../_lib/geo-utils";
 import {
   downloadCsv,
   leadershipCsv,
   leadershipCsvFilename,
   NO_PAX_LISTED,
-  NO_POSITIONS_FILLED,
 } from "../_lib/leadership-csv";
 import {
   buildRows,
@@ -28,10 +35,18 @@ import {
   filterRows,
   filtersFromOrgIds,
   getLayerOptions,
-  getPresentLayers,
-  isEmptyOrgRow,
+  getFilterLayers,
+  getPresentTypes,
+  DEFAULT_TABLE_OPTIONS,
+  isLeaderRow,
+  isNearestRoleRow,
+  isOpenRow,
   mapFocusOrgId,
   nextSort,
+  positionOptionGroups,
+  roleKey,
+  roleOptionGroups,
+  TABLE_ROLES,
   sortRows,
   toggleLayerFilter,
 } from "../_lib/leadership-table";
@@ -41,8 +56,15 @@ import {
 } from "../_lib/use-media-query";
 import { writeTableUrlState } from "../_lib/url-state";
 import { FilterMultiSelect } from "./filter-multi-select";
-import { Avatar, EmptyLabel, KindTag } from "./leader-parts";
+import {
+  Avatar,
+  EmptyAvatar,
+  EmptyLabel,
+  KindTag,
+  ViaNote,
+} from "./leader-parts";
 import { OrgAccordion } from "./org-accordion";
+import { DEFAULT_PAGE_SIZE, TablePagination } from "./table-pagination";
 import { SearchBox } from "./search-box";
 
 const COLUMNS: { column: SortColumn; label: string }[] = [
@@ -53,22 +75,115 @@ const COLUMNS: { column: SortColumn; label: string }[] = [
 
 interface TableData {
   orgById: Map<number, Org>;
+  /** Layers with an org filter (navigable layers, then AO), broadest first. */
   layers: OrgType[];
+  /** Every level with rows (Nation to AO), broadest first. */
+  types: OrgType[];
+  positions: PositionDef[];
   rows: LeaderRow[];
 }
 
 type LoadState =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "loaded"; data: TableData };
+  | { status: "loaded"; base: LeadershipData };
 
-function OrgCell({ org }: { org: Org }) {
+/**
+ * Split one AO response by region, so each region's AOs (their positions and
+ * leaders included) can be shown or left out on their own.
+ */
+function splitByRegion(
+  regionIds: readonly number[],
+  { orgs, positions, leaders }: LeadershipData,
+): Map<number, LeadershipData> {
+  const regionOf = new Map(orgs.map((o) => [o.id, o.parentId]));
+  return new Map(
+    regionIds.map((regionId) => {
+      const mine = (orgId: number | null) =>
+        orgId === regionId ||
+        (orgId != null && regionOf.get(orgId) === regionId);
+      return [
+        regionId,
+        {
+          orgs: orgs.filter((o) => o.parentId === regionId),
+          positions: positions.filter((p) => p.orgId == null || mine(p.orgId)),
+          leaders: leaders.filter((l) => mine(l.orgId)),
+        },
+      ];
+    }),
+  );
+}
+
+/** The base data plus the AOs of `regionIds` that have loaded. */
+function mergeData(
+  base: LeadershipData,
+  aoByRegion: ReadonlyMap<number, LeadershipData>,
+  regionIds: readonly number[],
+): TableData {
+  const orgs = [...base.orgs];
+  const positions = new Map(base.positions.map((p) => [p.id, p]));
+  const leaders: LeaderEntry[] = [...base.leaders];
+  for (const id of regionIds) {
+    const ao = aoByRegion.get(id);
+    if (!ao) continue;
+    orgs.push(...ao.orgs);
+    for (const p of ao.positions) positions.set(p.id, p);
+    leaders.push(...ao.leaders);
+  }
+  // Every active org, not just those with locations (the map's chart), so
+  // leaders at orgs nobody meets at yet are still listed.
+  const orgById = new Map(orgs.map((org) => [org.id, org]));
+  return {
+    orgById,
+    layers: getFilterLayers(orgById),
+    types: getPresentTypes(orgById),
+    positions: [...positions.values()],
+    rows: buildRows(leaders, orgById),
+  };
+}
+
+function OrgName({ org }: { org: Org }) {
   return (
-    <td className="px-4 py-2 whitespace-nowrap">
+    <>
       {org.name}{" "}
       <span className="text-muted-foreground">
         ({orgTypeDisplay[org.orgType].label})
       </span>
+    </>
+  );
+}
+
+/** "↖": this org rolls up to the nearest `role` listed above it. */
+function RollUpArrow({ role }: { role: string }) {
+  const text = `Rolls up to the nearest ${role}`;
+  return (
+    <span title={text} className="mr-1.5 text-muted-foreground">
+      <span aria-hidden="true">↖</span>
+      <span className="sr-only">{text}: </span>
+    </span>
+  );
+}
+
+/**
+ * The Org cell. A nearest role holder's row shows the holder's own org, then
+ * the org that borrows it (`rollsUpFrom`) on a second line.
+ */
+function OrgCell({
+  org,
+  rollsUpFrom,
+}: {
+  org: Org;
+  rollsUpFrom?: { org: Org; role: string };
+}) {
+  return (
+    <td className="px-4 py-2 whitespace-nowrap">
+      <OrgName org={org} />
+      {rollsUpFrom && (
+        <span data-rolls-up-from="" className="mt-0.5 block text-sm">
+          <RollUpArrow role={rollsUpFrom.role} />
+          <OrgName org={rollsUpFrom.org} />
+        </span>
+      )}
     </td>
   );
 }
@@ -79,33 +194,69 @@ interface OrgTableProps {
   initialOrgIds?: readonly number[];
   /** Told the org the Map should open on whenever the filters change. */
   onMapFocusChange?: (orgId: number | null) => void;
+  /** The Position filter and Show open positions to start with. */
+  initialTableOptions?: TableOptions;
+  /** Told the Position filter and Show open positions whenever they change. */
+  onTableOptionsChange?: (options: TableOptions) => void;
 }
+
+const levelLabel = (t: OrgType) => orgTypeDisplay[t].label;
+
+/** The checkboxes pinned in the Position and Role filters. */
+const PINNED_OPTIONS = [
+  "showPositions",
+  "showOpen",
+  "showRoles",
+  "showOpenRoles",
+  "showNearestRoles",
+] as const;
+
+/** The filter layers the Map and search use: all but AO. */
+const mapLayers = (layers: readonly OrgType[]): OrgType[] =>
+  layers.filter((t) => t !== "ao");
 
 export function OrgTable({
   viewSwitcher,
   initialOrgIds = [],
   onMapFocusChange,
+  initialTableOptions = DEFAULT_TABLE_OPTIONS,
+  onTableOptionsChange,
 }: OrgTableProps) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [filters, setFilters] = useState<LayerFilters>({});
+  const [options, setOptions] = useState<TableOptions>(initialTableOptions);
   const [sort, setSort] = useState<SortState | null>(null);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [pageIndex, setPageIndex] = useState(0);
   // Portrait phones get an accordion of orgs instead of the table.
   const phonePortrait = useMediaQuery(PHONE_PORTRAIT_MEDIA_QUERY);
+
+  // AOs load per region, only once a region is checked.
+  const [aoByRegion, setAoByRegion] = useState<
+    ReadonlyMap<number, LeadershipData>
+  >(new Map());
+  const [aoStatus, setAoStatus] = useState<"idle" | "loading" | "error">(
+    "idle",
+  );
+  // Regions asked for (loaded or loading), and AOs to check once theirs load
+  // (from the URL or a search pick).
+  const aoRequestedRef = useRef(new Set<number>());
+  const pendingAoIdsRef = useRef(new Set<number>());
 
   useEffect(() => {
     let cancelled = false;
     fetchLeadership()
-      .then(({ orgs, leaders }) => {
+      .then((base) => {
         if (cancelled) return;
-        // Every active org, not just those with locations (the map's chart),
-        // so leaders at orgs nobody meets at yet are still listed.
-        const orgById = new Map(orgs.map((org) => [org.id, org]));
-        const layers = getPresentLayers(orgById);
-        setFilters(filtersFromOrgIds(initialOrgIds, layers, orgById));
-        setState({
-          status: "loaded",
-          data: { orgById, layers, rows: buildRows(leaders, orgById, layers) },
-        });
+        const orgById = new Map(base.orgs.map((org) => [org.id, org]));
+        // AOs aren't in the base data: check them once their regions load.
+        for (const id of initialOrgIds) {
+          if (!orgById.has(id)) pendingAoIdsRef.current.add(id);
+        }
+        setFilters(
+          filtersFromOrgIds(initialOrgIds, getFilterLayers(orgById), orgById),
+        );
+        setState({ status: "loaded", base });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -121,32 +272,160 @@ export function OrgTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const data = state.status === "loaded" ? state.data : null;
+  const base = state.status === "loaded" ? state.base : null;
+  const regionIds = filters.region;
+  const checkedRegionIds = useMemo(() => regionIds ?? [], [regionIds]);
+
+  // Fetch the AOs of newly checked regions, then check any pending AOs.
+  useEffect(() => {
+    if (!base) return;
+    const missing = checkedRegionIds.filter(
+      (id) => !aoRequestedRef.current.has(id),
+    );
+    if (missing.length === 0) return;
+    for (const id of missing) aoRequestedRef.current.add(id);
+    setAoStatus("loading");
+    fetchLeadershipAos(missing)
+      .then((aos) => {
+        setAoByRegion(
+          (cur) => new Map([...cur, ...splitByRegion(missing, aos)]),
+        );
+        setAoStatus("idle");
+        const found = aos.orgs.filter((o) => pendingAoIdsRef.current.has(o.id));
+        if (found.length === 0) return;
+        for (const o of found) pendingAoIdsRef.current.delete(o.id);
+        const orgById = new Map(
+          [...base.orgs, ...aos.orgs].map((o) => [o.id, o]),
+        );
+        const layers = getFilterLayers(orgById);
+        setFilters((f) =>
+          found.reduce((acc, o) => checkOrg(acc, o, layers, orgById), f),
+        );
+      })
+      .catch(() => {
+        // Let a later check of these regions try again.
+        for (const id of missing) aoRequestedRef.current.delete(id);
+        setAoStatus("error");
+      });
+  }, [base, checkedRegionIds]);
+
+  const data = useMemo(
+    () => (base ? mergeData(base, aoByRegion, checkedRegionIds) : null),
+    [base, aoByRegion, checkedRegionIds],
+  );
+
+  // Picks the data doesn't have (a stale link, or AO ones while no region is
+  // checked) are set aside, not dropped: they return with their AOs.
+  const shownOptions = useMemo((): TableOptions => {
+    if (!data) return options;
+    const known = new Set(data.positions.map((p) => p.id));
+    const knownRoles = new Set(
+      data.types.flatMap((t) => TABLE_ROLES.map((r) => roleKey(t, r))),
+    );
+    return {
+      ...options,
+      positionIds: options.positionIds.filter((id) => known.has(id)),
+      roleKeys: options.roleKeys.filter((k) => knownRoles.has(k)),
+    };
+  }, [data, options]);
 
   // Keep the URL and the Map's landing org in step with the filters, once the
   // filters have been restored (writing earlier would wipe the URL's orgs).
   useEffect(() => {
     if (!data) return;
-    writeTableUrlState(checkedOrgIds(filters, data.layers));
-    onMapFocusChange?.(mapFocusOrgId(filters, data.layers));
-  }, [data, filters, onMapFocusChange]);
+    writeTableUrlState(checkedOrgIds(filters, data.layers), shownOptions);
+    // The Map can't open on an AO, so its filter doesn't pick the Map's org.
+    onMapFocusChange?.(mapFocusOrgId(filters, mapLayers(data.layers)));
+  }, [data, filters, shownOptions, onMapFocusChange]);
+
+  useEffect(() => {
+    onTableOptionsChange?.(options);
+  }, [options, onTableOptionsChange]);
 
   const visibleRows = useMemo(
     () =>
       data
         ? sortRows(
-            filterRows(data.rows, filters, data.layers, data.orgById),
+            filterRows(
+              data.rows,
+              filters,
+              data.layers,
+              data.orgById,
+              data.positions,
+              shownOptions,
+            ),
             sort,
           )
         : [],
-    [data, filters, sort],
+    [data, filters, shownOptions, sort],
+  );
+
+  // Back to the first page whenever the filters, options or sort change.
+  const pageResetKey = JSON.stringify([filters, shownOptions, sort]);
+  const [pagedFor, setPagedFor] = useState(pageResetKey);
+  if (pagedFor !== pageResetKey) {
+    setPagedFor(pageResetKey);
+    setPageIndex(0);
+  }
+  // Only this page's rows are rendered; the count line and CSV use them all.
+  const pageRows = useMemo(
+    () => visibleRows.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize),
+    [visibleRows, pageIndex, pageSize],
+  );
+  // Keep the page's first row in view when the page size changes.
+  const changePageSize = (size: number) => {
+    setPageIndex(Math.floor((pageIndex * pageSize) / size));
+    setPageSize(size);
+  };
+
+  const positionGroups = useMemo(
+    () =>
+      data
+        ? positionOptionGroups(data.positions, data.orgById, levelLabel)
+        : [],
+    [data],
+  );
+  const roleGroups = useMemo(
+    () => (data ? roleOptionGroups(data.types, levelLabel) : []),
+    [data],
+  );
+
+  // Check or uncheck positions, or roles, in their filters.
+  const setPositions = useCallback(
+    (ids: readonly number[], checked: boolean) =>
+      setOptions((o) => {
+        const next = new Set(o.positionIds);
+        for (const id of ids) {
+          if (checked) next.add(id);
+          else next.delete(id);
+        }
+        return { ...o, positionIds: [...next] };
+      }),
+    [],
+  );
+  const setRoles = useCallback(
+    (keys: readonly string[], checked: boolean) =>
+      setOptions((o) => {
+        const next = new Set(o.roleKeys);
+        for (const key of keys) {
+          if (checked) next.add(key);
+          else next.delete(key);
+        }
+        return { ...o, roleKeys: [...next] };
+      }),
+    [],
+  );
+  const setOption = useCallback(
+    (name: (typeof PINNED_OPTIONS)[number], checked: boolean) =>
+      setOptions((o) => ({ ...o, [name]: checked })),
+    [],
   );
 
   const getSearchResults = useCallback(
     (query: string): Org[] => {
       if (!data) return [];
       return [...data.orgById.values()]
-        .filter((o) => data.layers.includes(o.orgType))
+        .filter((o) => mapLayers(data.layers).includes(o.orgType))
         .map((org) => ({ org, score: fuzzyScore(query, org.name) }))
         .filter((x): x is { org: Org; score: number } => x.score != null)
         .sort(
@@ -165,13 +444,62 @@ export function OrgTable({
     [data],
   );
 
-  const emptyOrgCount = visibleRows.filter(isEmptyOrgRow).length;
-  const positionCount = visibleRows.length - emptyOrgCount;
+  // AOs are searched on the server (they load per region). Picking one checks
+  // its region, then the AO once the region's AOs load.
+  const selectAo = useCallback(
+    (ao: AoSearchResult): boolean => {
+      if (!data) return false;
+      const loaded = data.orgById.get(ao.id);
+      if (loaded) {
+        selectOrg(loaded);
+        return true;
+      }
+      const region = data.orgById.get(ao.regionId);
+      if (!region) return false;
+      pendingAoIdsRef.current.add(ao.id);
+      selectOrg(region);
+      return true;
+    },
+    [data, selectOrg],
+  );
+
+  const openRows = visibleRows.filter(isOpenRow);
+  const openCount = openRows.filter((r) => r.kind === "position").length;
+  const openRoleCount = openRows.length - openCount;
+  const nearestCount = visibleRows.filter(isNearestRoleRow).length;
+  const positionCount = visibleRows.filter(
+    (r) => isLeaderRow(r) && r.kind === "position",
+  ).length;
+  const roleCount =
+    visibleRows.filter((r) => isLeaderRow(r) && r.kind === "role").length -
+    nearestCount;
+  const plural = (n: number, one: string, many: string) =>
+    `${n} ${n === 1 ? one : many}`;
+  const countParts = [
+    ...(options.showPositions
+      ? [plural(positionCount, "position", "positions")]
+      : []),
+    ...(options.showPositions && openCount > 0
+      ? [plural(openCount, "open position", "open positions")]
+      : []),
+    ...(options.showRoles ? [plural(roleCount, "role", "roles")] : []),
+    ...(options.showRoles && openRoleCount > 0
+      ? [plural(openRoleCount, "open role", "open roles")]
+      : []),
+    ...(options.showRoles && nearestCount > 0
+      ? [plural(nearestCount, "nearest role", "nearest roles")]
+      : []),
+  ];
 
   const layers = useMemo(() => data?.layers ?? [], [data]);
-  const hasFilters = layers.some((l) => (filters[l]?.length ?? 0) > 0);
-  // Search lists layers leaf → root, like the map.
-  const searchLayers = useMemo(() => layers.slice().reverse(), [layers]);
+  // Clear filters also shows while a pinned checkbox is off its default.
+  const hasFilters =
+    shownOptions.positionIds.length > 0 ||
+    shownOptions.roleKeys.length > 0 ||
+    PINNED_OPTIONS.some((k) => options[k] !== DEFAULT_TABLE_OPTIONS[k]) ||
+    layers.some((l) => (filters[l]?.length ?? 0) > 0);
+  // Search lists layers leaf → root, like the map, and offers no AOs.
+  const searchLayers = useMemo(() => mapLayers(layers).reverse(), [layers]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#f6f3ea]">
@@ -184,7 +512,7 @@ export function OrgTable({
         </div>
         <div className="hidden text-xs text-[rgba(215,38,56,0.85)] sm:block">
           Positions &amp; roles by{" "}
-          {layers.map((t) => orgTypeDisplay[t].label).join(", ")}
+          {(data?.types ?? []).map(levelLabel).join(", ")}
         </div>
       </header>
 
@@ -197,12 +525,14 @@ export function OrgTable({
             <SearchBox
               presentLayers={searchLayers}
               getResults={getSearchResults}
+              onSelectAo={selectAo}
               onSelect={selectOrg}
               disabled={!data}
             />
           </div>
-          {/* Stacked on portrait phones and tablets, a row elsewhere; keyed to the
-              same split as the accordion so the two can't disagree. */}
+          {/* Stacked on portrait phones and tablets; elsewhere two rows, the org
+              filters then Position and its options. Keyed to the same split as
+              the accordion so the two can't disagree. */}
           <div className="org-wide:flex org-wide:flex-wrap grid grid-cols-1 gap-3">
             {data &&
               layers.map((layer) => {
@@ -216,6 +546,11 @@ export function OrgTable({
                   <FilterMultiSelect
                     key={layer}
                     label={orgTypeDisplay[layer].label}
+                    hint={
+                      layer === "region"
+                        ? "Choose a region or regions to load AO positions"
+                        : undefined
+                    }
                     options={options}
                     selectedIds={filters[layer] ?? []}
                     onToggle={(orgId) =>
@@ -229,10 +564,77 @@ export function OrgTable({
                   />
                 );
               })}
+          </div>
+          <div className="org-wide:flex org-wide:flex-wrap grid grid-cols-1 gap-3">
+            {data && (
+              <FilterMultiSelect
+                label="Position"
+                hint="Filter by Org SLTs, Positions and show open positions"
+                options={positionGroups}
+                selectedIds={shownOptions.positionIds}
+                onToggle={(id) =>
+                  setPositions([id], !options.positionIds.includes(id))
+                }
+                onSetMany={setPositions}
+                onClear={() => setPositions(options.positionIds, false)}
+                pinned={[
+                  {
+                    label: "Show Positions",
+                    checked: options.showPositions,
+                    onChange: (c) => setOption("showPositions", c),
+                  },
+                  {
+                    label: "Show open positions",
+                    checked: options.showOpen,
+                    onChange: (c) => setOption("showOpen", c),
+                    disabled: !options.showPositions,
+                  },
+                ]}
+                optionsDisabled={!options.showPositions}
+                summaryOverride={options.showPositions ? undefined : "Hidden"}
+              />
+            )}
+            {data && (
+              <FilterMultiSelect
+                label="Role"
+                hint="Filter by Org, Roles, show open roles and nearest roles"
+                options={roleGroups}
+                selectedIds={shownOptions.roleKeys}
+                onToggle={(key) =>
+                  setRoles([key], !options.roleKeys.includes(key))
+                }
+                onSetMany={setRoles}
+                onClear={() => setRoles(options.roleKeys, false)}
+                pinned={[
+                  {
+                    label: "Show Roles",
+                    checked: options.showRoles,
+                    onChange: (c) => setOption("showRoles", c),
+                  },
+                  {
+                    label: "Show open roles",
+                    checked: options.showOpenRoles,
+                    onChange: (c) => setOption("showOpenRoles", c),
+                    disabled: !options.showRoles,
+                  },
+                  {
+                    label: "Show nearest roles",
+                    checked: options.showNearestRoles,
+                    onChange: (c) => setOption("showNearestRoles", c),
+                    disabled: !options.showRoles,
+                  },
+                ]}
+                optionsDisabled={!options.showRoles}
+                summaryOverride={options.showRoles ? undefined : "Hidden"}
+              />
+            )}
             {hasFilters && (
               <button
                 type="button"
-                onClick={() => setFilters({})}
+                onClick={() => {
+                  setFilters({});
+                  setOptions(DEFAULT_TABLE_OPTIONS);
+                }}
                 className="self-end rounded-lg px-3 py-2 text-left text-sm font-medium text-primary hover:bg-muted"
               >
                 Clear filters
@@ -259,13 +661,15 @@ export function OrgTable({
             <>
               <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
                 <p className="text-sm text-muted-foreground" aria-live="polite">
-                  {positionCount === 1
-                    ? "1 position or role"
-                    : `${positionCount} positions and roles`}
-                  {emptyOrgCount > 0 &&
-                    ` · ${emptyOrgCount} ${
-                      emptyOrgCount === 1 ? "org" : "orgs"
-                    } with no positions filled`}
+                  {countParts.join(" · ") ||
+                    "Turn on Show Positions or Show Roles"}
+                  {aoStatus === "loading" && " · Loading AOs…"}
+                  {aoStatus === "error" && (
+                    <span className="text-[#b3261e]">
+                      {" "}
+                      · Couldn&apos;t load AOs; check the region again to retry
+                    </span>
+                  )}
                 </p>
                 {/* Not offered in the portrait-phone accordion. */}
                 {!phonePortrait && (
@@ -290,8 +694,13 @@ export function OrgTable({
                 </p>
               ) : phonePortrait ? (
                 <OrgAccordion
-                  key={checkedOrgIds(filters, layers).join(",")}
-                  rows={visibleRows}
+                  key={[
+                    checkedOrgIds(filters, layers).join(","),
+                    JSON.stringify(shownOptions),
+                    pageIndex,
+                    pageSize,
+                  ].join("|")}
+                  rows={pageRows}
                 />
               ) : (
                 <div className="overflow-x-auto">
@@ -343,30 +752,41 @@ export function OrgTable({
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleRows.map((row) =>
-                        isEmptyOrgRow(row) ? (
+                      {pageRows.map((row) =>
+                        isOpenRow(row) ? (
                           <tr
                             key={row.key}
-                            data-empty-org=""
+                            data-open=""
                             className="border-t border-border bg-[#faf7ef] text-muted-foreground"
                           >
                             <OrgCell org={row.org} />
                             <th scope="row" className="px-4 py-2 font-normal">
                               <span className="flex items-center gap-3">
-                                <span
-                                  aria-hidden="true"
-                                  className="h-9 w-9 shrink-0 rounded-lg border border-dashed border-[#c9bfa6]"
-                                />
+                                <EmptyAvatar />
                                 <EmptyLabel>{NO_PAX_LISTED}</EmptyLabel>
                               </span>
                             </th>
                             <td className="px-4 py-2 whitespace-nowrap">
-                              <EmptyLabel>{NO_POSITIONS_FILLED}</EmptyLabel>
+                              {row.title}
+                              <KindTag kind={row.kind} />
                             </td>
                           </tr>
                         ) : (
-                          <tr key={row.key} className="border-t border-border">
-                            <OrgCell org={row.org} />
+                          <tr
+                            key={row.key}
+                            data-nearest-role={row.via ? "" : undefined}
+                            className={`border-t border-border ${
+                              row.via ? "bg-[#eff5fa]" : ""
+                            }`}
+                          >
+                            {row.via ? (
+                              <OrgCell
+                                org={row.via}
+                                rollsUpFrom={{ org: row.org, role: row.title }}
+                              />
+                            ) : (
+                              <OrgCell org={row.org} />
+                            )}
                             <th
                               scope="row"
                               className="px-4 py-2 font-semibold text-foreground"
@@ -387,6 +807,7 @@ export function OrgTable({
                             <td className="px-4 py-2 whitespace-nowrap">
                               {row.title}
                               <KindTag kind={row.kind} />
+                              {row.via && <ViaNote via={row.via} />}
                             </td>
                           </tr>
                         ),
@@ -394,6 +815,15 @@ export function OrgTable({
                     </tbody>
                   </table>
                 </div>
+              )}
+              {visibleRows.length > 0 && (
+                <TablePagination
+                  pageIndex={pageIndex}
+                  pageSize={pageSize}
+                  total={visibleRows.length}
+                  onPageChange={setPageIndex}
+                  onPageSizeChange={changePageSize}
+                />
               )}
             </>
           )}

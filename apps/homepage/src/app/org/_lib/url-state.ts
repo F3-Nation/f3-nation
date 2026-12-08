@@ -101,10 +101,9 @@ export function readViewFromUrl(): DirectoryView {
   return view === "table" ? "table" : "map";
 }
 
-/** The Table's checked org ids; invalid entries are dropped. */
-export function readTableOrgIdsFromUrl(): number[] {
+function readIdList(name: string): number[] {
   if (typeof window === "undefined") return [];
-  const param = new URLSearchParams(window.location.search).get("orgs");
+  const param = new URLSearchParams(window.location.search).get(name);
   if (!param) return [];
   const ids = param
     .split(",")
@@ -113,9 +112,88 @@ export function readTableOrgIdsFromUrl(): number[] {
   return [...new Set(ids)];
 }
 
-/** Save the Table view and its checked orgs (replacing any Map state). */
-export function writeTableUrlState(orgIds: readonly number[]): void {
+/** The Table's checked org ids; invalid entries are dropped. */
+export function readTableOrgIdsFromUrl(): number[] {
+  return readIdList("orgs");
+}
+
+/** The Table's Positions and Roles checkboxes and filters. */
+export interface TableUrlOptions {
+  showPositions: boolean;
+  positionIds: readonly number[];
+  showOpen: boolean;
+  showRoles: boolean;
+  /** Roles at a level, e.g. "region.admin". */
+  roleKeys: readonly string[];
+  showOpenRoles: boolean;
+  showNearestRoles: boolean;
+}
+
+const DEFAULT_URL_OPTIONS: TableUrlOptions = {
+  showPositions: true,
+  positionIds: [],
+  showOpen: false,
+  showRoles: true,
+  roleKeys: [],
+  showOpenRoles: false,
+  showNearestRoles: false,
+};
+
+/**
+ * The Table's Positions and Roles settings: `hide=positions,roles` turns off
+ * either default-on checkbox, `positions` and `roles` list the checked ones,
+ * and `open=1` / `openRoles=1` / `nearest=1` turn on the show-more
+ * checkboxes.
+ */
+export function readTableOptionsFromUrl(): TableUrlOptions {
+  if (typeof window === "undefined") return DEFAULT_URL_OPTIONS;
+  const params = new URLSearchParams(window.location.search);
+  const hidden = new Set((params.get("hide") ?? "").split(","));
+  const roleKeys = [
+    ...new Set(
+      (params.get("roles") ?? "")
+        .split(",")
+        .filter((k) => /^[a-z]+\.[a-z]+$/.test(k)),
+    ),
+  ];
+  return {
+    showPositions: !hidden.has("positions"),
+    positionIds: readIdList("positions"),
+    showOpen: params.get("open") === "1",
+    showRoles: !hidden.has("roles"),
+    roleKeys,
+    showOpenRoles: params.get("openRoles") === "1",
+    showNearestRoles: params.get("nearest") === "1",
+  };
+}
+
+/**
+ * Save the Table view, its checked orgs, and its Positions and Roles settings
+ * (replacing any Map state).
+ */
+export function writeTableUrlState(
+  orgIds: readonly number[],
+  {
+    showPositions,
+    positionIds,
+    showOpen,
+    showRoles,
+    roleKeys,
+    showOpenRoles,
+    showNearestRoles,
+  }: TableUrlOptions = DEFAULT_URL_OPTIONS,
+): void {
   const params = new URLSearchParams({ view: "table" });
   if (orgIds.length > 0) params.set("orgs", orgIds.join(","));
+  const hidden = [
+    ...(showPositions ? [] : ["positions"]),
+    ...(showRoles ? [] : ["roles"]),
+  ];
+  if (hidden.length > 0) params.set("hide", hidden.join(","));
+  if (positionIds.length > 0) params.set("positions", positionIds.join(","));
+  if (showOpen) params.set("open", "1");
+  if (roleKeys.length > 0) params.set("roles", roleKeys.join(","));
+  if (showOpenRoles) params.set("openRoles", "1");
+  if (showNearestRoles) params.set("nearest", "1");
   window.history.replaceState(null, "", queryWithCommas(params));
 }

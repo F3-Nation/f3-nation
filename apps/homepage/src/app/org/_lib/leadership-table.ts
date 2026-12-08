@@ -1,31 +1,52 @@
-import type { LeaderEntry, Org, OrgType } from "./types";
+import { OrgType as ORG_TYPES } from "@acme/shared/app/enums";
+
+import type { LeaderEntry, Org, OrgType, PositionDef } from "./types";
 import { LAYER_TYPES, orgTypeRank } from "./org-chart";
 
 /** One table row: a person holding a position or role at an org. */
 export interface LeaderRow extends LeaderEntry {
   key: string;
   org: Org;
+  /**
+   * Set for a nearest role holder (Show nearest roles): the ancestor whose
+   * admin or editor this is, shown at `org` because `org` has none of its own.
+   */
+  via?: Org;
 }
 
 /**
- * A placeholder row for an org in the filtered scope that has nobody in a
- * position or role, so empty orgs show up instead of silently missing.
+ * A position an org can hold, or a role (admin, editor) it has, that nobody
+ * fills there (Show open positions, Show open roles).
  */
-export interface EmptyOrgRow {
+export interface OpenRow {
   key: string;
   org: Org;
-  empty: true;
+  kind: "position" | "role";
+  /** The position's name, or the role ("admin", "editor"). */
+  title: string;
+  open: true;
 }
 
-export type TableRow = LeaderRow | EmptyOrgRow;
+export type TableRow = LeaderRow | OpenRow;
 
-export function isEmptyOrgRow(row: TableRow): row is EmptyOrgRow {
-  return "empty" in row;
+export function isOpenRow(row: TableRow): row is OpenRow {
+  return "open" in row;
 }
 
-const rowTitle = (row: TableRow) => (isEmptyOrgRow(row) ? "" : row.title);
-const rowName = (row: TableRow) =>
-  isEmptyOrgRow(row) ? "" : (row.f3Name ?? "");
+/** A row for a person (not a placeholder). */
+export function isLeaderRow(row: TableRow): row is LeaderRow {
+  return !isOpenRow(row);
+}
+
+/** A nearest role holder borrowed from an ancestor (Show nearest roles). */
+export function isNearestRoleRow(
+  row: TableRow,
+): row is LeaderRow & { via: Org } {
+  return isLeaderRow(row) && row.via != null;
+}
+
+const rowTitle = (row: TableRow) => row.title;
+const rowName = (row: TableRow) => (isLeaderRow(row) ? (row.f3Name ?? "") : "");
 
 /** The checked orgs per layer; a missing or empty layer means "All". */
 export type LayerFilters = Partial<Record<OrgType, number[]>>;
@@ -41,6 +62,23 @@ export function getPresentLayers(orgById: Map<number, Org>): OrgType[] {
   const present = new Set<OrgType>();
   for (const org of orgById.values()) present.add(org.orgType);
   return LAYER_TYPES.filter((t) => present.has(t)).reverse();
+}
+
+/**
+ * Layers with an org filter, broadest first: the navigable layers present,
+ * then AO when any AO is present.
+ */
+export function getFilterLayers(orgById: Map<number, Org>): OrgType[] {
+  const layers = getPresentLayers(orgById);
+  const hasAo = [...orgById.values()].some((o) => o.orgType === "ao");
+  return hasAo ? [...layers, "ao"] : layers;
+}
+
+/** Every org level present in the data (Nation to AO), broadest first. */
+export function getPresentTypes(orgById: Map<number, Org>): OrgType[] {
+  const present = new Set<OrgType>();
+  for (const org of orgById.values()) present.add(org.orgType);
+  return ORG_TYPES.filter((t) => present.has(t)).reverse();
 }
 
 function parentOf(org: Org, orgById: Map<number, Org>): Org | undefined {
@@ -85,25 +123,26 @@ function compareDefault(a: TableRow, b: TableRow): number {
     a.org.name.localeCompare(b.org.name) ||
     // Keep two same-named orgs' rows apart.
     a.org.id - b.org.id ||
+    // An org's nearest role holders lead its rows.
+    Number(!isNearestRoleRow(a)) - Number(!isNearestRoleRow(b)) ||
     rowTitle(a).localeCompare(rowTitle(b)) ||
     rowName(a).localeCompare(rowName(b))
   );
 }
 
 /**
- * Rows for every leader at an org in one of `layers`, in the default order:
- * broadest level first, then org name (and id), title, and F3 name. Leaders
- * at orgs outside `orgById` or `layers` (AOs, nation, unknown) are dropped.
+ * Rows for every leader at an org in `orgById` (Nation to AO), in the default
+ * order: broadest level first, then org name (and id), title, and F3 name.
+ * Leaders at orgs outside `orgById` (unknown or inactive) are dropped.
  */
 export function buildRows(
   leaders: LeaderEntry[],
   orgById: Map<number, Org>,
-  layers: readonly OrgType[],
 ): LeaderRow[] {
   const rows: LeaderRow[] = [];
   for (const leader of leaders) {
     const org = orgById.get(leader.orgId);
-    if (!org || !layers.includes(org.orgType)) continue;
+    if (!org) continue;
     rows.push({
       ...leader,
       org,
@@ -115,7 +154,9 @@ export function buildRows(
 
 /**
  * Rows sorted by a column; ties (and no sort) keep the default order. Sorting
- * by PAX or Position/Role keeps empty-org rows last in either direction.
+ * by PAX keeps placeholder rows (empty orgs, open positions) last in either
+ * direction; sorting by Position/Role keeps empty-org rows last and sorts open
+ * positions by name with the rest.
  */
 export function sortRows<Row extends TableRow>(
   rows: Row[],
@@ -129,7 +170,7 @@ export function sortRows<Row extends TableRow>(
         ? rowName(row)
         : rowTitle(row);
   const emptyLast = (row: TableRow) =>
-    sort.column !== "org" && isEmptyOrgRow(row) ? 1 : 0;
+    sort.column === "pax" && !isLeaderRow(row) ? 1 : 0;
   const sign = sort.direction === "asc" ? 1 : -1;
   return [...rows].sort(
     (a, b) =>
@@ -249,29 +290,273 @@ export function checkOrg(
     : toggleLayerFilter(filters, org.id, layers, orgById);
 }
 
+/** The roles the Table lists, in filter order. */
+export const TABLE_ROLES = ["admin", "editor"] as const;
+
+/** A role at a level, as the Role filter picks it, e.g. "region.admin". */
+export function roleKey(orgType: OrgType, role: string): string {
+  return `${orgType}.${role}`;
+}
+
+/** Which of {@link TABLE_ROLES} a role title is, if any. */
+function roleOf(title: string): (typeof TABLE_ROLES)[number] | undefined {
+  const lower = title.toLowerCase();
+  return TABLE_ROLES.find((role) => lower.includes(role));
+}
+
+/** The Table's Positions and Roles checkboxes and filters. */
+export interface TableOptions {
+  /** Show position rows (filled, and open with `showOpen`). */
+  showPositions: boolean;
+  /** Checked position ids; none means "All". */
+  positionIds: readonly number[];
+  showOpen: boolean;
+  /** Show role rows (own, open with `showOpenRoles`, and nearest). */
+  showRoles: boolean;
+  /** Checked roles at a level ({@link roleKey}); none means "All". */
+  roleKeys: readonly string[];
+  showOpenRoles: boolean;
+  showNearestRoles: boolean;
+}
+
+export const DEFAULT_TABLE_OPTIONS: TableOptions = {
+  showPositions: true,
+  positionIds: [],
+  showOpen: false,
+  showRoles: true,
+  roleKeys: [],
+  showOpenRoles: false,
+  showNearestRoles: false,
+};
+
 /**
- * The rows in view. With filters set: rows at each scope org and the orgs
- * beneath it. With none: only rows at the broadest layer's orgs (e.g. sector
- * positions, without their children). Every org in view with no leader row
- * gets an {@link EmptyOrgRow}, in its default-order place.
+ * The positions `org` can hold: active ones at its level (or at no level)
+ * that every such org shares, that belong to the org itself, or — for an AO —
+ * that belong to its region, as the admin app assigns them.
+ */
+export function positionsForOrg(
+  org: Org,
+  positions: readonly PositionDef[],
+): PositionDef[] {
+  return positions.filter(
+    (p) =>
+      (p.orgType == null || p.orgType === org.orgType) &&
+      (p.orgId == null ||
+        p.orgId === org.id ||
+        (org.orgType === "ao" && p.orgId === org.parentId)),
+  );
+}
+
+/**
+ * The rows in view. With org filters set: rows at each scope org and the orgs
+ * beneath it, AOs included. With none: rows at the Nation org and the
+ * broadest layer's orgs (e.g. sector positions, without their children) —
+ * except that checked positions are listed at every org, and so are checked
+ * roles. Show Positions and Show Roles turn each kind of row on or off; the
+ * Position and Role filters keep only the checked ones. With Show open
+ * positions on, each org in view gets an {@link OpenRow} per position it can
+ * hold that nobody fills; with Show open roles on, one per role (admin,
+ * editor) nobody holds there, for the checked roles only when any are
+ * checked. With Show nearest roles on, each org in view
+ * missing a role (admin, editor) gets the holders of that role at its nearest
+ * ancestor that has any (rows with `via`), for the checked roles only when any
+ * are checked. An unfilled position shows only as an open row, so an org with
+ * nobody listed is missing unless Show open positions is on. All in the
+ * default order.
  */
 export function filterRows(
   rows: LeaderRow[],
   filters: LayerFilters,
   layers: readonly OrgType[],
   orgById: Map<number, Org>,
+  positions: readonly PositionDef[] = [],
+  {
+    showPositions,
+    positionIds,
+    showOpen,
+    showRoles,
+    roleKeys,
+    showOpenRoles,
+    showNearestRoles,
+  }: TableOptions = DEFAULT_TABLE_OPTIONS,
 ): TableRow[] {
   const scope = getScopeOrgs(filters, layers, orgById);
-  const inView = (org: Org) =>
-    scope.length === 0
-      ? org.orgType === layers[0]
-      : layers.includes(org.orgType) && inScope(org, scope, orgById);
-  const shown = rows.filter((row) => inView(row.org));
-  const filled = new Set(shown.map((row) => row.org.id));
-  const empty: EmptyOrgRow[] = [...orgById.values()]
-    .filter((org) => !filled.has(org.id) && inView(org))
-    .map((org) => ({ key: `empty-${org.id}`, org, empty: true }));
-  return [...shown, ...empty].sort(compareDefault);
+  const pickedPositions = new Set(positionIds);
+  const pickedRoles = new Set(roleKeys);
+  const inViewWhen = (picked: boolean) => (org: Org) =>
+    scope.length > 0
+      ? inScope(org, scope, orgById)
+      : picked || org.orgType === "nation" || org.orgType === layers[0];
+  const positionInView = inViewWhen(pickedPositions.size > 0);
+  const roleInView = inViewWhen(pickedRoles.size > 0);
+  const positionPicked = (id: number) =>
+    pickedPositions.size === 0 || pickedPositions.has(id);
+  const rolePicked = (org: Org, role: string) =>
+    pickedRoles.size === 0 || pickedRoles.has(roleKey(org.orgType, role));
+
+  const filledAt = new Map<number, Set<number>>();
+  const rolesAt = new Map<number, LeaderRow[]>();
+  for (const row of rows) {
+    if (row.kind === "role") {
+      const list = rolesAt.get(row.org.id) ?? [];
+      list.push(row);
+      rolesAt.set(row.org.id, list);
+      continue;
+    }
+    let ids = filledAt.get(row.org.id);
+    if (!ids) filledAt.set(row.org.id, (ids = new Set()));
+    ids.add(row.id);
+  }
+  const holders = (org: Org, role: string) =>
+    (rolesAt.get(org.id) ?? []).filter((r) => roleOf(r.title) === role);
+
+  /** The holders of `role` at `org`'s nearest ancestor that has any. */
+  const nearestHolders = (org: Org, role: string): LeaderRow[] => {
+    const seen = new Set([org.id]);
+    for (
+      let cur = parentOf(org, orgById);
+      cur && !seen.has(cur.id);
+      cur = parentOf(cur, orgById)
+    ) {
+      seen.add(cur.id);
+      const found = holders(cur, role);
+      if (found.length > 0) {
+        const via = cur;
+        return found.map((holder) => ({
+          ...holder,
+          org,
+          orgId: org.id,
+          via,
+          key: `via-${org.id}-${holder.key}`,
+        }));
+      }
+    }
+    return [];
+  };
+
+  const shown = rows.filter((row) =>
+    row.kind === "position"
+      ? showPositions && positionInView(row.org) && positionPicked(row.id)
+      : showRoles &&
+        roleInView(row.org) &&
+        rolePicked(row.org, roleOf(row.title) ?? row.title),
+  );
+
+  const extra: TableRow[] = [];
+  for (const org of orgById.values()) {
+    if (showPositions && showOpen && positionInView(org)) {
+      for (const position of positionsForOrg(org, positions)) {
+        if (!positionPicked(position.id)) continue;
+        if (filledAt.get(org.id)?.has(position.id)) continue;
+        extra.push({
+          key: `open-${org.id}-${position.id}`,
+          org,
+          kind: "position",
+          title: position.name,
+          open: true,
+        });
+      }
+    }
+    if (showRoles && showOpenRoles && roleInView(org)) {
+      for (const role of TABLE_ROLES) {
+        if (!rolePicked(org, role) || holders(org, role).length > 0) continue;
+        extra.push({
+          key: `open-role-${org.id}-${role}`,
+          org,
+          kind: "role",
+          title: role,
+          open: true,
+        });
+      }
+    }
+    if (showRoles && showNearestRoles && roleInView(org)) {
+      for (const role of TABLE_ROLES) {
+        if (!rolePicked(org, role) || holders(org, role).length > 0) continue;
+        extra.push(...nearestHolders(org, role));
+      }
+    }
+  }
+  return [...shown, ...extra].sort(compareDefault);
+}
+
+/** A checkable tier of options under a level, e.g. its SLT or its Roles. */
+interface OptionTier<Id> {
+  label: string;
+  options: { id: Id; name: string }[];
+}
+
+/** One level's heading in the Position or Role filter, with its tier. */
+export interface LevelOptions<Id> {
+  /** The level's display label, or "All levels". */
+  label: string;
+  tiers: OptionTier<Id>[];
+}
+
+/**
+ * The Position filter's options: a heading per level in org order (positions
+ * at no level first), each with an **SLT** tier — its positions by name, a
+ * shared position before org-owned ones of the same name, an org-owned
+ * position's name ending with its org's name in parentheses.
+ */
+export function positionOptionGroups(
+  positions: readonly PositionDef[],
+  orgById: Map<number, Org>,
+  levelLabel: (orgType: OrgType) => string,
+): LevelOptions<number>[] {
+  const levels: (OrgType | null)[] = [null, ...[...ORG_TYPES].reverse()];
+  return levels.flatMap((level) => {
+    const slt = positions
+      .filter((p) => p.orgType === level)
+      .map((p) => {
+        const owner = p.orgId == null ? undefined : orgById.get(p.orgId);
+        return {
+          id: p.id,
+          name: owner ? `${p.name} (${owner.name})` : p.name,
+          base: p.name,
+          own: p.orgId == null ? 0 : 1,
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.base.localeCompare(b.base) ||
+          a.own - b.own ||
+          a.name.localeCompare(b.name) ||
+          a.id - b.id,
+      )
+      .map(({ id, name }) => ({ id, name }));
+    if (slt.length === 0) return [];
+    return [
+      {
+        label: level == null ? "All levels" : levelLabel(level),
+        tiers: [{ label: "SLT", options: slt }],
+      },
+    ];
+  });
+}
+
+/**
+ * The Role filter's options: a heading per level in `types` (broadest first),
+ * each with a **Roles** tier (Admin, Editor) whose ids are {@link roleKey}s.
+ */
+export function roleOptionGroups(
+  types: readonly OrgType[],
+  levelLabel: (orgType: OrgType) => string,
+): LevelOptions<string>[] {
+  return [...ORG_TYPES]
+    .reverse()
+    .filter((level) => types.includes(level))
+    .map((level) => ({
+      label: levelLabel(level),
+      tiers: [
+        {
+          label: "Roles",
+          options: TABLE_ROLES.map((role) => ({
+            id: roleKey(level, role),
+            name: role[0]!.toUpperCase() + role.slice(1),
+          })),
+        },
+      ],
+    }));
 }
 
 /** Every checked org id, broadest layer first (for the URL). */
@@ -319,7 +604,7 @@ export function mapFocusOrgId(
 export interface OrgGroup {
   org: Org;
   rows: TableRow[];
-  /** True when the org has nobody listed (its only row is a placeholder). */
+  /** True when the org has nobody listed (only open-position rows). */
   empty: boolean;
 }
 
@@ -328,12 +613,14 @@ export function groupRowsByOrg(rows: readonly TableRow[]): OrgGroup[] {
   const groups = new Map<number, OrgGroup>();
   for (const row of rows) {
     const group = groups.get(row.org.id);
-    if (group) group.rows.push(row);
-    else
+    if (group) {
+      group.rows.push(row);
+      if (isLeaderRow(row)) group.empty = false;
+    } else
       groups.set(row.org.id, {
         org: row.org,
         rows: [row],
-        empty: isEmptyOrgRow(row),
+        empty: !isLeaderRow(row),
       });
   }
   return [...groups.values()];

@@ -1,11 +1,10 @@
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 
 import type { TableRow } from "./leadership-table";
-import { isEmptyOrgRow } from "./leadership-table";
+import { isOpenRow } from "./leadership-table";
 
-/** Shown in place of a PAX and a title for an org with nobody listed. */
+/** Shown in place of a PAX for an open position. */
 export const NO_PAX_LISTED = "NO PAX LISTED";
-export const NO_POSITIONS_FILLED = "NO POSITIONS FILLED";
 
 const HEADERS = [
   "Org",
@@ -35,12 +34,17 @@ export function leadershipCsv(rows: readonly TableRow[]): string {
       [
         row.org.name,
         orgTypeDisplay[row.org.orgType].label,
-        ...(isEmptyOrgRow(row)
-          ? [NO_PAX_LISTED, null, NO_POSITIONS_FILLED, null]
+        ...(isOpenRow(row)
+          ? [
+              NO_PAX_LISTED,
+              null,
+              row.title,
+              row.kind === "position" ? "Position" : "Role",
+            ]
           : [
               row.f3Name ?? "Unknown",
               row.homeRegionName,
-              row.title,
+              row.via ? `${row.title} (via ${row.via.name})` : row.title,
               row.kind === "position" ? "Position" : "Role",
             ]),
       ]

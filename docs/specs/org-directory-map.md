@@ -42,7 +42,8 @@ unpopulated tier for one branch requires no per-level code.
     server-side AO search), `types.ts`
   - `packages/api/src/router/org-chart/index.ts` (`publicReadProcedure` REST
     reads: `all`, `byId`, `byLocation` for AO location details, `aos`
-    for AO name search, and `leadership` for the Table view)
+    for AO name search, and `leadership` plus `leadershipAos` for the Table
+    view)
   - `@acme/shared/app/enums` (`OrgType`),
     `@acme/shared/app/org-hierarchy` (`orgTypeDisplay`, `orgTypeRank`)
 
@@ -77,10 +78,25 @@ unpopulated tier for one branch requires no per-level code.
   selections.
 - As a **visitor in the Table view**, I want to clear all my filter selections
   at once when any are selected.
-- As a **visitor in the Table view**, when I select one or more parent orgs, I
-  want their child orgs that have no positions listed to appear too, marked
-  "NO PAX LISTED" and "NO POSITIONS FILLED" in a distinct style, so I can see
-  where leadership is missing.
+- As a **visitor in the Table view**, I want every row to name a position or
+  role, never a "NO POSITION FILLED" placeholder: a position nobody fills is
+  an open position, shown only when I turn on "Show open positions", so I can
+  see where leadership is missing.
+- As a **visitor in the Table view**, I want "Show Positions" and "Show
+  Roles" checkboxes, both on by default, to list or hide each kind of row,
+  each with its own filter that shows only while it is on: a **Position**
+  filter listing every position from Nation down to the AO, in org order and
+  then by name, under each level an **SLT** tier (the Shared Leadership
+  Team's positions, e.g. Sector Q, Growth Q, IT Q) checkable as a whole; and
+  a **Role** filter listing each level's **Roles** (Admin, Editor).
+- As a **visitor in the Table view**, I want a "Show nearest roles" option
+  that, for orgs missing an admin or an editor, lists that role's holders at
+  the nearest org above them, showing which org each holder really belongs
+  to and which org rolls up to it.
+- As a **visitor in the Table view**, I want a "Show open positions" option,
+  off by default: when on, every open position at each org in view gets a
+  row with "NO PAX LISTED" and the position's name; when off, only positions
+  with PAX in them are listed.
 - As a **visitor on the Map view**, I want the breadcrumb directly above the
   search box.
 - As a **visitor on desktop**, I want the Map / Table toggle at the top right
@@ -91,7 +107,7 @@ unpopulated tier for one branch requires no per-level code.
   positions open, the rest closed, with an arrow showing each org's state.
 - As a **visitor in the Table view** with no filters selected (opened directly,
   or switched from the Map with nothing selected), I want to see only the
-  sector positions, without their child orgs.
+  Nation and sector positions, without their child orgs.
 - As a **visitor (no account)**, I want to browse F3's sectors, areas, and
   regions on a map so that I can understand how F3 is organized geographically.
 - As a **PAX looking for a leader**, I want to open a region and see its
@@ -140,7 +156,9 @@ unpopulated tier for one branch requires no per-level code.
   the Map opens on the checked org in the **narrowest** filter that has
   **exactly one** checked org, at that org's default level and fit (e.g. one
   sector, one territory, and three areas → the territory; one region → that
-  region). When no filter has exactly one checked org, the Map opens at Nation.
+  region). The AO filter is not used for this: the Map can't open on an AO, so
+  one checked AO opens its region (when that is the only region checked).
+  When no filter has exactly one checked org, the Map opens at Nation.
 - **AC-35** — GIVEN the Map view WHEN the visitor drills, pans, or zooms THEN
   the URL keeps the selection (`?level=` / `?org=`, AC-8) plus the center and
   zoom as `?at=<lat>,<lng>,<zoom>` (5 decimals), rewritten after each move
@@ -150,21 +168,31 @@ unpopulated tier for one branch requires no per-level code.
   the active layer button. An `?at=` that is malformed or out of
   range (latitude beyond ±90, longitude beyond ±180, zoom outside 2–20) is
   ignored and the default fit applies.
-- **AC-36** — GIVEN the Table view THEN the URL holds `?view=table` and the
-  checked org ids as `?orgs=<id>,<id>,…` (broadest layer first), rewritten on
-  every filter change without adding history entries; WHEN the page is
-  refreshed THEN the Table view reopens with the same orgs checked. Ids that
-  are invalid, unknown, or outside the Table's layers are ignored, and a
-  listed org's ancestors are checked as in AC-27. Sort order is not kept.
+- **AC-36** — GIVEN the Table view THEN the URL holds `?view=table`, the
+  checked org ids as `?orgs=<id>,<id>,…` (broadest layer first), the checked
+  position ids as `&positions=<id>,…` and roles as `&roles=<level>.<role>,…`
+  (e.g. `region.admin`, AC-42), `&hide=positions`, `&hide=roles`, or
+  `&hide=positions,roles` while Show Positions or Show Roles is off (AC-42),
+  `&open=1` while Show open positions is on (AC-43), `&openRoles=1` while
+  Show open roles is on (AC-48), and `&nearest=1` while Show nearest roles is
+  on (AC-44), rewritten
+  on every change without adding history entries; WHEN the page is refreshed
+  THEN the Table view reopens with the same orgs, positions, and roles
+  checked and the same settings. Ids
+  that are invalid, unknown, or outside the Table's layers are ignored, and a
+  listed org's ancestors are checked as in AC-27. Switching to the Map and
+  back keeps the Position and Role filters and their pinned checkboxes (AC-42)
+  as they were (the org filters follow AC-33). Sort order is not kept.
   Because the view and selections come from the URL, `/org` renders in the
   browser only (a spinner shows until it loads).
 
 ### Table view
 
-- **AC-26** — GIVEN the Table view WHEN it loads THEN the orgs and all
-  leadership are fetched in a single request (AC-30) and the table lists one
-  row per person per position or role held at a navigable-layer org (sector,
-  territory, area, region — never nation or AO). Unlike the Map, the Table
+- **AC-26** — GIVEN the Table view WHEN it loads THEN the orgs from Nation to
+  region and their leadership are fetched in a single request (AC-30), and
+  AOs only for the regions checked (AC-46); the table lists one row per
+  person per position or role held at a table org: Nation, every navigable
+  layer (sector, territory, area, region), and the AOs of checked regions. Unlike the Map, the Table
   includes orgs with no active locations, so leaders at an org nobody meets at
   yet are still listed. The columns are, in order: **Org** — the
   org's name followed by its level in parentheses (the org type's display
@@ -173,10 +201,15 @@ unpopulated tier for one branch requires no per-level code.
   "Gator (Coral Gables)" (the parentheses are omitted when the person has no
   active home region); and **Position/Role** — the position or role
   title with a tag saying whether it is a position or a role. Roles are limited to the same visible roles as the info panel (admin,
-  editor). Rows are ordered broadest level first, then org name (orgs that
-  share a name stay apart), then title, then F3 name.
+  editor). Rows are ordered broadest level first (Nation first, AOs last),
+  then org name (orgs that share a name stay apart), then title, then F3 name.
+  There is no Nation filter; AOs have their own filter while a region is
+  checked (AC-27, AC-46) and appear as the orgs beneath a checked region
+  (AC-28).
 - **AC-27** — GIVEN the Table view THEN there is one multi-select filter per
-  present navigable layer, broadest first, each showing "All" when nothing is
+  present navigable layer, plus one for AOs while at least one region is
+  checked (AC-46), broadest first (Sector, Territory, Area, Region, AO), each
+  showing "All" when nothing is
   chosen, the org's name when one is, and "N selected" otherwise. Opening a
   filter shows a search box that narrows its options by name and a checkbox
   per option. A filter's options are only the orgs of that layer inside the
@@ -190,31 +223,137 @@ unpopulated tier for one branch requires no per-level code.
   tabbing past its last option) or clicking outside closes it.
 - **AC-39** — GIVEN the Table view with no filter set (opened directly by
   URL, switched from the Map with nothing selected, or after Clear filters)
-  THEN it lists only positions and roles at broadest-layer orgs (sectors),
-  without their child orgs, with a placeholder row (AC-38) for each sector
-  that has nobody listed.
+  THEN it lists only positions and roles at the Nation org and the
+  broadest-layer orgs (sectors), without their child orgs — except that
+  positions checked in the Position filter, and roles checked in the Role
+  filter, are listed at every org (AC-42).
 - **AC-28** — GIVEN one or more filters THEN the table shows rows for each
-  chosen org that has no chosen descendant, plus every org beneath it (e.g.
-  North Carolina and Florida chosen with only the Western NC area → rows in
-  Western NC and in all of Florida), with a count of shown rows; WHEN no rows
-  match THEN it says "No positions or roles match these filters."
-- **AC-38** — GIVEN one or more filters THEN every navigable-layer org in view
-  (AC-28) with no position or role holder gets one placeholder row in its
-  default-order place: the Org column as usual, PAX reading **NO PAX LISTED**
-  (with an empty dashed avatar), and Position/Role reading **NO POSITIONS
-  FILLED**. Placeholder rows are visually distinct from people rows (tinted
-  background, muted italic uppercase labels). The count reads "N positions and
-  roles · M orgs with no positions filled" (the second part only when M > 0;
-  N counts people rows only). Sorting by PAX or Position/Role keeps
-  placeholder rows after people rows in either direction; sorting by Org sorts
-  them with the rest. With no filter set, the same applies to the sectors in
-  view (AC-39). Download
-  CSV (AC-32) includes them with PAX "NO PAX LISTED", Position/Role "NO
-  POSITIONS FILLED", and blank Home Region and Type.
+  chosen org that has no chosen descendant, plus every org beneath it, down
+  to regions, and the AOs of checked regions (AC-46) (e.g. North Carolina and
+  Florida chosen with only the Western NC area → rows in Western NC and in
+  all of Florida, down to their regions; check the Boone region too → Boone's
+  AOs as well), with a count of shown rows; WHEN no rows match THEN it says "No positions or roles
+  match these filters."
+- **AC-38** — GIVEN the Table view THEN every row names a position or role:
+  there is no per-org placeholder row, and Position/Role never reads "NO
+  POSITION FILLED". A position nobody fills at an org is an open position
+  (AC-43), shown only while **Show open positions** is on. So an org in view
+  with nobody listed has no rows unless Show open positions is on (then it
+  shows its open positions), Show open roles (AC-48) or Show nearest roles
+  (AC-44) gives it rows. The count reads "N positions · K open positions · M
+  roles · L open roles · J nearest roles":
+  the positions part while Show Positions is on, the roles part while Show
+  Roles is on, and the open and nearest parts only when above 0; with both
+  off it reads "Turn on Show Positions or Show Roles".
+- **AC-42** — GIVEN the Table view THEN a second line below the org filters
+  holds just two filters, **Position** and **Role**, then Clear filters
+  (AC-37). Each label ends with a "\*" that, on hover, focus or tap, shows a
+  note, as on the Region label (AC-46): Position "Filter by Org SLTs,
+  Positions and show open positions"; Role "Filter by Org, Roles, show open
+  roles and nearest roles". Each filter's popup pins two checkboxes at its top, above its
+  search box and options, unaffected by search: the Position filter pins
+  **Show Positions** (checked by default) then **Show open positions**
+  (AC-43); the Role filter pins **Show Roles** (checked by default), **Show
+  open roles** (AC-48), then **Show nearest roles** (AC-44). WHEN Show Positions is unchecked THEN no
+  position rows (filled or open) show, the Position button reads "Hidden",
+  and the rest of its popup (Show open positions, search, options, Clear) is
+  greyed out and disabled; WHEN Show Roles is unchecked THEN likewise for
+  role rows (own, open or nearest) and the Role filter. While the search box is
+  disabled, opening the popup focuses its first pinned checkbox. Disabled
+  settings keep their values for when they are enabled again.
+  - The **Position** filter lists positions only, grouped under a heading per
+    level in org order — Nation, Sector, Territory, Area, Region, and AO
+    only while a region is checked (AC-46) (positions not tied to a level
+    under "All levels", first) — each with an
+    **SLT** (Shared Leadership Team) tier: every active position an org at
+    that level can hold, filled or not, by name. A position that belongs to
+    one org only is labelled with that org's name in parentheses, e.g. "Comz
+    Q (Boone)", and sorts after the shared positions of the same name.
+  - The **Role** filter lists roles only: a heading per level present (AO
+    only while a region is checked, AC-46), each
+    with a **Roles** tier of Admin and Editor, meaning those role holders at
+    orgs of that level. Roles are technical support, not part of the SLT.
+
+  In both, each tier has its own checkbox: checking it checks every option
+  under it, unchecking it unchecks them all, and it shows as partly checked
+  when only some are. Like the org filters the button shows "All", the
+  option's name, or "N selected"; a search box narrows options by name
+  (tiers and headings with no match hide); there is a Clear action and the
+  same Escape/blur behaviour (AC-27). WHEN positions are checked THEN only
+  those positions' rows show, and WHEN roles are checked THEN only those
+  roles at their levels show; each filter narrows its own kind of row only.
+  WHEN no org filter is set THEN checked positions (or roles) are listed at
+  every org, nationwide (e.g. checking Region SLT "Nant'an" lists every
+  region's Nant'an; checking Region Roles "Admin" lists every region admin),
+  while the other kind stays at the Nation and sector orgs (AC-39). Neither
+  filter narrows the org filters' options, and Clear filters (AC-37) also
+  clears both.
+
+- **AC-43** — GIVEN the Table view THEN a **Show open positions** checkbox
+  pinned in the Position filter under Show Positions, unchecked by default,
+  and disabled while Show Positions is off (AC-42). WHEN it is checked THEN every
+  org in view gets one **open-position row** per position the org can hold
+  that nobody fills there: the Org column as usual, PAX reading **NO PAX
+  LISTED** (with the empty dashed avatar), and Position/Role showing the
+  position's name with its Position tag, in a placeholder style (tinted
+  background, muted italic uppercase "NO PAX LISTED").
+  A position an org can hold is an active position at the org's level, or at
+  no level, that is shared by every org (no org of its own), belongs to that
+  org, or — for an AO — belongs to the AO's region. With positions checked
+  in the Position filter, only those positions' open rows show. Open rows
+  sit in their
+  default-order place (by title among that org's rows), sort by PAX after
+  people rows in either direction, and sort by Position/Role with the rest.
+  The count adds "· K open positions" when K > 0. WHEN it is unchecked THEN
+  no open-position rows show. Download CSV includes open rows with PAX "NO
+  PAX LISTED", blank Home Region, the position's name, and Type "Position".
+- **AC-48** — GIVEN the Table view THEN a **Show open roles** checkbox pinned
+  in the Role filter between Show Roles and Show nearest roles, unchecked by
+  default, and disabled while Show Roles is off (AC-42). WHEN it is checked
+  THEN every org in view gets one **open-role row** per role (admin, editor)
+  nobody holds there, for the roles checked in the Role filter only when any
+  are: the Org column as usual, PAX reading **NO PAX LISTED**, and
+  Position/Role showing the role with its Role tag, in the same placeholder
+  style as open positions (AC-43), and sorted the same way. The count adds
+  "· L open roles" when L > 0. It works alongside Show nearest roles: an org
+  missing an admin can show both its open admin row and the nearest admins
+  (AC-44). WHEN it is unchecked THEN no open-role rows show. Download CSV
+  includes them with PAX "NO PAX LISTED", blank Home Region, the role, and
+  Type "Role".
+- **AC-44** — GIVEN the Table view THEN a **Show nearest roles** checkbox
+  pinned in the Role filter under Show Roles, unchecked by default, and
+  disabled while Show Roles is off (AC-42). It concerns roles only — admins and editors — never
+  positions. WHEN it is checked THEN, for each role (admin, editor) on its
+  own, every org in view with no holder of that role gets that role's
+  holders at its nearest ancestor (up to and including Nation) that has any
+  (e.g. an org with an editor but no admin borrows only the nearest admin).
+  With roles checked in the Role filter, only the checked roles at the org
+  in view's level roll up. Each is one row, as a people row (avatar, F3
+  name, home region) on a light-blue tint (the open-position rows' tan, in
+  blue), whose Position/Role reads the role ("admin" or "editor") with its
+  Role tag followed by "via <ancestor> (<level>)" in muted text, e.g. "admin
+  ROLE via F3 Nation (Nation)". Its Org column shows the holder's own org
+  and level (e.g. "F3 Nation (Nation)") with the org in view on a second line
+  after a ↖ arrow ("rolls up to the nearest <role>", also given as its
+  tooltip and screen-reader text), e.g. "↖ Antartica (AO)". No other row
+  (positions, open positions, the org's own roles) gets the arrow. In the
+  default order they lead the org in view's rows; otherwise they sort like
+  other people rows (sorting by Org uses the org in view); and they add "·
+  J nearest roles" to the count when J > 0. On portrait phones (AC-41) they
+  sit under the org in view's section. Download CSV includes them with
+  Position/Role "<role> (via <ancestor>)" and Type "Role". WHEN it is
+  unchecked THEN no such rows show.
 - **AC-29** — GIVEN the Table view's search box WHEN the visitor types THEN it
-  suggests matching sectors, territories, areas, and regions (no AOs); WHEN the
-  visitor selects one THEN that org is checked exactly as if it had been
-  checked in its filter.
+  suggests matching sectors, territories, areas, and regions (up to 8), and,
+  separately below them under an **AOs** heading, matching AOs with each AO's
+  region beneath its name; when both groups have matches the first is headed
+  **Orgs**. AOs are searched on the server, as on the Map
+  (`/org-chart/aos`: AOs with an active event), since the Table loads AOs only
+  per region (AC-46). The placeholder lists AOs among the levels. WHEN the
+  visitor selects an org THEN it is checked exactly as if it had been checked
+  in its filter; WHEN they select an AO THEN its region is checked (loading
+  its AOs) and then the AO itself. Enter picks the first org match, or the
+  first AO match when no org matches.
 - **AC-31** — GIVEN the Table view THEN each column header (Org, PAX,
   Position/Role) is a sort button: the first click sorts ascending by that
   column (Org by org name, PAX by F3 name, Position/Role by title), the second
@@ -223,11 +362,17 @@ unpopulated tier for one branch requires no per-level code.
   sortable; the sorted header replaces it with its direction (▲ or ▼) and
   exposes it via `aria-sort`; ties keep the
   default order.
-- **AC-37** — GIVEN the Table view WHEN at least one filter has a checked org
-  THEN a **Clear filters** button shows beside the filters; WHEN the visitor
-  clicks it THEN every filter returns to "All", the table lists the sector
-  rows (AC-39), the URL drops its `orgs` (AC-36), and the button hides. It is
-  hidden while no filter is set. Each filter's own Clear works as in AC-27.
+- **AC-37** — GIVEN the Table view WHEN at least one filter has a checked
+  org, position or role, or a pinned checkbox (AC-42–AC-44, AC-48) is off
+  its default, THEN a **Clear filters** button shows beside the filters;
+  WHEN the visitor clicks it THEN every filter, the Position and Role filters
+  (AC-42) included, returns to "All", every pinned checkbox returns to its
+  default (Show Positions and Show Roles checked; Show open positions, Show
+  open roles and Show nearest roles unchecked), the table lists the Nation
+  and sector rows (AC-39), the URL drops its `orgs`, `positions`, `roles`,
+  `hide`, `open`, `openRoles` and `nearest` (AC-36), and the button hides.
+  It is hidden while everything is at its default. Each filter's own Clear
+  works as in AC-27.
 - **AC-41** — GIVEN the Table view on a portrait phone (the same viewports
   as AC-23's phone layout) THEN the filters stack in one column (search, then
   one filter per row, then Clear filters), and in place of the table the rows
@@ -237,16 +382,18 @@ unpopulated tier for one branch requires no per-level code.
   toggles on tap (`aria-expanded`). Inside an open section each person is one
   line: avatar, F3 name, home region in parentheses, then the position/role
   title and its Position/Role tag, cut short with an ellipsis rather than
-  wrapping. An org with nobody listed shows one placeholder line, "NO PAX
-  LISTED · NO POSITIONS FILLED", in the AC-38 style. When the rows load or the
-  filters change, the first org with anyone listed is open and all others are
-  closed. The count and Clear filters (AC-37) work as on desktop; Download CSV
+  wrapping. An open position (AC-43) shows one line, "NO PAX LISTED" then the
+  position's name and its Position tag, in the AC-43 placeholder style; a nearest role (AC-44) is a person line on the light-blue tint whose
+  title ends with "via <ancestor>". The Position and Role filters (AC-42)
+  stack after the org filters, before Clear filters. When the rows load or the filters change, the first
+  org with anyone listed is open and all others are closed. The count and Clear filters (AC-37) work as on desktop; Download CSV
   (AC-32) and the column sort (AC-31) are not shown. Landscape phones and wider
   screens keep the table.
 - **AC-32** — GIVEN the Table view WHEN the visitor clicks **Download CSV**
   THEN the browser saves `f3-positions-and-roles-YYYY-MM-DD.csv` (the local
-  date) containing exactly the rows currently shown — the current filter
-  selections applied, in the current sort order — with no extra request. The
+  date) containing exactly the rows in view on every page (AC-45) — the
+  current filter selections applied, in the current sort order — with no
+  extra request. The
   columns are, in order: Org (name), Level (e.g. Region), PAX (F3 name, or
   "Unknown"), Home Region (blank when none), Position/Role (title), and Type
   (Position or Role). The file is UTF-8 with a byte-order mark and CRLF line
@@ -255,6 +402,36 @@ unpopulated tier for one branch requires no per-level code.
   prefixed with an apostrophe so spreadsheet apps don't run it as a formula.
   The button is disabled when no rows match, and is not shown on portrait
   phones (AC-41).
+- **AC-45** — GIVEN the Table view with rows in view THEN they are shown a
+  page at a time, as in the Admin app: below the table (or the portrait-phone
+  accordion, AC-41) a footer has first (`<<`), previous (`<`), "Page n of m", next
+  (`>`) and last (`>>`) buttons, "Showing a–b of N rows", and a **Page size**
+  select of 10, 20 (the default), 50 or 100. First and previous are disabled
+  on page 1, next and last on the last page. Only the current page's rows are
+  rendered; the count (AC-38) and Download CSV (AC-32) cover every page. WHEN
+  the filters, the pinned checkboxes (AC-42–AC-44) or the sort change THEN it
+  returns to page 1. WHEN the page size changes THEN the page holding the
+  previous page's first row is shown. The page and page size are not kept in
+  the URL. The footer is hidden when no rows match. Paging limits what is
+  drawn, not what is downloaded: rows down to regions load in one request
+  (AC-30) and AO rows per checked region (AC-46).
+- **AC-46** — GIVEN the Table view THEN AOs load only for checked regions, to
+  keep the first load small: with no region checked there is no AO filter, no
+  AO rows, and no AO level in the Position or Role filter. The Region label
+  reads "Region \*"; hovering, focusing or tapping the \* shows "Choose a region or
+  regions to load AO positions". Tapping the \* again, tapping elsewhere, Escape, or moving focus away closes the note; on touch screens, where nothing hovers, a tap is how it opens. WHEN one or more regions are checked THEN
+  the AOs of the newly checked ones are fetched in one request (AC-47) while
+  the count line adds "· Loading AOs…"; once loaded, the AO filter appears
+  after Region on the first line, the Position and Role filters gain an AO
+  level (AO positions, including ones owned by the region or one of its AOs,
+  and AO Admin/Editor), and those AOs' rows show (AC-28). Unchecking a region
+  hides its AOs again; checking it again reuses what was loaded, with no new
+  request. WHEN the request fails THEN the count line says "Couldn't load
+  AOs; check the region again to retry", and checking the region again
+  retries. A link or URL naming AOs (AC-36) checks their regions first, then
+  the AOs once loaded; AO positions or roles picked while no region is
+  checked are set aside, not shown, and return when the region is checked
+  again.
 
 ### Navigation & drill-down (depth-agnostic)
 
@@ -386,7 +563,8 @@ unpopulated tier for one branch requires no per-level code.
 - **AC-15** — GIVEN the org-chart endpoints are `publicReadProcedure` WHEN
   any caller, with or without a credential, calls `GET /v1/org-chart`,
   `GET /v1/org-chart/{orgId}`, `GET /v1/org-chart/location/{locationId}`,
-  `GET /v1/org-chart/aos`, or `GET /v1/org-chart/leadership` THEN it receives
+  `GET /v1/org-chart/aos`, `GET /v1/org-chart/leadership`, or
+  `GET /v1/org-chart/leadership/aos` THEN it receives
   the directory data, and requests are subject to the per-IP rate limit. The
   homepage client sends the `client` header, and a role-less Bearer key only
   when `NEXT_PUBLIC_ORG_MAP_API_KEY` is set.
@@ -401,13 +579,23 @@ unpopulated tier for one branch requires no per-level code.
   (records sharing coordinates merge, taking the max AO count).
 - **AC-30** — GIVEN the leadership endpoint WHEN the client calls
   `GET /v1/org-chart/leadership` THEN it returns, in one response, every
-  active org that is not an AO and whose ancestors are all active, whether or
-  not it has active locations (id, name, type, parent id), and every position
+  active non-AO org whose ancestors are all active, Nation included, whether
+  or not it has active locations (id, name, type, parent id); every active
+  position those orgs can hold (id, name, level or null, owning org id or
+  null) — none at AO level, and none owned by an org not listed; and every position
   holder (active positions) and role holder at those orgs, each with its org
   id, kind (position or role), title, user id, F3 name, avatar URL, and home
   region name (null when the user has no home region or it is inactive);
   inactive orgs, orgs under an inactive ancestor, and inactive users are
   excluded.
+- **AC-47** — GIVEN the AO leadership endpoint WHEN the client calls
+  `GET /v1/org-chart/leadership/aos?regionIds=<id>&regionIds=<id>…` (1 to
+  1000 regions) THEN it returns, in the same shape as AC-30, the active AOs
+  of those regions (none for an inactive region or one under an inactive
+  ancestor); the active AO-level positions shared by every AO or owned by one
+  of those regions or AOs; and every position and admin/editor role holder
+  at those AOs, with the same exclusions as AC-30. No regions, or more than
+  1000, is a validation error.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -417,11 +605,11 @@ them directly with no credential, plus a `client` header. The static bundle
 carries an API key only when `NEXT_PUBLIC_ORG_MAP_API_KEY` is set, and then
 only a role-less one: anything in it is visible in devtools.
 
-| Action                                                                                                             | Allowed                       | Explicitly denied                      |
-| ------------------------------------------------------------------------------------------------------------------ | ----------------------------- | -------------------------------------- |
-| Browse the directory map, search, view details                                                                     | Everyone, anonymous included  | —                                      |
-| Call `GET /v1/org-chart[/{id}]`, `/org-chart/location/{id}`, `/org-chart/aos`, or `/org-chart/leadership` directly | Everyone, anonymous included  | —                                      |
-| Create / edit / delete any org data here                                                                           | No one (feature is read-only) | All callers (no write endpoints exist) |
+| Action                                                                                                                                          | Allowed                       | Explicitly denied                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------- |
+| Browse the directory map, search, view details                                                                                                  | Everyone, anonymous included  | —                                      |
+| Call `GET /v1/org-chart[/{id}]`, `/org-chart/location/{id}`, `/org-chart/aos`, `/org-chart/leadership`, or `/org-chart/leadership/aos` directly | Everyone, anonymous included  | —                                      |
+| Create / edit / delete any org data here                                                                                                        | No one (feature is read-only) | All callers (no write endpoints exist) |
 
 All callers are subject to the in-memory per-IP rate limit (~500 req/min per
 instance in production) — a per-instance limit, not a global cap.
@@ -476,11 +664,47 @@ caller.
     opens on the territory. Zoom the Map and refresh: the same territory opens
     at the same zoom. Refresh on the Table: the same filters stay checked
     (AC-33–AC-36).
-11. In the Table, pick a territory where some areas or regions have no
-    position holders: each such org appears once with "NO PAX LISTED" and
-    "NO POSITIONS FILLED" in the placeholder style, the count adds "· M orgs
-    with no positions filled", sorting by PAX keeps them last, and the CSV
-    includes them; clearing the filters removes them (AC-38).
+11. In the Table, pick a territory where some areas, regions or AOs have no
+    position holders: those orgs don't appear, and no row reads "NO
+    POSITION FILLED"; check Show open positions and they appear with a "NO
+    PAX LISTED" row per unfilled position (AC-38, AC-43).
+12. Open the Position filter: each level with positions has an SLT tier
+    (positions sorted by name, org-only ones labelled by org) and no roles.
+    Checking Region SLT checks all its positions, and unchecking it clears
+    them. Check Region "Nant'an" with no org filter: every region's Nant'an
+    is listed, with the Nation and sector roles still shown. Pick a region:
+    the AOs beneath it appear too. Open the Role filter: each level has a
+    Roles tier (Admin, Editor). Refresh: the checked positions and roles stay
+    checked (AC-42, AC-28, AC-36).
+13. Pick a region and check Show open positions: each unfilled position at
+    the region and its AOs gets a "NO PAX LISTED" row with the position's
+    name, including at orgs with nobody listed; the count adds "· K open
+    positions"; the CSV includes them; unchecking removes them (AC-43).
+    In the Position filter, uncheck the pinned Show Positions: every
+    position row goes, the button reads "Hidden", and the rest of the popup
+    is disabled; the same for Show Roles in the Role filter (AC-42).
+14. Pick a region with an editor but no admin and check Show nearest roles:
+    the nearest ancestor's admins are listed with "via <ancestor>" on the
+    light-blue tint, their Org cell showing the ancestor and "↖ <region>"
+    beneath it, and the region's own editor and positions have no arrow; its
+    AOs, with no roles, also borrow the region's editor; with Region Roles
+    "Admin" checked only admins roll up; the CSV marks them "(via …)";
+    unchecking removes them (AC-44).
+15. Check enough orgs for more than 20 rows: 20 rows show with "Page 1 of
+    m"; next shows the following rows; changing the page size to 50 keeps the
+    top row in view; sorting or changing a filter returns to page 1; the
+    count and the CSV cover every page (AC-45).
+16. With no region checked, there is no AO filter and no AO level in the
+    Position or Role filter, and hovering the Region "\*" explains why. Check
+    a region: one `/leadership/aos` request loads its AOs, the AO filter and
+    AO levels appear, and its AOs' rows show; uncheck and re-check it: no new
+    request. Search an AO and pick it: its region, then the AO, are checked
+    (AC-46, AC-47, AC-29).
+17. Pick a region with no editor and check Show open roles: it gets a "NO PAX
+    LISTED" editor row with a Role tag; the count adds "· 1 open role" (more
+    with other orgs missing roles); with Region "Admin" checked in the Role
+    filter only open admin rows show; the CSV has Type "Role"; unchecking
+    Show Roles hides them and disables Show open roles (AC-48).
 
 ## 8. Observability
 
