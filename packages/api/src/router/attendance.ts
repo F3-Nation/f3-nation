@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import { and, asc, eq, inArray, ne, schema } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
-import { ATTENDANCE_TYPE_IDS } from "@acme/shared/app/constants";
 import { AttendanceType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 
@@ -14,16 +13,6 @@ import {
 import { getPgError } from "../lib/user";
 import { logError } from "../logger";
 import { protectedProcedure } from "../shared";
-
-/**
- * The `attendance_types` row each `attendance.attendance_type` value stands
- * for, reported in the deprecated `attendanceTypes` response field.
- */
-const LEGACY_ATTENDANCE_TYPES = {
-  pax: { id: ATTENDANCE_TYPE_IDS.PAX, type: "PAX" },
-  q: { id: ATTENDANCE_TYPE_IDS.Q, type: "Q" },
-  co_q: { id: ATTENDANCE_TYPE_IDS.COQ, type: "Co-Q" },
-} as const satisfies Record<AttendanceType, { id: number; type: string }>;
 
 /** What each attendance type means, for the API docs. */
 const ATTENDANCE_TYPE_MEANINGS = {
@@ -36,83 +25,49 @@ const ATTENDANCE_TYPE_DESCRIPTION = AttendanceType.map(
   (type) => `\`${type}\` (${ATTENDANCE_TYPE_MEANINGS[type]})`,
 ).join(", ");
 
-/** Highest first: a legacy id list collapses to the first of these it names. */
-const ATTENDANCE_TYPE_PRECEDENCE = [
-  "q",
-  "co_q",
-  "pax",
-] as const satisfies readonly AttendanceType[];
-
-const ATTENDANCE_TYPE_BY_LEGACY_ID = new Map<number, AttendanceType>(
-  AttendanceType.map((type) => [LEGACY_ATTENDANCE_TYPES[type].id, type]),
-);
-
-const LEGACY_IDS_DESCRIPTION = AttendanceType.map(
-  (type) => `${LEGACY_ATTENDANCE_TYPES[type].id} = \`${type}\``,
-).join(", ");
-
-/** Request fields naming the type to write, by name or by legacy ids. */
-const attendanceTypeInput = {
-  attendanceType: z
-    .enum(AttendanceType)
-    .optional()
-    .describe(
-      `The capacity the user attends in: ${ATTENDANCE_TYPE_DESCRIPTION}. Wins over \`attendanceTypeIds\` when both are sent.`,
-    ),
-  attendanceTypeIds: z
-    .array(z.coerce.number())
-    .optional()
-    .describe(
-      `Deprecated: send \`attendanceType\` instead. Numeric type ids (${LEGACY_IDS_DESCRIPTION}), collapsed to one type by the precedence \`q\`, \`co_q\`, \`pax\`; an empty list means \`pax\`.`,
-    ),
-};
+const attendanceTypeSchema = z
+  .enum(AttendanceType)
+  .describe(`The capacity the user attends in: ${ATTENDANCE_TYPE_DESCRIPTION}`);
 
 /**
- * The one type a request names: `attendanceType` when sent, otherwise the
- * highest type in `attendanceTypeIds`, or undefined when neither is sent.
- * Throws BAD_REQUEST for an id that names no type.
+ * Wraps a write endpoint's input so a request that sends `attendanceTypeIds`,
+ * a list of numeric type ids the API does not accept, fails with BAD_REQUEST.
+ * Without this, the object schema would drop the unknown field: where
+ * `attendanceType` is optional the endpoint would write `pax` in place of the
+ * type the caller meant, and elsewhere the caller would get no sign the field
+ * was ignored.
  */
-function resolveAttendanceType(input: {
-  attendanceType?: AttendanceType;
-  attendanceTypeIds?: number[];
-}): AttendanceType | undefined {
-  if (input.attendanceType) return input.attendanceType;
-  if (!input.attendanceTypeIds) return undefined;
-
-  const types = input.attendanceTypeIds.map((id) => {
-    const type = ATTENDANCE_TYPE_BY_LEGACY_ID.get(id);
-    if (!type) {
-      throw new ORPCError("BAD_REQUEST", {
-        message: `Unknown attendance type id: ${id}`,
+function rejectAttendanceTypeIds<T extends z.ZodObject>(schema: T) {
+  // Typing the parameter as the schema's input keeps typed clients checked
+  // against the contract; at runtime it is whatever the request sent.
+  return z.preprocess((value: z.input<T>, ctx) => {
+    const sent: unknown = value;
+    if (
+      typeof sent === "object" &&
+      sent !== null &&
+      "attendanceTypeIds" in sent
+    ) {
+      ctx.issues.push({
+        code: "custom",
+        message:
+          "attendanceTypeIds is no longer accepted: send attendanceType instead",
+        path: ["attendanceTypeIds"],
+        input: value,
       });
     }
-    return type;
-  });
-  return (
-    ATTENDANCE_TYPE_PRECEDENCE.find((type) => types.includes(type)) ?? "pax"
-  );
+    return value;
+  }, schema);
 }
 
 type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
 
 /**
- * Sets a record's type in `attendance.attendance_type` and leaves exactly one
- * matching `attendance_x_attendance_types` row, so the sync trigger, which
- * derives the column from the link rows, agrees with it (ADR 0007).
+ * Sets a record's type in `attendance.attendance_type`, writing only when it
+ * changes, so an unchanged type keeps its row and `updated` timestamp.
  *
- * Call it inside a transaction. It first locks the attendance row FOR
- * UPDATE, the one mode that conflicts with the FOR KEY SHARE lock a link-row
- * write takes on its parent, so concurrent type writes to one record run one
- * after another instead of interleaving their link inserts, deletes and
- * column update. Returns false, writing nothing, when the record no longer
- * exists.
- *
- * The new link row goes in before the others are deleted: deleting first
- * would leave no link rows, and the trigger would set the record to `pax`
- * and back again, writing extra audit-history entries. While the trigger
- * exists, it has set the column from the link rows by the time the delete
- * finishes, so the final UPDATE writes only when the link rows already
- * matched and the column was out of step with them.
+ * Call it inside a transaction. It locks the attendance row FOR UPDATE, so
+ * the record can't be deleted before the transaction ends. Returns false,
+ * writing nothing, when the record no longer exists.
  */
 async function writeAttendanceType(
   db: AttendanceWriter,
@@ -125,22 +80,6 @@ async function writeAttendanceType(
     .where(eq(schema.attendance.id, attendanceId))
     .for("update");
   if (!locked) return false;
-
-  const linkTypeId = LEGACY_ATTENDANCE_TYPES[attendanceType].id;
-
-  await db
-    .insert(schema.attendanceXAttendanceTypes)
-    .values({ attendanceId, attendanceTypeId: linkTypeId })
-    .onConflictDoNothing();
-
-  await db
-    .delete(schema.attendanceXAttendanceTypes)
-    .where(
-      and(
-        eq(schema.attendanceXAttendanceTypes.attendanceId, attendanceId),
-        ne(schema.attendanceXAttendanceTypes.attendanceTypeId, linkTypeId),
-      ),
-    );
 
   await db
     .update(schema.attendance)
@@ -203,11 +142,6 @@ async function upsertAttendance(
       message: "Failed to create attendance record",
     });
   }
-
-  await db.insert(schema.attendanceXAttendanceTypes).values({
-    attendanceId: created.id,
-    attendanceTypeId: LEGACY_ATTENDANCE_TYPES[attendanceType].id,
-  });
 
   return created.id;
 }
@@ -287,7 +221,7 @@ const refuseSecondPlannedQ =
 export const attendanceRouter = {
   /**
    * Get all attendance records for an event instance.
-   * Includes user info (f3Name) and attendance types.
+   * Includes user info (f3Name) and each record's attendance type.
    */
   getForEventInstance: protectedProcedure
     .input(
@@ -333,27 +267,7 @@ export const attendanceRouter = {
                 })
                 .nullable()
                 .describe("The attending user"),
-              attendanceType: z
-                .enum(AttendanceType)
-                .describe(
-                  `The capacity the user attends in: ${ATTENDANCE_TYPE_DESCRIPTION}`,
-                ),
-              attendanceTypes: z
-                .array(
-                  z.object({
-                    id: z.number().describe("Attendance type ID"),
-                    type: z
-                      .enum(
-                        Object.values(LEGACY_ATTENDANCE_TYPES).map(
-                          (t) => t.type,
-                        ),
-                      )
-                      .describe("Attendance type name"),
-                  }),
-                )
-                .describe(
-                  "Deprecated: one entry naming `attendanceType` by its numeric type ID. Read `attendanceType` instead.",
-                ),
+              attendanceType: attendanceTypeSchema,
             }),
           )
           .describe("Attendance records for the event instance"),
@@ -384,18 +298,7 @@ export const attendanceRouter = {
           ),
         );
 
-      return {
-        attendance: attendanceRecords.map((record) => ({
-          ...record,
-          attendanceTypes: [LEGACY_ATTENDANCE_TYPES[record.attendanceType]],
-          user: record.user
-            ? {
-                id: record.user.id,
-                f3Name: record.user.f3Name,
-              }
-            : record.user,
-        })),
-      };
+      return { attendance: attendanceRecords };
     }),
 
   /**
@@ -405,11 +308,13 @@ export const attendanceRouter = {
   createPlanned: protectedProcedure
     .meta({ actsForUser: true })
     .input(
-      z.object({
-        eventInstanceId: z.coerce.number(),
-        userId: z.coerce.number(),
-        ...attendanceTypeInput,
-      }),
+      rejectAttendanceTypeIds(
+        z.object({
+          eventInstanceId: z.coerce.number(),
+          userId: z.coerce.number(),
+          attendanceType: attendanceTypeSchema.optional(),
+        }),
+      ),
     )
     .route({
       method: "POST",
@@ -435,7 +340,7 @@ export const attendanceRouter = {
         message: "You are not authorized to create planned attendance",
       });
 
-      const attendanceType = resolveAttendanceType(input) ?? "pax";
+      const attendanceType = input.attendanceType ?? "pax";
 
       if (attendanceType === "q") {
         await assertNoOtherQ(ctx.db, {
@@ -465,11 +370,13 @@ export const attendanceRouter = {
    */
   createActual: protectedProcedure
     .input(
-      z.object({
-        eventInstanceId: z.coerce.number(),
-        userId: z.coerce.number(),
-        ...attendanceTypeInput,
-      }),
+      rejectAttendanceTypeIds(
+        z.object({
+          eventInstanceId: z.coerce.number(),
+          userId: z.coerce.number(),
+          attendanceType: attendanceTypeSchema.optional(),
+        }),
+      ),
     )
     .route({
       method: "POST",
@@ -494,7 +401,7 @@ export const attendanceRouter = {
         message: "You are not authorized to create actual attendance",
       });
 
-      const attendanceType = resolveAttendanceType(input) ?? "pax";
+      const attendanceType = input.attendanceType ?? "pax";
 
       const attendanceId = await ctx.db.transaction((tx) =>
         upsertAttendance(tx, {
@@ -560,8 +467,6 @@ export const attendanceRouter = {
 
       const attendanceIds = actualAttendance.map((a) => a.id);
 
-      // Their attendance_x_attendance_types rows go with them by ON DELETE
-      // CASCADE.
       const deleted = await ctx.db
         .delete(schema.attendance)
         .where(inArray(schema.attendance.id, attendanceIds))
@@ -617,23 +522,24 @@ export const attendanceRouter = {
     }),
 
   /**
-   * Update attendance types for an existing attendance record
+   * Set the type of an existing attendance record
    * Used for changing Q/Co-Q status without removing HC
    */
   updateAttendanceTypes: protectedProcedure
     .input(
-      z.object({
-        attendanceId: z.coerce.number(),
-        ...attendanceTypeInput,
-      }),
+      rejectAttendanceTypeIds(
+        z.object({
+          attendanceId: z.coerce.number(),
+          attendanceType: attendanceTypeSchema,
+        }),
+      ),
     )
     .route({
       method: "PATCH",
       path: "/{attendanceId}/types",
       tags: ["attendance"],
       summary: "Update attendance type",
-      description:
-        "Set the type of an existing attendance record. Send `attendanceType` or `attendanceTypeIds`; a request with neither is rejected.",
+      description: "Set the type of an existing attendance record.",
     })
     .output(
       z.object({
@@ -664,12 +570,7 @@ export const attendanceRouter = {
         message: "You are not authorized to update attendance types",
       });
 
-      const attendanceType = resolveAttendanceType(input);
-      if (!attendanceType) {
-        throw new ORPCError("BAD_REQUEST", {
-          message: "Send attendanceType or attendanceTypeIds",
-        });
-      }
+      const { attendanceType } = input;
 
       if (attendanceType === "q") {
         await assertNoOtherQ(ctx.db, {

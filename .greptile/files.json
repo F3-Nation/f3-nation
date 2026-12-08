@@ -37,6 +37,11 @@
       "scope": [".github/**"]
     },
     {
+      "path": "infra/AGENTS.md",
+      "description": "Conventions for infra/ (OpenTofu stacks and modules).",
+      "scope": ["infra/**"]
+    },
+    {
       "path": "apps/AGENTS.md",
       "description": "Shared conventions for the Next.js apps (admin, auth, homepage, map, me).",
       "scope": [
@@ -128,6 +133,11 @@
       "path": "packages/ui/AGENTS.md",
       "description": "Conventions for packages/ui/.",
       "scope": ["packages/ui/**"]
+    },
+    {
+      "path": "docs/specs/admin-position-org-level.md",
+      "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
+      "scope": ["apps/admin/**", "packages/api/**"]
     },
     {
       "path": "docs/specs/admin-generic-org-management.md",
@@ -297,6 +307,11 @@
     {
       "path": "docs/specs/slackbot-token-rotation.md",
       "description": "Feature spec: Slackbot token rotation. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-home-region-nudges.md",
+      "description": "Feature spec: Home-region nudge activity attribution and API-owned destination eligibility.",
       "scope": ["apps/slackbot/**"]
     },
     {

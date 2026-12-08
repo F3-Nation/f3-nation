@@ -68,37 +68,46 @@ describe("API Key Router", () => {
   });
 
   describe("list", () => {
-    it("returns an empty list when no API keys exist", async () => {
-      const session = await createNationAdminSession();
-      await mockAuthWithSession(session);
-      const rollback = new Error("Restore API key fixtures");
-
+    it("returns no keys when the key table is empty regardless of other test fixtures", async () => {
+      await mockAuthWithSession(await createNationAdminSession());
+      const before = await db
+        .select({ id: schema.apiKeys.id })
+        .from(schema.apiKeys)
+        .orderBy(schema.apiKeys.id);
+      const rollback = new Error("Rollback empty-key fixture");
       await expect(
         db.transaction(async (tx) => {
-          const keys = await tx
-            .select({ id: schema.apiKeys.id })
-            .from(schema.apiKeys);
-          await tx.delete(schema.apiKeys).where(
-            inArray(
-              schema.apiKeys.id,
-              keys.map((key) => key.id),
-            ),
-          );
-          if (!globalThis.db)
-            throw new Error("Database fixture was not initialized");
+          const existingIds = before.map((key) => key.id);
+          await tx
+            .delete(schema.rolesXApiKeysXOrg)
+            .where(inArray(schema.rolesXApiKeysXOrg.apiKeyId, existingIds));
+          await tx
+            .delete(schema.apiKeys)
+            .where(inArray(schema.apiKeys.id, existingIds));
+          // Run the endpoint's real SELECTs in this rollback-only transaction.
+          const connection = global.db;
+          if (!connection) throw new Error("Test database was not initialized");
           const select = vi
-            .spyOn(globalThis.db, "select")
+            .spyOn(connection, "select")
             .mockImplementation(tx.select.bind(tx));
           try {
-            expect(await createTestClient().apiKey.list()).toEqual({
-              apiKeys: [],
-            });
+            const result = await createTestClient().apiKey.list();
+            expect(result).toEqual({ apiKeys: [] });
+            expect(select.mock.calls).toEqual([
+              [expect.objectContaining({ id: schema.apiKeys.id })],
+            ]);
           } finally {
             select.mockRestore();
           }
           throw rollback;
         }),
       ).rejects.toBe(rollback);
+      expect(
+        await db
+          .select({ id: schema.apiKeys.id })
+          .from(schema.apiKeys)
+          .orderBy(schema.apiKeys.id),
+      ).toEqual(before);
     });
 
     it("should return a list of API keys", async () => {

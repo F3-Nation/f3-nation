@@ -60,12 +60,11 @@ every subcommand.
 The run doesn't wait for a "go" after the plan. It pauses only here, using `templates.md` →
 **Stop message** for the first two:
 
-| When                    | Why the run pauses                                                                                                                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phase 0 / `init`        | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
-| Phase 1, claim          | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
-| Phase 3, gated PRs only | A PR from a fork or from outside the team needs an explicit **"go, run it"** before any of its code runs.                                                |
-| Phase 5                 | 🙋 manual checks (only if there are any), then the proposed GitHub feedback: wait for "post", edits, or "skip".                                          |
+| When             | Why the run pauses                                                                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Phase 0 / `init` | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
+| Phase 1, claim   | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
+| Phase 5          | 🙋 manual checks (only if there are any), then the proposed GitHub feedback: wait for "post", edits, or "skip".                                          |
 
 The user can interrupt at any point; treat "stop" or "abort" as an exit, which means cleanup.
 
@@ -112,6 +111,8 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
 
 - Exit code 5 with `NEEDS_UPDATE_BRANCH`: the PR's branch predates the repo's per-checkout
   ports (`pnpm local:setup --slot`), so it needs **Update branch** before it can be tested.
+  This is the one case where a branch's age matters: the sandbox can't start without those
+  ports, even though the merge queue doesn't need the branch updated just because it's behind.
   Stop. If the user is the PR's author, ask them to press it; otherwise ask the author to
   (ground rules: authors fix). Then run `init` again.
 - Exit code 3 with `NODE_MISSING=<v>`: the PR needs a Node version that isn't installed. Stop
@@ -147,11 +148,10 @@ Run the `gh` commands in this phase from `$RUN/wt`; they need a checkout to find
 git -C "$RUN/wt" diff --stat <MERGE_BASE> HEAD
 git -C "$RUN/wt" diff <MERGE_BASE> HEAD
 gh pr checks <N>
-# Branch currency: commits the PR is behind its base, and conflicts (exit 1 lists the files).
+# Conflicts with the base branch (exit 1 lists the files).
 # Read the base from the fetched ref, not state.json: `update` refetches it even when the PR
 # head hasn't moved (NO_NEW_COMMITS), but only rewrites state.json when it has.
 BASE_SHA=$(git -C "$RUN/wt" rev-parse "$(jq -r .git_ref "$RUN/state.json")-base")
-git -C "$RUN/wt" rev-list --count "$(git -C "$RUN/wt" merge-base HEAD "$BASE_SHA")..$BASE_SHA"
 git -C "$RUN/wt" merge-tree --write-tree --name-only "$BASE_SHA" HEAD
 # Open review conversations, for Phase 5's verdict. --paginate walks every page; one line per
 # open thread. Save to a file first: piping straight into wc -l would print 0 on a failed call.
@@ -163,14 +163,17 @@ gh api graphql --paginate -F n=<N> -F o='{owner}' -F r='{repo}' -f query='
   > "$RUN/open-threads" && wc -l < "$RUN/open-threads"
 ```
 
-Record `BEHIND`, any conflicting files, and `OPEN_THREADS`. If the thread query fails,
+Record any conflicting files and `OPEN_THREADS`. If the thread query fails,
 `OPEN_THREADS` is unknown, and an unknown count caps the verdict the same way an open one does.
 `merge-tree` exits 1 when there are conflicts: that's a result, so record it and carry on; any
 other non-zero exit means the conflict state is unknown. The file list is best effort and can
 be empty on exit 1; report it as conflicting anyway. On git older than 2.38, use
 `gh pr view <N> --json mergeable` for conflicts instead; `UNKNOWN` there means conflict status
-is unknown, the same as an unexpected `merge-tree` exit. Being behind doesn't stop the run: test
-the PR as it is, and don't update its branch (ground rules).
+is unknown, the same as an unexpected `merge-tree` exit. Conflicts don't stop the run: test the
+PR as it is, and don't update its branch (ground rules). For PRs into this repository's
+`main`, how far the PR is behind doesn't matter: the merge queue tests it against the latest
+`main` before merging it ([CI pipeline](../../../docs/CI_PIPELINE.md)). For any other base,
+don't assume a queue: report only the checks you saw run.
 
 Build an inventory:
 
@@ -218,20 +221,32 @@ List only mismatches that change what the PR does or how risky it is:
 
 Leaving out tests, coverage, or formatting changes isn't a mismatch.
 
-### 2c. Safety gate
+### 2c. Safety check
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/<N> --jq '{assoc: .author_association, fork: .head.repo.fork}'
+jq .gated "$RUN/state.json"
 ```
 
-A PR is **gated** if it comes from a fork, or if `assoc` isn't `OWNER`, `MEMBER`, or
-`COLLABORATOR`. If the lookup fails, treat the PR as gated. For gated PRs, scan the diff for
-anything that runs code at install or start: `package.json` scripts, new or changed
-dependencies, `.npmrc`, `scripts/`, `turbo.json`, `docker-compose.yml`, Next.js or Docker
-config, and new or changed outbound URLs. Summarize what you find in the plan's safety box.
+`init` decides whether a PR is **gated** and `update` uses the same decision, so never look it up
+again here. A PR is gated if it comes from another repository, if GitHub reports an author
+association other than `OWNER`, `MEMBER`, or `COLLABORATOR`, or if `init` couldn't read the
+association. Treat anything but `false` (including a missing value or a failed read) as gated.
+
+For gated PRs, scan the whole diff at the commit `init` checked out for anything that runs code
+at install or start: `package.json` scripts, new or changed dependencies, `.npmrc`, `scripts/`,
+`turbo.json`, `docker-compose.yml`, Next.js or Docker config, and new or changed outbound URLs.
 Every step after `init` runs PR-controlled code or config (and `setup` copies the user's Maps
-key into the PR's folder), so a gated run does nothing past `init` until the user replies "go,
-run it".
+key into the PR's folder when one is set), so summarize what you find in the plan's safety box.
+The run doesn't wait for the user: starting the skill is the go-ahead. It goes on to setup only
+after a complete scan, though. Stop before `setup`, clean up, and report what you couldn't check
+if any of these happen:
+
+- the diff can't be read, or part of it can't be checked (a file too large to read, a binary
+  file, a generated or minified file you can't follow)
+- something looks built to do harm, such as sending secrets or environment variables to an
+  outside host, or downloading and running code at install or start
+
+Finding nothing in a diff you couldn't fully read isn't a pass.
 
 ## Phase 3 — Test plan (then keep going)
 
@@ -246,9 +261,7 @@ Write the plan using `templates.md` → **Test plan**. Classify each check in th
 
 Aim for zero 🙋 rows. List the test data each check needs; the agent creates all of it.
 
-**Show the plan and start Phase 4 in the same turn.** Don't ask for approval. The only exception
-is a gated PR: end the turn with the safety box and wait for "go, run it" (anything else means
-clean up).
+**Show the plan and start Phase 4 in the same turn.** Don't ask for approval, gated PR or not.
 
 ## Phase 4 — Build the sandbox and run the checks
 
@@ -336,13 +349,12 @@ Under the verdict, add one plain sentence explaining it. For ❌ and ⏸️, add
 the verdict (for open conversations: "The author resolves the <OPEN_THREADS> open review
 conversations."; if the count is unknown: "Couldn't check for open review conversations;
 re-run once GitHub answers."; if conflict status is unknown: "Couldn't check for conflicts;
-re-run once git or GitHub can answer."). If the PR is behind its base or has conflicts, add one more line:
-"<BEHIND> commits behind <base>; conflicts in <files>; this result is for the tested commit, so
-update the branch before merging." If the conflict file list is empty, write "conflicts in
-files git didn't name" instead. Drop the conflicts clause only when there are no conflicts.
+re-run once git or GitHub can answer."). If the PR has conflicts, add one more line:
+"Conflicts with <base> in <files>; the PR can't merge until they're resolved." If
+the conflict file list is empty, write "in files git didn't name" instead of "in <files>".
 Don't say the PR must be re-tested: whether this skill runs again after a ❌ or ⏸️ is the
 reviewer's call, so name what would change the verdict and stop there. Never call the PR
-ready to merge while it is behind or conflicting.
+ready to merge while it conflicts.
 Problems "not caused by this PR" never change the verdict. ➖ rows count as passed when their
 tests pass.
 When the user's 🙋 results arrive, work out the verdict again and show it again.
@@ -368,7 +380,7 @@ When the user's 🙋 results arrive, work out the verdict again and show it agai
   `❌ **Needs changes before approval:** <the blocking problem in a few words>.`, or
   `⏸️ **Can't recommend yet:** <what wasn't tested, or "<OPEN_THREADS> review conversations are still open">.`
   If the user authored the PR, leave this line out.
-- **Below the table:** the branch-currency line if the PR is behind or conflicting, and one
+- **Below the table:** the conflicts line if the PR has conflicts, and one
   **How this was checked** line: which tools ran the checks (browser automation, HTTP, database,
   the PR's own tests), any temporary sandbox change and that it was reverted, and what was
   blocked or skipped and why. Never put token or cost numbers on GitHub.

@@ -246,15 +246,15 @@ describe("seedOAuthClients", () => {
 describe("resetSequences", () => {
   it("sets a sequence for each table that has rows", async () => {
     const { db, execute } = fakeDb(
-      Array.from({ length: 7 }, () => [{ max: 5 }]),
+      Array.from({ length: 6 }, () => [{ max: 5 }]),
     );
     await resetSequences(db);
-    expect(execute).toHaveBeenCalledTimes(7);
+    expect(execute).toHaveBeenCalledTimes(6);
   });
 
   it("leaves sequences alone for empty tables", async () => {
     const { db, execute } = fakeDb(
-      Array.from({ length: 7 }, () => [{ max: 0 }]),
+      Array.from({ length: 6 }, () => [{ max: 0 }]),
     );
     await resetSequences(db);
     expect(execute).not.toHaveBeenCalled();

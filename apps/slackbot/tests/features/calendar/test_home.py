@@ -835,7 +835,6 @@ def test_event_menu_hc_and_un_hc(option, expected):
         attendance = database.create_record.call_args.args[0]
         assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
         assert attendance.attendance_type == Attendance_Type.pax
-        assert attendance.attendance_x_attendance_types == []
         database.delete_records.assert_not_called()
     else:
         # The API client deletes a PAX's record; a Q or Co-Q keeps theirs.
@@ -1477,7 +1476,6 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
     attendance = brook_event.database.create_record.call_args.args[0]
     assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
     assert attendance.attendance_type == Attendance_Type.pax
-    assert attendance.attendance_x_attendance_types == []
     home.build_home_form.assert_called_once()
     # The preblast is rebuilt for Brook's workspace without looking the viewer up there.
     args = brook_event.build_preblast_info.call_args.args
@@ -1739,7 +1737,6 @@ def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
     attendance = brook_event.database.create_record.call_args.args[0]
     assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
     assert attendance.attendance_type == Attendance_Type.q
-    assert attendance.attendance_x_attendance_types == []
     assert brook_event.target_client.chat_update.call_args.kwargs["channel"] == "C_T_200"
     home.post_hc_thread_reply.assert_not_called()
 

@@ -101,6 +101,16 @@ For Codex, add the Playwright MCP server with `codex mcp add playwright -- npx @
 
 Run `pr-local-test` once every review thread is resolved, since it won't recommend approval while any is still open. Each skill file explains its options and verdicts: [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md), [`pr-local-test`](../.agents/skills/pr-local-test/SKILL.md).
 
+### See what your reviews cost
+
+`pnpm review:usage` estimates how many tokens the Claude Code sessions that ran `pr-review-inline` or `pr-local-test` used, for the sessions you started over the last 30 days: a median per skill and model, then one line per session. `--days N` changes the window. Sessions run in other assistants aren't counted.
+
+It counts the whole session, sub-agents and any unrelated work included, so run a review in a session of its own when you want the cost of that one review.
+
+It reads the session transcripts Claude Code keeps on your machine, prints only the date, skill, PR number, model and token counts, and sends nothing anywhere. It scans every project in your Claude Code directory, not only this repository, so the table can hold rows for reviews you ran elsewhere: check the rows before you paste it into a PR or Slack.
+
+The totals are input-token equivalents, each kind of token weighted by its API price relative to plain input. They rank one run against another; they aren't a count of your plan's limit.
+
 ### Your own work is never touched
 
 It doesn't matter what branch you're on or what uncommitted changes you have. Each skill does its work in a **worktree**: a second, separate folder holding its own copy of the repository's files, linked to the same git history. The skill checks the PR out there, so your folder, branch, and changes stay exactly as they were. When the run ends, the skill deletes the worktree (unless you asked `pr-local-test` to keep its environment running).

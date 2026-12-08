@@ -185,7 +185,7 @@ describe("API-key access tiers", () => {
       c.attendance.createPlanned({
         eventInstanceId: 999999999,
         userId: ownerId,
-        attendanceTypeIds: [1],
+        attendanceType: "pax",
       }),
   };
 

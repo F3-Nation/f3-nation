@@ -17,7 +17,9 @@ from sqlalchemy import case, func
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from features.user import save_profile
+from infrastructure.api_client.client import get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.pagination import fetch_all_pages
 from infrastructure.api_client.refusal import describe_refusal
 from utilities.builders import send_error_response
 from utilities.helper_functions import log_error_event, safe_get
@@ -92,10 +94,11 @@ def send_home_region_nudges(force: bool = False):
     cutoff_90 = (datetime.now() - timedelta(days=90)).date()
     cutoff_30 = (datetime.now() - timedelta(days=30)).date()
 
-    # Derive region_id: if the org is already a region use its id, otherwise use parent_id (AO -> region)
+    # Above-region activity cannot identify a home region.
     region_id_case = case(
         (Org.org_type == "region", Org.id),
-        else_=Org.parent_id,
+        (Org.org_type == "ao", Org.parent_id),
+        else_=None,
     )
 
     with get_session() as session:
@@ -142,9 +145,19 @@ def send_home_region_nudges(force: bool = False):
     for ss, oxss in slack_space_records:
         org_to_team_id[oxss.org_id] = ss.team_id
 
-    # Cache all region names upfront to avoid repeated DB calls
-    all_regions: list[Org] = DbManager.find_records(Org, filters=[Org.org_type == "region"])
-    region_names: dict[int, str] = {r.id: r.name for r in all_regions}
+    api_client = get_f3_api_client()
+    # The protected lookup fails closed and preserves names for inactive current homes.
+    all_regions = api_client.get("/v1/me/regions")["orgs"]
+    region_names: dict[int, str] = {r["id"]: r["name"] for r in all_regions}
+    # The API owns destination eligibility, including the full active ancestor chain.
+    eligible_regions = fetch_all_pages(
+        api_client,
+        "/v1/org",
+        {"orgTypes": ["region"], "statuses": ["active"], "activeAncestorsOnly": "true"},
+        items_key="orgs",
+        total_key="total",
+    )
+    eligible_region_ids = {r["id"] for r in eligible_regions}
 
     print(f"Found {len(user_rows)} users with recent activity. Checking qualification...")
     sent_count = 0
@@ -156,7 +169,7 @@ def send_home_region_nudges(force: bool = False):
         total_30 = sum(r.posts_30 for r in activity_rows)
 
         # Posts in regions other than the user's home region
-        other_rows = [r for r in activity_rows if r.region_id != home_region_id]
+        other_rows = [r for r in activity_rows if r.region_id != home_region_id and r.region_id in eligible_region_ids]
         if not other_rows:
             continue
 
