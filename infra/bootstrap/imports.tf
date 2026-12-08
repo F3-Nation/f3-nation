@@ -27,7 +27,7 @@ import {
 }
 
 import {
-  for_each = local.services
+  for_each = local.adopted_services
   to       = module.project.google_project_service.this[each.value]
   id       = "${local.project_id}/${each.value}"
 }

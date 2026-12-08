@@ -7,8 +7,11 @@ locals {
   project_id = "f3-github"
   repo       = "F3-Nation/f3-nation"
 
-  # Read by the module and by imports.tf, so the two can't drift apart.
-  services = toset([
+  # The APIs enabled when this stack adopted the project, which imports.tf
+  # imports. Importing an API that isn't enabled fails the plan, so an API
+  # enabled later goes in services' second set, where the apply enables it.
+  # To remove an API, delete it from whichever set lists it.
+  adopted_services = toset([
     "cloudresourcemanager.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
@@ -20,6 +23,7 @@ locals {
     "storage.googleapis.com",
     "sts.googleapis.com",
   ])
+  services = setunion(local.adopted_services, toset([]))
 
   # GitHub puts the environment a job runs in into its OIDC subject, so each
   # account trusts exactly one environment's jobs.
