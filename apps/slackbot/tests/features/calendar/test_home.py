@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 import pytest
 from f3_data_models.models import (
+    Attendance,
     Attendance_Type,
     EventType,
     Location,
@@ -1017,6 +1018,24 @@ def test_assign_q_form_prefills_the_current_q_and_co_qs():
     assert elements[actions.CALENDAR_HOME_ASSIGN_Q_CO_QS].get("initial_users") == ["U_COQ"]
 
 
+def test_assign_q_form_reads_only_planned_leaders():
+    """Assign Q saves planned attendance, so a backblast's actual Q and Co-Qs must not prefill it."""
+    from features.calendar import home
+
+    event = SimpleNamespace(
+        name="Workout", org=SimpleNamespace(name="AO"), start_date=datetime.date(2026, 9, 30), start_time="0530"
+    )
+    with patch.object(home, "DbManager") as database:
+        database.get.return_value = event
+        database.find_records.return_value = []
+        home.build_assign_q_form(
+            {"trigger_id": "T"}, MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T_TEST"), event_instance_id=7
+        )
+
+    filters = [str(f) for f in database.find_records.call_args.kwargs["filters"]]
+    assert str(Attendance.is_planned) in filters
+
+
 def _home_event_body(action: str) -> dict:
     return {
         "user": {"id": "U_ACTOR"},
@@ -1108,19 +1127,30 @@ def test_a_repeat_hc_writes_redraws_and_announces_nothing(monkeypatch, attendanc
     home.build_preblast_info.assert_not_called()
 
 
-def test_an_hc_that_loses_a_race_with_the_users_own_hc_is_ignored(monkeypatch):
-    _patch_home_event(monkeypatch, home)
-    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+def _hc_saved_but_its_response_lost() -> None:
+    """The HC write fails as a network error, but the API saved it: the follow-up read finds the record."""
     service = home._build_attendance_service.return_value
     saved = AttendanceData(id=9, event_instance_id=7, user_id=42, attendance_type=Attendance_Type.pax)
     service.get_planned_for_event_instance.side_effect = [[], [saved]]
-    service.add_hc.side_effect = F3ApiError(500, "Failed to save attendance")
+    service.add_hc.side_effect = F3ApiError(0, "Network error calling F3 API POST /v1/attendance")
 
-    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+def test_an_hc_saved_despite_a_lost_response_refreshes_the_home_tab_and_preblast(monkeypatch):
+    preblast_info = SimpleNamespace(
+        event_record=SimpleNamespace(preblast_ts="1700000000.000100", meta={}),
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
+        preblast_blocks=[],
+    )
+    _patch_home_event(monkeypatch, home, preblast_info)
+    _hc_saved_but_its_response_lost()
+    client = MagicMock()
+    with patch.object(home, "DbManager"):
+        home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
     assert _attendance_writes() == ["add_hc"]
-    home.build_home_form.assert_not_called()
-    home.build_preblast_info.assert_not_called()
+    home.build_home_form.assert_called_once()
+    assert client.chat_update.call_args.kwargs["ts"] == "1700000000.000100"
+    assert home.post_hc_thread_reply.call_args.kwargs["is_hc"] is True
 
 
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
@@ -1620,6 +1650,18 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
     assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
 
 
+def test_an_hc_on_another_regions_event_saved_despite_a_lost_response_updates_its_preblast(brook_event):
+    _hc_saved_but_its_response_lost()
+
+    home.handle_home_event(
+        _home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST")
+    )
+
+    home.build_home_form.assert_called_once()
+    brook_event.target_client.chat_update.assert_called_once()
+    assert home.post_hc_thread_reply.call_args.kwargs["is_hc"] is True
+
+
 def test_un_hc_by_a_leader_of_another_regions_event_changes_and_announces_nothing(brook_event):
     # The API client keeps a Q's or Co-Q's record and returns it.
     home._build_attendance_service.return_value.remove_hc.return_value = SimpleNamespace(id=1)
@@ -1651,6 +1693,9 @@ def test_admin_actions_on_another_regions_event_are_refused(brook_event, action)
     home.handle_home_event(_home_event_body(action), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
     assert _attendance_writes() == []
+    brook_event.database.create_record.assert_not_called()
+    brook_event.database.update_record.assert_not_called()
+    brook_event.database.delete_records.assert_not_called()
     client.views_push.assert_not_called()
     home.build_home_form.assert_not_called()
     brook_event.target_client.chat_update.assert_not_called()

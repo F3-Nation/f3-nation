@@ -979,9 +979,10 @@ def build_assign_q_form(
     update_view_id: str = None,
 ):
     event_instance = DbManager.get(EventInstance, event_instance_id, joinedloads=[EventInstance.org])
+    # Planned leaders only: Assign Q saves planned attendance, so a backblast's leaders must not prefill it.
     attendance = DbManager.find_records(
         Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
+        filters=[Attendance.event_instance_id == event_instance_id, Attendance.is_planned],
         joinedloads=[Attendance.slack_users],
     )
 
@@ -1110,19 +1111,23 @@ def _take_q(event_instance_id: int, user_id: int) -> bool:
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
-    """Record the user's HC, as themself; False, writing nothing, when they already have a planned record."""
+    """Record the user's HC, acting as them when the bot may act for users; False, writing nothing, when they already
+    have a planned record."""
     service = _build_attendance_service()
     if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
         logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
         return False
     try:
         service.add_hc(event_instance_id, user_id, acting_user_id=user_id)
-    except F3ApiError:
-        # A simultaneous HC by the same user can save their record first; the API then fails this one.
-        if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
-            logger.warning(f"User {user_id} HC'd event instance {event_instance_id} twice at once; ignoring the repeat")
-            return False
-        raise
+    except F3ApiError as error:
+        # The write may have been saved even though it failed here (a lost response, or the user's own simultaneous HC
+        # saved first). A saved record counts as signed up, so the views refresh; the preblast HC reply deduplicates.
+        if not any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+            raise
+        logger.warning(
+            f"HC by user {user_id} on event instance {event_instance_id} failed with status {error.status_code}, "
+            "but their record is saved; refreshing"
+        )
     return True
 
 
