@@ -89,6 +89,11 @@ jq -n '
     "✅ **Recommend approving as-is.**\n| Check | Result |\n**Description mismatch:** the body is stale.\n"
     + "<!-- pr-local-test -->\n_written by Model_"; []);
   def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
+  # A failing report whose only blocking problem is the description, or with a failed check too.
+  def failed_mismatch_review($row): review("andy"; "2026-10-22T02:00:00Z";
+    "❌ **Needs changes before approval:** correct the description.\n**Description mismatch:** the body is stale.\n"
+    + "| # | Check | Result |\n| --- | --- | --- |\n| 1 | Sign-in | \($row) |\n\n✅ Passed · ❌ Failed\n"
+    + "<!-- pr-local-test -->\n_written by Model_"; []);
   # GitHub dates the push by the check suites it creates when the push arrives.
   def suites_at($at): .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: $at}]};
 
@@ -338,6 +343,14 @@ jq -n '
     (pr(96; "passing local test without a mismatch, then a description edit"; "someone")
       | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
           "✅ **Recommend approving as-is.**\n| Check | Result |\n<!-- pr-local-test -->\n_written by Model_"; [])]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(99; "local test failed only on the description"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]),
+    (pr(100; "failed only on the description, then the author edited it"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(101; "failed a check and the description, then the author edited it"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("❌ Failed")]
       | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")])
   ]}}}}' >"$tmp_dir/fixture.json"
 
@@ -504,6 +517,12 @@ assert_eq "repeated codeowner comments are owed from the first unanswered one" "
   "$(field_of 90 owedSince)"
 assert_eq "a comment the author already answered doesn't date what's owed" "2026-10-22T07:00:00Z" \
   "$(field_of 91 owedSince)"
+assert_eq "a failure only on the description waits on a description edit, not a push" \
+  "local test asked for description fixes" "$(note_of 99)"
+assert_eq "a person's description edit answers a failure only on the description" "MANUAL" "$(bucket_of 100)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 100 authorOwes)"
+assert_eq "a failed check still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 101)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"

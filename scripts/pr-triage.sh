@@ -413,6 +413,11 @@ classify='
       | ($lastLocal.body // "") as $lastLocalBody
       | ($lastLocalBody | test("Can.t recommend yet")) as $localBlocked
       | ($lastLocalBody | test("Needs changes before approval|Don.t approve yet")) as $localFailed
+      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
+      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
+      # A results-table row marked ❌. A failing report with a description mismatch and no such
+      # row asks only for a description edit, which needs no push.
+      | ($lastLocalBody | test("(^|\\n)\\|[^\\n]*❌")) as $checkFailed
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
       # Only a hand-recorded `mark` made after that report clears it: the skill logs every run,
       # held ones included, just after posting the report.
@@ -429,11 +434,12 @@ classify='
       | ($hasNotNeeded and $notNeededAt > 0 and ($lastLocal == null or $notNeededAt > $lastLocalAt))
         as $notNeededClears
       | (($localBlocked or $localFailed) and ($markedLocalAt <= $lastLocalAt)) as $localHeld
-      # A ❌ asks the author for changes, so until they push it is their turn. Each review records
+      # A ❌ asks the author for changes, so until they push it is their turn, unless it failed no
+      # check and asked only for a description edit. Each review records
       # the commit it was made on; a commit date can predate the push that delivers it.
-      | ($localHeld and $localFailed and ($notNeededClears | not)
+      | ($localHeld and $localFailed and ($checkFailed or ($mismatchReported | not))
+          and ($notNeededClears | not)
           and $lastLocal.commit.oid != null and $lastLocal.commit.oid == $head.oid) as $awaitingFixes
-      | (($localRan and ($localHeld | not)) or $notNeededClears) as $localTested
       | (($head.checkSuites.nodes // []) | map(.createdAt | ts)
           | if length > 0 then min else ($head.committedDate | ts) end) as $pushedAt
       # A report that lists a description mismatch asks for a description edit, which needs no
@@ -441,14 +447,16 @@ classify='
       # without one, clears it.
       | ($pr.descriptionEdits.nodes // []) as $edits
       | ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts] | max // 0) as $describedAt
-      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
-      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
       # Edits come newest first. When every edit read postdates the report and older ones were
       # cut off, a person'"'"'s edit may be among those, so the PR isn'"'"'t held.
       | (($pr.descriptionEdits.pageInfo.hasNextPage // false) and ($edits | length) > 0
           and all($edits[]; (.editedAt | ts) > $lastLocalAt)) as $editsCutOff
       | ($mismatchReported and $describedAt <= $lastLocalAt and ($editsCutOff | not))
         as $descriptionAwaitingAuthor
+      # A ❌ that asked only for a description edit is answered once the description is edited.
+      | ($localHeld and $localFailed and $mismatchReported and ($checkFailed | not)
+          and ($descriptionAwaitingAuthor | not)) as $descriptionFixed
+      | (($localRan and (($localHeld | not) or $descriptionFixed)) or $notNeededClears) as $localTested
       # A codeowner'"'"'s conversation comment after the author'"'"'s last push, comment and thread
       # reply asks something of the author, whatever it says; any of those answers it, since a
       # comment may point at the threads. Skill notes follow their own rules above.
