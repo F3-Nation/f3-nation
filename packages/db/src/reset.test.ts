@@ -65,13 +65,20 @@ const fakeDb = ({
       ? Promise.resolve([{ versionNum: "abc123" }])
       : Promise.reject(new Error("relation does not exist")),
   );
+  // The transaction gets its own executor, so a statement that bypasses it is
+  // recorded apart from the ones that would roll back.
+  const inTransaction: string[] = [];
+  const txExecute = vi.fn((q: unknown) => {
+    inTransaction.push(render(q));
+    return execute(q);
+  });
   // Records the transaction boundary so a test can tell a rolled-back reset
   // from a committed one.
   const transaction = vi.fn(
     async (fn: (tx: { execute: typeof execute }) => Promise<void>) => {
       statements.push("BEGIN");
       try {
-        await fn({ execute });
+        await fn({ execute: txExecute });
         statements.push("COMMIT");
       } catch (e) {
         statements.push("ROLLBACK");
@@ -88,7 +95,7 @@ const fakeDb = ({
     statements
       .filter((s) => s.startsWith("DROP SCHEMA"))
       .map((s) => /DROP SCHEMA IF EXISTS (\w+)/.exec(s)?.[1]);
-  return { db, execute, statements, drops };
+  return { db, execute, statements, inTransaction, drops };
 };
 
 beforeEach(() => {
@@ -140,6 +147,14 @@ describe("reset", () => {
       expect(drops()).toEqual([]);
     });
 
+    it("refuses a different _test database than the configured one", async () => {
+      const { db, drops } = fakeDb({
+        connected: { current_database: "other_test", disposable_marker: null },
+      });
+      await expect(reset(db)).rejects.toThrow(/Refusing to reset "other_test"/);
+      expect(drops()).toEqual([]);
+    });
+
     it("drops codex before every other schema, then recreates public", async () => {
       const { db, drops, statements } = fakeDb();
       await reset(db);
@@ -159,8 +174,12 @@ describe("reset", () => {
     });
 
     it("runs every drop, the public recreate and the grants in one transaction", async () => {
-      const { db, statements } = fakeDb({ roles: ["app_api"] });
+      const { db, statements, inTransaction } = fakeDb({ roles: ["app_api"] });
       await reset(db);
+      const destructive = /DROP SCHEMA|CREATE SCHEMA|GRANT /;
+      expect(inTransaction.filter((s) => destructive.test(s))).toEqual(
+        statements.filter((s) => destructive.test(s)),
+      );
       const begin = statements.indexOf("BEGIN");
       const commit = statements.indexOf("COMMIT");
       const firstDrop = statements.findIndex((s) =>

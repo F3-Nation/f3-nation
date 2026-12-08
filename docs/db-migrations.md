@@ -198,6 +198,14 @@ GRANT app_auth, app_codex, app_materializedviewrefresher, f3slackbot, tackle
 GRANT CREATE ON DATABASE f3_staging TO db_migrator;   -- f3_prod on prod
 ```
 
+On a database that has an `app_codex` role but no `codex` schema, migration
+`0045_codex_schema` hands the new schema to `app_codex`. Postgres allows that
+only if `app_codex` can also create schemas, so grant it first:
+
+```sql
+GRANT CREATE ON DATABASE f3_staging TO app_codex;    -- f3_prod on prod
+```
+
 Its URL (ending exactly in `/f3_staging` or `/f3_prod`) goes into
 `MIGRATE_DATABASE_URL_STAGING` / `MIGRATE_DATABASE_URL_PROD`. If a migration
 later creates objects owned by a new role, the command names the role it is

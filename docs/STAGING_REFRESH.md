@@ -45,7 +45,9 @@ gcloud run jobs execute f3-staging-refresh --project f3data --region us-central1
    `public_history` schemas with a read-only login. History table data is
    excluded; the audit helpers and empty history tables keep source triggers
    usable in the copy. Never `codex`, `regionpages` or `temp`: they hold PII
-   nothing here classifies.
+   nothing here classifies. `obfuscate-db`'s coverage checks skip `codex`, so
+   drop that schema from any copy you scrub by hand: its submitter names,
+   emails and submission data would otherwise stay in place.
 3. Restores the dump into a throwaway Postgres inside the job's container and
    deletes the dump. Raw prod data never leaves that container.
 4. Obfuscates the copy (`obfuscate-db`), then runs the verification suite

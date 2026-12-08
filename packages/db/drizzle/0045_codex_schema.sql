@@ -209,8 +209,18 @@ BEGIN
 	-- index to maintain. The Codex app's ON CONFLICT (entry_id, tag_id) is
 	-- satisfied by the primary key index alone, so drop the unique constraint
 	-- once the primary key is in place.
-	IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'codex.entry_tags'::regclass AND conname = 'entry_tags_pkey' AND contype = 'p')
-	   AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'codex.entry_tags'::regclass AND conname = 'unique_entry_tag' AND contype = 'u') THEN
+	SELECT (
+		SELECT array_agg(a.attname::text ORDER BY k.ord)
+		FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+	) INTO existing_cols FROM pg_constraint c
+	WHERE c.conrelid = 'codex.entry_tags'::regclass AND c.conname = 'unique_entry_tag' AND c.contype = 'u';
+	IF FOUND THEN
+		-- Column order does not change what a unique constraint enforces.
+		IF NOT (existing_cols @> ARRAY['entry_id', 'tag_id'] AND cardinality(existing_cols) = 2) THEN
+			RAISE EXCEPTION 'codex.entry_tags: constraint unique_entry_tag covers (%) but migration 0045 only drops a duplicate of (entry_id, tag_id). Rename or drop it as the schema owner and rerun.',
+				array_to_string(existing_cols, ', ');
+		END IF;
 		ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag;
 	END IF;
 

@@ -245,6 +245,22 @@ describe("migration 0045_codex_schema", () => {
     );
   });
 
+  it("keeps a unique_entry_tag that covers other columns", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(`
+      ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag;
+      ALTER TABLE codex.entry_tags ADD CONSTRAINT unique_entry_tag UNIQUE (entry_id);
+    `);
+    await expect(migrate()).rejects.toThrow(
+      /constraint unique_entry_tag covers \(entry_id\)/,
+    );
+    expect(await constraints()).toContainEqual([
+      "entry_tags",
+      "unique_entry_tag",
+      "u",
+    ]);
+  });
+
   it("refuses an expected index name that sits on another column", async () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec(
