@@ -549,6 +549,8 @@ describe("API-key access tiers", () => {
       number
     >;
     const eventIds: number[] = [];
+    // Every AO the fixtures sit under, for filters that need AO ids.
+    const aoIds: number[] = [];
     // Instances an anonymous caller may see; every other fixture is hidden.
     const publicIds = () => [fx.publicInstance, fx.publicSeriesInstance].sort();
 
@@ -598,6 +600,7 @@ describe("API-key access tiers", () => {
       // Inactive itself under a live region, so a check that skips the org
       // itself (ancestorOrgsAreActive) would let its rows through.
       const inactiveAo = await insertAo(regionA.id, false);
+      aoIds.push(liveAo, aoUnderRetiredRegion, inactiveAo);
       const [retiredLocation] = await db
         .insert(schema.locations)
         .values({ name: `${tag} Gone`, orgId: regionA.id, isActive: false })
@@ -680,9 +683,19 @@ describe("API-key access tiers", () => {
         liveAo,
         await insertLocation(inactiveAo),
       );
+      // The key owner is the planned Q of the public instance.
+      await db.insert(schema.attendance).values({
+        eventInstanceId: fx.publicInstance,
+        userId: ownerId,
+        isPlanned: true,
+        attendanceType: "q",
+      });
     });
 
     afterAll(async () => {
+      await db
+        .delete(schema.attendance)
+        .where(inArray(schema.attendance.eventInstanceId, instanceIds));
       await db
         .delete(schema.eventInstances)
         .where(inArray(schema.eventInstances.id, instanceIds));
@@ -770,5 +783,94 @@ describe("API-key access tiers", () => {
         ).toEqual({ slack_channel_id: "C0TIERTEST" });
       },
     );
+
+    describe("calendar home schedule", () => {
+      const schedule = (
+        client: Client,
+        input: { onlyUserEvents?: boolean } = {},
+      ) =>
+        client.eventInstance.calendarHomeSchedule({
+          regionOrgId: regionA.id,
+          aoOrgIds: aoIds,
+          startDate: "2026-12-01",
+          userId: ownerId,
+          ...input,
+        });
+
+      it.each(["none", "readOnly", "userOnly"] as const)(
+        "serves only public, live instances to credential %s, with no per-user data",
+        async (credential) => {
+          const client = clientFor(
+            credential === "none" ? undefined : keys[credential],
+          );
+
+          const { events } = await schedule(client);
+          expect(events.map((event) => event.id).sort()).toEqual(publicIds());
+          expect(events.map((event) => event.meta)).toEqual([null, null]);
+          const publicRow = events.find(
+            (event) => event.id === fx.publicInstance,
+          );
+          // Who is Q stays visible; whether a given user signed up does not,
+          // since the caller has no session to say who "the user" is.
+          expect(publicRow?.plannedQs).toBe("KeyOwner");
+          expect(publicRow?.userIsQ).toBe(false);
+          expect(publicRow?.userAttending).toBe(false);
+          expect(
+            (await schedule(client, { onlyUserEvents: true })).events,
+          ).toEqual([]);
+        },
+      );
+
+      it("rejects out-of-range filters from anonymous callers as bad input", async () => {
+        const client = clientFor();
+        for (const input of [
+          { regionOrgId: 0 },
+          { regionOrgId: 2_147_483_648 },
+          { regionOrgId: 1, userId: 1.5 },
+          { regionOrgId: 1, startDate: "2026-13-40" },
+          { regionOrgId: 1, limit: 0 },
+          { regionOrgId: 1, limit: 201 },
+          {
+            regionOrgId: 1,
+            aoOrgIds: Array.from({ length: 1001 }, (_, i) => i + 1),
+          },
+          {
+            regionOrgId: 1,
+            eventTypeIds: Array.from({ length: 1001 }, (_, i) => i + 1),
+          },
+        ]) {
+          await expect(
+            client.eventInstance.calendarHomeSchedule(input),
+          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        }
+      });
+
+      it.each(["member", "editorOnB"] as const)(
+        "keeps the full schedule and per-user data for %s",
+        async (caller) => {
+          if (caller === "member") await mockAuthWithSession(memberSession());
+          const client = clientFor(
+            caller === "member" ? undefined : keys[caller],
+          );
+
+          const { events } = await schedule(client);
+          const activeIds = Object.entries(fx)
+            .filter(([name]) => name !== "inactiveInstance")
+            .map(([, id]) => id)
+            .sort();
+          expect(events.map((event) => event.id).sort()).toEqual(activeIds);
+          const publicRow = events.find(
+            (event) => event.id === fx.publicInstance,
+          );
+          expect(publicRow?.meta).toEqual({ slack_channel_id: "C0TIERTEST" });
+          expect(publicRow?.userIsQ).toBe(true);
+          expect(
+            (await schedule(client, { onlyUserEvents: true })).events.map(
+              (event) => event.id,
+            ),
+          ).toEqual([fx.publicInstance]);
+        },
+      );
+    });
   });
 });

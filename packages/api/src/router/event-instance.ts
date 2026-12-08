@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
+import type { SQL } from "@acme/db";
 import {
   aliasedTable,
   and,
@@ -8,6 +9,7 @@ import {
   count,
   desc,
   eq,
+  exists,
   gte,
   ilike,
   inArray,
@@ -156,6 +158,54 @@ const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
 // an anonymous request's IN list small.
 const MAX_FILTER_IDS = 1000;
 
+// One id or a list, as a query string gives either, capped like the lists
+// above.
+const idListSchema = z.preprocess(
+  (val) => (val === undefined || Array.isArray(val) ? val : [val]),
+  z.array(dbIdSchema).max(MAX_FILTER_IDS),
+);
+
+// The series an instance belongs to. Queries that use `publicInstanceFilter`
+// left-join it on the instance's seriesId.
+const seriesEvent = aliasedTable(schema.events, "series_event");
+
+/**
+ * The instances a caller without a credential may see: active, non-private,
+ * and under an active org chain, with a live series and location when the
+ * instance has them. The query must left-join `seriesEvent` and
+ * `schema.locations` on the instance.
+ */
+const publicInstanceFilter = () =>
+  and(
+    eq(schema.eventInstances.isActive, true),
+    eq(schema.eventInstances.isPrivate, false),
+    orgAndAncestorsAreActive(schema.eventInstances.orgId),
+    // Editing a series updates only current and future instances, so older
+    // instances can stay public after their series is made private or
+    // retired. Standalone instances pass.
+    or(
+      isNull(schema.eventInstances.seriesId),
+      and(
+        eq(seriesEvent.isActive, true),
+        eq(seriesEvent.isPrivate, false),
+        orgAndAncestorsAreActive(seriesEvent.orgId),
+      ),
+    ),
+    // location.delete only soft-deletes, and a live AO can meet at a location
+    // owned by a retired region, so check the location and its owner's org
+    // chain too.
+    or(
+      isNull(schema.eventInstances.locationId),
+      and(
+        eq(schema.locations.isActive, true),
+        orgAndAncestorsAreActive(schema.locations.orgId),
+      ),
+    ),
+  );
+
+// Largest calendar home page a caller can ask for; the default is 45.
+const MAX_CALENDAR_HOME_LIMIT = 200;
+
 /**
  * Event Instance Router
  * Event instances are individual event occurrences stored in the event_instances table.
@@ -299,7 +349,6 @@ export const eventInstanceRouter = {
         defaultPageSize: 40,
       });
 
-      const seriesEvent = aliasedTable(schema.events, "series_event");
       const isAnonymous = !ctx.session?.user;
       // The org-chain checks below stop at ORG_TREE_MAX_DEPTH; this scan
       // warns operators when a deeper chain exists.
@@ -319,33 +368,7 @@ export const eventInstanceRouter = {
 
       const where = and(
         statusFilter,
-        isAnonymous
-          ? and(
-              eq(schema.eventInstances.isPrivate, false),
-              orgAndAncestorsAreActive(schema.eventInstances.orgId),
-              // Editing a series updates only current and future instances,
-              // so older instances can stay public after their series is
-              // made private or retired. Standalone instances pass.
-              or(
-                isNull(schema.eventInstances.seriesId),
-                and(
-                  eq(seriesEvent.isActive, true),
-                  eq(seriesEvent.isPrivate, false),
-                  orgAndAncestorsAreActive(seriesEvent.orgId),
-                ),
-              ),
-              // location.delete only soft-deletes, and a live AO can meet at
-              // a location owned by a retired region, so check the location
-              // and its owner's org chain before showing its name and address.
-              or(
-                isNull(schema.eventInstances.locationId),
-                and(
-                  eq(schema.locations.isActive, true),
-                  orgAndAncestorsAreActive(schema.locations.orgId),
-                ),
-              ),
-            )
-          : undefined,
+        isAnonymous ? publicInstanceFilter() : undefined,
         // Search filter
         input?.searchTerm
           ? or(
@@ -1363,31 +1386,62 @@ export const eventInstanceRouter = {
       return { eventInstances: instances };
     }),
 
-  /**
-   * Get calendar home schedule view
-   * Optimized query using CTE pattern to limit attendance table scans.
-   * Returns events with aggregated Q names and user attendance status.
-   */
-  calendarHomeSchedule: protectedProcedure
+  // Public so a region's website can show its schedule and who is Q without a
+  // credential. Anonymous callers see only what `publicInstanceFilter`
+  // allows, never `meta`, and no per-user data: without a session nothing
+  // shows the caller is the user `userId` names, so it is ignored.
+  calendarHomeSchedule: publicReadProcedure
     .input(
       z.object({
-        userId: z.coerce.number(),
-        regionOrgId: z.coerce.number(),
-        aoOrgIds: arrayOrSingle(z.coerce.number()).optional(),
-        startDate: z.string().optional(),
-        eventTypeIds: arrayOrSingle(z.coerce.number()).optional(),
+        userId: dbIdSchema
+          .optional()
+          .describe(
+            "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers without a credential.",
+          ),
+        regionOrgId: dbIdSchema.describe(
+          "Region whose AOs' events are listed when aoOrgIds is not given",
+        ),
+        aoOrgIds: idListSchema
+          .optional()
+          .describe(
+            `AO org IDs to list events for, in place of the region's AOs (at most ${MAX_FILTER_IDS})`,
+          ),
+        startDate: z.iso
+          .date()
+          .optional()
+          .describe(
+            "First date to list events from (YYYY-MM-DD); defaults to today (UTC)",
+          ),
+        eventTypeIds: idListSchema
+          .optional()
+          .describe(
+            `Only events having at least one of these event types (at most ${MAX_FILTER_IDS})`,
+          ),
         // Use transform instead of coerce for booleans to handle "false" string correctly
         openQOnly: z
           .union([z.boolean(), z.string()])
           .transform((val) => val === true || val === "true")
           .optional()
-          .default(false),
+          .default(false)
+          .describe("Only events with no planned Q or Co-Q"),
         onlyUserEvents: z
           .union([z.boolean(), z.string()])
           .transform((val) => val === true || val === "true")
           .optional()
-          .default(false),
-        limit: z.coerce.number().optional().default(45),
+          .default(false)
+          .describe(
+            "Only events the user has planned attendance at. Lists nothing for callers without a credential.",
+          ),
+        limit: z.coerce
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_CALENDAR_HOME_LIMIT)
+          .optional()
+          .default(45)
+          .describe(
+            `Most events to return (at most ${MAX_CALENDAR_HOME_LIMIT})`,
+          ),
       }),
     )
     .route({
@@ -1396,7 +1450,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Get calendar home schedule",
       description:
-        "Get events for calendar home view with Q info and user attendance status",
+        "Get events for calendar home view with Q info and user attendance status. Needs no credential. Without one, only active, non-private instances under active orgs, series and locations are listed, `meta` is null, and `userId` is ignored.",
     })
     .output(
       z.object({
@@ -1427,7 +1481,10 @@ export const eventInstanceRouter = {
                 ),
               meta: z
                 .unknown()
-                .describe("Free-form event instance metadata (JSON), or null"),
+                .nullable()
+                .describe(
+                  "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers without a credential.",
+                ),
               hasPreblast: z
                 .boolean()
                 .describe("Whether a preblast has been posted"),
@@ -1447,10 +1504,14 @@ export const eventInstanceRouter = {
                 ),
               userAttending: z
                 .boolean()
-                .describe("Whether the user has planned attendance"),
+                .describe(
+                  "Whether the user has planned attendance. False for callers without a credential.",
+                ),
               userIsQ: z
                 .boolean()
-                .describe("Whether the user is a planned Q or Co-Q"),
+                .describe(
+                  "Whether the user is a planned Q or Co-Q. False for callers without a credential.",
+                ),
             }),
           )
           .describe("Events from the start date on, soonest first"),
@@ -1458,218 +1519,39 @@ export const eventInstanceRouter = {
     )
     .handler(async ({ context: ctx, input }) => {
       const aoOrg = aliasedTable(schema.orgs, "ao_org");
-      const seriesEvent = aliasedTable(schema.events, "series_event");
+      const instanceId = schema.eventInstances.id;
+      const isAnonymous = !ctx.session?.user;
+      // The org-chain checks in publicInstanceFilter stop at
+      // ORG_TREE_MAX_DEPTH; this scan warns operators when a deeper chain
+      // exists.
+      if (isAnonymous) void logIfOrgTreeExceedsMaxDepth(ctx.db);
+      const userId = isAnonymous ? undefined : input.userId;
+      if (input.onlyUserEvents && userId === undefined) return { events: [] };
 
-      // Get today's date if no start date provided
       const startDate =
         input.startDate ?? new Date().toISOString().split("T")[0]!;
 
-      // Build org filter based on whether specific AOs are selected
-      // If specific AO IDs provided, filter by those exact orgs
-      // Otherwise, filter by events where the org's parent is the region (i.e., all AOs under region)
-      const orgFilter = input.aoOrgIds?.length
-        ? inArray(schema.eventInstances.orgId, input.aoOrgIds)
-        : eq(aoOrg.parentId, input.regionOrgId);
-
-      // Build base filters for event instances
-      const baseFilters = [
-        eq(schema.eventInstances.isActive, true),
-        gte(schema.eventInstances.startDate, startDate),
-        orgFilter,
-      ];
-
-      // Add event type filter if provided
-      if (input.eventTypeIds?.length) {
-        baseFilters.push(
-          inArray(
-            schema.eventInstancesXEventTypes.eventTypeId,
-            input.eventTypeIds,
-          ),
-        );
-      }
-
-      // Use optimized CTE pattern when not filtering by attendance data
-      const useOptimization = !input.openQOnly && !input.onlyUserEvents;
-
-      if (useOptimization) {
-        // OPTIMIZED PATH: Use CTE to limit first, then join attendance
-        // Step 1: Get candidate event IDs (include ORDER BY columns in select for DISTINCT)
-        const candidateQuery = ctx.db
-          .selectDistinct({
-            eventId: schema.eventInstances.id,
-            startDate: schema.eventInstances.startDate,
-            startTime: schema.eventInstances.startTime,
-          })
-          .from(schema.eventInstances)
-          .leftJoin(aoOrg, eq(aoOrg.id, schema.eventInstances.orgId))
-          .leftJoin(
-            schema.eventInstancesXEventTypes,
-            eq(
-              schema.eventInstancesXEventTypes.eventInstanceId,
-              schema.eventInstances.id,
+      const plannedAttendance = (...where: (SQL | undefined)[]) =>
+        ctx.db
+          .select({ one: sql`1` })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, instanceId),
+              eq(schema.attendance.isPlanned, true),
+              ...where,
             ),
-          )
-          .leftJoin(
-            schema.eventTypes,
-            eq(
-              schema.eventTypes.id,
-              schema.eventInstancesXEventTypes.eventTypeId,
-            ),
-          )
-          .where(and(...baseFilters))
-          .orderBy(
-            asc(schema.eventInstances.startDate),
-            asc(schema.eventInstances.startTime),
-            asc(schema.eventInstances.id),
-          )
-          .limit(input.limit);
-
-        // Execute candidate query first
-        const candidateIds = await candidateQuery;
-        const eventIds = candidateIds.map((c) => c.eventId);
-
-        if (eventIds.length === 0) {
-          return { events: [] };
-        }
-
-        // Step 2: Main query with attendance aggregation for only these IDs
-        const events = await ctx.db
-          .select({
-            id: schema.eventInstances.id,
-            name: schema.eventInstances.name,
-            startDate: schema.eventInstances.startDate,
-            startTime: schema.eventInstances.startTime,
-            orgId: schema.eventInstances.orgId,
-            orgName: aoOrg.name,
-            seriesId: schema.eventInstances.seriesId,
-            seriesName: seriesEvent.name,
-            seriesException: schema.eventInstances.seriesException,
-            meta: schema.eventInstances.meta,
-            hasPreblast: sql<boolean>`${schema.eventInstances.preblastTs} IS NOT NULL`,
-            eventTypes: sql<{ id: number; name: string }[]>`COALESCE(
-              json_agg(
-                DISTINCT jsonb_build_object(
-                  'id', ${schema.eventTypes.id},
-                  'name', ${schema.eventTypes.name}
-                )
-              )
-              FILTER (
-                WHERE ${schema.eventTypes.id} IS NOT NULL
-              ),
-              '[]'
-            )`,
-            plannedQs: sql<string | null>`(
-              SELECT string_agg(u.f3_name, ', ')
-              FROM attendance a
-              JOIN users u ON u.id = a.user_id
-              WHERE a.event_instance_id = ${schema.eventInstances.id}
-                AND a.is_planned = true
-                AND a.attendance_type IN ('q', 'co_q')
-            )`,
-            userAttending: sql<boolean>`EXISTS(
-              SELECT 1 FROM attendance a
-              WHERE a.event_instance_id = ${schema.eventInstances.id}
-                AND a.user_id = ${input.userId}
-                AND a.is_planned = true
-            )`,
-            userIsQ: sql<boolean>`EXISTS(
-              SELECT 1 FROM attendance a
-              WHERE a.event_instance_id = ${schema.eventInstances.id}
-                AND a.user_id = ${input.userId}
-                AND a.is_planned = true
-                AND a.attendance_type IN ('q', 'co_q')
-            )`,
-          })
-          .from(schema.eventInstances)
-          .leftJoin(aoOrg, eq(aoOrg.id, schema.eventInstances.orgId))
-          .leftJoin(
-            seriesEvent,
-            eq(seriesEvent.id, schema.eventInstances.seriesId),
-          )
-          .leftJoin(
-            schema.eventInstancesXEventTypes,
-            eq(
-              schema.eventInstancesXEventTypes.eventInstanceId,
-              schema.eventInstances.id,
-            ),
-          )
-          .leftJoin(
-            schema.eventTypes,
-            eq(
-              schema.eventTypes.id,
-              schema.eventInstancesXEventTypes.eventTypeId,
-            ),
-          )
-          .where(inArray(schema.eventInstances.id, eventIds))
-          .groupBy(
-            schema.eventInstances.id,
-            schema.eventInstances.name,
-            schema.eventInstances.startDate,
-            schema.eventInstances.startTime,
-            schema.eventInstances.orgId,
-            schema.eventInstances.seriesId,
-            schema.eventInstances.seriesException,
-            schema.eventInstances.meta,
-            aoOrg.name,
-            seriesEvent.name,
-          )
-          .orderBy(
-            asc(schema.eventInstances.startDate),
-            asc(schema.eventInstances.startTime),
-            asc(schema.eventInstances.id),
           );
+      const isLeader = inArray(schema.attendance.attendanceType, ["q", "co_q"]);
+      const isUser =
+        userId === undefined ? undefined : eq(schema.attendance.userId, userId);
 
-        return { events };
-      } else {
-        // NON-OPTIMIZED PATH: For openQOnly or onlyUserEvents filters
-        // Must calculate attendance before applying limit
-        const events = await ctx.db
-          .select({
-            id: schema.eventInstances.id,
-            name: schema.eventInstances.name,
-            startDate: schema.eventInstances.startDate,
-            startTime: schema.eventInstances.startTime,
-            orgId: schema.eventInstances.orgId,
-            orgName: aoOrg.name,
-            seriesId: schema.eventInstances.seriesId,
-            seriesName: seriesEvent.name,
-            seriesException: schema.eventInstances.seriesException,
-            meta: schema.eventInstances.meta,
-            hasPreblast: sql<boolean>`${schema.eventInstances.preblastTs} IS NOT NULL`,
-            eventTypes: sql<{ id: number; name: string }[]>`COALESCE(
-              json_agg(
-                DISTINCT jsonb_build_object(
-                  'id', ${schema.eventTypes.id},
-                  'name', ${schema.eventTypes.name}
-                )
-              )
-              FILTER (
-                WHERE ${schema.eventTypes.id} IS NOT NULL
-              ),
-              '[]'
-            )`,
-            plannedQs: sql<string | null>`(
-              SELECT string_agg(u.f3_name, ', ')
-              FROM attendance a
-              JOIN users u ON u.id = a.user_id
-              WHERE a.event_instance_id = ${schema.eventInstances.id}
-                AND a.is_planned = true
-                AND a.attendance_type IN ('q', 'co_q')
-            )`,
-            userAttending: sql<boolean>`EXISTS(
-              SELECT 1 FROM attendance a
-              WHERE a.event_instance_id = ${schema.eventInstances.id}
-                AND a.user_id = ${input.userId}
-                AND a.is_planned = true
-            )`,
-            userIsQ: sql<boolean>`EXISTS(
-              SELECT 1 FROM attendance a
-              WHERE a.event_instance_id = ${schema.eventInstances.id}
-                AND a.user_id = ${input.userId}
-                AND a.is_planned = true
-                AND a.attendance_type IN ('q', 'co_q')
-            )`,
-          })
+      // Every filter, the attendance ones included, runs in SQL before the
+      // limit, so the page is always full when enough events match, and
+      // attendance and event types are read only for the events on it.
+      const page = ctx.db.$with("home_page").as(
+        ctx.db
+          .select({ id: instanceId })
           .from(schema.eventInstances)
           .leftJoin(aoOrg, eq(aoOrg.id, schema.eventInstances.orgId))
           .leftJoin(
@@ -1677,52 +1559,113 @@ export const eventInstanceRouter = {
             eq(seriesEvent.id, schema.eventInstances.seriesId),
           )
           .leftJoin(
-            schema.eventInstancesXEventTypes,
-            eq(
-              schema.eventInstancesXEventTypes.eventInstanceId,
-              schema.eventInstances.id,
-            ),
+            schema.locations,
+            eq(schema.locations.id, schema.eventInstances.locationId),
           )
-          .leftJoin(
-            schema.eventTypes,
-            eq(
-              schema.eventTypes.id,
-              schema.eventInstancesXEventTypes.eventTypeId,
+          .where(
+            and(
+              isAnonymous
+                ? publicInstanceFilter()
+                : eq(schema.eventInstances.isActive, true),
+              gte(schema.eventInstances.startDate, startDate),
+              // Specific AOs, or else every AO directly under the region.
+              input.aoOrgIds?.length
+                ? inArray(schema.eventInstances.orgId, input.aoOrgIds)
+                : eq(aoOrg.parentId, input.regionOrgId),
+              input.eventTypeIds?.length
+                ? exists(
+                    ctx.db
+                      .select({ one: sql`1` })
+                      .from(schema.eventInstancesXEventTypes)
+                      .where(
+                        and(
+                          eq(
+                            schema.eventInstancesXEventTypes.eventInstanceId,
+                            instanceId,
+                          ),
+                          inArray(
+                            schema.eventInstancesXEventTypes.eventTypeId,
+                            input.eventTypeIds,
+                          ),
+                        ),
+                      ),
+                  )
+                : undefined,
+              input.openQOnly
+                ? notExists(plannedAttendance(isLeader))
+                : undefined,
+              input.onlyUserEvents
+                ? exists(plannedAttendance(isUser))
+                : undefined,
             ),
-          )
-          .where(and(...baseFilters))
-          .groupBy(
-            schema.eventInstances.id,
-            schema.eventInstances.name,
-            schema.eventInstances.startDate,
-            schema.eventInstances.startTime,
-            schema.eventInstances.orgId,
-            schema.eventInstances.seriesId,
-            schema.eventInstances.seriesException,
-            schema.eventInstances.meta,
-            aoOrg.name,
-            seriesEvent.name,
           )
           .orderBy(
             asc(schema.eventInstances.startDate),
             asc(schema.eventInstances.startTime),
-            asc(schema.eventInstances.id),
+            asc(instanceId),
           )
-          .limit(input.limit * 5);
+          .limit(input.limit),
+      );
 
-        // Apply post-query filters
-        let filteredEvents = events;
+      const events = await ctx.db
+        .with(page)
+        .select({
+          id: instanceId,
+          name: schema.eventInstances.name,
+          startDate: schema.eventInstances.startDate,
+          startTime: schema.eventInstances.startTime,
+          orgId: schema.eventInstances.orgId,
+          orgName: aoOrg.name,
+          seriesId: schema.eventInstances.seriesId,
+          seriesName: seriesEvent.name,
+          seriesException: schema.eventInstances.seriesException,
+          // Anonymous callers never get meta, so it is not read for them.
+          meta: isAnonymous
+            ? sql<unknown>`NULL`.as("meta")
+            : schema.eventInstances.meta,
+          hasPreblast: sql<boolean>`${schema.eventInstances.preblastTs} IS NOT NULL`,
+          eventTypes: sql<{ id: number; name: string }[]>`(
+            SELECT COALESCE(
+              json_agg(
+                json_build_object('id', et.id, 'name', et.name)
+                ORDER BY et.name, et.id
+              ),
+              '[]'::json
+            )
+            FROM event_instances_x_event_types x
+            JOIN event_types et ON et.id = x.event_type_id
+            WHERE x.event_instance_id = ${instanceId}
+          )`,
+          plannedQs: sql<string | null>`(
+            SELECT string_agg(u.f3_name, ', ')
+            FROM attendance a
+            JOIN users u ON u.id = a.user_id
+            WHERE a.event_instance_id = ${instanceId}
+              AND a.is_planned = true
+              AND a.attendance_type IN ('q', 'co_q')
+          )`,
+          userAttending:
+            userId === undefined
+              ? sql<boolean>`false`
+              : exists(plannedAttendance(isUser)).mapWith(Boolean),
+          userIsQ:
+            userId === undefined
+              ? sql<boolean>`false`
+              : exists(plannedAttendance(isUser, isLeader)).mapWith(Boolean),
+        })
+        .from(page)
+        .innerJoin(schema.eventInstances, eq(instanceId, page.id))
+        .leftJoin(aoOrg, eq(aoOrg.id, schema.eventInstances.orgId))
+        .leftJoin(
+          seriesEvent,
+          eq(seriesEvent.id, schema.eventInstances.seriesId),
+        )
+        .orderBy(
+          asc(schema.eventInstances.startDate),
+          asc(schema.eventInstances.startTime),
+          asc(instanceId),
+        );
 
-        if (input.openQOnly) {
-          filteredEvents = filteredEvents.filter((e) => !e.plannedQs);
-        }
-
-        if (input.onlyUserEvents) {
-          filteredEvents = filteredEvents.filter((e) => e.userAttending);
-        }
-
-        // Apply limit after filtering
-        return { events: filteredEvents.slice(0, input.limit) };
-      }
+      return { events };
     }),
 };

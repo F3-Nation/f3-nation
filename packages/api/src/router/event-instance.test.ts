@@ -3636,5 +3636,91 @@ describe("Event Instance Router", () => {
       });
       expect(openQ.events.map((e) => e.id)).toEqual([unstaffed.id]);
     });
+
+    it("calendarHomeSchedule treats an event whose Q has no F3 name as staffed", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { region, ao } = await createRegionWithAo();
+      const startDate = daysFromToday(5);
+      const namelessQEvent = await createInstance(ao.id, startDate);
+      const [namelessQ] = await db
+        .insert(schema.users)
+        .values({ email: `q-lookup-${uniqueId()}@example.com`, f3Name: null })
+        .returning();
+      qLookupUserIds.push(namelessQ!.id);
+      await attend(namelessQEvent.id, namelessQ!.id, "q");
+      const open = await createInstance(ao.id, startDate);
+
+      const result =
+        await createTestClient().eventInstance.calendarHomeSchedule({
+          regionOrgId: region.id,
+          startDate,
+          openQOnly: true,
+        });
+
+      expect(result.events.map((e) => e.id)).toEqual([open.id]);
+    });
+
+    it("calendarHomeSchedule fills the page when attendance filters skip many events", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { region, ao } = await createRegionWithAo();
+      const startDate = daysFromToday(5);
+      const pax = await createUser();
+      // Six staffed events come first in schedule order (same date, lower
+      // ids), so a query that reads only a few rows past the limit before
+      // filtering would find no open event and none of the PAX's events.
+      for (let i = 0; i < 6; i++) {
+        await createStaffedEvent(ao.id, startDate);
+      }
+      const open = await createInstance(ao.id, startDate);
+      await attend(open.id, pax.id, "pax");
+      const client = createTestClient();
+
+      const openQ = await client.eventInstance.calendarHomeSchedule({
+        regionOrgId: region.id,
+        startDate,
+        openQOnly: true,
+        limit: 1,
+      });
+      expect(openQ.events.map((e) => e.id)).toEqual([open.id]);
+
+      const mine = await client.eventInstance.calendarHomeSchedule({
+        userId: pax.id,
+        regionOrgId: region.id,
+        startDate,
+        onlyUserEvents: true,
+        limit: 1,
+      });
+      expect(mine.events.map((e) => e.id)).toEqual([open.id]);
+      expect(mine.events[0]?.userAttending).toBe(true);
+    });
+
+    it("calendarHomeSchedule filters by event type but lists every type of a matching event", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { region, ao } = await createRegionWithAo();
+      const startDate = daysFromToday(5);
+      const bootcamp = (await createTestEventType())!;
+      const ruck = (await createTestEventType())!;
+      const both = await createInstance(ao.id, startDate);
+      const ruckOnly = await createInstance(ao.id, startDate);
+      await db.insert(schema.eventInstancesXEventTypes).values([
+        { eventInstanceId: both.id, eventTypeId: bootcamp.id },
+        { eventInstanceId: both.id, eventTypeId: ruck.id },
+        { eventInstanceId: ruckOnly.id, eventTypeId: ruck.id },
+      ]);
+      const client = createTestClient();
+
+      for (const filters of [{}, { openQOnly: true }]) {
+        const result = await client.eventInstance.calendarHomeSchedule({
+          regionOrgId: region.id,
+          startDate,
+          eventTypeIds: [bootcamp.id],
+          ...filters,
+        });
+        expect(result.events.map((e) => e.id)).toEqual([both.id]);
+        expect(
+          result.events[0]?.eventTypes.map((type) => type.id).sort(),
+        ).toEqual([bootcamp.id, ruck.id].sort());
+      }
+    });
   });
 });
