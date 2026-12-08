@@ -681,9 +681,12 @@ describe("Location Router", () => {
         expect(await storedReview(location.id)).toBe("2026-06-01");
       });
 
-      it.each(["next week", "0000-01-01"])(
-        "rejects %s and leaves the row unchanged",
-        async (lastAnnualReview) => {
+      it.each([
+        ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
+        ["0000-01-01", "Last annual review year must be 0001 or later"],
+      ])(
+        "rejects %s with its own message and leaves the row unchanged",
+        async (lastAnnualReview, message) => {
           const location = await createEditableLocation();
 
           await expect(
@@ -694,7 +697,10 @@ describe("Location Router", () => {
               isActive: true,
               lastAnnualReview,
             }),
-          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            cause: { issues: [expect.objectContaining({ message })] },
+          });
 
           expect(await storedReview(location.id)).toBe("2025-01-01");
         },

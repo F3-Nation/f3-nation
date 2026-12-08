@@ -148,15 +148,14 @@ async function resolveEditableOrgIds(params: {
 }
 
 // publicReadProcedure lets an anonymous caller reach `all`/`byId`.
-// email/phone/meta/lastAnnualReview are org-entered contact/admin details
-// that the public map never surfaces — masked out below for a caller with
-// no session, without changing what an authenticated caller (e.g. the
-// admin UI) sees.
+// email/phone/meta are org-entered contact/admin details that the public
+// map never surfaces — masked out below for a caller with no session,
+// without changing what an authenticated caller (e.g. the admin UI) sees.
+// lastAnnualReview stays visible: review freshness is public.
 const SENSITIVE_ORG_FIELD_MASK = {
   email: null,
   phone: null,
   meta: null,
-  lastAnnualReview: null,
 } as const;
 
 /**
@@ -408,7 +407,7 @@ export const orgRouter = {
         : await query.orderBy(...sortedColumns).limit(limit);
 
       // publicReadProcedure lets an anonymous caller reach `all` --
-      // the `select` above pulls email/phone/meta/lastAnnualReview for
+      // the `select` above pulls email/phone/meta for
       // every row, same as `byId` does, so mask them the same way here.
       const isAnonymousAll = !ctx.session?.user;
       const orgs = isAnonymousAll
