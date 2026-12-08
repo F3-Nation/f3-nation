@@ -348,9 +348,13 @@ unpopulated tier for one branch requires no per-level code.
   polygons and the panel shows that region's info (touch has no hover to load
   it first); while pins are shown, polygon-hover no longer swaps the info panel,
   and changing level, clicking a breadcrumb, or any polygon re-render clears the
-  pins.
-- **AC-18** — GIVEN AO pins are shown WHEN the visitor hovers or clicks a pin
-  THEN the side panel shows that location's active AOs — each with name,
+  pins. A pin that lands under the cursor from that click does not open on its
+  first hover, so the region's info stays shown; it opens when clicked, after
+  the pointer leaves it, when another pin is hovered, or once the pointer moves
+  a tap target's width (32px) from the click point. A pin that did not land
+  under the cursor opens on its first hover.
+- **AC-18** — GIVEN AO pins are shown WHEN the visitor hovers (except the pin
+  dropped under the cursor, per AC-17) or clicks a pin THEN the side panel shows that location's active AOs — each with name,
   active-event count, email/social links, and leadership positions; a load
   failure shows "Failed to load details." and a location with no active AOs
   shows an empty state. A late-arriving pin response never overrides a newer org
@@ -452,7 +456,8 @@ caller.
    lookup shows the distinct "couldn't verify" message (AC-14).
 6. The org-chart endpoints serve the directory to a caller with no credential,
    with every org contact detail returned (AC-15).
-7. Clicking a region reveals its AO pins; hovering/clicking a pin opens the
+7. Clicking a region reveals its AO pins and keeps that region's info shown
+   even when a pin lands under the cursor; hovering/clicking a pin opens the
    location panel listing the active AOs there (AC-17, AC-18); co-located pins
    fan out so each is selectable (AC-19); the location endpoint returns only
    active AOs and leadership (AC-20).

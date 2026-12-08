@@ -6,7 +6,10 @@
  * and soft-deleting them when series or orgs are deleted.
  */
 
-import { and, eq, gte, inArray, isNotNull, or, schema } from "@acme/db";
+import { isDeepStrictEqual } from "node:util";
+
+import type { AnyColumn, SQL } from "@acme/db";
+import { and, eq, gte, inArray, isNotNull, or, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 
@@ -263,19 +266,32 @@ export async function createEventInstancesForSeries(
   );
 }
 
-async function createEventInstancesForSeriesInTransaction(
-  db: AppDb,
-  series: SeriesData,
-  yearsAhead: number,
+/** The fields of a series that decide which dates it falls on. */
+export type SeriesSchedule = Pick<
+  SeriesData,
+  | "startDate"
+  | "endDate"
+  | "dayOfWeek"
+  | "recurrencePattern"
+  | "recurrenceInterval"
+  | "indexWithinInterval"
+>;
+
+/**
+ * The dates (YYYY-MM-DD) a series falls on, from `fromDate` (default today,
+ * UTC) or the series' start, whichever is later, through its end date or
+ * `yearsAhead` years after that start. A series without a day of week has
+ * none. Algorithm ported from Python reference implementation.
+ */
+export function seriesScheduleDates(
+  series: SeriesSchedule,
+  yearsAhead = 4,
   fromDate?: string,
-): Promise<number> {
-  if (!series.dayOfWeek) {
-    // Not a valid recurring series
-    return 0;
-  }
+): string[] {
+  if (!series.dayOfWeek) return [];
 
   const seriesStartDate = parseDate(series.startDate);
-  const today = fromDate ? parseDate(fromDate) : getCurrentDate();
+  const today = parseDate(fromDate ?? getCurrentDate());
 
   // Start from the later of series start date or today
   const startDate = seriesStartDate > today ? seriesStartDate : new Date(today);
@@ -293,7 +309,7 @@ async function createEventInstancesForSeriesInTransaction(
   const indexWithinInterval = series.indexWithinInterval ?? 1;
   const recurrencePattern = series.recurrencePattern ?? "weekly";
 
-  const instanceRecords: (typeof schema.eventInstances.$inferInsert)[] = [];
+  const dates: string[] = [];
 
   // Walk from the series start, not from startDate, so the recurrenceInterval
   // phase stays anchored to the series when generation begins at a later
@@ -330,21 +346,7 @@ async function createEventInstancesForSeriesInTransaction(
           : currentIndex === indexWithinInterval);
 
       if (shouldCreate && currentInterval === 1 && currentDate >= startDate) {
-        instanceRecords.push({
-          name: series.name,
-          description: series.description,
-          orgId: series.orgId,
-          locationId: series.locationId,
-          startDate: formatDate(currentDate),
-          endDate: formatDate(currentDate),
-          startTime: series.startTime,
-          endTime: series.endTime,
-          isActive: series.isActive,
-          seriesId: series.id,
-          isPrivate: series.isPrivate,
-          meta: series.meta,
-          highlight: series.highlight,
-        });
+        dates.push(formatDate(currentDate));
       }
 
       if (shouldCreate) {
@@ -360,6 +362,32 @@ async function createEventInstancesForSeriesInTransaction(
       currentIndex = 0;
     }
   }
+
+  return dates;
+}
+
+async function createEventInstancesForSeriesInTransaction(
+  db: AppDb,
+  series: SeriesData,
+  yearsAhead: number,
+  fromDate?: string,
+): Promise<number> {
+  const instanceRecords: (typeof schema.eventInstances.$inferInsert)[] =
+    seriesScheduleDates(series, yearsAhead, fromDate).map((date) => ({
+      name: series.name,
+      description: series.description,
+      orgId: series.orgId,
+      locationId: series.locationId,
+      startDate: date,
+      endDate: date,
+      startTime: series.startTime,
+      endTime: series.endTime,
+      isActive: series.isActive,
+      seriesId: series.id,
+      isPrivate: series.isPrivate,
+      meta: series.meta,
+      highlight: series.highlight,
+    }));
 
   if (instanceRecords.length === 0) {
     return 0;
@@ -399,6 +427,24 @@ async function createEventInstancesForSeriesInTransaction(
 }
 
 /**
+ * Fields an admin can change on one date of a series. On a date marked with a
+ * series exception, a series edit keeps the date's own value for these (see
+ * updateFutureInstancesInTransaction). The rest (privacy, org, highlight,
+ * meta) always follow the series: a series made private must hide every date.
+ */
+const OVERRIDABLE_INSTANCE_FIELDS = [
+  "locationId",
+  "startTime",
+  "endTime",
+  "description",
+  "name",
+] as const;
+type OverridableInstanceField = (typeof OVERRIDABLE_INSTANCE_FIELDS)[number];
+
+const isOverridableField = (field: string): field is OverridableInstanceField =>
+  (OVERRIDABLE_INSTANCE_FIELDS as readonly string[]).includes(field);
+
+/**
  * Update future event instances with non-structural changes from series
  */
 export async function updateFutureInstances(
@@ -406,7 +452,13 @@ export async function updateFutureInstances(
   series: SeriesData,
   startDate?: string,
   options?: {
-    fields: (
+    /**
+     * The series' values before this edit. When given, a date with a series
+     * exception keeps its own value for any overridable field that differs
+     * from these.
+     */
+    previous?: Pick<SeriesData, OverridableInstanceField>;
+    fields?: (
       | "locationId"
       | "startTime"
       | "endTime"
@@ -458,7 +510,7 @@ async function updateFutureInstancesInTransaction(
   }
 
   const instanceIds = futureInstances.map((i) => i.id);
-  const associationInstanceIds = options
+  const associationInstanceIds = options?.fields
     ? futureInstances
         .filter(({ seriesException }) => seriesException !== "closed")
         .map(({ id }) => id)
@@ -482,10 +534,41 @@ async function updateFutureInstancesInTransaction(
     ...(shouldUpdate("name") ? { name: series.name } : {}),
     ...(shouldUpdate("orgId") ? { orgId: series.orgId } : {}),
   };
-  if (Object.keys(instanceUpdate).length > 0) {
+
+  // With the series' previous values, an overridable field keeps a date's own
+  // value only when the date carries a series exception (closed, different
+  // time) and its value differs from the series' previous one. Every other
+  // date follows the series as before, including rows that drifted from it.
+  // Start and end time are judged as a pair so a date can't end up finishing
+  // before it starts. All SET expressions read the row's values before the
+  // update, so one statement does it.
+  const previous = options?.previous;
+  const instance = schema.eventInstances;
+  const sameAs = (column: SQL | AnyColumn, value: unknown): SQL =>
+    sql`${column} IS NOT DISTINCT FROM ${value}`;
+  const matchesPrevious = (field: OverridableInstanceField): SQL => {
+    if (!previous) return sql`TRUE`;
+    if (field === "startTime" || field === "endTime") {
+      const start = sameAs(instance.startTime, previous.startTime);
+      const end = sameAs(instance.endTime, previous.endTime);
+      return sql`(${start} AND ${end})`;
+    }
+    return sameAs(instance[field], previous[field]);
+  };
+  const update: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(instanceUpdate)) {
+    if (!previous || !isOverridableField(field)) {
+      update[field] = value;
+      continue;
+    }
+    const follows = sql`${instance.seriesException} IS NULL OR ${matchesPrevious(field)}`;
+    update[field] =
+      sql`CASE WHEN ${follows} THEN ${value} ELSE ${instance[field]} END`;
+  }
+  if (Object.keys(update).length > 0) {
     await db
       .update(schema.eventInstances)
-      .set(instanceUpdate)
+      .set(update)
       .where(inArray(schema.eventInstances.id, instanceIds));
   }
 
@@ -586,4 +669,103 @@ async function recreateFutureInstancesInTransaction(
   );
 
   return { deleted, created };
+}
+
+/** A series row with its event type and tag ids, as it stood at one moment. */
+export type SeriesSnapshot = SeriesData & {
+  eventTypeIds: number[];
+  eventTagIds: number[];
+};
+
+/**
+ * Read a series with its event type and tag ids. `lock` takes a row lock so a
+ * concurrent edit can't slip between this read and the caller's write.
+ */
+export async function loadSeriesSnapshot(
+  db: AppDb,
+  seriesId: number,
+  options?: { lock?: boolean },
+): Promise<SeriesSnapshot | undefined> {
+  const query = db
+    .select()
+    .from(schema.events)
+    .where(eq(schema.events.id, seriesId));
+  const [event] = await (options?.lock ? query.for("update") : query);
+  if (!event) return undefined;
+
+  const typeRows = await db
+    .select({ id: schema.eventsXEventTypes.eventTypeId })
+    .from(schema.eventsXEventTypes)
+    .where(eq(schema.eventsXEventTypes.eventId, seriesId));
+  const tagRows = await db
+    .select({ id: schema.eventTagsXEvents.eventTagId })
+    .from(schema.eventTagsXEvents)
+    .where(eq(schema.eventTagsXEvents.eventId, seriesId));
+
+  return {
+    ...event,
+    meta: event.meta,
+    eventTypeIds: typeRows.map(({ id }) => id).sort((a, b) => a - b),
+    eventTagIds: tagRows.map(({ id }) => id).sort((a, b) => a - b),
+  };
+}
+
+const sameIds = (a: number[], b: number[]) =>
+  a.length === b.length && a.every((id, i) => id === b[i]);
+
+/**
+ * Bring a series' current and future instances in line with an edit written
+ * outside event.crupdate, given the series as it was before the edit. A
+ * schedule change regenerates the dates, as crupdate does. Any other change
+ * writes only the fields that changed (unlike crupdate, which rewrites every
+ * detail field), so a date with a series exception keeps its own value for
+ * the overridable ones. A one-off that becomes a series gets dates from today
+ * or its start, whichever is later. An inactive series or a one-off event has
+ * no schedule to follow and is left alone.
+ */
+export async function syncFutureInstancesAfterSeriesEdit(
+  db: AppDb,
+  before: SeriesSnapshot,
+): Promise<void> {
+  const after = await loadSeriesSnapshot(db, before.id);
+  if (!after?.isActive || !after.dayOfWeek) return;
+
+  if (!before.dayOfWeek) {
+    // No cutoff: dates start at today or the series' start, whichever is later.
+    await createEventInstancesForSeries(db, after);
+    return;
+  }
+  if (isStructuralChange(before, after)) {
+    await recreateFutureInstances(db, after);
+    return;
+  }
+
+  type Field = NonNullable<
+    NonNullable<Parameters<typeof updateFutureInstances>[3]>["fields"]
+  >[number];
+  const fields: Field[] = (
+    [
+      "locationId",
+      "startTime",
+      "endTime",
+      "description",
+      "name",
+      "orgId",
+      "isPrivate",
+      "highlight",
+    ] as const
+  ).filter((field) => before[field] !== after[field]);
+  if (!isDeepStrictEqual(before.meta, after.meta)) fields.push("meta");
+  if (!sameIds(before.eventTypeIds, after.eventTypeIds)) {
+    fields.push("eventTypeIds");
+  }
+  if (!sameIds(before.eventTagIds, after.eventTagIds)) {
+    fields.push("eventTagIds");
+  }
+  if (fields.length === 0) return;
+
+  await updateFutureInstances(db, after, undefined, {
+    fields,
+    previous: before,
+  });
 }

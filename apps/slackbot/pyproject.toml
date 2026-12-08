@@ -31,7 +31,7 @@ follow_imports = "silent"
 
 [project]
 name = "f3-nation-slack-bot"
-version = "2.13.0"
+version = "2.15.0"
 description = ""
 authors = [{ name = "Evan Petzoldt", email = "evan.petzoldt@protonmail.com" }]
 readme = "README.md"
@@ -39,15 +39,16 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "slack-bolt==1.30.0",
     "cryptography==50.0.2",
-    "sqlalchemy==2.1.8",
+    "sqlalchemy==2.1.9",
     "requests==2.34.2",
     "requests-oauthlib==2.0.0",
+    "urllib3==2.8.0",
     "sqlalchemy-utils==0.43.0",
     "psycopg2-binary==2.9.13",
     "functions-framework==3.10.2",
     "pg8000==1.31.6",
-    "cloud-sql-python-connector==1.24.0",
-    "google-cloud-logging==3.17.0",
+    "cloud-sql-python-connector==1.24.1",
+    "google-cloud-logging==3.17.1",
     "f3-data-models",
     "pillow==13.0.0",
     "pillow-heif==1.8.1",
@@ -59,10 +60,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "pandas==2.3.3",
     "debugpy==1.8.22",
-    "ruff==0.17.5",
+    "ruff==0.17.6",
     "mypy==2.4.1",
     "pytest-cov==7.1.0",
     "dataframe-image==0.2.7",

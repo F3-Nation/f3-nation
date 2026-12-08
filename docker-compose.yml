@@ -5,7 +5,7 @@ name: f3-local
 
 services:
   postgres:
-    image: postgres:18.6-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: ${F3_CONTAINER_PREFIX:-f3}-postgres
     restart: unless-stopped
     environment:
@@ -28,7 +28,7 @@ services:
       retries: 10
 
   adminer:
-    image: adminer:6.2.0@sha256:400af848ac3f57938abde4867677df1b195674d232c8896a27d111d04b9c088c
+    image: adminer:6.3.1@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
     container_name: ${F3_CONTAINER_PREFIX:-f3}-adminer
     restart: unless-stopped
     ports:

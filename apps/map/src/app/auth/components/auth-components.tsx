@@ -79,21 +79,14 @@ const AuthForm = () => {
     mode: "onChange",
     defaultValues: { email },
   });
-  const { control, formState, getFieldState, setError, getValues } = form;
+  const { control, formState, handleSubmit, getValues } = form;
 
   useEffect(() => {
-    form.setValue("email", email);
-    void form.trigger();
+    // `reset` rechecks validity after hydration without showing a field error.
+    form.reset({ email });
   }, [email, form]);
 
   const onSubmitEmailLinkAuth = useCallback(() => {
-    if (formState.errors.email) {
-      toast.error("Please check the form");
-      setError("email", {
-        message: `Please use a valid email`,
-      });
-      return;
-    }
     authStore.setState({
       status: "loading",
       text: "Sending email link...",
@@ -102,7 +95,7 @@ const AuthForm = () => {
     const data = getValues();
     const normalizedEmail = normalizeEmail(data.email);
     void signIn(ProviderId.EMAIL, {
-      callbackUrl: authStore.get("callbackUrl"),
+      redirectTo: authStore.get("callbackUrl"),
       email: normalizedEmail,
       redirect: false,
     }).finally(() => {
@@ -114,16 +107,9 @@ const AuthForm = () => {
         });
       }, 1000);
     });
-  }, [formState.errors.email, getValues, setError]);
+  }, [getValues]);
 
   const onSubmitEmailCodeAuth = useCallback(() => {
-    if (formState.errors.email) {
-      toast.error("Please check the form");
-      setError("email", {
-        message: `Please use a valid email`,
-      });
-      return;
-    }
     authStore.setState({ status: "loading", text: "Sending code..." });
     toast.success("Sending code...");
     const data = getValues();
@@ -145,7 +131,7 @@ const AuthForm = () => {
       .catch(() => {
         authStore.setState({ status: "error", text: "Error sending code" });
       });
-  }, [formState.errors.email, getValues, setError]);
+  }, [getValues]);
 
   return (
     <Form {...form}>
@@ -157,17 +143,13 @@ const AuthForm = () => {
           placeholder="him@f3nation.com"
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === "NumpadEnter") {
-              // Don't check for validity here, because we want to allow the user to sign in with an invalid email
-              if (getFieldState("email").invalid) {
-                return;
-              }
-              void onSubmitEmailCodeAuth();
+              void handleSubmit(onSubmitEmailCodeAuth)(e);
             }
           }}
         />
         <button
           type="button"
-          disabled={!!formState.errors.email}
+          disabled={!formState.isValid}
           onClick={onSubmitEmailLinkAuth}
           className="mt-4 flex w-full cursor-pointer justify-center rounded-md bg-foreground px-4 py-2 text-background disabled:bg-foreground/50"
         >
@@ -175,7 +157,7 @@ const AuthForm = () => {
         </button>
         <button
           type="button"
-          disabled={!!formState.errors.email}
+          disabled={!formState.isValid}
           onClick={onSubmitEmailCodeAuth}
           className="mt-4 flex w-full cursor-pointer justify-center rounded-md bg-foreground px-4 py-2 text-background disabled:bg-foreground/50"
         >

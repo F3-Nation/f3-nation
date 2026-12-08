@@ -6,15 +6,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from f3_data_models.models import Attendance_Type
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
-from application.attendance import CO_Q_TYPE_ID, HC_TYPE_ID, Q_TYPE_ID, AttendanceData
+from application.attendance import AttendanceData
 from application.event_instance import EventInstanceData
 from application.preblast.service import PreblastService
-from features.calendar import get_preblast_action_blocks
+from features.calendar import event_preblast, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     PreblastInfo,
+    _format_attendance_user,
     build_event_preblast_select_form,
     build_preblast_info,
     get_preblast_channel,
@@ -81,7 +83,7 @@ def test_preblast_selector_emits_unscheduled_event_confirmation(view_source):
 
     with (
         patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=1)),
-        patch("features.calendar.event_preblast.event_attendance_query", return_value=[event]),
+        patch("features.calendar.event_preblast.upcoming_qs_awaiting_preblast", return_value=[event]),
     ):
         build_event_preblast_select_form(body, client, MagicMock(), {}, region)
 
@@ -159,6 +161,21 @@ class PreblastViewsTest(unittest.TestCase):
         result = self._build_form(event)
         self.assertIsInstance(result, SdkBlockView)
         self.assertGreater(len(result.blocks), 0)
+
+    def test_build_preblast_form_orders_locations_and_preserves_initial_selection(self):
+        result = PreblastViews.build_preblast_form(
+            _event(location_id=1),
+            locations=iter([{"id": 1, "name": "Zebra park"}, {"id": 2, "name": "alpha Park"}]),
+            event_tags=[],
+            event_types=[],
+            preblast_service=self.service,
+        )
+        element = result.get_block(actions.EVENT_PREBLAST_LOCATION).element
+        self.assertEqual(
+            [(option.value, option.text) for option in element.options],
+            [("2", "alpha Park"), ("1", "Zebra park")],
+        )
+        self.assertEqual(element.initial_option.value, "1")
 
     def test_build_preblast_form_sets_initial_title_and_time(self):
         event = _event(name="Beatdown Blast", start_time="0530")
@@ -318,14 +335,14 @@ class PreblastViewsTest(unittest.TestCase):
                 event_instance_id=event_id,
                 user_id=100,
                 f3_name="Dredd",
-                attendance_type_ids=[HC_TYPE_ID, Q_TYPE_ID],
+                attendance_type=Attendance_Type.q,
             ),
             AttendanceData(
                 id=2,
                 event_instance_id=event_id,
                 user_id=200,
                 f3_name="Ghost",
-                attendance_type_ids=[HC_TYPE_ID, CO_Q_TYPE_ID],
+                attendance_type=Attendance_Type.co_q,
             ),
         ]
         mock_build_attendance_service.return_value = attendance_service
@@ -364,7 +381,7 @@ class PreblastViewsTest(unittest.TestCase):
                 event_instance_id=event_id,
                 user_id=100,
                 f3_name="Dredd",
-                attendance_type_ids=[HC_TYPE_ID, Q_TYPE_ID],
+                attendance_type=Attendance_Type.q,
             )
         ]
         mock_build_attendance_service.return_value = attendance_service
@@ -411,7 +428,7 @@ class PreblastViewsTest(unittest.TestCase):
                 id=1,
                 event_instance_id=event_id,
                 user_id=existing_q_user_id,
-                attendance_type_ids=[HC_TYPE_ID, Q_TYPE_ID],
+                attendance_type=Attendance_Type.q,
             )
         ]
         mock_build_attendance_service.return_value = attendance_service
@@ -463,7 +480,7 @@ class PreblastViewsTest(unittest.TestCase):
                 id=1,
                 event_instance_id=event_id,
                 user_id=existing_q_user_id,
-                attendance_type_ids=[HC_TYPE_ID, Q_TYPE_ID],
+                attendance_type=Attendance_Type.q,
             )
         ]
         mock_build_attendance_service.return_value = attendance_service
@@ -599,7 +616,7 @@ class PreblastViewsTest(unittest.TestCase):
                 id=1,
                 event_instance_id=event_id,
                 user_id=existing_q_user_id,
-                attendance_type_ids=[HC_TYPE_ID, Q_TYPE_ID],
+                attendance_type=Attendance_Type.q,
             )
         ]
         mock_build_attendance_service.return_value = attendance_service
@@ -707,12 +724,12 @@ def _hc_un_hc_body(user_slack_id: str = "U_ACTOR") -> dict:
     }
 
 
-@pytest.mark.parametrize("q_type_id", [Q_TYPE_ID, CO_Q_TYPE_ID])
-def test_hc_un_hc_button_is_a_no_op_for_q(q_type_id):
+@pytest.mark.parametrize("leader_type", [Attendance_Type.q, Attendance_Type.co_q])
+def test_hc_un_hc_button_tells_a_q_how_to_step_down_and_changes_nothing(leader_type):
     preblast_service = MagicMock()
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
-        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type_ids=[q_type_id, HC_TYPE_ID]),
+        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type=leader_type),
     ]
     client = MagicMock()
 
@@ -731,7 +748,13 @@ def test_hc_un_hc_button_is_a_no_op_for_q(q_type_id):
     thread_reply.assert_not_called()
     client.chat_update.assert_not_called()
     client.chat_postMessage.assert_not_called()
-    client.chat_postEphemeral.assert_not_called()
+    client.chat_postEphemeral.assert_called_once_with(
+        channel="C_PREBLAST",
+        user="U_ACTOR",
+        text="You're leading this event, so you stay on its HC list. "
+        "To step down, choose *Edit Preblast* for this event on the bot's Home tab or in this post's ⋯ menu, "
+        "then tap *Take myself off Q*.",
+    )
 
 
 def test_hc_un_hc_button_changes_nothing_when_q_status_lookup_fails():
@@ -763,7 +786,7 @@ def test_hc_un_hc_button_is_a_no_op_for_q_missing_from_message_qs():
     preblast_service = MagicMock()
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
-        AttendanceData(id=2, event_instance_id=42, user_id=8, attendance_type_ids=[Q_TYPE_ID, HC_TYPE_ID]),
+        AttendanceData(id=2, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.q),
     ]
     body = _hc_un_hc_body()
     body["message"]["metadata"]["event_payload"]["attendees"] = [7, 8]
@@ -781,14 +804,15 @@ def test_hc_un_hc_button_is_a_no_op_for_q_missing_from_message_qs():
     preblast_service.add_hc.assert_not_called()
     thread_reply.assert_not_called()
     client.chat_update.assert_not_called()
-    client.chat_postEphemeral.assert_not_called()
+    assert client.chat_postEphemeral.call_args.kwargs["text"] == event_preblast.Q_UN_HC_TEXT
 
 
 def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
     preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = None  # the API client deleted a PAX record
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
-        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type_ids=[HC_TYPE_ID]),
+        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type=Attendance_Type.pax),
     ]
     preblast_info = SimpleNamespace(
         attendance_records=[],
@@ -811,12 +835,37 @@ def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
     assert thread_reply.call_args.kwargs["is_hc"] is False
 
 
+def test_hc_un_hc_button_announces_nothing_when_the_user_became_q_after_the_check():
+    # The user became a Q between the Q check and the Un-HC, so the API client kept their record.
+    preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = AttendanceData(
+        id=2, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.q
+    )
+    body = _hc_un_hc_body()
+    body["message"]["metadata"]["event_payload"]["attendees"] = [7, 8]
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast._user_is_q", return_value=False),
+        patch("features.calendar.event_preblast.post_hc_thread_reply") as thread_reply,
+    ):
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+
+    preblast_service.remove_hc.assert_called_once_with(42, 8)
+    thread_reply.assert_not_called()
+    client.chat_update.assert_not_called()
+    assert client.chat_postEphemeral.call_args.kwargs["text"] == event_preblast.Q_UN_HC_TEXT
+
+
 def test_hc_un_hc_button_still_un_hcs_a_non_q_attendee():
     preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = None  # the API client deleted a PAX record
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
-        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type_ids=[Q_TYPE_ID, HC_TYPE_ID]),
-        AttendanceData(id=2, event_instance_id=42, user_id=8, attendance_type_ids=[HC_TYPE_ID]),
+        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type=Attendance_Type.q),
+        AttendanceData(id=2, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.pax),
     ]
     body = _hc_un_hc_body()
     body["message"]["metadata"]["event_payload"]["attendees"] = [7, 8]
@@ -845,7 +894,7 @@ def test_hc_un_hc_button_hcs_a_non_q_non_attendee():
     preblast_service = MagicMock()
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
-        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type_ids=[Q_TYPE_ID, HC_TYPE_ID]),
+        AttendanceData(id=1, event_instance_id=42, user_id=7, attendance_type=Attendance_Type.q),
     ]
     preblast_info = SimpleNamespace(
         attendance_records=[],
@@ -864,10 +913,61 @@ def test_hc_un_hc_button_hcs_a_non_q_non_attendee():
     ):
         handle_event_preblast_action(_hc_un_hc_body(), MagicMock(), MagicMock(), {}, MagicMock())
 
-    preblast_service.add_hc.assert_called_once_with(42, 8)
+    # The member HCs themself, so the call is made on their behalf.
+    preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
     preblast_service.remove_hc.assert_not_called()
     thread_reply.assert_called_once()
     assert thread_reply.call_args.kwargs["is_hc"] is True
+
+
+def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():
+    preblast_service = MagicMock()
+    body = _hc_un_hc_body()
+    body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42}'}
+    body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_HC
+    info = SimpleNamespace(attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}))
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast._user_is_q", return_value=False),
+        patch("features.calendar.event_preblast.build_preblast_info", return_value=info),
+        patch("features.calendar.event_preblast.build_event_preblast_form"),
+    ):
+        handle_event_preblast_action(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+    preblast_service.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
+
+
+@pytest.mark.parametrize(
+    ("kept", "announced"),
+    [(AttendanceData(id=1, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.q), False), (None, True)],
+)
+def test_in_modal_un_hc_announces_only_a_removed_hc(kept, announced):
+    # A modal opened before the user became a Q can still show Un-HC; the API client then keeps their record.
+    preblast_service = MagicMock()
+    preblast_service.remove_hc.return_value = kept
+    body = _hc_un_hc_body()
+    body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42,"preblast_ts":"1.0"}'}
+    body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_UN_HC
+    info = SimpleNamespace(attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}))
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast.build_preblast_info", return_value=info),
+        patch("features.calendar.event_preblast.get_user_names", return_value=([], [])),
+        patch("features.calendar.event_preblast.get_preblast_channel", return_value="C_PREBLAST"),
+        patch("features.calendar.event_preblast.post_hc_thread_reply") as thread_reply,
+        patch("features.calendar.event_preblast.build_event_preblast_form") as rebuild_form,
+    ):
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+
+    preblast_service.remove_hc.assert_called_once_with(42, 8)
+    assert thread_reply.called is announced
+    assert client.chat_update.called is announced
+    rebuild_form.assert_called_once()
 
 
 @pytest.mark.parametrize("in_modal", [False, True])
@@ -908,3 +1008,27 @@ def test_preblast_action_renders_requesting_workspace_identity(monkeypatch, in_m
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(("user_label", "named"), [(None, "<@U_ACTOR>"), ("Pickle", "Pickle")])
+def test_hc_thread_reply_names_the_user_by_the_label_given(user_label, named):
+    from features.calendar import event_preblast
+
+    client = MagicMock()
+    region_record = SimpleNamespace(hc_announce_option="standard", hc_announce_targets="both")
+
+    event_preblast.post_hc_thread_reply(
+        client, MagicMock(), region_record, "C_PREBLAST", "1700000000.000100", "U_ACTOR", is_hc=True,
+        user_label=user_label,
+    )  # fmt: skip
+
+    sent = client.chat_postMessage.call_args.kwargs
+    assert (sent["channel"], sent["thread_ts"]) == ("C_PREBLAST", "1700000000.000100")
+    assert sent["text"] == constants.HC_STANDARD_RESPONSE.format(user=named)
+
+
+def test_an_attendee_without_a_slack_account_is_named_by_escaped_f3_name():
+    attendance = SimpleNamespace(user_id=5, f3_name="Pickle <!here>")
+
+    assert _format_attendance_user(attendance, {}) == "@Pickle &lt;!here&gt;"
+    assert _format_attendance_user(attendance, {5: "U_FIVE"}) == "<@U_FIVE>"

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from utilities import storage
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CALLER_WORKFLOW = REPO_ROOT / ".github/workflows/deploy-slackbot.yml"
 OVERRIDE_FLAGS = {
@@ -105,6 +107,35 @@ def test_scripts_job_deploy_blocks_set_slackbot_environment_and_forward_flags():
     )
     assert staging_step["env"]["FLAGS"] == "${{ inputs.staging_flags || inputs.flags }}"
     assert prod_step["env"]["FLAGS"] == "${{ inputs.prod_flags || inputs.flags }}"
+
+
+@pytest.mark.parametrize("job_name", ["deploy-main", "deploy-scripts"])
+@pytest.mark.parametrize("flag_name", ["staging_flags", "prod_flags"])
+def test_deploys_do_not_mount_the_retired_slack_installation_buckets(job_name: str, flag_name: str):
+    # Slack installations live in `slack_spaces`; the old file buckets hold plain-text copies of long-lived bot tokens.
+    flags = _job(_workflow_jobs(CALLER_WORKFLOW), job_name)["with"][flag_name]
+    assert "oauth_installations" not in flags
+    assert "bot-oauth-installation" not in flags
+
+
+def _calendar_volume(flags_value: str) -> str:
+    [volume] = [token for token in shlex.split(flags_value) if token.startswith("--add-volume=name=calendar-images,")]
+    return volume
+
+
+# Deployed, calendar images are written and deleted through this mount, so it
+# alone decides which bucket they land in; it must match where storage builds
+# their public URLs, and Staging must never mount Production's bucket.
+@pytest.mark.parametrize("job_name", ["deploy-main", "deploy-scripts"])
+def test_calendar_volume_matches_where_storage_builds_calendar_urls(job_name):
+    job = _job(_workflow_jobs(CALLER_WORKFLOW), job_name)
+    assert _calendar_volume(job["with"]["staging_flags"]) == (
+        "--add-volume=name=calendar-images,type=cloud-storage,"
+        f"bucket=f3-public-images-staging,mount-options=only-dir={storage.CALENDAR_IMAGES}"
+    )
+    assert _calendar_volume(job["with"]["prod_flags"]) == (
+        f"--add-volume=name=calendar-images,type=cloud-storage,bucket={storage.CALENDAR_IMAGES_BUCKET}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -270,7 +301,10 @@ def test_cloud_run_env_updates_service_and_job_classification_with_stub_gcloud(
         assert env_assignments.count(f"SLACKBOT_ENV={classification}") == 1
         assert env_assignments.count(f"EMAIL_FROM={sender}") == 1
         assert not any(assignment.startswith("EMAIL_SERVER=") for assignment in env_assignments)
-        assert call[call.index("--remove-env-vars") + 1] == "ADMIN_TEAM_ID"
+        assert set(call[call.index("--remove-env-vars") + 1].split(",")) == {
+            "ADMIN_TEAM_ID",
+            "F3_API_ACT_FOR_USERS",
+        }
 
         secret_arg = call[call.index("--update-secrets") + 1]
         assert secret_arg.startswith("^__F3_ENV_DELIM__^")
@@ -495,7 +529,36 @@ def test_values_inherited_from_the_shell_are_ignored(tmp_path: Path):
     assert len(update_calls) == 2
     for call in update_calls:
         assert "T_INHERITED" not in call[call.index("--update-env-vars") + 1]
-        assert call[call.index("--remove-env-vars") + 1] == "ADMIN_TEAM_ID"
+        assert set(call[call.index("--remove-env-vars") + 1].split(",")) == {
+            "ADMIN_TEAM_ID",
+            "F3_API_ACT_FOR_USERS",
+        }
+
+
+def test_acting_for_users_is_set_when_on_and_removed_when_cleared(tmp_path: Path):
+    (tmp_path / "on").mkdir()
+    (tmp_path / "off").mkdir()
+    on, on_calls = _run_cloud_run_env(
+        tmp_path / "on",
+        "staging",
+        "EMAIL_FROM=n@example.test\nF3_API_ACT_FOR_USERS=true\n",
+        secret_exists=True,
+    )
+    assert on.returncode == 0, on.stdout + on.stderr
+    for call in [c for c in on_calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]:
+        assert "F3_API_ACT_FOR_USERS=true" in call[call.index("--update-env-vars") + 1].split("__F3_ENV_DELIM__")
+        assert "F3_API_ACT_FOR_USERS" not in call[call.index("--remove-env-vars") + 1].split(",")
+
+    off, off_calls = _run_cloud_run_env(
+        tmp_path / "off",
+        "staging",
+        "EMAIL_FROM=n@example.test\nF3_API_ACT_FOR_USERS=\n",
+        secret_exists=True,
+    )
+    assert off.returncode == 0, off.stdout + off.stderr
+    for call in [c for c in off_calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]:
+        assert "F3_API_ACT_FOR_USERS" not in call[call.index("--update-env-vars") + 1]
+        assert "F3_API_ACT_FOR_USERS" in call[call.index("--remove-env-vars") + 1].split(",")
 
 
 @pytest.mark.parametrize("slot,smtp_port", [(0, 1025), (3, 1325)])

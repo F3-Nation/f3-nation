@@ -35,6 +35,18 @@ request, and reads its configuration from the environment:
 - `F3_API_KEY`: the bot's API key. The client won't start without it, and
   the key's role decides which operations succeed.
 - `F3_API_BASE_URL`: which API to call. Unset, it calls production.
+- `F3_API_ACT_FOR_USERS`: `true` sends the acting user a caller passes as
+  `acting_user_id` in the `acting-user-id` header. The API then checks that
+  member's own permissions and records them in history. Any other value
+  sends every call under the bot's own key. The API refuses the header from a
+  key without the act-for-users role, so turn it on only after the key has
+  it. Only endpoints that opt in accept an acting user; the API refuses the
+  header elsewhere with `ACTING_USER_NOT_ALLOWED`. The acting user is always the F3 user linked to the Slack user Slack
+  authenticated on the request, never an id typed or read from view
+  metadata. Personal endpoints such as `/v1/me/profile`, which the profile form
+  saves through, refuse the bot's key on its own: they work only with this on
+  and the key's act-for-users grant on F3 Nation. Lookups such as
+  `/v1/me/regions` accept the bot's key without an acting user.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of

@@ -634,6 +634,52 @@ test("a fix PR that is its author's turn says why", async () => {
   assert.doesNotMatch(text(result), /✅ Needs final review/);
 });
 
+test("a fix PR the author owes a reply on says so alongside the nudge's reasons", async () => {
+  const github = fakeGithub({
+    routes: slackIdsRoute,
+    advisories: { draft: [advisory(GHSA_A, FORK_A)] },
+    prsByRepo: {
+      "f3-nation-ghsa-aaaa-bbbb-cccc": [
+        prNode(FORK_A, { mergeable: "CONFLICTING" }),
+      ],
+    },
+  });
+  const result = await build(github, (f) =>
+    boardFor(f, {
+      bucket: "THREADS",
+      authorOwes: true,
+      owedNote: "a codeowner commented; waiting on the author",
+    }),
+  );
+  assert.equal(result.report.counts.listed, 0);
+  assert.match(
+    text(result),
+    /· by @amy · merge conflict, a codeowner commented; waiting on the author\n/,
+  );
+  assert.doesNotMatch(text(result), /unresolved threads/);
+});
+
+test("a fix PR only triage says the author owes is listed for codeowners, not as waiting", async () => {
+  const github = fakeGithub({
+    routes: slackIdsRoute,
+    advisories: { draft: [advisory(GHSA_A, FORK_A)] },
+    prsByRepo: { "f3-nation-ghsa-aaaa-bbbb-cccc": [prNode(FORK_A)] },
+  });
+  const result = await build(github, (f) =>
+    boardFor(f, {
+      bucket: "THREADS",
+      authorOwes: true,
+      owedNote: "a codeowner commented; waiting on the author",
+    }),
+  );
+  assert.equal(result.report.counts.listed, 1);
+  assert.match(
+    text(result),
+    /✍️ Waiting on the author: a reply, push or description edit/,
+  );
+  assert.doesNotMatch(text(result), /Fix PR waiting on its author/);
+});
+
 test("no open advisories gives the empty message", async () => {
   const result = await build(fakeGithub({ routes: slackIdsRoute }), () =>
     assert.fail("nothing to triage"),

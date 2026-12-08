@@ -24,7 +24,7 @@
       "name": "F3 Nation",
       "url": "https://f3nation.com"
     },
-    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public reads)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/ping\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader |\n| --- | --- | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
+    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public reads)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/ping\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
     "title": "F3 Nation API",
     "version": "0.0.0-characterization"
   },
@@ -2209,7 +2209,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }
@@ -2445,6 +2446,147 @@
           }
         },
         "summary": "Create API key",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/act-for-users": {
+      "post": {
+        "description": "Grant an API key the act-for-users role on an organization. The key may then send the `acting-user-id` header to make calls on behalf of an F3 user, with that user's own permissions, on resources at or under that organization, and only on endpoints that accept it. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.grantActForUsers",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "orgId": {
+                    "description": "The organization the key may act for users at or under",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "orgId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Let an API key act for users",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/act-for-users/{orgId}": {
+      "delete": {
+        "description": "Remove an API key's act-for-users role on an organization. Once the key holds no act-for-users grant, its calls naming an acting user are refused from the next request; while it holds others, its delegated calls reach only resources at or under the organizations it still holds. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.revokeActForUsers",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "description": "The organization the key may act for users at or under",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    },
+                    "removed": {
+                      "description": "False when the key held no such grant on the org",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId",
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop an API key acting for users",
         "tags": [
           "api-key"
         ]
@@ -2796,7 +2938,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a new planned attendance record with specified attendance types",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -2808,11 +2950,14 @@
             "application/json": {
               "schema": {
                 "properties": {
-                  "attendanceTypeIds": {
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
                   },
                   "eventInstanceId": {
                     "type": "number"
@@ -2823,8 +2968,7 @@
                 },
                 "required": [
                   "eventInstanceId",
-                  "userId",
-                  "attendanceTypeIds"
+                  "userId"
                 ],
                 "type": "object"
               }
@@ -2837,12 +2981,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the created or updated planned attendance record",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -2857,7 +3010,7 @@
     },
     "/v1/attendance/actual": {
       "post": {
-        "description": "Create a new actual attendance record (for backblast submissions)",
+        "description": "Create an actual attendance record of the given type (for backblast submissions), or change the type of the user's existing one. With no type sent, the record is `pax`.",
         "operationId": "attendance.createActual",
         "parameters": [
           {
@@ -2869,11 +3022,14 @@
             "application/json": {
               "schema": {
                 "properties": {
-                  "attendanceTypeIds": {
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
                   },
                   "eventInstanceId": {
                     "type": "number"
@@ -2884,8 +3040,7 @@
                 },
                 "required": [
                   "eventInstanceId",
-                  "userId",
-                  "attendanceTypeIds"
+                  "userId"
                 ],
                 "type": "object"
               }
@@ -2898,12 +3053,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the created or updated actual attendance record",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -2958,12 +3122,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3032,12 +3200,107 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendance": {
+                      "description": "Attendance records for the event instance",
+                      "items": {
+                        "properties": {
+                          "attendanceType": {
+                            "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                            "enum": [
+                              "pax",
+                              "q",
+                              "co_q"
+                            ],
+                            "type": "string"
+                          },
+                          "created": {
+                            "description": "When the record was created (UTC)",
+                            "type": "string"
+                          },
+                          "eventInstanceId": {
+                            "description": "Event instance ID",
+                            "type": "number"
+                          },
+                          "id": {
+                            "description": "Attendance record ID",
+                            "type": "number"
+                          },
+                          "isPlanned": {
+                            "description": "True for planned attendance (preblast), false for actual attendance (backblast)",
+                            "type": "boolean"
+                          },
+                          "meta": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": {},
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Free-form attendance metadata"
+                          },
+                          "user": {
+                            "anyOf": [
+                              {
+                                "properties": {
+                                  "f3Name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "User's F3 name"
+                                  },
+                                  "id": {
+                                    "description": "User ID",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "f3Name"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The attending user"
+                          },
+                          "userId": {
+                            "description": "Attending user ID",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "eventInstanceId",
+                          "isPlanned",
+                          "meta",
+                          "created",
+                          "user",
+                          "attendanceType"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
-                  ]
+                  },
+                  "required": [
+                    "attendance"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3072,12 +3335,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "deletedCount": {
+                      "description": "Number of actual attendance records deleted; 0 when the event had none",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "deletedCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3174,12 +3446,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3228,12 +3504,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "attendanceId": {
+                      "description": "ID of the user's planned attendance record",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "attendanceId"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -3248,7 +3533,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Update the attendance types for an existing attendance record",
+        "description": "Set the type of an existing attendance record.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {
@@ -3268,15 +3553,18 @@
             "application/json": {
               "schema": {
                 "properties": {
-                  "attendanceTypeIds": {
-                    "items": {
-                      "type": "number"
-                    },
-                    "type": "array"
+                  "attendanceType": {
+                    "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "attendanceTypeIds"
+                  "attendanceType"
                 ],
                 "type": "object"
               }
@@ -3289,19 +3577,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
                 }
               }
             },
             "description": "OK"
           }
         },
-        "summary": "Update attendance types",
+        "summary": "Update attendance type",
         "tags": [
           "attendance"
         ]
@@ -3950,6 +4242,17 @@
                   },
                   "isPrivate": {
                     "type": "boolean"
+                  },
+                  "lastAnnualReview": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationId": {
                     "anyOf": [
@@ -5242,12 +5545,160 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "events": {
+                      "description": "Events from the start date on, soonest first",
+                      "items": {
+                        "properties": {
+                          "eventTypes": {
+                            "description": "The instance's event types",
+                            "items": {
+                              "properties": {
+                                "id": {
+                                  "description": "Event type ID",
+                                  "type": "number"
+                                },
+                                "name": {
+                                  "description": "Event type name",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "hasPreblast": {
+                            "description": "Whether a preblast has been posted",
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "description": "Event instance ID",
+                            "type": "number"
+                          },
+                          "meta": {
+                            "description": "Free-form event instance metadata (JSON), or null"
+                          },
+                          "name": {
+                            "description": "Event instance name",
+                            "type": "string"
+                          },
+                          "orgId": {
+                            "description": "ID of the AO or region the event is at",
+                            "type": "number"
+                          },
+                          "orgName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Name of that AO or region"
+                          },
+                          "plannedQs": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "F3 names of the planned Q and Co-Qs that have one, comma-separated; null if no planned Q or Co-Q has an F3 name"
+                          },
+                          "seriesException": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "closed",
+                                  "different-time",
+                                  "miscellaneous"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "How this instance departs from its series: closed, different-time, miscellaneous"
+                          },
+                          "seriesId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "ID of the series the instance belongs to"
+                          },
+                          "seriesName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Series name"
+                          },
+                          "startDate": {
+                            "description": "Start date (YYYY-MM-DD)",
+                            "type": "string"
+                          },
+                          "startTime": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Start time (HHMM)"
+                          },
+                          "userAttending": {
+                            "description": "Whether the user has planned attendance",
+                            "type": "boolean"
+                          },
+                          "userIsQ": {
+                            "description": "Whether the user is a planned Q or Co-Q",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "startDate",
+                          "startTime",
+                          "orgId",
+                          "orgName",
+                          "seriesId",
+                          "seriesName",
+                          "seriesException",
+                          "hasPreblast",
+                          "eventTypes",
+                          "plannedQs",
+                          "userAttending",
+                          "userIsQ"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
-                  ]
+                  },
+                  "required": [
+                    "events"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -5408,12 +5859,103 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "eventInstances": {
+                      "description": "Past events where the user was Q or Co-Q, latest first",
+                      "items": {
+                        "properties": {
+                          "backblastTs": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Slack timestamp of the posted backblast, or null if none"
+                          },
+                          "id": {
+                            "description": "Event instance ID",
+                            "type": "number"
+                          },
+                          "locationId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location ID"
+                          },
+                          "name": {
+                            "description": "Event instance name",
+                            "type": "string"
+                          },
+                          "orgId": {
+                            "description": "ID of the AO or region the event is at",
+                            "type": "number"
+                          },
+                          "orgName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Name of that AO or region"
+                          },
+                          "seriesId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "ID of the series the instance belongs to"
+                          },
+                          "startDate": {
+                            "description": "Start date (YYYY-MM-DD)",
+                            "type": "string"
+                          },
+                          "startTime": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Start time (HHMM)"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "startDate",
+                          "startTime",
+                          "orgId",
+                          "orgName",
+                          "locationId",
+                          "seriesId",
+                          "backblastTs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
-                  ]
+                  },
+                  "required": [
+                    "eventInstances"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -5475,12 +6017,103 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "eventInstances": {
+                      "description": "Upcoming events where the user is Q or Co-Q, soonest first",
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "description": "Event instance ID",
+                            "type": "number"
+                          },
+                          "locationId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location ID"
+                          },
+                          "name": {
+                            "description": "Event instance name",
+                            "type": "string"
+                          },
+                          "orgId": {
+                            "description": "ID of the AO or region the event is at",
+                            "type": "number"
+                          },
+                          "orgName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Name of that AO or region"
+                          },
+                          "preblastTs": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Slack timestamp of the posted preblast, or null if none"
+                          },
+                          "seriesId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "ID of the series the instance belongs to"
+                          },
+                          "startDate": {
+                            "description": "Start date (YYYY-MM-DD)",
+                            "type": "string"
+                          },
+                          "startTime": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Start time (HHMM)"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "startDate",
+                          "startTime",
+                          "orgId",
+                          "orgName",
+                          "locationId",
+                          "seriesId",
+                          "preblastTs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
-                  ]
+                  },
+                  "required": [
+                    "eventInstances"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -5543,12 +6176,103 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "eventInstances": {
+                      "description": "Past events with no planned Q or Co-Q, latest first",
+                      "items": {
+                        "properties": {
+                          "backblastTs": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Slack timestamp of the posted backblast, or null if none"
+                          },
+                          "id": {
+                            "description": "Event instance ID",
+                            "type": "number"
+                          },
+                          "locationId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Location ID"
+                          },
+                          "name": {
+                            "description": "Event instance name",
+                            "type": "string"
+                          },
+                          "orgId": {
+                            "description": "ID of the AO or region the event is at",
+                            "type": "number"
+                          },
+                          "orgName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Name of that AO or region"
+                          },
+                          "seriesId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "ID of the series the instance belongs to"
+                          },
+                          "startDate": {
+                            "description": "Start date (YYYY-MM-DD)",
+                            "type": "string"
+                          },
+                          "startTime": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Start time (HHMM)"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "startDate",
+                          "startTime",
+                          "orgId",
+                          "orgName",
+                          "locationId",
+                          "seriesId",
+                          "backblastTs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
-                  ]
+                  },
+                  "required": [
+                    "eventInstances"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -7956,6 +8680,17 @@
                   },
                   "isActive": {
                     "type": "boolean"
+                  },
+                  "lastAnnualReview": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "latitude": {
                     "anyOf": [
@@ -10911,6 +11646,17 @@
                         ],
                         "description": "AO name"
                       },
+                      "description": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The instance's own description: null when it is empty or the same as its series' description"
+                      },
                       "endTime": {
                         "anyOf": [
                           {
@@ -11107,6 +11853,7 @@
                       "seriesException",
                       "highlight",
                       "name",
+                      "description",
                       "lat",
                       "lon",
                       "aoName",
@@ -11534,7 +12281,8 @@
                                   "editor",
                                   "admin",
                                   "password_manager",
-                                  "password_reader"
+                                  "password_reader",
+                                  "act_for_users"
                                 ],
                                 "type": "string"
                               }
@@ -11599,7 +12347,7 @@
         ]
       },
       "patch": {
-        "description": "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile.",
+        "description": "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile. A changed, non-null homeRegionId must be an active region whose ancestors are all active: a missing org returns NOT_FOUND, any other org returns BAD_REQUEST, and a hierarchy change during the save returns CONFLICT; the whole update is then rejected. An unchanged homeRegionId is not re-checked. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
         "operationId": "me.updateProfile",
         "parameters": [
           {
@@ -11912,7 +12660,8 @@
                                   "editor",
                                   "admin",
                                   "password_manager",
-                                  "password_reader"
+                                  "password_reader",
+                                  "act_for_users"
                                 ],
                                 "type": "string"
                               }
@@ -21973,7 +22722,8 @@
                   "editor",
                   "admin",
                   "password_manager",
-                  "password_reader"
+                  "password_reader",
+                  "act_for_users"
                 ],
                 "type": "string"
               },
@@ -22318,7 +23068,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }
@@ -22548,7 +23299,8 @@
                             "editor",
                             "admin",
                             "password_manager",
-                            "password_reader"
+                            "password_reader",
+                            "act_for_users"
                           ],
                           "type": "string"
                         }
@@ -23089,7 +23841,8 @@
                                       "editor",
                                       "admin",
                                       "password_manager",
-                                      "password_reader"
+                                      "password_reader",
+                                      "act_for_users"
                                     ],
                                     "type": "string"
                                   }
@@ -23390,7 +24143,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }
@@ -23704,7 +24458,8 @@
                                       "editor",
                                       "admin",
                                       "password_manager",
-                                      "password_reader"
+                                      "password_reader",
+                                      "act_for_users"
                                     ],
                                     "type": "string"
                                   }
@@ -23781,7 +24536,8 @@
                   "editor",
                   "admin",
                   "password_manager",
-                  "password_reader"
+                  "password_reader",
+                  "act_for_users"
                 ],
                 "type": "string"
               },
@@ -24126,7 +24882,8 @@
                                     "editor",
                                     "admin",
                                     "password_manager",
-                                    "password_reader"
+                                    "password_reader",
+                                    "act_for_users"
                                   ],
                                   "type": "string"
                                 }

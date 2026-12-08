@@ -5,9 +5,12 @@
 `pnpm --filter @acme/api test`, `pnpm -C packages/api test`, and `turbo run
 test` — all of which load `.env` via `with-env` — so no external reset step is
 needed. A bare `vitest` invocation or most editor test runners bypass
-`with-env`; without `TEST_DATABASE_URL` set, the reset silently no-ops instead
-of running. `apps/api`'s characterization suite is unaffected; it still resets
-through Turbo's `reset-test-db` task.
+`with-env`; without `TEST_DATABASE_URL` set, the suite stops with
+`DATABASE_URL is not defined`. `apps/api`'s characterization suite resets and
+seeds its own database from `apps/api/characterization/global-setup.ts` with its
+default `hono` target; a `live` run skips the reset (see
+[`docs/testing.md`](../../docs/testing.md) for resetting a database the live
+server shares).
 
 Session resolution (`src/shared.ts`) follows
 [`apps/auth/AGENTS.md` § Security rules](../../apps/auth/AGENTS.md#security-rules).
@@ -81,6 +84,14 @@ a permission, on _some_ org. More in
   session's `id` is `API_KEY_SESSION_USER_ID` and it has no email. Never
   authorize a key's request from `session.apiKey.ownerId`; self-edit and
   "is owner" shortcuts exclude keys.
+  - The one exception is a delegated call
+    ([ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md)): a
+    key holding the act-for-users grant names an acting user on a procedure
+    with `meta({ actsForUser: true })`. Its session carries that user's `id`,
+    email and scope-narrowed roles, and still has `apiKey` and `delegation`
+    set. Never set `actsForUser` on key-management or nation-admin
+    procedures, and tell delegated calls apart by `session.delegation`, never
+    by `id`.
 - No identity-based overrides (hard-coded emails, dev backdoors) in an
   authorization path.
 - A refused write throws `ORPCError("UNAUTHORIZED")`. Never drop the refused

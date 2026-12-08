@@ -59,6 +59,12 @@ city X" to "this workout, this address, this time" in a few interactions.
   result THEN the map pans/zooms to that area and no location panel opens.
 - **AC-7** — GIVEN search results are navigable by keyboard THEN ArrowUp/Down
   move focus and Enter activates the focused result.
+- **AC-20** — GIVEN AO or workout (event) search results THEN each result
+  uses that result's own AO logo; a missing or empty logo uses the pin's
+  logo only when the AO names match. Otherwise, or when neither has a
+  logo, the default F3 image is shown. Unlike nearby-list rows (AC-12), a
+  workout with no AO name is not given the pin's AO name, so it doesn't
+  borrow the pin's logo.
 
 ### Location detail
 
@@ -136,6 +142,22 @@ their own query schedule.
   message (`role="alert"`) saying Google Maps isn't available, instead of the
   error page. Google disables its markers when it rejects a key, so the map is
   not kept on screen without them.
+
+### Notes for one date
+
+- **AC-20** — GIVEN a series date in the next 30 days that shows as an
+  upcoming change (closed, different time, or a different location) and whose
+  description differs from the series' description WHEN its workout's panel is
+  open THEN that description shows under the date's row in the upcoming-changes
+  box, with URLs as links. When the parent series' panel is open, its Notes
+  continue to show the series description.
+- **AC-21** — GIVEN a series date whose description is blank or matches the
+  series' description, ignoring surrounding whitespace and line-ending style,
+  THEN no note shows under its row. (Generated dates carry a copy of the
+  series description.)
+- **AC-22** — GIVEN a one-off instance with a description WHEN its pin's
+  panel or hover card is open THEN the description shows as its Notes, and the
+  upcoming-changes box doesn't repeat it.
 
 ## 5. Roles & authorization (RBAC)
 

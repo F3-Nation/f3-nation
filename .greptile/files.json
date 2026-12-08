@@ -130,6 +130,11 @@
       "scope": ["packages/ui/**"]
     },
     {
+      "path": "docs/specs/admin-position-org-level.md",
+      "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
+      "scope": ["apps/admin/**", "packages/api/**"]
+    },
+    {
       "path": "docs/specs/admin-generic-org-management.md",
       "description": "Feature spec: Shared organization administration. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [
@@ -250,6 +255,16 @@
       "scope": ["packages/api/**"]
     },
     {
+      "path": "docs/specs/slack-calendar-home-other-regions.md",
+      "description": "Feature spec: Slack Calendar Home showing other regions' events. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-calendar-home-saved-view.md",
+      "description": "Feature spec: Slack Calendar Home saved view (a member's default filters). Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -268,6 +283,11 @@
       "path": "docs/specs/slack-user-resolution.md",
       "description": "Feature spec: Slack user resolution. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/api/**"]
+    },
+    {
+      "path": "docs/specs/slackbot-backblast-weather.md",
+      "description": "Feature spec: Slackbot backblast weather and Gloom Misery Index. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
     },
     {
       "path": "docs/specs/slackbot-nonproduction-profile-privacy.md",

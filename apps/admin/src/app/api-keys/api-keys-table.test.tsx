@@ -213,6 +213,7 @@ describe("ApiKeysTable", () => {
     admin: "Admin",
     password_manager: "Password Manager",
     password_reader: "Password Reader",
+    act_for_users: "Acts for users",
   } satisfies Record<UserRole, string>;
 
   it.each(UserRole)(

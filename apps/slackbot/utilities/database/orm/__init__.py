@@ -79,10 +79,12 @@ class SlackSettings:
     downrange_invite_sharing: Optional[str] = None  # "proactive" or "request_only"
     downrange_channel_posting: Optional[str] = None  # "off" or "enabled"
     downrange_channel: Optional[str] = None
+    downrange_allow_take_q: Optional[bool] = None  # None counts as allowed
     open_event_color: Optional[str] = None
     bot_log_channel: Optional[str] = None
     calendar_config_special_days_out: Optional[int] = None
     kotter_reports_enabled: Optional[bool] = None
+    backblast_weather_enabled: Optional[bool] = None  # None counts as on
     kotter_report_recipient_users: Optional[list[str]] = None
     kotter_report_include_admins: Optional[bool] = None
     kotter_report_include_site_qs: Optional[bool] = None

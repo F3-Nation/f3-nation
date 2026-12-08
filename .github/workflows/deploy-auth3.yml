@@ -53,7 +53,8 @@ jobs:
       staging_project: f3-authentication-staging
       prod_project: f3-authentication
       tag_prefix: auth3@
-      dockerfile: apps/auth/Dockerfile
+      dockerfile: apps/Dockerfile.nextjs
+      app: auth
       # Reuses the existing auth-staging/auth-production GitHub Environments:
       # auth3 deploys into the same GCP projects as f3-auth, so the same
       # WIF_PROVIDER/WIF_SA (and prod approval gate) already apply.
@@ -74,3 +75,5 @@ jobs:
       # so they repeat the instance pinning.
       staging_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
       prod_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data"
+    secrets:
+      posthog_key: ${{ secrets.POSTHOG_KEY }}

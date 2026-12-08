@@ -1,21 +1,26 @@
-"""Calendar Home with sample events: a member's view, the filters open, an admin's view, and no events."""
+"""Calendar Home with sample events: a member's view, the filters open, an admin's view, no events, another
+region's events alongside this one's, and a member opening on their saved view."""
 
 import datetime
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from f3_data_models.models import Series_Exception
+from f3_data_models.models import Org_Type, Series_Exception
 
 from features.calendar.home import build_home_form
 from tools.preview_view import capture_payload
 from utilities.helper_functions import current_date_cst
 from utilities.slack import actions
 
+HOME_REGION_ID = 1
+OTHER_REGION = SimpleNamespace(id=2, name="Cedar Hills", org_type=Org_Type.region)
+REGIONS = [SimpleNamespace(id=HOME_REGION_ID, name="Home Region", org_type=Org_Type.region), OTHER_REGION]
+NEARBY = [SimpleNamespace(org_id=OTHER_REGION.id, name=OTHER_REGION.name, distance_miles=11.6)]
 AOS = [
-    SimpleNamespace(id=100 + i, name=name)
+    SimpleNamespace(id=100 + i, name=name, parent_id=HOME_REGION_ID)
     for i, name in enumerate(["Brickyard", "Convergence", "Iron Mountain", "Lake Loop", "The Forge"])
-]
+] + [SimpleNamespace(id=200, name="Quarry", parent_id=OTHER_REGION.id)]
 EVENT_TYPES = [SimpleNamespace(id=1 + i, name=name) for i, name in enumerate(["Bootcamp", "Run", "Ruck"])]
 
 
@@ -35,6 +40,7 @@ def _event(
     name: str | None = None,
     closed: bool = False,
     series: str | None = None,
+    region_id: int = HOME_REGION_ID,
 ) -> SimpleNamespace:
     """One row shaped like `CalendarHomeQuery`, dated relative to today in US/Central, as the view compares it."""
     return SimpleNamespace(
@@ -47,7 +53,7 @@ def _event(
             highlight=highlight,
             preblast_rich={"blocks": []} if preblast else None,
         ),
-        org=SimpleNamespace(name=ao),
+        org=SimpleNamespace(name=ao, org_type=Org_Type.ao, parent_id=region_id),
         event_types=[SimpleNamespace(name=t) for t in event_types],
         series=SimpleNamespace(name=series) if series else None,
         planned_qs=planned_qs,
@@ -83,16 +89,24 @@ def _find_records(model, *_args, **_kwargs) -> list:
     return list(SAMPLE_RECORDS[model.__name__])
 
 
-def _render(body: dict, *, admin: bool = False, events: list | None = None) -> dict:
-    region = SimpleNamespace(org_id=1, team_id="T_PREVIEW", calendar_group_by_option="ao")
+def _render(body: dict, *, admin: bool = False, events: list | None = None, saved_view: dict | None = None) -> dict:
+    region = SimpleNamespace(org_id=HOME_REGION_ID, team_id="T_PREVIEW", calendar_group_by_option="ao")
     with (
-        patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=1, user_id=1)),
+        patch("features.calendar.home.get_calendar_home_view", return_value=saved_view),
         patch("features.calendar.home.get_admin_users", return_value=[]),
         patch("features.calendar.home.get_aoq_users", return_value=[]),
         patch("features.calendar.home.constants.ALL_USERS_ARE_ADMINS", admin),
         patch("features.calendar.home.DbManager.find_records", side_effect=_find_records),
         patch("features.calendar.home.DbManager.find_join_records2", return_value=[]),
         patch("features.calendar.home.home_schedule_query", return_value=_events() if events is None else events),
+        patch("features.calendar.home.get_active_regions", side_effect=lambda ids: [r for r in REGIONS if r.id in ids]),
+        patch("features.calendar.home.get_target_settings", return_value=None),
+        patch(
+            "features.calendar.home.selections_in_scope",
+            side_effect=lambda _scope, aos, locations, types, *_grouped: (aos, locations, types),
+        ),
+        patch("features.calendar.home.get_nearby_regions", return_value=NEARBY),
     ):
         return capture_payload(
             lambda client: build_home_form(
@@ -118,9 +132,54 @@ def filters_open() -> dict:
     return _render(body, events=[e for e in _events() if e.org.name in {ao.name for ao in chosen}])
 
 
+def other_region() -> dict:
+    """Cedar Hills, a nearby region, added from the filters: its events carry its name and only HC, Take Q and the
+    preblast in their menus."""
+    stored = {"filters": {actions.CALENDAR_HOME_NEARBY_REGIONS: [str(OTHER_REGION.id)]}, "filters_open": True}
+    body = {
+        "user": {"id": "U_PREVIEW"},
+        "actions": [{"action_id": actions.CALENDAR_HOME_NEARBY_REGIONS}],
+        "view": {
+            "id": "V_PREVIEW",
+            "private_metadata": json.dumps(stored),
+            "blocks": [],
+            "state": {
+                "values": {
+                    actions.CALENDAR_HOME_NEARBY_REGIONS: {
+                        actions.CALENDAR_HOME_NEARBY_REGIONS: {
+                            "type": "multi_static_select",
+                            "selected_options": [{"value": str(OTHER_REGION.id)}],
+                        }
+                    }
+                }
+            },
+        },
+    }
+    visiting = [
+        _event(8, 1, "Quarry", start_time="0515", planned_qs=None, hc_count=5, region_id=OTHER_REGION.id),
+        _event(9, 2, "Quarry", start_time="0600", event_types=("Ruck",), planned_qs="Gator", user_attending=True,
+               region_id=OTHER_REGION.id),
+    ]  # fmt: skip
+    return _render(body, admin=True, events=sorted([*_events(), *visiting], key=lambda e: e.event.start_date))
+
+
+def saved_view() -> dict:
+    """A member who saved "open Q only" at two AOs opens the calendar: it starts there and offers Reset to default."""
+    chosen = (AOS[1], AOS[4])
+    saved = {
+        actions.CALENDAR_HOME_AO_FILTER: [f"ao:{ao.id}" for ao in chosen],
+        actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_OPEN_Q],
+    }
+    # The query is mocked, so apply the saved filters to the sample rows here, as the real query would.
+    events = [e for e in _events() if e.org.name in {ao.name for ao in chosen} and not e.planned_qs]
+    return _render(OPENED, events=events, saved_view=saved)
+
+
 SCENARIOS = {
     "member": lambda: _render(OPENED),
     "filters": filters_open,
     "admin": lambda: _render(OPENED, admin=True),
     "empty": lambda: _render(OPENED, events=[]),
+    "regions": other_region,
+    "saved": saved_view,
 }

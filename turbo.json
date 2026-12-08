@@ -2,12 +2,14 @@
   "$schema": "https://turborepo.org/schema.json",
   "globalDependencies": [
     "**/.env",
+    ".github/docker-images.json",
     ".github/workflows/ci.yml",
     ".gitignore",
     ".nvmrc",
     ".prettierignore",
     ".python-version",
     "apps/*/Dockerfile",
+    "apps/Dockerfile.*",
     "pyproject.toml",
     "uv.lock",
     "scripts/python-task.sh"
@@ -89,6 +91,9 @@
     "NEXT_PUBLIC_CHANNEL",
     "NEXT_PUBLIC_POSTHOG_KEY",
     "NEXT_PUBLIC_POSTHOG_SESSION_RECORDING",
+    "POSTHOG_PERSONAL_API_KEY",
+    "POSTHOG_PROJECT_ID",
+    "RELEASE_VERSION",
     "GCS_EMULATOR_HOST",
     "NODE_TLS_REJECT_UNAUTHORIZED",
     "UV_PYTHON"
@@ -124,7 +129,7 @@
       "outputs": ["coverage/**"]
     },
     "test:characterization": {
-      "dependsOn": ["^topo", "reset-test-db", "^reset-test-db", "test"],
+      "dependsOn": ["^topo", "test", "^test"],
       "env": [
         "CHAR_TEST_AUTH_ISSUER",
         "CHAR_TEST_AUTH_PROVIDER_URL",

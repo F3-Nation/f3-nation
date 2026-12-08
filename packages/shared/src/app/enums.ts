@@ -4,6 +4,7 @@ export const UserRole = [
   "admin",
   "password_manager",
   "password_reader",
+  "act_for_users",
 ] as const;
 export type UserRole = (typeof UserRole)[number];
 
@@ -60,9 +61,7 @@ export type EventCategory = (typeof EventCategory)[number];
 
 // The capacity in which a user attends an event instance: a regular attendee
 // (`pax`, the Slack bot's "HC"), the leader (`q`) or a co-leader (`co_q`). One
-// value per attendance record. Where a record carries several types in the
-// attendance_x_attendance_types link table, the column holds the highest by
-// the precedence q, then co_q, then pax (ADR 0007).
+// value per attendance record (ADR 0007).
 export const AttendanceType = ["pax", "q", "co_q"] as const;
 export type AttendanceType = (typeof AttendanceType)[number];
 

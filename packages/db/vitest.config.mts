@@ -1,22 +1,21 @@
-import { defineConfig } from "vitest/config";
+import { defineConfig, mergeConfig } from "vitest/config";
 
-import { coverageExclude, coverageInclude } from "@acme/vitest-config";
+import { vitestBaseConfig } from "@acme/vitest-config";
 
-export default defineConfig({
-  test: {
-    environment: "node",
-    include: ["src/**/*.test.ts"],
-    coverage: {
-      provider: "v8",
-      include: coverageInclude,
-      exclude: coverageExclude,
-      thresholds: {
-        autoUpdate: true,
-        statements: 63.43,
-        branches: 68.64,
-        functions: 70.35,
-        lines: 62.56,
+export default mergeConfig(
+  vitestBaseConfig,
+  defineConfig({
+    test: {
+      include: ["src/**/*.test.ts"],
+      coverage: {
+        thresholds: {
+          autoUpdate: true,
+          statements: 65.58,
+          branches: 70.79,
+          functions: 72.28,
+          lines: 64.8,
+        },
       },
     },
-  },
-});
+  }),
+);

@@ -649,6 +649,12 @@ describe("AdminUsersModal", () => {
       "You are not authorized to update this user",
     ],
     [
+      new ORPCError("UNAUTHORIZED", {
+        message: "You are not authorized to change this user's PII",
+      }),
+      "You are not authorized to change this user's PII",
+    ],
+    [
       new ORPCError("BAD_REQUEST", {
         message: "Home region is no longer active",
       }),

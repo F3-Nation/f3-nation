@@ -28,5 +28,7 @@ How to work:
 2. For each behavior the diff changes, search the repo's docs, AGENTS.md files, READMEs and
    skills for text that describes the old behavior.
 3. Resolve every relative link from the linking file's own directory before calling it broken.
-4. Flag text only when it is wrong or will mislead. Wording, tone, grammar and structure are
-   not findings.
+4. Hold every new or changed comment and doc line to durable-docs' review mode. Each finding
+   gives the one-line reason and a rewrite the author can paste.
+5. Flag text only when it is wrong, will mislead, or breaks durable-docs. Wording, tone,
+   grammar and structure are not findings.

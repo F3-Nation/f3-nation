@@ -3,15 +3,25 @@ import json
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 import pytest
-from f3_data_models.models import Series_Exception
+from f3_data_models.models import (
+    PLANNED_Q_INDEX,
+    Attendance,
+    Attendance_Type,
+    EventType,
+    Location,
+    Org,
+    Org_Type,
+    Series_Exception,
+)
 from slack_sdk.errors import SlackApiError
+from sqlalchemy.exc import IntegrityError
 
-from features.calendar import home
+from features.calendar import home, other_region_preblast
 from features.calendar.home import (
     HOME_PAGE_SIZE,
     SLACK_MODAL_BLOCK_LIMIT,
@@ -53,9 +63,7 @@ def test_assign_q_does_not_delete_existing_attendance_for_unlinked_selection(mon
         }
     client.users_info.side_effect = lambda user: {"user": {"id": user, "profile": {}}}
     with patch.object(home, "DbManager") as database:
-        database.find_records.return_value = [
-            SimpleNamespace(id=9, user_id=42, attendance_types=[SimpleNamespace(type="Q")])
-        ]
+        database.find_records.return_value = [SimpleNamespace(id=9, user_id=42, attendance_type=Attendance_Type.q)]
         with pytest.raises(helper_functions.UnlinkedSlackIdentityError):
             home.handle_assign_q_form(body, client, MagicMock(), {}, SimpleNamespace(team_id="T_TEST", org_id=1))
         database.delete_records.assert_not_called()
@@ -76,6 +84,7 @@ def _calendar_event(
     preblast: bool = False,
     highlight: bool = False,
     event_types: tuple[str, ...] = ("Bootcamp",),
+    region_id: int = 25273,
 ) -> SimpleNamespace:
     event = SimpleNamespace(
         id=event_id,
@@ -88,7 +97,7 @@ def _calendar_event(
     )
     return SimpleNamespace(
         event=event,
-        org=SimpleNamespace(name="The Forge"),
+        org=SimpleNamespace(id=10, name="The Forge", parent_id=region_id, org_type=Org_Type.ao),
         event_types=[SimpleNamespace(name=name) for name in event_types],
         series=None,
         planned_qs=planned_qs,
@@ -99,21 +108,95 @@ def _calendar_event(
 
 
 FUTURE = datetime.date(2099, 9, 7)
+# The event-menu tests below act as region 1's workspace; an event's region is looked up when its action arrives.
+HANDLER_HOME_REGION = 1
 
 
-def _render(events, body=None, *, admin=False, update_view_id="V_TEST"):
-    """Render Calendar Home with `events` as the query result; return (view payload, schedule query mock)."""
+@pytest.fixture(autouse=True)
+def _events_belong_to_the_handler_home_region(monkeypatch):
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: HANDLER_HOME_REGION)
+    # Database lookups covered by the Postgres tests: no other region is known or nearby, every event is public and
+    # every selection in scope. Tests that need regions patch them over these.
+    monkeypatch.setattr(home, "get_active_regions", lambda _ids: [])
+    monkeypatch.setattr(home, "get_nearby_regions", lambda _org_id: [])
+    monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: True)
+    monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
+    # No saved Calendar Home view unless a test supplies one.
+    monkeypatch.setattr(home, "get_calendar_home_view", lambda _slack_user_pk: None)
+    # Un-HC goes through the F3 API's attendance service, which deletes a PAX's record.
+    attendance_service = MagicMock()
+    attendance_service.return_value.remove_hc.return_value = None
+    monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
+    # Saving a replacement preblast goes through the F3 API too.
+    monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
+    monkeypatch.setattr(
+        home, "selections_in_scope", lambda _scope, aos, locations, types, *_grouped: (aos, locations, types)
+    )
+
+
+def _region(org_id: int, name: str, **settings) -> SimpleNamespace:
+    """A region as Calendar Home sees it: its org record and its Slack settings."""
+    return SimpleNamespace(
+        org=SimpleNamespace(id=org_id, name=name, org_type=Org_Type.region),
+        settings=SimpleNamespace(team_id=f"T_{org_id}", **settings),
+    )
+
+
+HOME_REGION = _region(25273, "Home", calendar_group_by_option="ao")
+# The `slack_users` row id of the member viewing the calendar.
+SLACK_USER_PK = 77
+
+
+def _render(
+    events,
+    body=None,
+    *,
+    admin=False,
+    update_view_id="V_TEST",
+    regions=(),
+    nearby=(),
+    records=None,
+    saved_view=None,
+    write_ok=True,
+):
+    """Render Calendar Home with `events` as the query result; return (view payload, schedule query mock).
+
+    `regions` are the other regions the database knows, `nearby` the regions offered as nearby, and `records` maps
+    a model class to the rows `DbManager.find_records` returns for it. `saved_view` is the member's saved Calendar
+    Home view, and `write_ok` whether saving or clearing it succeeds; the returned mock carries the save and clear
+    mocks as `.save_view` and `.clear_view`.
+    """
     client = MagicMock()
     client.views_update.return_value = {"ok": True}
     client.views_open.return_value = {"ok": True}
     region_record = SimpleNamespace(org_id=25273, team_id="T_TEST", calendar_group_by_option="ao")
+    known = {r.org.id: r for r in (HOME_REGION, *regions)}
+    records = records or {}
     with (
-        patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
         patch("features.calendar.home.get_admin_users", return_value=[]),
         patch("features.calendar.home.get_aoq_users", return_value=[]),
         patch("features.calendar.home.constants.ALL_USERS_ARE_ADMINS", admin),
-        patch("features.calendar.home.DbManager.find_records", return_value=[]),
-        patch("features.calendar.home.DbManager.find_join_records2", return_value=[]),
+        patch("features.calendar.home.get_calendar_home_view", return_value=saved_view) as saved_view_lookup,
+        patch("features.calendar.home.save_calendar_home_view", return_value=write_ok) as save_view,
+        patch("features.calendar.home.clear_calendar_home_view", return_value=write_ok) as clear_view,
+        patch(
+            "features.calendar.home.DbManager.find_records",
+            side_effect=lambda cls, *args, **kwargs: list(records.get(cls, [])),
+        ) as find_records,
+        patch(
+            "features.calendar.home.DbManager.find_join_records2",
+            side_effect=lambda cls, *args, **kwargs: list(records.get("ao_locations", [])),
+        ),
+        patch(
+            "features.calendar.home.get_active_regions",
+            side_effect=lambda ids: [known[i].org for i in ids if i in known],
+        ),
+        patch(
+            "features.calendar.home.get_target_settings",
+            side_effect=lambda org_id, stored=False: known[org_id].settings if org_id in known else None,
+        ),
+        patch("features.calendar.home.get_nearby_regions", return_value=list(nearby)) as nearby_lookup,
         patch("features.calendar.home.home_schedule_query", return_value=events) as schedule_query,
     ):
         build_home_form(
@@ -124,6 +207,11 @@ def _render(events, body=None, *, admin=False, update_view_id="V_TEST"):
             region_record=region_record,
             update_view_id=update_view_id,
         )
+    schedule_query.nearby_lookup = nearby_lookup
+    schedule_query.find_records = find_records
+    schedule_query.saved_view_lookup = saved_view_lookup
+    schedule_query.save_view = save_view
+    schedule_query.clear_view = clear_view
     call = client.views_update.call_args or client.views_open.call_args
     return call.kwargs["view"], schedule_query
 
@@ -161,8 +249,8 @@ FILTER_BLOCK_IDS = [
 ]
 
 
-def _filter_inputs(view):
-    return [b for b in view["blocks"] if b.get("block_id") in FILTER_BLOCK_IDS]
+def _filter_inputs(view, extra_ids=()):
+    return [b for b in view["blocks"] if b.get("block_id") in (*extra_ids, *FILTER_BLOCK_IDS)]
 
 
 def _filters_button(view):
@@ -256,12 +344,19 @@ def test_open_q_slot_is_bold_and_take_q_leads_the_menu():
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
 
 
-def test_going_and_q_show_icons_and_offer_un_hc_and_edit_preblast():
+def test_going_and_q_show_icons_and_offer_edit_preblast_without_un_hc():
+    # A Q or Co-Q steps down with Take myself off Q, so the menu offers no Un-HC.
     view, _ = _render([_calendar_event(7, FUTURE, user_attending=True, user_q=True)])
 
     section = _event_blocks(view)[1]
     assert section["text"]["text"].endswith("Q: Chip · 3 HC · :muscle: :white_check_mark:")
-    assert _menu(section) == ["Un-HC", "Edit Preblast"]
+    assert _menu(section) == ["Edit Preblast"]
+
+
+def test_going_as_pax_offers_un_hc():
+    view, _ = _render([_calendar_event(7, FUTURE, user_attending=True)])
+
+    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "View Preblast"]
 
 
 def test_admin_menu_leads_with_hc_then_admin_actions():
@@ -355,7 +450,8 @@ def test_calendar_uses_only_block_types_slack_allows_in_modals():
 def test_filters_button_shows_the_filter_inputs_below_the_top_row():
     view, _ = _render([], _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS))
 
-    assert [b["block_id"] for b in view["blocks"][1:5]] == FILTER_BLOCK_IDS
+    # With no region nearby, the nearby picker is left out and the region search leads.
+    assert [b["block_id"] for b in view["blocks"][1:6]] == [actions.CALENDAR_HOME_REGION_SEARCH, *FILTER_BLOCK_IDS]
     assert _filters_button(view)["text"]["text"] == ":gear: Hide filters"
     assert '"filters_open": true' in client_metadata(view)
 
@@ -476,7 +572,7 @@ def test_close_event_modal_carries_the_calendar_filters():
     body["actions"][0]["action_id"] = "home_7"
     client = MagicMock()
 
-    with patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)):
+    with patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)):
         home.handle_home_event(body, client, MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST"))
 
     metadata = json.loads(client.views_push.call_args.kwargs["view"]["private_metadata"])
@@ -525,7 +621,9 @@ def test_redraw_from_a_stacked_modal_keeps_the_calendar_filters(filters_open):
     assert "event_instances.highlight IS true" in [str(f) for f in schedule_query.call_args.args[1]]
     assert bool(_filter_inputs(view)) is filters_open
     saved = json.loads(view["private_metadata"])
-    assert (saved["filters"], saved["filters_open"]) == (HOME_FILTERS, filters_open)
+    # The bare AO id is saved back tagged with this region's grouping.
+    expected = {**HOME_FILTERS, actions.CALENDAR_HOME_AO_FILTER: ["ao:11"]}
+    assert (saved["filters"], saved["filters_open"]) == (expected, filters_open)
 
 
 def test_other_options_offer_special_events_and_not_nearby_regions():
@@ -696,7 +794,7 @@ def test_rejected_in_place_redraw_reaches_the_dispatcher(action_id):
     body = _filter_body({}, action_id=action_id, value="45")
 
     with (
-        patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
         patch("features.calendar.home.get_admin_users", return_value=[]),
         patch("features.calendar.home.get_aoq_users", return_value=[]),
         patch("features.calendar.home.DbManager.find_records", return_value=[]),
@@ -736,12 +834,12 @@ def test_event_menu_hc_and_un_hc(option, expected):
     if expected == "create":
         attendance = database.create_record.call_args.args[0]
         assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-        assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
+        assert attendance.attendance_type == Attendance_Type.pax
         database.delete_records.assert_not_called()
     else:
-        filters = [str(f) for f in database.delete_records.call_args.kwargs["filters"]]
-        assert any("attendance.event_instance_id" in f for f in filters)
-        assert database.delete_records.call_args.kwargs["cls"].__name__ == "Attendance"
+        # The API client deletes a PAX's record; a Q or Co-Q keeps theirs.
+        home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
+        database.delete_records.assert_not_called()
         database.create_record.assert_not_called()
 
 
@@ -751,7 +849,7 @@ def test_internal_calendar_refresh_preserves_legacy_modal_error_suppression():
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", calendar_group_by_option="ao")
 
     with (
-        patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
         patch("features.calendar.home.get_admin_users", return_value=[]),
         patch("features.calendar.home.get_aoq_users", return_value=[]),
         patch("features.calendar.home.DbManager.find_records", return_value=[]),
@@ -774,7 +872,7 @@ def test_loading_calendar_update_propagates_modal_error_to_dispatcher():
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", calendar_group_by_option="ao")
 
     with (
-        patch("features.calendar.home.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
         patch("features.calendar.home.get_admin_users", return_value=[]),
         patch("features.calendar.home.get_aoq_users", return_value=[]),
         patch("features.calendar.home.DbManager.find_records", return_value=[]),
@@ -790,6 +888,37 @@ def test_loading_calendar_update_propagates_modal_error_to_dispatcher():
             region_record=region_record,
             update_view_id="V_LOADING",
         )
+
+
+def _attendance(slack_id, attendance_type):
+    return SimpleNamespace(
+        attendance_type=attendance_type,
+        slack_users=[SimpleNamespace(slack_id=slack_id, slack_team_id="T_TEST")],
+    )
+
+
+def test_assign_q_form_prefills_the_current_q_and_co_qs():
+    from features.calendar import home
+
+    event = SimpleNamespace(
+        name="Workout", org=SimpleNamespace(name="AO"), start_date=datetime.date(2026, 9, 30), start_time="0530"
+    )
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.get.return_value = event
+        database.find_records.return_value = [
+            _attendance("U_PAX", Attendance_Type.pax),
+            _attendance("U_COQ", Attendance_Type.co_q),
+            _attendance("U_Q", Attendance_Type.q),
+        ]
+        home.build_assign_q_form(
+            {"trigger_id": "T"}, client, MagicMock(), {}, SimpleNamespace(team_id="T_TEST"), event_instance_id=7
+        )
+
+    view = client.views_push.call_args.kwargs["view"]
+    elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
+    assert elements[actions.CALENDAR_HOME_ASSIGN_Q_USER].get("initial_users") == ["U_Q"]
+    assert elements[actions.CALENDAR_HOME_ASSIGN_Q_CO_QS].get("initial_users") == ["U_COQ"]
 
 
 def _home_event_body(action: str) -> dict:
@@ -811,24 +940,60 @@ def _patch_home_event(monkeypatch, home, preblast_info=None):
     monkeypatch.setattr(home, "build_preblast_info", lambda *_a, **_k: info)
 
 
-@pytest.mark.parametrize(("existing_type_ids", "inserts_q"), [([1], True), ([2], False), ([1, 2], False)])
-def test_take_q_adds_q_link_only_when_attendance_lacks_it(monkeypatch, existing_type_ids, inserts_q):
+@pytest.mark.parametrize(
+    ("attendance_type", "sets_q"),
+    [(Attendance_Type.pax, True), (Attendance_Type.co_q, True), (Attendance_Type.q, False)],
+)
+def test_take_q_sets_the_q_type_only_when_attendance_is_not_q(monkeypatch, attendance_type, sets_q):
     from features.calendar import home
 
     _patch_home_event(monkeypatch, home)
-    attendance = SimpleNamespace(
-        id=9,
-        attendance_x_attendance_types=[SimpleNamespace(attendance_type_id=type_id) for type_id in existing_type_ids],
-    )
+    attendance = SimpleNamespace(id=9, attendance_type=attendance_type)
     with patch.object(home, "DbManager") as database:
         database.find_records.return_value = [attendance]
         home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    if inserts_q:
-        [created] = [c.args[0] for c in database.create_record.call_args_list]
-        assert (created.attendance_id, created.attendance_type_id) == (9, 2)
+    database.create_record.assert_not_called()
+    if sets_q:
+        database.update_record.assert_called_once_with(
+            Attendance, 9, fields={Attendance.attendance_type: Attendance_Type.q}
+        )
     else:
-        database.create_record.assert_not_called()
+        database.update_record.assert_not_called()
+
+
+def _integrity_error(constraint: str) -> IntegrityError:
+    """The IntegrityError SQLAlchemy raises when Postgres refuses a write under `constraint`."""
+    return IntegrityError(
+        "INSERT", {}, SimpleNamespace(pgcode="23505", diag=SimpleNamespace(constraint_name=constraint))
+    )
+
+
+def test_take_q_refused_by_the_one_planned_q_index_shows_the_taken_notice(monkeypatch):
+    # The pre-check found no other Q, but one was saved before this write.
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.find_records.return_value = []
+        database.create_record.side_effect = _integrity_error(PLANNED_Q_INDEX)
+        home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+    home.build_preblast_info.assert_not_called()
+
+
+def test_take_q_lets_any_other_integrity_error_through(monkeypatch):
+    _patch_home_event(monkeypatch, home)
+    client = MagicMock()
+    with patch.object(home, "DbManager") as database:
+        database.find_records.return_value = []
+        database.create_record.side_effect = _integrity_error("attendance_event_instance_id_user_id_is_planned_key")
+        with pytest.raises(IntegrityError):
+            home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    client.views_push.assert_not_called()
 
 
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
@@ -841,9 +1006,9 @@ def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
             preblast_ts="1700000000.000100", meta={constants.PREBLAST_IMAGE_SLACK_FILE_ID_LEGACY: "F_PHOTO"}
         ),
         attendance_records=[
-            {"user_id": 42, "attendance_type_ids": [1]},
-            {"user_id": 43, "attendance_type_ids": [2]},
-            {"user_id": 44, "attendance_type_ids": [1, 3]},
+            {"user_id": 42, "attendance_type": Attendance_Type.pax},
+            {"user_id": 43, "attendance_type": Attendance_Type.q},
+            {"user_id": 44, "attendance_type": Attendance_Type.co_q},
         ],
         preblast_blocks=[summary],
     )
@@ -867,7 +1032,7 @@ def test_home_hc_updates_preblast_in_the_channel_it_was_posted_to(monkeypatch):
 
     preblast_info = SimpleNamespace(
         event_record=SimpleNamespace(preblast_ts="1700000000.000100", meta={"preblast_post_channel_id": "C_POSTED"}),
-        attendance_records=[{"user_id": 42, "attendance_type_ids": [1]}],
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
         preblast_blocks=[],
     )
     _patch_home_event(monkeypatch, home, preblast_info)
@@ -888,7 +1053,7 @@ def test_home_hc_retries_preblast_update_without_photo_on_invalid_blocks(monkeyp
         event_record=SimpleNamespace(
             preblast_ts="1700000000.000100", meta={constants.PREBLAST_IMAGE_SLACK_FILE_ID_LEGACY: "F_PHOTO"}
         ),
-        attendance_records=[{"user_id": 42, "attendance_type_ids": [1]}],
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
         preblast_blocks=[summary],
     )
     _patch_home_event(monkeypatch, home, preblast_info)
@@ -915,7 +1080,7 @@ def test_home_hc_fallback_post_retries_without_photo_on_invalid_blocks(monkeypat
         event_record=SimpleNamespace(
             preblast_ts="1700000000.000100", meta={constants.PREBLAST_IMAGE_SLACK_FILE_ID_LEGACY: "F_PHOTO"}
         ),
-        attendance_records=[{"user_id": 42, "attendance_type_ids": [1]}],
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
         preblast_blocks=[summary],
     )
     _patch_home_event(monkeypatch, home, preblast_info)
@@ -932,3 +1097,1143 @@ def test_home_hc_fallback_post_retries_without_photo_on_invalid_blocks(monkeypat
     second_blocks = client.chat_postMessage.call_args_list[1].kwargs["blocks"]
     assert any(b.get("alt_text") == "Preblast Image" for b in first_blocks)
     assert all(b.get("alt_text") != "Preblast Image" for b in second_blocks)
+
+
+# ── Other regions ──────────────────────────────────────────────────────────────────────────────────────────────
+
+BROOK = _region(200, "Brook", calendar_group_by_option="location")
+CEDAR = _region(300, "Cedar")
+REGION_FILTER_IDS = [actions.CALENDAR_HOME_NEARBY_REGIONS, actions.CALENDAR_HOME_REGION_SEARCH]
+
+
+def _compiled_filters(schedule_query) -> list[str]:
+    return [str(f.compile(compile_kwargs={"literal_binds": True})) for f in schedule_query.call_args.args[1]]
+
+
+def _events_at_or_under(ids: str) -> str:
+    """The compiled scope condition for events of the orgs `ids` (as listed in SQL) and their child orgs."""
+    return (
+        f"event_instances.org_id IN (SELECT orgs_1.id \nFROM orgs AS orgs_1 \n"
+        f"WHERE orgs_1.id IN ({ids}) OR orgs_1.parent_id IN ({ids}))"
+    )
+
+
+def _region_body(state: dict, *, action_id: str) -> dict:
+    """A filter change with the region pickers in `state`; the search picker is an external select."""
+    body = _filter_body(
+        {k: v for k, v in state.items() if k != actions.CALENDAR_HOME_REGION_SEARCH}, action_id=action_id
+    )
+    if actions.CALENDAR_HOME_REGION_SEARCH in state:
+        block_id = actions.CALENDAR_HOME_REGION_SEARCH
+        body["view"]["state"]["values"][block_id] = {
+            block_id: {
+                "type": "multi_external_select",
+                "selected_options": [{"value": v} for v in state[block_id]],
+            }
+        }
+    return body
+
+
+def test_other_regions_event_names_its_region_and_offers_no_admin_actions():
+    view, _ = _render([_calendar_event(7, FUTURE, planned_qs=None, region_id=200)], admin=True, regions=[BROOK])
+
+    section = _event_blocks(view)[1]
+    assert section["text"]["text"] == "`0530` *The Forge* — Bootcamp\nBrook · Q: *Open!* · 3 HC"
+    assert _menu(section) == ["Take Q", "HC", "View Preblast"]
+
+
+def test_region_level_events_belong_to_the_region_they_are_on():
+    home_event = _calendar_event(7, FUTURE, planned_qs=None)
+    home_event.org = SimpleNamespace(id=25273, name="Home", parent_id=None, org_type=Org_Type.region)
+    brook_event = _calendar_event(8, FUTURE, planned_qs=None)
+    brook_event.org = SimpleNamespace(id=200, name="Brook", parent_id=None, org_type=Org_Type.region)
+
+    view, _ = _render([home_event, brook_event], admin=True, regions=[BROOK])
+
+    sections = [b for b in _event_blocks(view) if b.get("accessory")]
+    assert "Brook ·" not in sections[0]["text"]["text"]
+    assert {"Assign Q", "Close Event"} <= set(_menu(sections[0]))
+    assert "\nBrook · " in sections[1]["text"]["text"]
+    assert _menu(sections[1]) == ["Take Q", "HC", "View Preblast"]
+
+
+def test_selecting_the_home_region_in_the_search_adds_nothing():
+    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["25273"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+
+    view, schedule_query = _render([], body)
+
+    assert _events_at_or_under("25273") in _compiled_filters(schedule_query)
+    assert "more region" not in _summary(view)
+
+
+def test_q_of_another_regions_event_is_offered_edit_preblast_without_un_hc():
+    view, _ = _render(
+        [_calendar_event(7, FUTURE, user_attending=True, user_q=True, region_id=200)], admin=True, regions=[BROOK]
+    )
+
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
+
+
+@pytest.mark.parametrize(
+    ("allow_take_q", "expected"), [(False, ["HC", "View Preblast"]), (None, ["Take Q", "HC", "View Preblast"])]
+)
+def test_take_q_on_another_regions_event_follows_that_regions_setting(allow_take_q, expected):
+    region = _region(200, "Brook", downrange_allow_take_q=allow_take_q)
+
+    view, _ = _render([_calendar_event(7, FUTURE, planned_qs=None, region_id=200)], regions=[region])
+
+    assert _menu(_event_blocks(view)[1]) == expected
+
+
+def test_take_q_is_offered_on_a_region_that_is_not_on_slack():
+    region = _region(200, "Brook")
+    region.settings = None
+
+    view, _ = _render([_calendar_event(7, FUTURE, planned_qs=None, region_id=200)], regions=[region])
+
+    assert _menu(_event_blocks(view)[1])[0] == "Take Q"
+
+
+def test_closed_event_in_another_region_cannot_be_reopened_by_a_home_admin():
+    view, _ = _render([_calendar_event(7, FUTURE, closed=True, region_id=200)], admin=True, regions=[BROOK])
+
+    section = _event_blocks(view)[1]
+    assert section["text"]["text"].endswith("\nBrook · :no_entry: Closed")
+    assert _menu(section) == ["Event Closed"]
+
+
+def test_home_region_only_by_default_and_region_pickers_lead_the_shown_filters():
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS)
+    nearby = [SimpleNamespace(org_id=300, name="Cedar", distance_miles=6.9)]
+
+    view, schedule_query = _render([], body, nearby=nearby, regions=[CEDAR])
+
+    assert [b["block_id"] for b in _filter_inputs(view, REGION_FILTER_IDS)] == [*REGION_FILTER_IDS, *FILTER_BLOCK_IDS]
+    nearby_input = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_NEARBY_REGIONS)
+    assert [(o["text"]["text"], o["value"]) for o in nearby_input["element"]["options"]] == [("Cedar (7 mi)", "300")]
+    assert "initial_options" not in nearby_input["element"]
+    search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
+    assert search["element"]["type"] == "multi_external_select"
+    assert _events_at_or_under("25273") in _compiled_filters(schedule_query)
+
+
+def test_hidden_filters_skip_the_nearby_region_lookup():
+    _, schedule_query = _render([])
+
+    schedule_query.nearby_lookup.assert_not_called()
+
+
+def test_no_nearby_regions_leaves_out_the_nearby_picker():
+    view, _ = _render([], _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS))
+
+    assert actions.CALENDAR_HOME_NEARBY_REGIONS not in [b.get("block_id") for b in view["blocks"]]
+
+
+def test_selected_regions_join_the_schedule_and_survive_hidden_filters():
+    nearby = [SimpleNamespace(org_id=300, name="Cedar", distance_miles=6.9)]
+    body = _region_body(
+        {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"], actions.CALENDAR_HOME_REGION_SEARCH: ["200", "999"]},
+        action_id=actions.CALENDAR_HOME_REGION_SEARCH,
+    )
+
+    view, schedule_query = _render([], body, nearby=nearby, regions=[BROOK, CEDAR])
+
+    # 999 is not an active region, so it is dropped.
+    assert _events_at_or_under("25273, 200, 300") in _compiled_filters(schedule_query)
+    assert _summary(view) == "Showing: 2 more regions"
+    search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
+    assert search["element"]["initial_options"] == [
+        {"text": {"type": "plain_text", "text": "Brook", "emoji": True}, "value": "200"}
+    ]
+    metadata = json.loads(view["private_metadata"])
+    assert metadata["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["200"]
+
+    hidden = _filter_body(
+        {},
+        action_id=actions.CALENDAR_HOME_SHOW_MORE,
+        value="0",
+        private_metadata=json.dumps({**metadata, "filters_open": False}),
+    )
+    _, schedule_query = _render([], hidden, nearby=nearby, regions=[BROOK, CEDAR])
+    assert _events_at_or_under("25273, 200, 300") in _compiled_filters(schedule_query)
+
+
+def test_my_events_cover_every_region():
+    body = _region_body(
+        {actions.CALENDAR_HOME_REGION_SEARCH: ["200"], actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_MY_EVENTS]},
+        action_id=actions.CALENDAR_HOME_Q_FILTER,
+    )
+
+    view, schedule_query = _render([], body, regions=[BROOK])
+
+    assert schedule_query.call_args.kwargs["only_users_events"] is True
+    # The selected region doesn't narrow the list here, so the summary doesn't count it.
+    assert _summary(view) == "Showing: My events only"
+    filters = _compiled_filters(schedule_query)
+    assert not [f for f in filters if "parent_id IN (25273" in f]
+    # Bounded to the user's own planned attendance instead.
+    assert any("attendance.user_id = 1 AND attendance.is_planned" in f for f in filters)
+
+
+def test_other_regions_private_events_are_left_out():
+    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+
+    _, schedule_query = _render([], body, regions=[BROOK])
+
+    private_filter = next(f for f in _compiled_filters(schedule_query) if "is_private" in f)
+    assert private_filter.startswith(
+        "event_instances.org_id = 25273 OR orgs.parent_id = 25273 OR event_instances.is_private IS false AND NOT"
+    )
+    assert "events.is_private IS true" in private_filter
+
+
+def test_selections_from_a_region_that_left_the_scope_stop_filtering(monkeypatch):
+    # Brook's AO 20 and event type 9 were picked while Brook was selected; Brook is now deselected.
+    def in_scope(scope, aos, locations, types, location_grouped=None):
+        assert scope == [25273]
+        assert location_grouped == []
+        return [a for a in aos if a != 20], locations, [t for t in types if t != 9]
+
+    monkeypatch.setattr(home, "selections_in_scope", in_scope)
+    body = _region_body(
+        {actions.CALENDAR_HOME_AO_FILTER: ["ao:10", "ao:20"], actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["1", "9"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+
+    view, schedule_query = _render([], body, regions=[BROOK])
+
+    filters = _compiled_filters(schedule_query)
+    assert _events_at_or_under("10") in filters
+    assert _summary(view) == "Showing: 1 AO · 1 event type"
+    saved = json.loads(view["private_metadata"])["filters"]
+    assert saved[actions.CALENDAR_HOME_AO_FILTER] == ["ao:10"]
+    assert saved[actions.CALENDAR_HOME_EVENT_TYPE_FILTER] == ["1"]
+
+
+def test_ao_and_location_options_are_grouped_by_region_with_each_regions_grouping():
+    body = _region_body(
+        {actions.CALENDAR_HOME_REGION_SEARCH: ["200"], actions.CALENDAR_HOME_AO_FILTER: ["loc:50"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+    records = {
+        Org: [SimpleNamespace(id=10, name="The Forge", parent_id=25273), SimpleNamespace(id=20, name="Brook AO",
+                                                                                         parent_id=200)],
+        Location: [SimpleNamespace(id=50, org_id=200, name="Brook Park")],
+        # A location on Brook's AO is listed under Brook.
+        "ao_locations": [(SimpleNamespace(id=51, org_id=20, name="Brook AO field"), SimpleNamespace(parent_id=200))],
+        EventType: [SimpleNamespace(id=1, name="Bootcamp")],
+    }  # fmt: skip
+
+    view, _ = _render([], body, regions=[BROOK], records=records)
+
+    group_filter = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_AO_FILTER)
+    assert group_filter["label"]["text"] == "Filter AOs / Locations"
+    assert [
+        (g["label"]["text"], [(o["text"]["text"], o["value"]) for o in g["options"]])
+        for g in group_filter["element"]["option_groups"]
+    ] == [("Home", [("The Forge", "ao:10")]), ("Brook", [("Brook AO field", "loc:51"), ("Brook Park", "loc:50")])]
+    # A selection inside a group still shows as selected.
+    assert [o["value"] for o in group_filter["element"]["initial_options"]] == ["loc:50"]
+
+
+def test_selected_aos_and_locations_narrow_the_schedule_and_are_counted():
+    body = _region_body(
+        {actions.CALENDAR_HOME_REGION_SEARCH: ["200"], actions.CALENDAR_HOME_AO_FILTER: ["ao:10", "loc:50"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+
+    view, schedule_query = _render([], body, regions=[BROOK])
+
+    assert _events_at_or_under("10") + " OR event_instances.location_id IN (50)" in _compiled_filters(schedule_query)
+    assert _summary(view) == "Showing: 1 more region · 1 AO · 1 location"
+
+
+def test_a_bare_ao_id_saved_before_grouping_tags_reads_as_the_home_regions_grouping():
+    metadata = json.dumps({"filters": {actions.CALENDAR_HOME_AO_FILTER: ["11"]}, "filters_open": False})
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_SHOW_MORE, value="0", private_metadata=metadata)
+
+    _, schedule_query = _render([], body)
+
+    assert _events_at_or_under("11") in _compiled_filters(schedule_query)
+
+
+def test_ao_options_stop_at_slacks_limit_home_region_first():
+    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["300"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+    aos = [SimpleNamespace(id=i, name=f"AO {i:03}", parent_id=25273) for i in range(1, 91)]
+    aos += [SimpleNamespace(id=i, name=f"AO {i:03}", parent_id=300) for i in range(101, 131)]
+
+    view, _ = _render([], body, regions=[CEDAR], records={Org: aos})
+
+    groups = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_AO_FILTER)["element"][
+        "option_groups"
+    ]
+    assert [(g["label"]["text"], len(g["options"])) for g in groups] == [("Home", 90), ("Cedar", 10)]
+
+
+def test_a_selected_place_past_slacks_limit_keeps_its_option():
+    # Cedar's AO 130 was selected; the home region's 90 AOs and Cedar's others would push it past the limit.
+    body = _region_body(
+        {actions.CALENDAR_HOME_REGION_SEARCH: ["300"], actions.CALENDAR_HOME_AO_FILTER: ["ao:130"]},
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+    aos = [SimpleNamespace(id=i, name=f"AO {i:03}", parent_id=25273) for i in range(1, 91)]
+    aos += [SimpleNamespace(id=i, name=f"AO {i:03}", parent_id=300) for i in range(101, 131)]
+
+    view, _ = _render([], body, regions=[CEDAR], records={Org: aos})
+
+    element = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_AO_FILTER)["element"]
+    cedar = [o["value"] for o in element["option_groups"][1]["options"]]
+    assert sum(len(g["options"]) for g in element["option_groups"]) == 100
+    assert cedar == [f"ao:{i}" for i in range(101, 110)] + ["ao:130"]
+    assert [o["value"] for o in element["initial_options"]] == ["ao:130"]
+
+
+def test_event_type_options_stop_at_slacks_limit():
+    types = [SimpleNamespace(id=i, name=f"Type {i:03}") for i in range(1, 131)]
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS, value="show")
+
+    view, _ = _render([], body, records={EventType: types})
+
+    element = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_EVENT_TYPE_FILTER)
+    assert len(element["element"]["options"]) == 100
+
+
+def test_another_regions_take_q_option_follows_its_saved_settings(monkeypatch):
+    # This instance's cache says Not allowed; the region has since saved Allowed through another instance.
+    cached, saved = _brook_settings(downrange_allow_take_q=False), _brook_settings(downrange_allow_take_q=True)
+    monkeypatch.setattr(home, "get_target_settings", lambda org_id, stored=False: saved if stored else cached)
+
+    visiting = home._Regions(SimpleNamespace(org_id=1)).visiting(200)
+
+    assert visiting.allow_take_q is True
+
+
+def test_event_types_cover_every_region_in_scope():
+    body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
+
+    _, schedule_query = _render([], body, regions=[BROOK])
+
+    (type_filter,) = next(
+        call.kwargs.get("filters") or call.args[1]
+        for call in schedule_query.find_records.call_args_list
+        if call.args[0] is EventType
+    )
+    assert str(type_filter.compile(compile_kwargs={"literal_binds": True})) == (
+        "event_types.specific_org_id IN (25273, 200) OR event_types.specific_org_id IS NULL"
+    )
+
+
+# ── Acting on another region's event ────────────────────────────────────────────────────────────────────────────
+
+PREBLAST_SUMMARY = {"type": "section", "text": {"type": "mrkdwn", "text": "Brook preblast"}}
+
+
+def _brook_settings(**settings):
+    return SimpleNamespace(**{"org_id": 200, "team_id": "T_200", "hc_announce_option": "standard", **settings})
+
+
+@pytest.fixture
+def brook_event(monkeypatch):
+    """Event 7 belongs to Brook (region 200), whose workspace has its own bot client and preblast post."""
+    state = SimpleNamespace(settings=_brook_settings(), target_client=MagicMock())
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 200)
+    monkeypatch.setattr(
+        home, "get_target_settings", lambda org_id, stored=False: state.settings if org_id == 200 else None
+    )
+    monkeypatch.setattr(
+        home, "slack_client_for_team", lambda team_id: state.target_client if team_id == "T_200" else None
+    )
+    monkeypatch.setattr(home, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
+    monkeypatch.setattr(home, "build_home_form", MagicMock())
+    monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
+    monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
+    state.preblast_info = SimpleNamespace(
+        # Stored as a number, which drops the timestamp's trailing zeros.
+        event_record=SimpleNamespace(preblast_ts=1700000000.0001, meta={}),
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
+        preblast_blocks=[PREBLAST_SUMMARY],
+    )
+    state.build_preblast_info = MagicMock(side_effect=lambda *_a, **_k: state.preblast_info)
+    monkeypatch.setattr(home, "build_preblast_info", state.build_preblast_info)
+    state.database = MagicMock()
+    state.database.find_first_record.return_value = None
+    state.database.get.return_value = SimpleNamespace(f3_name="Pickle <!here>")
+    state.database.find_records.return_value = []
+    monkeypatch.setattr(home, "DbManager", state.database)
+    # Naming PAX across workspaces reads the same database.
+    monkeypatch.setattr(other_region_preblast, "DbManager", state.database)
+    return state
+
+
+def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_there(brook_event):
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+
+    home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, region_record)
+
+    attendance = brook_event.database.create_record.call_args.args[0]
+    assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
+    assert attendance.attendance_type == Attendance_Type.pax
+    home.build_home_form.assert_called_once()
+    # The preblast is rebuilt for Brook's workspace without looking the viewer up there.
+    args = brook_event.build_preblast_info.call_args.args
+    assert (args[0], args[4]) == (None, brook_event.settings)
+    client.chat_update.assert_not_called()
+    sent = brook_event.target_client.chat_update.call_args.kwargs
+    assert (sent["channel"], sent["ts"]) == ("C_T_200", "1700000000.000100")
+    reply = home.post_hc_thread_reply.call_args
+    assert reply.args[:6] == (
+        brook_event.target_client,
+        reply.args[1],
+        brook_event.settings,
+        "C_T_200",
+        "1700000000.000100",
+        "U_ACTOR",
+    )
+    assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
+
+
+def test_un_hc_by_a_leader_of_another_regions_event_changes_and_announces_nothing(brook_event):
+    # The API client keeps a Q's or Co-Q's record and returns it.
+    home._build_attendance_service.return_value.remove_hc.return_value = SimpleNamespace(id=1)
+
+    home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    home.build_home_form.assert_called_once()
+
+
+def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_workspace(brook_event):
+    brook_event.database.find_first_record.return_value = SimpleNamespace(slack_id="U_THERE")
+
+    home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
+    assert home.post_hc_thread_reply.call_args.kwargs == {
+        "is_hc": False,
+        "event_instance_id": 7,
+        "user_label": "<@U_THERE>",
+    }
+
+
+@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event", "Edit Backblast"])
+def test_admin_actions_on_another_regions_event_are_refused(brook_event, action):
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body(action), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    brook_event.database.update_record.assert_not_called()
+    brook_event.database.delete_records.assert_not_called()
+    client.views_push.assert_not_called()
+    home.build_home_form.assert_not_called()
+    brook_event.target_client.chat_update.assert_not_called()
+
+
+def test_take_q_on_another_regions_event_is_refused_when_that_region_turned_it_off(brook_event):
+    brook_event.settings = _brook_settings(downrange_allow_take_q=False)
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    brook_event.target_client.chat_update.assert_not_called()
+    notice = client.views_push.call_args.kwargs["view"]
+    assert "in its own Slack" in json.dumps(notice["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_on_another_regions_event_follows_the_saved_setting_over_this_instances_cache(brook_event, monkeypatch):
+    # Saved as "Not allowed" through another instance; this instance still caches "Allowed".
+    saved = _brook_settings(downrange_allow_take_q=False)
+    monkeypatch.setattr(
+        home, "get_target_settings", lambda org_id, stored=False: saved if stored else brook_event.settings
+    )
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    assert "event instance 7" in logger.warning.call_args.args[0]
+
+
+@pytest.mark.parametrize("action", ["HC", "Take Q", "View Preblast"])
+def test_actions_on_another_regions_private_or_inactive_event_are_refused(brook_event, monkeypatch, action):
+    monkeypatch.setattr(home, "is_event_open_to_other_regions", lambda _event_id: False)
+    client = MagicMock()
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body(action), client, logger, {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    brook_event.build_preblast_info.assert_not_called()
+    client.views_push.assert_not_called()
+    # Redrawn, so the stale row disappears.
+    home.build_home_form.assert_called_once()
+    assert logger.warning.call_args.args[0] == (
+        "Calendar Home refused an action on event instance 7: private or inactive"
+    )
+
+
+def test_event_closed_on_another_regions_event_does_nothing_quietly(brook_event):
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("Event Closed"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    logger.warning.assert_not_called()
+    brook_event.database.create_record.assert_not_called()
+
+
+def test_hc_on_another_regions_event_is_kept_when_that_workspace_rejects_the_update(brook_event):
+    brook_event.target_client.chat_update.side_effect = RuntimeError("not_in_channel")
+    brook_event.target_client.chat_postMessage.side_effect = RuntimeError("not_in_channel")
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    attendance = brook_event.database.create_record.call_args.args[0]
+    assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
+    home.build_home_form.assert_called_once()
+    assert "event instance 7 in the workspace of region 200" in logger.error.call_args.args[0]
+
+
+def test_take_q_on_another_regions_event_already_taken_by_someone_else_is_refused(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "has_other_planned_q", lambda event_id, user_id: (event_id, user_id) == (7, 42))
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    brook_event.target_client.chat_update.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_on_another_regions_event_refused_by_the_one_planned_q_index_is_refused(brook_event):
+    # The pre-check found no other Q, but one was saved before this write.
+    brook_event.database.create_record.side_effect = _integrity_error(PLANNED_Q_INDEX)
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    brook_event.build_preblast_info.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_hc_on_another_regions_event_posts_no_copy_when_its_preblast_cant_be_updated(brook_event):
+    brook_event.target_client.chat_update.side_effect = RuntimeError("message_not_found")
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_called_once()
+    brook_event.target_client.chat_postMessage.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    assert logger.error.call_args.args[0] == (
+        "Error updating the preblast of event instance 7 in the workspace of region 200: message_not_found"
+    )
+
+
+def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(brook_event):
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+    settings = _brook_settings()
+
+    home._update_preblast_post(
+        client, MagicMock(), settings, brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    client.chat_postMessage.assert_called_once()
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypatch):
+    service = MagicMock()
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    service.persist_posted_preblast.assert_called_once_with(
+        instance_id=7,
+        preblast_ts=1800000000.0001,
+        channel_id="C_NEW",
+    )
+
+
+def test_hc_reply_still_goes_to_the_replacement_post_when_saving_it_fails(brook_event, monkeypatch):
+    service = MagicMock()
+    service.persist_posted_preblast.side_effect = RuntimeError("api down")
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+    logger = MagicMock()
+
+    home._update_preblast_post(
+        client, logger, _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+    assert "event instance 7" in logger.error.call_args_list[-1].args[0]
+    assert "RuntimeError" in logger.error.call_args_list[-1].args[0]
+    notice = client.chat_postEphemeral.call_args.kwargs
+    assert (notice["channel"], notice["user"]) == ("C_NEW", "U_ACTOR")
+    assert "couldn't be linked to the event" in notice["text"]
+
+
+def test_hc_reply_still_goes_out_when_the_not_saved_notice_fails(brook_event, monkeypatch):
+    service = MagicMock()
+    service.persist_posted_preblast.side_effect = RuntimeError("api down")
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+    client = MagicMock()
+    client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
+    client.chat_postMessage.return_value = {"ok": True, "channel": "C_NEW", "ts": "1800000000.000100"}
+    client.chat_postEphemeral.side_effect = RuntimeError("user_not_in_channel")
+
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_replacement_post_is_not_saved_when_the_update_works(brook_event, monkeypatch):
+    service = MagicMock()
+    monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
+
+    home._update_preblast_post(
+        MagicMock(), MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+
+    service.persist_posted_preblast.assert_not_called()
+
+
+def test_take_q_on_this_regions_event_already_taken_by_someone_else_is_refused(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 1)
+    monkeypatch.setattr(home, "has_other_planned_q", lambda event_id, user_id: (event_id, user_id) == (7, 42))
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
+    home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    attendance = brook_event.database.create_record.call_args.args[0]
+    assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
+    assert attendance.attendance_type == Attendance_Type.q
+    assert brook_event.target_client.chat_update.call_args.kwargs["channel"] == "C_T_200"
+    home.post_hc_thread_reply.assert_not_called()
+
+
+def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event):
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Preblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    brook_event.database.create_record.assert_not_called()
+
+
+def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event):
+    action = "View Preblast"
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST", preblast_moleskin_template={"home": "template"})
+    brook_event.settings = _brook_settings(preblast_moleskin_template={"brook": "template"})
+    brook_event.database.get.return_value = None
+
+    home.handle_home_event(_home_event_body(action), client, MagicMock(), {}, region_record)
+
+    home.build_event_preblast_form.assert_not_called()
+    args = brook_event.build_preblast_info.call_args.args
+    # Mentions resolve against the viewer's workspace; an unwritten preblast shows Brook's template, not the viewer's.
+    assert (args[0], args[4].team_id, args[4].preblast_moleskin_template) == (None, "T_TEST", {"brook": "template"})
+    assert region_record.preblast_moleskin_template == {"home": "template"}
+    # The modal opens on a loading view before the preblast is fetched, then shows it.
+    assert "Loading" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    update = client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_PREBLAST"
+    view = update["view"]
+    assert view["blocks"][0] == PREBLAST_SUMMARY
+    assert "another region" in json.dumps(view["blocks"][-1])
+    assert "submit" not in view
+    brook_event.database.create_record.assert_not_called()
+
+
+def test_another_regions_preblast_shows_its_mentions_and_channel_links_as_text(brook_event):
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    brook_event.preblast_info.event_record.org_name = "Brook AO"
+    brook_event.preblast_info.preblast_blocks = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": "*Where:* <#C_BROOK> - Park"}},
+        {
+            "type": "rich_text",
+            "elements": [
+                {
+                    "type": "rich_text_section",
+                    "elements": [
+                        {"type": "user", "user_id": "U_BROOK_Q"},
+                        {"type": "user", "user_id": "U_UNKNOWN"},
+                        {"type": "channel", "channel_id": "C_OTHER"},
+                    ],
+                }
+            ],
+        },
+    ]
+    brook_event.database.find_join_records2.return_value = [
+        (SimpleNamespace(slack_id="U_BROOK_Q"), SimpleNamespace(f3_name="Pickle"))
+    ]
+
+    home.handle_home_event(_home_event_body("View Preblast"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    update = client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_PREBLAST"
+    blocks = update["view"]["blocks"]
+    assert blocks[0]["text"]["text"] == "*Where:* Brook AO - Park"
+    assert blocks[1]["elements"][0]["elements"] == [
+        {"type": "text", "text": "Pickle"},
+        {"type": "text", "text": "a PAX"},
+        {"type": "text", "text": "a channel in that region's Slack"},
+    ]
+    # Names are looked up among Brook's workspace members only.
+    filters = brook_event.database.find_join_records2.call_args.args[2]
+    assert "T_200" in str(filters[2].compile(compile_kwargs={"literal_binds": True}))
+
+
+def test_another_regions_preblast_that_slack_rejects_leaves_no_loading_view(brook_event):
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    client.views_update.side_effect = [SlackApiError("rejected", {"error": "invalid_blocks"}), {"ok": True}]
+
+    home.handle_home_event(_home_event_body("View Preblast"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    last = client.views_update.call_args.kwargs
+    assert last["view_id"] == "V_PREBLAST"
+    assert "couldn't load" in json.dumps(last["view"]["blocks"])
+
+
+def test_another_regions_preblast_that_fails_to_load_says_so(brook_event):
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+    brook_event.build_preblast_info.side_effect = RuntimeError("api down")
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("View Preblast"), client, logger, {}, SimpleNamespace(org_id=1))
+
+    update = client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_PREBLAST"
+    assert "couldn't load" in json.dumps(update["view"]["blocks"])
+    assert "event instance 7" in logger.error.call_args.args[0]
+
+
+def test_hc_on_an_event_in_a_region_not_on_slack_only_records_the_hc(brook_event):
+    brook_event.settings = None
+    logger = MagicMock()
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_called_once()
+    brook_event.build_preblast_info.assert_not_called()
+    logger.error.assert_not_called()
+
+
+def test_action_on_a_missing_event_does_nothing(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: None)
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.database.create_record.assert_not_called()
+    # Redrawn, so the stale row disappears.
+    home.build_home_form.assert_called_once()
+
+
+# Saved view: a member's default filters, stored per Slack workspace.
+
+SAVED_VIEW = {
+    actions.CALENDAR_HOME_AO_FILTER: ["ao:11"],
+    actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["3"],
+    actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_OPEN_Q],
+}
+
+
+def _top_row_actions(view) -> list[str]:
+    return [e["action_id"] for e in view["blocks"][0]["elements"]]
+
+
+def test_a_newly_opened_calendar_starts_from_the_saved_view():
+    view, schedule_query = _render([], saved_view=SAVED_VIEW, update_view_id=None)
+
+    schedule_query.saved_view_lookup.assert_called_once_with(SLACK_USER_PK)
+    assert _summary(view) == "Showing: 1 AO · 1 event type · Open Q only"
+    assert schedule_query.call_args.kwargs["open_q_only"] is True
+    compiled = " ".join(str(f) for f in schedule_query.call_args.args[1])
+    assert "event_types" in compiled
+    # The filter inputs stay hidden; the saved view applies all the same.
+    assert _filter_inputs(view) == []
+    assert _filters_button(view)["text"]["text"] == ":gear: Filters (3 active)"
+    assert json.loads(view["private_metadata"])["filters"] == SAVED_VIEW
+
+
+def test_a_saved_view_ignores_a_stored_date_and_unknown_options():
+    saved = {
+        actions.CALENDAR_HOME_DATE_FILTER: "2099-09-07",
+        actions.CALENDAR_HOME_Q_FILTER: ["not_an_option", actions.FILTER_SPECIAL_EVENTS],
+        "unexpected-key": ["1"],
+    }
+
+    view, _ = _render([], saved_view=saved, update_view_id=None)
+
+    assert _summary(view) == "Showing: Special events only"
+    assert json.loads(view["private_metadata"])["filters"] == {
+        actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_SPECIAL_EVENTS]
+    }
+
+
+def test_a_saved_view_drops_regions_and_selections_no_longer_in_scope(monkeypatch):
+    saved = {
+        actions.CALENDAR_HOME_REGION_SEARCH: ["900"],
+        actions.CALENDAR_HOME_AO_FILTER: ["ao:11", "ao:12"],
+        actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["3", "4"],
+    }
+    # Region 900 is inactive, so get_active_regions leaves it out; AO 12 and event type 4 were deactivated.
+    monkeypatch.setattr(home, "selections_in_scope", lambda _scope, aos, locations, types, *_g: ([11], locations, [3]))
+
+    view, schedule_query = _render([], saved_view=saved, update_view_id=None)
+
+    assert _summary(view) == "Showing: 1 AO · 1 event type"
+    assert json.loads(view["private_metadata"])["filters"] == {
+        actions.CALENDAR_HOME_AO_FILTER: ["ao:11"],
+        actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["3"],
+    }
+    schedule_query.save_view.assert_not_called()
+    # The view is fingerprinted as it applies now, so the dropped ids don't make it look changed.
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+
+
+def test_a_redraw_inside_an_open_calendar_keeps_its_own_filters():
+    metadata = json.dumps({"filters_open": False, "filters": {}, "offset": 0})
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_SHOW_MORE, value="5", private_metadata=metadata)
+
+    view, schedule_query = _render(_busy_schedule(5), body, saved_view=SAVED_VIEW)
+
+    schedule_query.saved_view_lookup.assert_not_called()
+    assert _summary(view) == "Showing: all upcoming events"
+
+
+def _calendar_body(action_id: str, filters: dict, *, saved_view_digest: str | None = None, offset: int = 0) -> dict:
+    """A button press inside an open Calendar Home whose hidden filters are `filters`."""
+    metadata = {"filters": filters, "filters_open": False, "offset": offset}
+    if saved_view_digest:
+        metadata[home.SAVED_VIEW_DIGEST_KEY] = saved_view_digest
+    return _filter_body({}, action_id=action_id, private_metadata=json.dumps(metadata))
+
+
+def _notes(view) -> list[str]:
+    """The lines between the summary and the legend."""
+    return view["blocks"][_legend_index(view)]["elements"][0]["text"].split("\n")[1:-1]
+
+
+def test_no_saved_view_buttons_without_filters_or_a_saved_view():
+    view, _ = _render([], _calendar_body(actions.CALENDAR_HOME_SHOW_FIRST, {}))
+
+    assert _top_row_actions(view) == [actions.OPEN_CALENDAR_IMAGE_BUTTON, actions.CALENDAR_HOME_FILTERS]
+
+
+def test_active_filters_offer_save_view():
+    view, _ = _render([], _calendar_body(actions.CALENDAR_HOME_SHOW_FIRST, SAVED_VIEW))
+
+    assert _top_row_actions(view) == [
+        actions.OPEN_CALENDAR_IMAGE_BUTTON,
+        actions.CALENDAR_HOME_FILTERS,
+        actions.CALENDAR_HOME_SAVE_VIEW,
+    ]
+    assert view["blocks"][0]["elements"][2]["text"]["text"] == ":pushpin: Save view"
+
+
+def test_opened_on_the_saved_view_offers_only_reset():
+    view, _ = _render([], saved_view=SAVED_VIEW, update_view_id=None)
+
+    assert _top_row_actions(view) == [
+        actions.OPEN_CALENDAR_IMAGE_BUTTON,
+        actions.CALENDAR_HOME_FILTERS,
+        actions.CALENDAR_HOME_RESET_VIEW,
+    ]
+    assert view["blocks"][0]["elements"][2]["text"]["text"] == ":leftwards_arrow_with_hook: Reset to default"
+
+
+def test_changing_a_filter_away_from_the_saved_view_offers_save_again():
+    opened, _ = _render([], saved_view=SAVED_VIEW, update_view_id=None)
+    body = _filter_body(
+        {actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_MY_EVENTS]},
+        action_id=actions.CALENDAR_HOME_Q_FILTER,
+        private_metadata=opened["private_metadata"],
+    )
+
+    view, _ = _render([], body)
+
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_SAVE_VIEW, actions.CALENDAR_HOME_RESET_VIEW]
+
+
+def test_save_view_stores_the_filters_without_the_start_date():
+    filters = {**SAVED_VIEW, actions.CALENDAR_HOME_DATE_FILTER: "2099-09-07"}
+
+    view, schedule_query = _render([], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, filters))
+
+    schedule_query.save_view.assert_called_once_with(SLACK_USER_PK, SAVED_VIEW)
+    assert _notes(view) == [":white_check_mark: Saved as your default view."]
+    # Saved, so Save view gives way to Reset to default, and the date still applies to this calendar.
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+    assert _summary(view) == "Showing: 1 AO · 1 event type · Open Q only · from Mon, Sep 07"
+
+
+def test_save_view_is_remembered_across_redraws():
+    saved, _ = _render([], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, SAVED_VIEW))
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_SHOW_FIRST, private_metadata=saved["private_metadata"])
+
+    view, _ = _render([], body)
+
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+    assert _notes(view) == []
+
+
+def test_a_failed_save_says_so_and_offers_save_again():
+    view, schedule_query = _render([], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, SAVED_VIEW), write_ok=False)
+
+    schedule_query.save_view.assert_called_once()
+    assert _notes(view) == [":warning: Couldn't save your view. Try again."]
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_SAVE_VIEW]
+
+
+def test_a_save_that_raises_says_so():
+    with patch("features.calendar.home.save_calendar_home_view", side_effect=RuntimeError("db down")):
+        client = MagicMock()
+        client.views_update.return_value = {"ok": True}
+        with (
+            patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
+            patch("features.calendar.home.get_admin_users", return_value=[]),
+            patch("features.calendar.home.get_aoq_users", return_value=[]),
+            patch("features.calendar.home.DbManager.find_records", return_value=[]),
+            patch("features.calendar.home.DbManager.find_join_records2", return_value=[]),
+            patch("features.calendar.home.home_schedule_query", return_value=[]),
+        ):
+            build_home_form(
+                body=_calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, SAVED_VIEW),
+                client=client,
+                logger=MagicMock(),
+                context={},
+                region_record=SimpleNamespace(org_id=25273, team_id="T_TEST", calendar_group_by_option="ao"),
+            )
+
+    assert _notes(client.views_update.call_args.kwargs["view"]) == [":warning: Couldn't save your view. Try again."]
+
+
+def test_reset_clears_the_saved_view_and_the_filters_and_returns_to_the_first_page():
+    body = _calendar_body(actions.CALENDAR_HOME_RESET_VIEW, SAVED_VIEW, saved_view_digest="abc", offset=37)
+
+    view, schedule_query = _render([], body)
+
+    schedule_query.clear_view.assert_called_once_with(SLACK_USER_PK)
+    assert _summary(view) == "Showing: all upcoming events"
+    assert _notes(view) == [":leftwards_arrow_with_hook: Your default view is cleared."]
+    assert _top_row_actions(view) == [actions.OPEN_CALENDAR_IMAGE_BUTTON, actions.CALENDAR_HOME_FILTERS]
+    assert schedule_query.call_args.kwargs["offset"] == 0
+    metadata = json.loads(view["private_metadata"])
+    assert metadata["filters"] == {}
+    assert home.SAVED_VIEW_DIGEST_KEY not in metadata
+
+
+def test_a_failed_reset_keeps_the_saved_view_the_filters_and_the_page():
+    body = _calendar_body(actions.CALENDAR_HOME_RESET_VIEW, SAVED_VIEW, saved_view_digest="abc", offset=37)
+
+    view, schedule_query = _render([], body, write_ok=False)
+
+    assert schedule_query.call_args.kwargs["offset"] == 37
+
+    assert _notes(view) == [":warning: Couldn't reset your view. Try again."]
+    assert _summary(view) == "Showing: 1 AO · 1 event type · Open Q only"
+    assert actions.CALENDAR_HOME_RESET_VIEW in _top_row_actions(view)
+
+
+def test_a_stacked_modal_hands_back_the_saved_view_fingerprint():
+    body = _home_body("Close Event", filters_open=False)
+    body["actions"][0]["action_id"] = "home_7"
+    metadata = json.loads(body["view"]["private_metadata"])
+    body["view"]["private_metadata"] = json.dumps({**metadata, home.SAVED_VIEW_DIGEST_KEY: "abc"})
+    client = MagicMock()
+
+    with patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)):
+        home.handle_home_event(body, client, MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST"))
+
+    home_state = json.loads(client.views_push.call_args.kwargs["view"]["private_metadata"])["home_state"]
+    child_body = {
+        "user": {"id": "U_TEST"},
+        "view": {"id": "V_CHILD", "private_metadata": json.dumps({"home_state": home_state}), "state": {"values": {}}},
+    }
+    view, schedule_query = _render([], child_body, update_view_id="V_TEST", saved_view=SAVED_VIEW)
+
+    schedule_query.saved_view_lookup.assert_not_called()
+    assert actions.CALENDAR_HOME_RESET_VIEW in _top_row_actions(view)
+
+
+def test_reset_with_the_filter_inputs_open_hides_them():
+    """Slack keeps what was entered in an input block redrawn under the same block id, so the cleared filters are
+    hidden rather than redrawn with their old selections still showing."""
+    body = _filter_body(
+        {actions.CALENDAR_HOME_Q_FILTER: [actions.FILTER_OPEN_Q]},
+        action_id=actions.CALENDAR_HOME_RESET_VIEW,
+        private_metadata=json.dumps({"filters": SAVED_VIEW, "filters_open": True, "saved_view": "abc"}),
+    )
+
+    view, schedule_query = _render([], body)
+
+    assert _filter_inputs(view) == []
+    assert _filters_button(view)["text"]["text"] == ":gear: Filters"
+    assert schedule_query.call_args.kwargs["open_q_only"] is False
+    assert json.loads(view["private_metadata"])["filters_open"] is False
+
+
+def test_save_view_with_no_filters_says_so():
+    view, schedule_query = _render([], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, {}))
+
+    schedule_query.save_view.assert_not_called()
+    assert _notes(view) == [":information_source: Set a filter to save a view."]
+
+
+def test_an_unreadable_saved_view_opens_the_calendar_unfiltered():
+    with patch("features.calendar.home.get_calendar_home_view", side_effect=RuntimeError("db down")):
+        client = MagicMock()
+        client.views_update.return_value = {"ok": True}
+        with (
+            patch("features.calendar.home.get_user", return_value=SimpleNamespace(id=SLACK_USER_PK, user_id=1)),
+            patch("features.calendar.home.get_admin_users", return_value=[]),
+            patch("features.calendar.home.get_aoq_users", return_value=[]),
+            patch("features.calendar.home.DbManager.find_records", return_value=[]),
+            patch("features.calendar.home.DbManager.find_join_records2", return_value=[]),
+            patch("features.calendar.home.home_schedule_query", return_value=[]),
+        ):
+            build_home_form(
+                body={"user": {"id": "U_TEST"}, "trigger_id": "TRIGGER"},
+                client=client,
+                logger=MagicMock(),
+                context={},
+                region_record=SimpleNamespace(org_id=25273, team_id="T_TEST", calendar_group_by_option="ao"),
+                update_view_id="V_TEST",
+            )
+
+    view = client.views_update.call_args.kwargs["view"]
+    assert _summary(view) == "Showing: all upcoming events"
+    assert _top_row_actions(view) == [actions.OPEN_CALENDAR_IMAGE_BUTTON, actions.CALENDAR_HOME_FILTERS]
+    assert home.SAVED_VIEW_DIGEST_KEY not in json.loads(view["private_metadata"])
+
+
+def test_a_saved_nearby_region_no_longer_nearby_shows_under_other_regions():
+    saved = {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"]}
+    body = _calendar_body(actions.CALENDAR_HOME_FILTERS, saved, saved_view_digest=home._view_digest(saved))
+
+    # Cedar is still active but no longer offered as nearby.
+    view, schedule_query = _render([], body, nearby=[], regions=[CEDAR])
+
+    assert actions.CALENDAR_HOME_NEARBY_REGIONS not in [b.get("block_id") for b in view["blocks"]]
+    search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
+    assert [o["value"] for o in search["element"]["initial_options"]] == ["300"]
+    assert json.loads(view["private_metadata"])["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["300"]
+    assert _events_at_or_under("25273, 300") in _compiled_filters(schedule_query)
+    # Moving the region doesn't make the view look changed, now or on a later redraw that sees it as searched for.
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+    metadata = {**json.loads(view["private_metadata"]), "filters_open": False}
+    again = _filter_body({}, action_id=actions.CALENDAR_HOME_SHOW_FIRST, private_metadata=json.dumps(metadata))
+    view, _ = _render([], again, nearby=[], regions=[CEDAR])
+    assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+
+
+def test_a_moved_nearby_region_joins_the_regions_already_searched_for():
+    saved = {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"], actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}
+    body = _calendar_body(actions.CALENDAR_HOME_FILTERS, saved, saved_view_digest=home._view_digest(saved))
+
+    view, _ = _render([], body, nearby=[], regions=[BROOK, CEDAR])
+
+    search = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_REGION_SEARCH)
+    assert [o["value"] for o in search["element"]["initial_options"]] == ["200", "300"]
+    assert json.loads(view["private_metadata"])["filters"][actions.CALENDAR_HOME_REGION_SEARCH] == ["200", "300"]
+
+
+REGION_VIEW = {actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"], actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}
+CEDAR_NEARBY = [SimpleNamespace(org_id=300, name="Cedar", distance_miles=6.9)]
+
+
+def test_save_view_stores_nearby_and_searched_regions():
+    _, schedule_query = _render(
+        [], _calendar_body(actions.CALENDAR_HOME_SAVE_VIEW, REGION_VIEW), nearby=CEDAR_NEARBY, regions=[BROOK, CEDAR]
+    )
+
+    schedule_query.save_view.assert_called_once_with(SLACK_USER_PK, REGION_VIEW)
+
+
+def test_a_newly_opened_calendar_applies_saved_regions():
+    view, schedule_query = _render(
+        [], saved_view=REGION_VIEW, update_view_id=None, nearby=CEDAR_NEARBY, regions=[BROOK, CEDAR]
+    )
+
+    assert _events_at_or_under("25273, 200, 300") in _compiled_filters(schedule_query)
+    assert _summary(view) == "Showing: 2 more regions"
+
+
+DB_ERROR = RuntimeError("[parameters: ao:11 U_SECRET]")
+
+
+def _assert_logs_only_the_row_id(logger):
+    (message,), _ = logger.error.call_args
+    assert str(SLACK_USER_PK) in message
+    assert message.endswith(": RuntimeError")
+    assert "ao:11" not in message and "U_SECRET" not in message
+
+
+def test_a_failed_saved_view_read_logs_the_row_id_but_not_the_error_text(monkeypatch):
+    monkeypatch.setattr(home, "get_calendar_home_view", MagicMock(side_effect=DB_ERROR))
+    logger = MagicMock()
+
+    assert home._load_saved_view(SLACK_USER_PK, logger) is None
+
+    _assert_logs_only_the_row_id(logger)
+
+
+def test_a_failed_saved_view_write_logs_the_row_id_but_not_the_error_text():
+    logger = MagicMock()
+
+    assert home._write_saved_view(MagicMock(side_effect=DB_ERROR), SLACK_USER_PK, logger, SAVED_VIEW) is False
+
+    _assert_logs_only_the_row_id(logger)
+
+
+def test_a_settings_lookup_that_fails_after_an_action_is_logged_not_raised(brook_event, monkeypatch):
+    def fail(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(home, "get_target_settings", fail)
+    logger = MagicMock()
+
+    home.update_other_region_preblast_post(logger, {}, 7, 200, "U_ACTOR", 42, None)
+
+    assert "event instance 7" in logger.error.call_args.args[0]
+    brook_event.target_client.chat_update.assert_not_called()

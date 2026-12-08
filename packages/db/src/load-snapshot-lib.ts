@@ -208,6 +208,15 @@ export function assertDumpMatchesManifest(
 }
 
 /**
+ * Tables a migration dropped. A snapshot that lists one missing locally needs
+ * replacing with a newer snapshot: migrating can't bring the table back.
+ */
+const RETIRED_TABLES = new Set([
+  "public.attendance_types",
+  "public.attendance_x_attendance_types",
+]);
+
+/**
  * Every manifest column must exist locally. A local database that is ahead of
  * the snapshot (extra columns) still loads: the dump names its columns.
  */
@@ -215,11 +224,22 @@ export function assertColumns(
   manifest: SnapshotManifest,
   local: Record<string, string[]>,
 ): void {
+  // Attendance from a snapshot without the column would take its `pax`
+  // default, so every Q and Co-Q would load as a regular attendee. Such a
+  // snapshot also lists retired tables, so this is checked first.
+  const attendance = manifest.tables["public.attendance"];
+  if (attendance && !attendance.columns.includes("attendance_type")) {
+    throw new Error(
+      "The snapshot predates attendance.attendance_type, so its Qs and Co-Qs would load as PAX. Load a newer snapshot.",
+    );
+  }
   const problems: string[] = [];
+  const retired: string[] = [];
   for (const [table, { columns }] of Object.entries(manifest.tables)) {
     const have = local[table];
     if (!have || have.length === 0) {
-      problems.push(`${table} does not exist locally`);
+      if (RETIRED_TABLES.has(table)) retired.push(table);
+      else problems.push(`${table} does not exist locally`);
       continue;
     }
     const missing = columns.filter((c) => !have.includes(c));
@@ -230,6 +250,11 @@ export function assertColumns(
   if (problems.length > 0) {
     throw new Error(
       `The snapshot does not fit your local schema (${problems.join("; ")}). Update your checkout and run \`pnpm db:migrate:local\`.`,
+    );
+  }
+  if (retired.length > 0) {
+    throw new Error(
+      `The snapshot predates the removal of ${retired.join(", ")}. Load a newer snapshot.`,
     );
   }
 }
@@ -363,9 +388,6 @@ export interface LoadDb {
   newestMigration: () => Promise<number | null>;
   analyze: () => Promise<void>;
   recomputeAoCounts: () => Promise<void>;
-  /** Whether the procedure `recomputeAttendanceTypes` calls exists. */
-  hasAttendanceTypeBackfill: () => Promise<boolean>;
-  recomputeAttendanceTypes: () => Promise<void>;
   resetAllSequences: () => Promise<number>;
   nationIds: () => Promise<number[]>;
   regionIdsByName: (names: string[]) => Promise<Record<string, number>>;
@@ -377,12 +399,12 @@ export interface Seeders {
     regionIds: Record<string, number>,
   ) => Promise<{
     adminUserId: number;
-    roleIds: { adminId: number; editorId: number };
+    roleIds: { adminId: number; editorId: number; actForUsersId: number };
   }>;
   seedApiKeys: (
     adminUserId: number,
     nationId: number,
-    roleIds: { adminId: number; editorId: number },
+    roleIds: { adminId: number; editorId: number; actForUsersId: number },
     regionIds: Record<string, number>,
   ) => Promise<string[]>;
   seedOAuthClients: () => Promise<void>;
@@ -566,14 +588,6 @@ export async function runLoad(
     assertDumpMatchesManifest(toc.stdout, manifest);
     assertColumns(manifest, await deps.db.localColumns(tables));
     assertMigration(await deps.db.newestMigration(), manifest);
-    // A local database and snapshot that are both older than the procedure
-    // pass the checks above, but post-load setup calls it after the restore
-    // has committed.
-    if (!(await deps.db.hasAttendanceTypeBackfill())) {
-      throw new Error(
-        "Your local database is missing the attendance-type migration. Run `pnpm db:migrate:local`, then load again.",
-      );
-    }
 
     if (!args.yes) {
       if (!deps.isTTY) {
@@ -601,7 +615,6 @@ export async function runLoad(
     try {
       await deps.db.analyze();
       await deps.db.recomputeAoCounts();
-      await deps.db.recomputeAttendanceTypes();
       await deps.db.resetAllSequences();
       await seedDevLogins(deps);
     } catch (err) {
@@ -680,21 +693,6 @@ export function createLoadDb(db: AppDb, migrationsTable: string): LoadDb {
     // The trigger that keeps ao_count current is off during a restore.
     async recomputeAoCounts() {
       await db.execute(sql`SELECT public.recount_org_ao_counts()`);
-    },
-
-    async hasAttendanceTypeBackfill() {
-      const [row] = await db.execute<{ present: boolean }>(
-        sql`SELECT to_regprocedure('public.backfill_attendance_type(integer)') IS NOT NULL AS present`,
-      );
-      return row?.present === true;
-    },
-
-    // The trigger that keeps attendance.attendance_type current is off during
-    // a restore, and a snapshot without that column loads every record as
-    // pax. The procedure commits per batch, so it must not run inside a
-    // transaction block.
-    async recomputeAttendanceTypes() {
-      await db.execute(sql`CALL public.backfill_attendance_type()`);
     },
 
     resetAllSequences: () => resetAllSequences(db),

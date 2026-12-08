@@ -1,0 +1,187 @@
+// @vitest-environment node
+
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+
+const SCRIPTS = [
+  {
+    name: "cloud-run-env.sh",
+    scriptPath: fileURLToPath(
+      new URL("../../scripts/cloud-run-env.sh", import.meta.url),
+    ),
+    serviceName: "f3-auth",
+    envFileName: (target: "prod" | "staging") => `.env.cloud-run.${target}`,
+  },
+  {
+    name: "cloud-run-env-auth3.sh",
+    scriptPath: fileURLToPath(
+      new URL("../../scripts/cloud-run-env-auth3.sh", import.meta.url),
+    ),
+    serviceName: "f3-auth3",
+    envFileName: (target: "prod" | "staging") =>
+      `.env.cloud-run.auth3.${target}`,
+  },
+] as const;
+
+const GCLOUD_ENV_VARS_LIB = fileURLToPath(
+  new URL("../../scripts/lib/gcloud-env-vars.sh", import.meta.url),
+);
+
+function shellQuote(value: string) {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function runScript(
+  config: (typeof SCRIPTS)[number],
+  target: "prod" | "staging",
+  fileChannel: string | undefined,
+  parentEnv: Record<string, string> = {},
+) {
+  const root = mkdtempSync(join(tmpdir(), "auth-cloud-run-env-"));
+  try {
+    const app = join(root, "apps", "auth");
+    const script = join(app, "scripts", config.name);
+    const libDir = join(app, "scripts", "lib");
+    const bin = join(root, "bin");
+    const callsFile = join(root, "gcloud-calls.jsonl");
+    const recorder = join(root, "record-gcloud.mjs");
+    mkdirSync(libDir, { recursive: true });
+    mkdirSync(bin);
+    copyFileSync(config.scriptPath, script);
+    copyFileSync(GCLOUD_ENV_VARS_LIB, join(libDir, "gcloud-env-vars.sh"));
+
+    const envLines = [
+      ...(fileChannel === undefined
+        ? []
+        : [`F3_CHANNEL=${shellQuote(fileChannel)}`]),
+      "NEXTAUTH_URL='https://auth.example.invalid'",
+      "NEXT_PUBLIC_AUTH_URL='https://auth.example.invalid'",
+      "NEXT_PUBLIC_API_URL='https://api.example.invalid'",
+      "EMAIL_FROM='F3 Nation <noreply@example.invalid>'",
+      "",
+    ];
+    writeFileSync(join(app, config.envFileName(target)), envLines.join("\n"));
+
+    writeFileSync(
+      recorder,
+      `import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + "\\n");
+if (args.slice(0, 3).join(" ") === "run services describe") {
+  process.stdout.write("test-runtime@example.invalid\\n");
+}
+`,
+    );
+    writeFileSync(
+      join(bin, "gcloud"),
+      `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(recorder)} "$@"\n`,
+      { mode: 0o755 },
+    );
+
+    const result = spawnSync("bash", [script, "--env", target], {
+      cwd: root,
+      env: {
+        NODE_ENV: "test",
+        HOME: root,
+        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        LC_ALL: "C",
+        ...parentEnv,
+      },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    const calls = existsSync(callsFile)
+      ? readFileSync(callsFile, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as string[])
+      : [];
+    return { ...result, calls };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe.each(SCRIPTS)("$name channel guards", (config) => {
+  beforeAll(() => {
+    const probe = spawnSync("bash", ["-c", "echo ${BASH_VERSINFO[0]}"], {
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    const version = probe.error ? "" : probe.stdout.trim();
+    const major = Number(version);
+    if (
+      probe.error ||
+      probe.status !== 0 ||
+      probe.signal !== null ||
+      !Number.isInteger(major) ||
+      major < 4
+    ) {
+      const found = Number.isInteger(major) && major > 0 ? major : "none";
+      throw new Error(
+        `cloud-run-env tests need Bash 4+ first on PATH (found ${found}); see docs/LOCAL_DEV_DOCKER.md#bash-for-deployment-helper-tests`,
+      );
+    }
+  });
+
+  it.each(["prod", "staging"] as const)(
+    "allows matching %s configuration to update the intended service",
+    (target) => {
+      const result = runScript(config, target, target);
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      const update = result.calls.find(
+        (args) => args.slice(0, 3).join(" ") === "run services update",
+      );
+      expect(update).toBeDefined();
+      expect(update).toContain(config.serviceName);
+      expect(update?.[update.indexOf("--project") + 1]).toBe(
+        target === "prod" ? "f3-authentication" : "f3-authentication-staging",
+      );
+      expect(update?.[update.indexOf("--update-env-vars") + 1]).toContain(
+        `F3_CHANNEL=${target}`,
+      );
+    },
+  );
+
+  it.each([
+    ["prod", "staging"],
+    ["staging", "prod"],
+    ["prod", undefined],
+    ["staging", undefined],
+    ["prod", ""],
+    ["staging", ""],
+    ["prod", "development"],
+  ] as const)(
+    "exits non-zero for --env %s when file F3_CHANNEL is %j without calling gcloud",
+    (target, fileChannel) => {
+      const result = runScript(config, target, fileChannel);
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`must be '${target}'`);
+      expect(result.calls).toEqual([]);
+    },
+  );
+
+  it("ignores an inherited shell F3_CHANNEL when the env file omits it", () => {
+    const result = runScript(config, "prod", undefined, {
+      F3_CHANNEL: "prod",
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("must be 'prod'");
+    expect(result.calls).toEqual([]);
+  });
+});

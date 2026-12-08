@@ -275,6 +275,11 @@ export interface LocalApiKeySeed {
    * making the key region-scoped (see seedApiKeys). Must match a REGIONS name.
    */
   regionName?: string;
+  /**
+   * Also grants the act-for-users role on the same org, so the key can make
+   * calls on behalf of an F3 user (the acting-user-id header).
+   */
+  actsForUsers?: boolean;
 }
 
 export const LOCAL_API_KEYS: LocalApiKeySeed[] = [
@@ -308,8 +313,10 @@ export const LOCAL_API_KEYS: LocalApiKeySeed[] = [
   {
     key: "local-slackbot-key",
     name: "Slackbot (local dev)",
-    description: "Used by apps/slackbot for full Admin access",
+    description:
+      "Used by apps/slackbot for full Admin access, and to act for Slack users when F3_API_ACT_FOR_USERS=true",
     role: "admin",
+    actsForUsers: true,
   },
 ];
 
@@ -355,15 +362,6 @@ export const LOCAL_OAUTH_CLIENTS = [
     scopes: "openid profile email",
     isActive: true,
   },
-];
-
-// ---------------------------------------------------------------------------
-// Attendance types (1=PAX, 2=Q, 3=Co-Q)
-// ---------------------------------------------------------------------------
-export const ATTENDANCE_TYPES = [
-  { id: 1, type: "PAX" },
-  { id: 2, type: "Q" },
-  { id: 3, type: "Co-Q" },
 ];
 
 // ---------------------------------------------------------------------------

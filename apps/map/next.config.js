@@ -1,6 +1,7 @@
 import { fileURLToPath } from "url";
 import _jiti from "jiti";
 
+import { withPostHogSourceMaps } from "@acme/observability/next-config";
 import { nextSecurityHeaders } from "@acme/security-headers";
 
 const jiti = _jiti(fileURLToPath(import.meta.url));
@@ -74,4 +75,4 @@ const config = {
   },
 };
 
-export default config;
+export default withPostHogSourceMaps(config, { releaseName: "f3-map" });

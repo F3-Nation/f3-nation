@@ -15,7 +15,11 @@ const nextConfig: NextConfig = {
   // @img/sharp-libvips-*; force the complete packages into the trace. A zero-match
   // glob is a silent no-op, so the Dockerfile asserts libvips landed in standalone.
   outputFileTracingIncludes: {
-    "/*": ["../../node_modules/.pnpm/@img+sharp-libvips-*/**/*"],
+    "/*": [
+      "../../node_modules/.pnpm/@img+sharp-libvips-*/**/*",
+      // The root layout's version dialog reads this file at runtime.
+      "./CHANGELOG.md",
+    ],
   },
   images: {
     // Local fake-gcs emulator serves images from localhost, which Next.js 16's

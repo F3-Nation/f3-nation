@@ -147,6 +147,45 @@ class F3ApiClientTest(unittest.TestCase):
         self.assertIsNone(delete_result)
         self.assertEqual(post_result, "ok")
 
+    def _post_with_acting_user(self, env: dict[str, str], acting_user_id):
+        with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
+            mock_session = MagicMock()
+            mock_session_cls.return_value = mock_session
+            mock_session.post.return_value = self._make_response(json_payload={"ok": True})
+
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", **env}, clear=True):
+                client = F3ApiClient()
+                client.post("/v1/attendance", json={"userId": 20}, acting_user_id=acting_user_id)
+        return mock_session.post.call_args
+
+    def test_sends_the_acting_user_when_acting_for_users_is_on(self):
+        call = self._post_with_acting_user({"F3_API_ACT_FOR_USERS": "true"}, 20)
+        self.assertEqual(call.kwargs["headers"], {"acting-user-id": "20"})
+
+    def test_omits_the_acting_user_when_acting_for_users_is_off(self):
+        for env in ({}, {"F3_API_ACT_FOR_USERS": "false"}, {"F3_API_ACT_FOR_USERS": "TRUE"}):
+            call = self._post_with_acting_user(env, 20)
+            self.assertNotIn("headers", call.kwargs, env)
+
+    def test_omits_the_header_when_no_acting_user_is_given(self):
+        call = self._post_with_acting_user({"F3_API_ACT_FOR_USERS": "true"}, None)
+        self.assertNotIn("headers", call.kwargs)
+
+    def test_patch_sends_the_acting_user_and_body(self):
+        with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
+            mock_session = MagicMock()
+            mock_session_cls.return_value = mock_session
+            mock_session.patch.return_value = self._make_response(json_payload={"user": {"id": 20}})
+
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_ACT_FOR_USERS": "true"}, clear=True):
+                result = F3ApiClient().patch("/v1/me/profile", json={"f3Name": "Pax"}, acting_user_id=20)
+
+        self.assertEqual(result, {"user": {"id": 20}})
+        call = mock_session.patch.call_args
+        self.assertEqual(call.args[0], "https://api.f3nation.com/v1/me/profile")
+        self.assertEqual(call.kwargs["json"], {"f3Name": "Pax"})
+        self.assertEqual(call.kwargs["headers"], {"acting-user-id": "20"})
+
     def test_get_f3_api_client_returns_singleton(self):
         with patch("infrastructure.api_client.client.F3ApiClient") as mock_client_cls:
             first_client = MagicMock()

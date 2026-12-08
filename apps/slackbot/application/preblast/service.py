@@ -201,10 +201,12 @@ class PreblastService:
             payload["existing_instance"] = existing_event
         return self._event_instance_service.persist_posted_preblast(instance_id, **payload)
 
-    def add_hc(self, event_instance_id: int | str, user_id: int | str):
+    def add_hc(self, event_instance_id: int | str, user_id: int | str, acting_user_id: int | str | None = None):
         if self._attendance_service is None:
             raise ValueError("AttendanceService is required to update attendance")
-        return self._attendance_service.add_hc(event_instance_id, user_id)
+        if acting_user_id is None:
+            return self._attendance_service.add_hc(event_instance_id, user_id)
+        return self._attendance_service.add_hc(event_instance_id, user_id, acting_user_id=acting_user_id)
 
     def remove_hc(self, event_instance_id: int | str, user_id: int | str):
         if self._attendance_service is None:

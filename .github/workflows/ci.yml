@@ -42,6 +42,10 @@ env:
   NEXT_PUBLIC_GOOGLE_API_KEY: ci-google-api-key-placeholder
   NEXT_PUBLIC_MAP_API_KEY: ci-map-api-key-placeholder
   F3_CHANNEL: ci
+  # PostHog source map upload (build-time only): empty keeps builds keyless.
+  POSTHOG_PERSONAL_API_KEY: ""
+  POSTHOG_PROJECT_ID: ""
+  RELEASE_VERSION: ""
 
 jobs:
   # The staging-refresh obfuscator hard-fails on any unclassified table, so a
@@ -444,16 +448,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.8"
+          version: "0.13.10"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Verify Slack identity and token refresh against Postgres
+      - name: Verify Slack identity, token refresh and attendance types against Postgres
         working-directory: apps/slackbot
         run: >-
           uv run --frozen pytest
@@ -461,10 +465,18 @@ jobs:
           tests/utilities/test_create_user_postgres.py
           tests/utilities/slack_tokens/test_refresh_postgres.py
           tests/utilities/slack_tokens/test_store_postgres.py
-          tests/scripts/test_import_slack_installations.py
+          tests/scripts/test_convert_slack_tokens.py
+          tests/scripts/test_rekey_slack_tokens.py
+          tests/scripts/test_refresh_slack_tokens.py
           tests/scripts/test_f3versary_activity_postgres.py
           tests/utilities/test_get_region_record_postgres.py
+          tests/utilities/test_attendance_type_queries_postgres.py
+          tests/features/test_attendance_type_handlers_postgres.py
+          tests/scripts/test_attendance_type_scripts_postgres.py
+          tests/scripts/test_calendar_query_postgres.py
           tests/utilities/test_home_schedule_query_postgres.py
+          tests/features/calendar/test_nearby_regions_postgres.py
+          tests/features/calendar/test_calendar_home_view_postgres.py
         env:
           SLACKBOT_POSTGRES_TESTS: "1"
           SLACKBOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449
@@ -538,11 +550,10 @@ jobs:
       - name: Install the bundle's runtime dependencies
         working-directory: ${{ runner.temp }}/bundle
         run: pnpm install --prod --ignore-workspace --no-frozen-lockfile
-      # The in-process leg above ran test:characterization through turbo, whose
-      # task graph resets f3_test as a dependency. This leg calls
-      # test:characterization directly (see below), bypassing that graph, so
-      # the DB must be reset explicitly or these goldens run against whatever
-      # state the in-process leg left behind.
+      # The in-process leg above resets f3_test in the suite's global setup,
+      # which skips the reset for the live target so it never wipes tables
+      # under a booted server. Reset here, before the boot, or these goldens
+      # run against whatever state the in-process leg left behind.
       - name: Reset the test database before the live characterization run
         run: pnpm -C packages/db reset-test-db
       # NODE_ENV=test, not production: `production` would register error
@@ -600,36 +611,37 @@ jobs:
   # This surfaces those at PR time instead of at release. No image push —
   # building the image is the validation. PRs import the per-app GHCR layer
   # cache read-only; docker-cache-refresh updates it only from main.
-  docker-build:
+  # docker-select narrows the matrix to the images this PR affects; the image
+  # list and each image's inputs live in .github/docker-images.json.
+  docker-select:
     if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      count: ${{ steps.select.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Select affected Docker images
+        id: select
+        env:
+          DOCKER_SCOPE_BASE: ${{ github.event.pull_request.base.sha }}
+          DOCKER_SCOPE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/select-docker-images.sh
+
+  docker-build:
+    needs: docker-select
+    if: github.event_name == 'pull_request' && needs.docker-select.outputs.count != '0'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - app: admin
-            dockerfile: apps/admin/Dockerfile
-          - app: analytics
-            dockerfile: apps/analytics/Dockerfile
-          - app: api
-            dockerfile: apps/api/Dockerfile
-          - app: auth
-            dockerfile: apps/auth/Dockerfile
-          - app: map
-            dockerfile: apps/map/Dockerfile
-          - app: me
-            dockerfile: apps/me/Dockerfile
-          - app: region-pages
-            dockerfile: apps/region-pages/Dockerfile
-          - app: slackbot
-            dockerfile: apps/slackbot/Dockerfile
-          - app: slackbot-scripts
-            dockerfile: apps/slackbot/scripts/Dockerfile
-          - app: staging-refresh
-            dockerfile: tooling/scripts/Dockerfile.staging-refresh
+      matrix: ${{ fromJson(needs.docker-select.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -662,6 +674,9 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          # apps/Dockerfile.nextjs builds the app APP names; the other
+          # Dockerfiles ignore it.
+          build-args: APP=${{ matrix.app }}
           # Cloud Run only runs linux/amd64. The Dockerfile FROM lines no longer
           # pin --platform (BuildKit lint), so the target arch is set here.
           platforms: linux/amd64
@@ -678,6 +693,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
       # A cache import failure must not prevent an otherwise valid image build.
@@ -687,6 +703,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
 
@@ -705,21 +722,25 @@ jobs:
       matrix:
         include:
           - app: admin
-            dockerfile: apps/admin/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
+          - app: analytics
+            dockerfile: apps/analytics/Dockerfile
           - app: api
             dockerfile: apps/api/Dockerfile
           - app: auth
-            dockerfile: apps/auth/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: map
-            dockerfile: apps/map/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: me
-            dockerfile: apps/me/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: region-pages
-            dockerfile: apps/region-pages/Dockerfile
+            dockerfile: apps/Dockerfile.nextjs
           - app: slackbot
             dockerfile: apps/slackbot/Dockerfile
           - app: slackbot-scripts
             dockerfile: apps/slackbot/scripts/Dockerfile
+          - app: staging-refresh
+            dockerfile: tooling/scripts/Dockerfile.staging-refresh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -752,6 +773,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
           cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
@@ -764,6 +786,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
       # A cached build or export failure must not prevent image validation.
@@ -778,6 +801,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false
           cache-to: type=registry,ref=${{ steps.cache.outputs.ref }},mode=max,oci-mediatypes=true,image-manifest=true
@@ -790,5 +814,6 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64
           push: false

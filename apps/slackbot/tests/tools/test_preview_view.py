@@ -39,6 +39,10 @@ def test_calendar_home_scenarios_show_their_distinct_states():
     assert "Moneyball" in texts(member) and "Moneyball" not in texts(filters)
     assert all("submit" not in payload for payload in (member, filters, admin, empty))
 
+    regions = json.dumps(calendar_home.SCENARIOS["regions"]()["blocks"], ensure_ascii=False)
+    assert "Cedar Hills (12 mi)" in regions and "Cedar Hills · Q: *Open!*" in regions
+    assert "Showing: 1 more region" in regions
+
 
 def test_capture_payload_returns_message_blocks():
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "hi"}}]
@@ -122,7 +126,7 @@ def test_main_prints_builder_url_and_writes_out_file(tmp_path, capsys):
 def test_main_lists_views_and_scenarios(argv, capsys):
     assert preview_view.main(argv) == 0
 
-    assert capsys.readouterr().out.strip() == "calendar-home: member, filters, admin, empty"
+    assert capsys.readouterr().out.strip() == "calendar-home: member, filters, admin, empty, regions, saved"
 
 
 def test_main_defaults_to_the_first_scenario(capsys):
