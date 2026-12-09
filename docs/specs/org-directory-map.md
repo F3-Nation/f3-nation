@@ -443,7 +443,9 @@ unpopulated tier for one branch requires no per-level code.
   checked region is loading or has failed. Until every checked region's AOs
   are in, Download CSV is disabled, and Position or Role picks waiting on
   them match nothing rather than widening to every row. A link or URL naming
-  AOs (AC-36) checks their regions first, then the AOs once loaded; until
+  AOs with their regions (AC-36), as the page writes them, checks the regions
+  first, then the AOs once loaded (a link naming an AO without its region
+  can't place it yet and drops it; resolving those is follow-up work); until
   every checked region's AOs are in, the URL keeps the link's AO ids, so a
   refresh or retry can still restore them. An AO picked in search (AC-29)
   checks its region, then the AO once loaded, unless the region is unchecked

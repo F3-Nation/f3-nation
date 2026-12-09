@@ -84,10 +84,8 @@ describe.runIf(target.sharesDatabase)("leadership AOs over REST", () => {
     ["id 0", regionIds(0)],
     ["an id past the integer range", regionIds(2_147_483_648)],
     ["a non-number", regionIds("abc")],
-    [
-      "1001 ids",
-      regionIds(...Array.from({ length: 1001 }, (_, i) => 2_000_000_000 + i)),
-    ],
+    // The 1000-id limit is the router tests': a 1001-id query string is over
+    // the HTTP server's header limit, so it never reaches validation here.
   ])("rejects %s", async (_, query) => {
     const result = await get(query);
     expect(result.status).toBe(400);
