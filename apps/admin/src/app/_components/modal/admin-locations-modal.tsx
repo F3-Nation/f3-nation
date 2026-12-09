@@ -144,16 +144,12 @@ export default function AdminLocationsModal({
         description: location?.description ?? "",
         isActive: location?.isActive ?? true,
         regionId: location?.regionId ?? undefined,
-        latitude:
-          pin?.latitude ??
-          (location?.latitude
-            ? location.latitude.toString()
-            : DEFAULT_CENTER[0].toString()),
-        longitude:
-          pin?.longitude ??
-          (location?.longitude
-            ? location.longitude.toString()
-            : DEFAULT_CENTER[1].toString()),
+        latitude: location?.latitude
+          ? location.latitude.toString()
+          : DEFAULT_CENTER[0].toString(),
+        longitude: location?.longitude
+          ? location.longitude.toString()
+          : DEFAULT_CENTER[1].toString(),
         addressStreet: location?.addressStreet ?? null,
         addressStreet2: location?.addressStreet2 ?? null,
         addressCity: location?.addressCity ?? null,
@@ -165,6 +161,12 @@ export default function AdminLocationsModal({
       },
       { keepDirtyValues: true },
     );
+    // Reapply the pin on top of the server's coordinates instead of making it
+    // the defaults, so typing the saved position back counts as clean again.
+    if (pin) {
+      form.setValue("latitude", pin.latitude, { shouldDirty: true });
+      form.setValue("longitude", pin.longitude, { shouldDirty: true });
+    }
   }, [form, location]);
 
   const isEditing = !!location?.id;

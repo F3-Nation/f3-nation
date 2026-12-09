@@ -395,6 +395,66 @@ describe("AdminLocationsModal", () => {
     );
   });
 
+  it("lets the saved coordinates typed back win after a refetch kept the drag", async () => {
+    const parkAt = (latitude: number, longitude: number, email: string) => ({
+      location: {
+        id: 9,
+        locationName: "The Park",
+        email,
+        regionId: 5,
+        latitude,
+        longitude,
+        addressCountry: "US",
+        isActive: true,
+      },
+    });
+    const refetchTo = async (
+      latitude: number,
+      longitude: number,
+      email: string,
+    ) => {
+      mocks.byId.mockResolvedValue(parkAt(latitude, longitude, email));
+      await act(async () => {
+        await clients[0]?.refetchQueries();
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByPlaceholderText<HTMLInputElement>("Email").value,
+        ).toBe(email),
+      );
+    };
+    mount(9);
+    const lat = () => screen.getByPlaceholderText<HTMLInputElement>("Latitude");
+    const lng = () =>
+      screen.getByPlaceholderText<HTMLInputElement>("Longitude");
+    await waitFor(() => expect(lat().value).toBe("35"));
+
+    const [marker] = screen.getAllByRole("button", { name: "Drag marker" });
+    if (!marker) throw new Error("map stand-in not rendered");
+    fireEvent.click(marker);
+
+    // An email-only refetch keeps the drag.
+    await refetchTo(35, -80, "first@example.com");
+    expect(lat().value).toBe("36.5");
+    expect(lng().value).toBe("-81.25");
+
+    // The admin types the saved coordinates back, then the pin moves on the
+    // server; the newer position must win.
+    fireEvent.change(lat(), { target: { value: "35" } });
+    fireEvent.change(lng(), { target: { value: "-80" } });
+    await refetchTo(40, -70, "second@example.com");
+    expect(lat().value).toBe("40");
+    expect(lng().value).toBe("-70");
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: 40, longitude: -70 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   describe("Last Annual Review", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
