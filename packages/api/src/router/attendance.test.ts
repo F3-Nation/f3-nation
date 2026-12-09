@@ -36,7 +36,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
-import { logError } from "../logger";
+import { logError, logWarn } from "../logger";
 
 describe("Attendance Router", () => {
   // Track created resources for cleanup
@@ -606,40 +606,6 @@ describe("Attendance Router", () => {
       expect(result2.attendanceId).toBe(result1.attendanceId);
     });
 
-    it("should keep the record and clear its types when re-sent with none", async () => {
-      await mockAuthWithSession(await createAdminSession());
-      const { ao } = await createTestAO();
-      const eventInstance = await createTestEventInstance(ao!.id);
-      const user = await createTestUser();
-      const client = createTestClient();
-
-      const first = await client.attendance.createPlanned({
-        eventInstanceId: eventInstance!.id,
-        userId: user!.id,
-        attendanceTypeIds: [ATTENDANCE_TYPE_IDS!.PAX],
-      });
-      createdAttendanceIds.push(first.attendanceId);
-
-      const second = await client.attendance.createPlanned({
-        eventInstanceId: eventInstance!.id,
-        userId: user!.id,
-        attendanceTypeIds: [],
-      });
-
-      expect(second.attendanceId).toBe(first.attendanceId);
-      const links = await db
-        .select()
-        .from(schema.attendanceXAttendanceTypes)
-        .where(
-          eq(
-            schema.attendanceXAttendanceTypes.attendanceId,
-            first.attendanceId,
-          ),
-        );
-      expect(links).toEqual([]);
-    });
-
-    // #1719: a double tap or a retry sends the same sign-up twice at once
     it("should let two concurrent identical sign-ups both succeed with one record", async () => {
       const { ao } = await createTestAO();
       if (!ao) return;
@@ -649,10 +615,7 @@ describe("Attendance Router", () => {
       await signInAs(user);
 
       const client = createTestClient();
-      const typeIds = [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q];
 
-      // Several event instances, so the race is hit even if one pair of
-      // calls happens not to overlap
       for (let i = 0; i < 5; i++) {
         const eventInstance = await createTestEventInstance(ao.id);
         if (!eventInstance) return;
@@ -661,12 +624,15 @@ describe("Attendance Router", () => {
           client.attendance.createPlanned({
             eventInstanceId: eventInstance.id,
             userId: user.id,
-            attendanceTypeIds: typeIds,
+            attendanceType: "pax",
           });
         const results = await Promise.allSettled([signUp(), signUp()]);
 
         const rows = await db
-          .select({ id: schema.attendance.id })
+          .select({
+            id: schema.attendance.id,
+            attendanceType: schema.attendance.attendanceType,
+          })
           .from(schema.attendance)
           .where(
             and(
@@ -677,20 +643,19 @@ describe("Attendance Router", () => {
           );
         createdAttendanceIds.push(...rows.map((row) => row.id));
 
+        const row = rows[0];
         expect(rejectionMessages(results)).toEqual([]);
         expect(rows).toHaveLength(1);
+        expect(row?.attendanceType).toBe("pax");
         for (const result of results) {
           if (result.status === "fulfilled") {
-            expect(result.value.attendanceId).toBe(rows[0]!.id);
+            expect(result.value.attendanceId).toBe(row?.id);
           }
         }
-        expect(await getTypeIds(rows[0]!.id)).toEqual(
-          [...typeIds].sort((a, b) => a - b),
-        );
       }
     });
 
-    it("should let two concurrent sign-ups relink an existing record without a conflict", async () => {
+    it("should let two concurrent sign-ups update an existing record without a conflict", async () => {
       const { ao } = await createTestAO();
       if (!ao) return;
 
@@ -699,32 +664,75 @@ describe("Attendance Router", () => {
       await signInAs(user);
 
       const client = createTestClient();
-      const paxOnly = [ATTENDANCE_TYPE_IDS!.PAX];
-      const paxAndQ = [ATTENDANCE_TYPE_IDS!.PAX, ATTENDANCE_TYPE_IDS!.Q].sort(
-        (a, b) => a - b,
-      );
 
       for (let i = 0; i < 5; i++) {
         const eventInstance = await createTestEventInstance(ao.id);
         if (!eventInstance) return;
-        const existing = await createPlannedAttendanceWithTypes(
-          eventInstance.id,
-          user.id,
-          paxOnly,
-        );
+        const existing = await client.attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "pax",
+        });
+        createdAttendanceIds.push(existing.attendanceId);
 
-        const results = await Promise.allSettled(
-          [paxAndQ, paxAndQ].map((attendanceTypeIds) =>
-            client.attendance.createPlanned({
-              eventInstanceId: eventInstance.id,
-              userId: user.id,
-              attendanceTypeIds,
-            }),
-          ),
-        );
+        const results = await Promise.allSettled([
+          client.attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "q",
+          }),
+          client.attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "q",
+          }),
+        ]);
 
         expect(rejectionMessages(results)).toEqual([]);
-        expect(await getTypeIds(existing.id)).toEqual(paxAndQ);
+        expect(await getAttendanceType(existing.attendanceId)).toBe("q");
+      }
+    });
+
+    it("should retry once after a deadlock", async () => {
+      const { ao } = await createTestAO();
+      if (!ao) return;
+      const eventInstance = await createTestEventInstance(ao.id);
+      if (!eventInstance) return;
+      const user = await createTestUser();
+      if (!user) return;
+      await signInAs(user);
+
+      const database = globalThis.db;
+      if (!database) throw new Error("Database fixture was not initialized");
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValueOnce(
+          new Error("Failed query", {
+            cause: Object.assign(new Error("database error"), {
+              code: "40P01",
+            }),
+          }),
+        );
+      try {
+        const result = await createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "pax",
+        });
+        createdAttendanceIds.push(result.attendanceId);
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(logWarn).toHaveBeenCalledWith(
+          "api.attendance.create_planned_retry",
+          {
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attempt: 1,
+            code: "40P01",
+          },
+        );
+        expect(await getAttendanceType(result.attendanceId)).toBe("pax");
+      } finally {
+        transaction.mockRestore();
       }
     });
 

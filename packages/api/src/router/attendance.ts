@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
-import { and, asc, eq, inArray, ne, schema } from "@acme/db";
+import { and, asc, eq, inArray, ne, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { AttendanceType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
@@ -10,8 +10,8 @@ import {
   assertEditorOnEventOrg,
   assertSelfOrEditorOnEventOrg,
 } from "../lib/attendance-auth";
-import { getPgError } from "../lib/user";
-import { logError } from "../logger";
+import { getPgError, isForeignKeyViolationError } from "../lib/user";
+import { logError, logWarn } from "../logger";
 import { protectedProcedure } from "../shared";
 
 /** What each attendance type means, for the API docs. */
@@ -189,6 +189,151 @@ const qTakenError = (message = "Event already has a Q assigned") =>
 const PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key";
 
 /**
+ * Postgres SQLSTATEs after which createPlanned runs its transaction again:
+ * deadlock_detected, and lock_not_available (its own lock_timeout expired).
+ */
+const RETRIED_SQLSTATES = new Set(["40P01", "55P03"]);
+
+/**
+ * How long createPlanned waits for any one lock. Kept below Postgres's
+ * deadlock_timeout (1s by default) so that when a sign-up and another writer
+ * wait on each other, the sign-up normally gives up first and retries.
+ */
+const PLANNED_ATTENDANCE_LOCK_TIMEOUT = "500ms";
+
+/**
+ * Bounds the retries, so a record that keeps deadlocking or disappearing
+ * fails the request rather than looping.
+ */
+const PLANNED_ATTENDANCE_ATTEMPTS = 2;
+
+/**
+ * Creates or updates a user's planned attendance and sets `attendance_type`.
+ *
+ * A double tap can send the same sign-up twice at once. The insert tolerates
+ * a row another request has just written, then this transaction locks that
+ * row FOR NO KEY UPDATE and sets the type on the locked row. The second
+ * request waits there until the first commits, so the two never both insert.
+ * The lock timeout is shorter than Postgres's deadlock check, and a timeout
+ * or a deadlock is retried once. A row deleted between the insert and the
+ * lock is retried once too.
+ */
+async function upsertPlannedAttendance(
+  db: AppDb,
+  input: {
+    eventInstanceId: number;
+    userId: number;
+    attendanceType: AttendanceType;
+  },
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    const isLastAttempt = attempt >= PLANNED_ATTENDANCE_ATTEMPTS;
+    let attendanceId: number | null;
+    try {
+      attendanceId = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql.raw(
+            `SET LOCAL lock_timeout = '${PLANNED_ATTENDANCE_LOCK_TIMEOUT}'`,
+          ),
+        );
+
+        await tx
+          .insert(schema.attendance)
+          .values({
+            eventInstanceId: input.eventInstanceId,
+            userId: input.userId,
+            isPlanned: true,
+            attendanceType: input.attendanceType,
+          })
+          .onConflictDoNothing({
+            target: [
+              schema.attendance.userId,
+              schema.attendance.isPlanned,
+              schema.attendance.eventInstanceId,
+            ],
+          });
+
+        const [attendance] = await tx
+          .select({ id: schema.attendance.id })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+              eq(schema.attendance.userId, input.userId),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          )
+          .for("no key update");
+
+        if (!attendance) return null;
+
+        const wrote = await writeAttendanceType(
+          tx,
+          attendance.id,
+          input.attendanceType,
+        );
+        if (!wrote) return null;
+        return attendance.id;
+      });
+    } catch (error) {
+      if (
+        !isLastAttempt &&
+        RETRIED_SQLSTATES.has(getPgError(error)?.code ?? "")
+      ) {
+        logWarn("api.attendance.create_planned_retry", {
+          eventInstanceId: input.eventInstanceId,
+          userId: input.userId,
+          attempt,
+          code: getPgError(error)?.code,
+        });
+        continue;
+      }
+      if (error instanceof ORPCError) throw error;
+      const pgError = getPgError(error);
+      if (
+        pgError?.code === "23505" &&
+        pgError.constraint_name === PLANNED_Q_INDEX
+      ) {
+        throw qTakenError();
+      }
+      if (isForeignKeyViolationError(error)) {
+        logWarn("api.attendance.create_planned_missing_reference", {
+          eventInstanceId: input.eventInstanceId,
+          userId: input.userId,
+          constraint: pgError?.constraint_name,
+        });
+        throw new ORPCError("CONFLICT", {
+          message: "The user or event instance does not exist",
+        });
+      }
+      logError("api.attendance.create_planned_failed", {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attempt,
+        code: pgError?.code,
+        constraint: pgError?.constraint_name,
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "Failed to create attendance record",
+      });
+    }
+
+    if (attendanceId !== null) return attendanceId;
+    if (isLastAttempt) {
+      logError("api.attendance.create_planned_record_vanished", {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attempt,
+      });
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "The attendance record was deleted while it was being saved",
+      });
+    }
+  }
+}
+
+/**
  * Error handler for a write that may give someone planned Q, for its
  * `.catch()`. `assertNoOtherQ` can't see a Q another request has not
  * committed yet, so two requests can both pass it; the index then refuses
@@ -350,16 +495,11 @@ export const attendanceRouter = {
         });
       }
 
-      const attendanceId = await ctx.db
-        .transaction((tx) =>
-          upsertAttendance(tx, {
-            eventInstanceId: input.eventInstanceId,
-            userId: input.userId,
-            isPlanned: true,
-            attendanceType,
-          }),
-        )
-        .catch(refuseSecondPlannedQ(input.eventInstanceId));
+      const attendanceId = await upsertPlannedAttendance(ctx.db, {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attendanceType,
+      });
 
       return { success: true, attendanceId };
     }),
