@@ -92,7 +92,16 @@ export default function AdminPositionsModal({
   } | null>(null);
 
   useEffect(() => {
-    clearedSelectionRef.current = null;
+    // A different position starts a clean draft; a reload of the same one keeps edits.
+    const isSameRecord = !!position && form.getValues("id") === position.id;
+    if (!isSameRecord) clearedSelectionRef.current = null;
+    // Org Level and Organization are one choice: a reload keeps both or neither.
+    const keepOrgPair =
+      isSameRecord &&
+      (form.getFieldState("orgType").isDirty ||
+        form.getFieldState("orgId").isDirty);
+    const draftOrgType = form.getValues("orgType");
+    const draftOrgId = form.getValues("orgId");
     const defaultOrgId = position
       ? (position.orgId ?? undefined)
       : data.defaultOrgId === null
@@ -108,9 +117,12 @@ export default function AdminPositionsModal({
         orgType: position?.orgType ?? undefined,
         isActive: position?.isActive ?? true,
       },
-      // A different position starts a clean draft; a reload of the same one keeps edits.
-      { keepDirtyValues: form.getValues("id") === position?.id },
+      { keepDirtyValues: isSameRecord },
     );
+    if (keepOrgPair) {
+      form.setValue("orgType", draftOrgType, { shouldDirty: true });
+      form.setValue("orgId", draftOrgId, { shouldDirty: true });
+    }
   }, [form, position, data.defaultOrgId]);
 
   const isEditing = !!position?.id;
