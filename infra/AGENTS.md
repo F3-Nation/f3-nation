@@ -47,6 +47,10 @@ These rules apply to files under `infra/` and to each app's stacks under
   and `release` set to the app's newest tag, then adds its secrets' values
   before its first release. The drift run reports the stack as an error
   until that release's apply records a tag that has the stack.
+- When an app stack stops mounting a secret (`env_secrets`), add it to the
+  stack's `retained_secrets` in the same change, so earlier revisions that
+  mount it can still start. Remove it from that list only with the secret
+  itself.
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its
   `tests/` directory with mocked providers.
 - Put the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) for
