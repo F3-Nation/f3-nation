@@ -32,7 +32,7 @@ from utilities.helper_functions import (
     safe_convert,
     safe_get,
 )
-from utilities.slack import actions, orm
+from utilities.slack import actions, forms, orm
 from utilities.slack_tokens.client import slack_client_for_team
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -397,13 +397,26 @@ def build_nearby_events_modal(
     region_record: SlackSettings,
 ):
     """Open or refresh the Nearby Special Events modal."""
-    slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    user = get_user(slack_user_id, region_record, client, logger, require_link=False)
-    user_id = user.user_id if user else None
-
     existing_view_id = safe_get(body, "view", "id")
     loading_id = safe_get(body, actions.LOADING_ID)
     action_id = safe_get(body, "actions", 0, "action_id")
+
+    if not loading_id and action_id == actions.NEARBY_EVENTS_OPEN:
+        # The lookups below can outlast the few seconds the button's trigger stays valid, so a loading view uses it
+        # first: stacked on the modal the button is in, so Back returns there, or opened from a message.
+        opened = forms.LOADING_FORM.post_modal(
+            client=client,
+            trigger_id=safe_get(body, "trigger_id"),
+            title_text="Loading...",
+            callback_id="loading-id",
+            submit_button_text="None",
+            new_or_add="add" if existing_view_id else "new",
+        )
+        loading_id = safe_get(opened, "view", "id")
+
+    slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    user = get_user(slack_user_id, region_record, client, logger, require_link=False)
+    user_id = user.user_id if user else None
 
     # Read filter state from current view (if any)
     state_values = safe_get(body, "view", "state", "values") or {}
@@ -462,22 +475,12 @@ def build_nearby_events_modal(
     callback_id = actions.NEARBY_EVENTS_CALLBACK_ID
 
     if loading_id:
-        # Opened via loading-modal mechanism (e.g. from a Slack message button with loading=True)
+        # The loading view opened above, or one the dispatcher opened
         form.update_modal(
             client=client,
             view_id=loading_id,
             title_text=title,
             callback_id=callback_id,
-            submit_button_text="None",
-        )
-    elif existing_view_id and action_id == actions.NEARBY_EVENTS_OPEN:
-        # Button clicked while inside another modal → push as sub-modal
-        form.post_modal(
-            client=client,
-            trigger_id=safe_get(body, "trigger_id"),
-            title_text=title,
-            callback_id=callback_id,
-            new_or_add="add",
             submit_button_text="None",
         )
     elif existing_view_id:

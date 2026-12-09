@@ -71,7 +71,9 @@ job's refreshed image references and posting timestamp from being saved.
   org (a region, or an area above it). Closed events are left out. A private
   event, one in a private series, or one whose AO or region is inactive is
   listed only to its own region. Event, region, AO and location names are
-  escaped like the list's, and each is cut short after 100 characters.
+  escaped like the list's, and each is cut short after 100 characters. Nearby
+  opens as a loading view before its lookups run, stacked on the view it was
+  opened from, and fills in once they return.
 - **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
   HC is announced THEN it goes to the thread of that event's preblast, in the
   channel the preblast was posted in, using the settings of the region the

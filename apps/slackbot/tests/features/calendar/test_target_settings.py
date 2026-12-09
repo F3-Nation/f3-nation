@@ -108,3 +108,31 @@ def test_a_nearby_hc_reply_in_the_readers_own_workspace_mentions_them(monkeypatc
     sent = _hc_on_nearby_event(monkeypatch, SlackSettings(team_id="T_400"), "T_400", 1700000000.1)
 
     assert sent.get("user_label") is None
+
+
+@pytest.mark.parametrize(("view", "opened_with"), [({"id": "V_IMAGES"}, "views_push"), (None, "views_open")])
+def test_nearby_opens_a_loading_view_before_its_lookups(monkeypatch, view, opened_with):
+    client = MagicMock()
+    getattr(client, opened_with).return_value = {"view": {"id": "V_NEARBY"}}
+
+    def lookup(*_args, **_kwargs):
+        # Slack's trigger is spent first, so slow lookups can't expire it.
+        getattr(client, opened_with).assert_called_once()
+        return None
+
+    monkeypatch.setattr(nearby_events, "get_user", lookup)
+    monkeypatch.setattr(nearby_events, "get_region_midpoint", lookup)
+    body = {
+        "trigger_id": "TRIGGER",
+        "user": {"id": "U1"},
+        "actions": [{"action_id": nearby_events.actions.NEARBY_EVENTS_OPEN}],
+    }
+    if view:
+        body["view"] = view
+
+    nearby_events.build_nearby_events_modal(body, client, MagicMock(), {}, SlackSettings(team_id="T_1", org_id=1))
+
+    assert getattr(client, opened_with).call_args.kwargs["trigger_id"] == "TRIGGER"
+    updated = client.views_update.call_args.kwargs
+    assert updated["view_id"] == "V_NEARBY"
+    assert updated["view"]["title"]["text"] == "Nearby Special Events"
