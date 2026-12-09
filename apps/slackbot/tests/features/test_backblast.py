@@ -656,9 +656,13 @@ def test_custom_fields_of_the_same_type_keep_their_own_values_and_options(region
         "B": {"name": "B", "type": "Text", "enabled": True},
         "C": {"name": "C", "type": "Dropdown", "enabled": True, "options": ["x", "y"]},
         "D": {"name": "D", "type": "Dropdown", "enabled": True, "options": ["p", "q"]},
+        "E": {"name": "E", "type": "Number", "enabled": True},
+        "F": {"name": "F", "type": "Number", "enabled": True},
     }
     form = add_custom_field_blocks(
-        slack_orm.BlockView(blocks=[]), region_record, initial_values={"A": "one", "B": "two"}
+        slack_orm.BlockView(blocks=[]),
+        region_record,
+        initial_values={"A": "one", "B": "two", "E": 42, "F": 100},
     )
     elements = {block.action: block.element for block in form.blocks}
     prefix = actions.CUSTOM_FIELD_PREFIX
@@ -666,5 +670,8 @@ def test_custom_fields_of_the_same_type_keep_their_own_values_and_options(region
     assert elements[prefix + "B"].initial_value == "two"
     assert [option.value for option in elements[prefix + "C"].options] == ["x", "y"]
     assert [option.value for option in elements[prefix + "D"].options] == ["p", "q"]
+    assert elements[prefix + "E"].initial_value == "42"
+    assert elements[prefix + "F"].initial_value == "100"
     assert forms.CUSTOM_FIELD_TYPE_MAP["Text"].initial_value is None
     assert forms.CUSTOM_FIELD_TYPE_MAP["Dropdown"].options is None
+    assert forms.CUSTOM_FIELD_TYPE_MAP["Number"].initial_value is None
