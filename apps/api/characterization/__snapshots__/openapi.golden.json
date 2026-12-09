@@ -2059,6 +2059,867 @@
         }
       }
     },
+    "/v1/achievement": {
+      "post": {
+        "description": "Creates an achievement, or with id updates one: fields left out are unchanged, null clears description, imageUrl, autoCadence, autoThresholdType or autoThreshold, and {} clears autoFilters. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1. A new or changed imageUrl must be an http(s) URL\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.crupdate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "autoAward": {
+                    "description": "Whether the daily job awards it automatically",
+                    "type": "boolean"
+                  },
+                  "autoCadence": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "weekly",
+                          "monthly",
+                          "quarterly",
+                          "yearly",
+                          "lifetime"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Award period"
+                  },
+                  "autoFilters": {
+                    "additionalProperties": false,
+                    "description": "Event filters stored for the automatic award job, which decides how each key applies",
+                    "properties": {
+                      "exclude": {
+                        "description": "Clauses describing events to leave out",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "One filter clause; unknown keys are rejected",
+                          "properties": {
+                            "ao_org_id": {
+                              "description": "AO org id",
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "event_category": {
+                              "description": "Event categories: first_f, second_f, third_f",
+                              "items": {
+                                "enum": [
+                                  "first_f",
+                                  "second_f",
+                                  "third_f"
+                                ],
+                                "type": "string"
+                              },
+                              "maxItems": 3,
+                              "type": "array"
+                            },
+                            "event_tag_id": {
+                              "description": "Event tag ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "event_type_id": {
+                              "description": "Event type ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "first_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "1st F indicator: 1 or 0"
+                            },
+                            "second_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "2nd F indicator: 1 or 0"
+                            },
+                            "third_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "3rd F indicator: 1 or 0"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "maxItems": 20,
+                        "type": "array"
+                      },
+                      "include": {
+                        "description": "Clauses describing events to count",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "One filter clause; unknown keys are rejected",
+                          "properties": {
+                            "ao_org_id": {
+                              "description": "AO org id",
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "event_category": {
+                              "description": "Event categories: first_f, second_f, third_f",
+                              "items": {
+                                "enum": [
+                                  "first_f",
+                                  "second_f",
+                                  "third_f"
+                                ],
+                                "type": "string"
+                              },
+                              "maxItems": 3,
+                              "type": "array"
+                            },
+                            "event_tag_id": {
+                              "description": "Event tag ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "event_type_id": {
+                              "description": "Event type ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "first_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "1st F indicator: 1 or 0"
+                            },
+                            "second_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "2nd F indicator: 1 or 0"
+                            },
+                            "third_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "3rd F indicator: 1 or 0"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "maxItems": 20,
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "autoThreshold": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Metric value needed in one period to earn it"
+                  },
+                  "autoThresholdType": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "posts",
+                          "qs",
+                          "unique_aos",
+                          "posts_at_ao"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Metric counted"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "maxLength": 500,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Achievement description"
+                  },
+                  "id": {
+                    "description": "Achievement to update; omit to create",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "imageUrl": {
+                    "anyOf": [
+                      {
+                        "maxLength": 2048,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "URL of the achievement's image; a new or changed one must be http(s)"
+                  },
+                  "name": {
+                    "description": "Achievement name; required to create",
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "specificOrgId": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Active region the achievement belongs to, or null for nation-wide. Set on create only"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievement": {
+                      "properties": {
+                        "autoAward": {
+                          "description": "Whether the daily job awards it automatically",
+                          "type": "boolean"
+                        },
+                        "autoCadence": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "weekly",
+                                "monthly",
+                                "quarterly",
+                                "yearly",
+                                "lifetime"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                        },
+                        "autoFilters": {
+                          "anyOf": [
+                            {},
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Event filters stored for the automatic award job"
+                        },
+                        "autoThreshold": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric value needed in one period to earn it"
+                        },
+                        "autoThresholdType": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                        },
+                        "created": {
+                          "description": "When the achievement was created",
+                          "type": "string"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Achievement description"
+                        },
+                        "id": {
+                          "description": "Achievement id",
+                          "type": "number"
+                        },
+                        "imageUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "URL of the achievement's image"
+                        },
+                        "isActive": {
+                          "description": "False once the achievement is deleted",
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "description": "Achievement name",
+                          "type": "string"
+                        },
+                        "specificOrgId": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region the achievement belongs to; null for nation-wide"
+                        },
+                        "updated": {
+                          "description": "When the achievement was last changed",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "imageUrl",
+                        "specificOrgId",
+                        "isActive",
+                        "autoAward",
+                        "autoCadence",
+                        "autoThresholdType",
+                        "autoThreshold",
+                        "created",
+                        "updated"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "achievement"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Create or update an achievement",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/id/{id}": {
+      "delete": {
+        "description": "Soft delete: marks the achievement inactive and keeps the awards already given\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.delete",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievementId": {
+                      "description": "The achievement that was deleted",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "achievementId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Delete an achievement",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      },
+      "get": {
+        "description": "One achievement, active or deleted. For a nation-wide achievement, the permission on any org is enough\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.byId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievement": {
+                      "properties": {
+                        "autoAward": {
+                          "description": "Whether the daily job awards it automatically",
+                          "type": "boolean"
+                        },
+                        "autoCadence": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "weekly",
+                                "monthly",
+                                "quarterly",
+                                "yearly",
+                                "lifetime"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                        },
+                        "autoFilters": {
+                          "anyOf": [
+                            {},
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Event filters stored for the automatic award job"
+                        },
+                        "autoThreshold": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric value needed in one period to earn it"
+                        },
+                        "autoThresholdType": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                        },
+                        "created": {
+                          "description": "When the achievement was created",
+                          "type": "string"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Achievement description"
+                        },
+                        "id": {
+                          "description": "Achievement id",
+                          "type": "number"
+                        },
+                        "imageUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "URL of the achievement's image"
+                        },
+                        "isActive": {
+                          "description": "False once the achievement is deleted",
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "description": "Achievement name",
+                          "type": "string"
+                        },
+                        "specificOrgId": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region the achievement belongs to; null for nation-wide"
+                        },
+                        "updated": {
+                          "description": "When the achievement was last changed",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "imageUrl",
+                        "specificOrgId",
+                        "isActive",
+                        "autoAward",
+                        "autoCadence",
+                        "autoThresholdType",
+                        "autoThreshold",
+                        "created",
+                        "updated"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "achievement"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get an achievement",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/org/{orgId}": {
+      "get": {
+        "description": "Active achievements of the org, plus nation-wide ones unless ignoreNationAchievements is true, ordered by name\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.byOrgId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "ignoreNationAchievements",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievements": {
+                      "description": "The org's achievements",
+                      "items": {
+                        "properties": {
+                          "autoAward": {
+                            "description": "Whether the daily job awards it automatically",
+                            "type": "boolean"
+                          },
+                          "autoCadence": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "weekly",
+                                  "monthly",
+                                  "quarterly",
+                                  "yearly",
+                                  "lifetime"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                          },
+                          "autoFilters": {
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Event filters stored for the automatic award job"
+                          },
+                          "autoThreshold": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric value needed in one period to earn it"
+                          },
+                          "autoThresholdType": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                          },
+                          "created": {
+                            "description": "When the achievement was created",
+                            "type": "string"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Achievement description"
+                          },
+                          "id": {
+                            "description": "Achievement id",
+                            "type": "number"
+                          },
+                          "imageUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "URL of the achievement's image"
+                          },
+                          "isActive": {
+                            "description": "False once the achievement is deleted",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "Achievement name",
+                            "type": "string"
+                          },
+                          "specificOrgId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Region the achievement belongs to; null for nation-wide"
+                          },
+                          "updated": {
+                            "description": "When the achievement was last changed",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "description",
+                          "imageUrl",
+                          "specificOrgId",
+                          "isActive",
+                          "autoAward",
+                          "autoCadence",
+                          "autoThresholdType",
+                          "autoThreshold",
+                          "created",
+                          "updated"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievements"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List an org's achievements",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/api-key": {
       "get": {
         "description": "Retrieve the API keys the caller can manage, with their metadata, owner information, role assignments, and status. Nation admins see every key; other admins see keys whose every organization they administer, plus keys they own. `canManage` is false on an owned key that holds roles beyond the caller's own; the owner may revoke it but not restore or purge it.",
