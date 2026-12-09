@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for release-apply.sh: it applies only the plan it listed, passes the
-# release tag, stops at the first failed step, and never prints an error's
-# detail.
+# release tag, stops at the first failed step, never prints an error's
+# detail, and runs nothing when the secret check fails.
 # `tofu` is replaced by a stub that logs each subcommand with its arguments
 # to calls.log, prints $PLAN_JSON for `show -json`, and for the subcommand in
 # $TOFU_FAIL prints an error diagnostic whose detail is secret and fails.
@@ -101,6 +101,13 @@ if [[ "$out$summary" == *"member-name@example.iam"* ]]; then
 else
   echo "PASS: the output never carries an error's detail"
 fi
+
+printf 'resource "google_service_account_key" "k" {}\n' >"$tmp_dir/stack/key.tf"
+run
+assert_eq "a block that would put a secret in state stops before any tofu call" "1 " "$status $calls"
+assert_contains "the summary names the failed check" "the secret check failed for me@1.2.3" "$summary"
+assert_contains "the output names the block" "key.tf:1:resource \"google_service_account_key\"" "$out"
+rm "$tmp_dir/stack/key.tf"
 
 if [[ "$failures" -ne 0 ]]; then
   echo "${failures} test(s) failed"

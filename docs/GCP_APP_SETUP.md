@@ -453,6 +453,8 @@ gh variable set WIF_SA       --env "$GH_STAGING_ENV" --repo "$GH_REPO" --body "$
 gh variable set WIF_SA       --env "$GH_PROD_ENV" --repo "$GH_REPO" --body "$PROD_SA"
 ```
 
+An app with stacks also sets `TOFU_APPLY_SA` on each environment, to the account its release applies that environment's stack as (see [`infra/AGENTS.md`](../infra/AGENTS.md)).
+
 ---
 
 ## 8. Push App Secrets to Cloud Run
@@ -501,7 +503,7 @@ In the Firebase Console for each project → **App Hosting** → select the back
 - [ ] Prod SA created, IAM roles granted (including cross-project AR read on staging), WIF binding to the production environment added
 - [ ] Cloud SQL IAM granted to deploy/runtime SAs if the app uses Cloud SQL
 - [ ] Storage bucket IAM granted to runtime SAs if the app uses Cloud Storage buckets or volume mounts (folder-scoped for public image uploads)
-- [ ] GitHub environment setup complete: staging limited to `main` and release tags, prod reviewer set, `WIF_SA` set on each environment
+- [ ] GitHub environment setup complete: staging limited to `main` and release tags, prod reviewer set, `WIF_SA` (and, for an app with stacks, `TOFU_APPLY_SA`) set on each environment
 - [ ] Cloud Run env vars pushed for staging and prod
 - [ ] Custom domains mapped and DNS updated
 - [ ] Firebase App Hosting disconnected (if applicable)

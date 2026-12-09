@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Applies an app's stack for a release: plans with the release tag, lists the
-# plan's changes, then applies exactly that plan. A release deploy job runs it
-# to deploy the release: the stack runs the image tagged with its version.
+# Applies an app's stack for a release: checks it and its modules with
+# secret-check.sh, plans with the release tag, lists the plan's changes, then
+# applies exactly that plan. A release deploy job runs it to deploy the
+# release: the stack runs the image tagged with its version.
 #
 # The repository is public, and so are run logs and summaries: the output
 # lists only each change's action and address and each error's summary and
@@ -33,6 +34,13 @@ fail() {
   } | tee -a "${summary}"
   exit 1
 }
+
+# The release's own stack and modules, whatever the PR check reported.
+# It prints only file names, line numbers and block headers.
+if ! bash "${here}/secret-check.sh" "${dir}" "$(dirname "${here}")/modules"; then
+  echo '{"@level":"error","diagnostic":{"summary":"a block would put a secret value in state"}}' >"${log}"
+  fail "the secret check"
+fi
 
 if ! tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
   echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}' >"${log}"

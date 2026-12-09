@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Fails when a configuration under the given directories would put a secret
+# value in state, which is stored in plain text: a secret version or a
+# service account key, read or created, or a generated password, key or
+# token. Secret Manager secrets and their IAM are declared; values are added
+# outside tofu (infra/README.md). It reads HCL only, so JSON configuration,
+# which tofu also loads, fails too.
+#
+# check.sh runs it on every PR, and release-apply.sh on the release's stack
+# and modules before it plans.
+#
+# Usage: secret-check.sh <directory>...
+set -uo pipefail
+
+if [[ $# -eq 0 ]]; then
+  echo "usage: $0 <directory>..." >&2
+  exit 2
+fi
+
+json="$(find "$@" \( -name '*.tf.json' -o -name '*.tofu.json' \) -not -path '*/.terraform/*')" || {
+  echo "::error::the secret check couldn't list every file under $*"
+  exit 1
+}
+if [[ -n "${json}" ]]; then
+  echo "::error::write this configuration as .tf, so the secret check can read it:"
+  echo "${json}"
+  exit 1
+fi
+
+secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|random_password|tls_private_key|ephemeral_random_password'
+# grep exits 1 when nothing matches and 2 when it can't read a file.
+grep_status=0
+found="$(grep -rnE --include='*.tf' --include='*.tofu' --exclude-dir=.terraform \
+  "^[[:space:]]*(resource|data|ephemeral)[[:space:]]+\"(${secret_kinds})\"" "$@")" || grep_status=$?
+if [[ "${grep_status}" -gt 1 ]]; then
+  echo "::error::the secret check couldn't read every file under $*"
+  exit 1
+fi
+if [[ -n "${found}" ]]; then
+  echo "::error::these blocks would put a secret value in state; add the value outside tofu (infra/README.md):"
+  echo "${found}"
+  exit 1
+fi

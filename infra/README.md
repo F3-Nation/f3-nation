@@ -185,8 +185,9 @@ and the project's APIs and IAM policy.
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml):
 
 - **`check`**, on PRs and pushes to `main`: `tofu fmt -check`, then
-  [`scripts/check.sh`](scripts/check.sh), which fails on any block that would
-  store a secret value in state, then runs `tofu validate` in every directory
+  [`scripts/check.sh`](scripts/check.sh), which runs
+  [`scripts/secret-check.sh`](scripts/secret-check.sh) to fail on any block
+  that would store a secret value in state, then runs `tofu validate` in every directory
   under `infra/` and `apps/*/infra/` and `tofu test` where there are tests,
   with no credentials.
 - **`drift`**, daily and on demand from `main`: plans each stack as

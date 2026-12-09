@@ -22,8 +22,9 @@ These rules apply to files under `infra/` and to each app's stacks under
   from the config.
 - Keep secret values out of state: declare `google_secret_manager_secret`
   and its IAM, and add values with `gcloud secrets versions add`.
-  [`scripts/check.sh`](scripts/check.sh) fails on any block that would store
-  a secret value, such as a secret version or a service account key.
+  [`scripts/secret-check.sh`](scripts/secret-check.sh), which `check.sh` and
+  each release apply run, fails on any block that would store a secret value,
+  such as a secret version, a service account key or an access token.
 - Give every root a `backend "gcs"` in the `f3-tofu-state` bucket with its own
   `prefix`, and commit its `.terraform.lock.hcl` locked for `linux_amd64`,
   `darwin_arm64` and `darwin_amd64`
@@ -36,9 +37,12 @@ These rules apply to files under `infra/` and to each app's stacks under
   [`modules/cloud-run-app`](modules/cloud-run-app/main.tf), so Release Please
   counts a change to them as a change to the app. Each takes a `release`
   variable, outputs it and passes its version as the module's `image_tag`,
-  and is marked `released: true` in the drift matrix. Add its apply account to `apply_accounts` in
-  [`bootstrap/main.tf`](bootstrap/main.tf), list that account as an owner in
-  the stack, and pass `infra_stack` to the app's deploy workflow.
+  and is marked `released: true` in the drift matrix. Add its apply account
+  to `apply_accounts` in [`bootstrap/main.tf`](bootstrap/main.tf), list that
+  account as an owner in the stack, set each GitHub environment's
+  `TOFU_APPLY_SA` variable to its account from bootstrap's
+  `tofu_apply_service_accounts` output, and pass `infra_stack` to the app's
+  deploy workflow.
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its
   `tests/` directory with mocked providers.
 - Put the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) for
