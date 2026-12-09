@@ -193,9 +193,12 @@ BEGIN
 		-- USING INDEX, since renaming it alone creates no constraint.
 		IF spec.contype = 'u' THEN
 			existing_is_constraint := NULL;
+			existing_deferrable := NULL;
 			SELECT ic.relname, EXISTS (
 				SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype = 'u'
-			), oc.cols INTO existing, existing_is_constraint, existing_cols
+			), (
+				SELECT c.condeferrable FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype = 'u' LIMIT 1
+			), oc.cols INTO existing, existing_is_constraint, existing_deferrable, existing_cols
 			FROM pg_index i
 			JOIN pg_class ic ON ic.oid = i.indexrelid
 			CROSS JOIN LATERAL (
@@ -211,17 +214,18 @@ BEGIN
 			    = (SELECT array_agg(x ORDER BY x) FROM unnest(spec.cols) AS x)
 			LIMIT 1;
 			IF existing IS NOT NULL THEN
-				-- The same columns in another order enforce the same rule, but the
-				-- verification below needs the declared order, so a rename cannot
-				-- fix it: install the declared key first, then drop the old one.
+				-- The same columns in another order enforce the same rule, and so
+				-- does a DEFERRABLE key, but the verification below needs the
+				-- declared order and a NOT DEFERRABLE key, so a rename cannot fix
+				-- either: install the declared key first, then drop the old one.
 				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0045 expects constraint % on (%). As the schema owner run: % and rerun.',
 					spec.tbl,
 					CASE WHEN existing_is_constraint THEN 'constraint' ELSE 'index' END,
 					existing, array_to_string(existing_cols, ', '), spec.conname, array_to_string(spec.cols, ', '),
 					CASE
-						WHEN existing_cols = spec.cols AND existing_is_constraint
+						WHEN existing_cols = spec.cols AND existing_is_constraint AND NOT existing_deferrable
 							THEN format('ALTER TABLE codex.%I RENAME CONSTRAINT %I TO %I', spec.tbl, existing, spec.conname)
-						WHEN existing_cols = spec.cols
+						WHEN existing_cols = spec.cols AND NOT existing_is_constraint
 							THEN format('ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE USING INDEX %I', spec.tbl, spec.conname, existing)
 						ELSE format('BEGIN; ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE (%s); %s; COMMIT',
 							spec.tbl, spec.conname,

@@ -271,6 +271,36 @@ describe("migration 0045_codex_schema", () => {
     expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
   });
 
+  it("gives a replacement, not a rename, for a DEFERRABLE key under another name", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "ALTER TABLE codex.tags ADD CONSTRAINT tags_name_key UNIQUE (name) DEFERRABLE",
+    );
+    const error = await migrate().then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toMatch(
+      /BEGIN; ALTER TABLE codex\.tags ADD CONSTRAINT tags_name_unique UNIQUE \(name\); ALTER TABLE codex\.tags DROP CONSTRAINT tags_name_key; COMMIT/,
+    );
+    expect(error?.message).not.toMatch(/RENAME CONSTRAINT/);
+    await db.exec(
+      "BEGIN; ALTER TABLE codex.tags ADD CONSTRAINT tags_name_unique UNIQUE (name); ALTER TABLE codex.tags DROP CONSTRAINT tags_name_key; COMMIT",
+    );
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+    await db.exec(`
+      INSERT INTO codex.tags (name, id) VALUES ('ruck', 'a')
+      ON CONFLICT (name) DO UPDATE SET id = excluded.id;
+      INSERT INTO codex.tags (name, id) VALUES ('ruck', 'b')
+      ON CONFLICT (name) DO UPDATE SET id = excluded.id;
+    `);
+    const rows = await db.query<{ id: string }>(
+      "SELECT id FROM codex.tags WHERE name = 'ruck'",
+    );
+    expect(rows.rows).toEqual([{ id: "b" }]);
+  });
+
   it("drops a reversed bare index with DROP INDEX in the replacement", async () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec(
