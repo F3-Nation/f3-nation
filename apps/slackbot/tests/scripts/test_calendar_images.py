@@ -1852,3 +1852,22 @@ def test_ao_group_label_uses_saved_description(calendar_generation, description,
     assert len(exports) == 1
     table = exports[0][1]
     assert table["AO\nLocation"].iloc[0] == expected_label
+
+
+def test_special_event_names_are_shown_as_typed_not_as_slack_markup(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    event = SimpleNamespace(
+        name="<!channel> Convergence",
+        start_date=today,
+        start_time="0600",
+        org=SimpleNamespace(name="<https://example.com|Home> AO"),
+        preblast_ts=None,
+    )
+
+    text = calendar_images.create_special_events_text([event], {"org_id": 1})
+
+    assert (
+        text
+        == "1. *&lt;!channel&gt; Convergence* - Wednesday, September 30 - 0600 @ &lt;https://example.com|Home&gt; AO\n"
+    )

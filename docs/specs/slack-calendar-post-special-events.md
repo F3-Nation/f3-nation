@@ -56,7 +56,10 @@ job's refreshed image references and posting timestamp from being saved.
 - **AC-7** — GIVEN a reader opens Calendar Images from Calendar Home WHEN the
   view is built THEN it shows the week images, a Nearby Special Events button
   and the same Special Events header and list a calendar post would carry
-  (AC-1 through AC-5), and no Open Full Calendar button.
+  (AC-1 through AC-5), and no Open Full Calendar button. The view opens with
+  its images before the special events are read and gains the list once they
+  are; a list longer than one Slack section allows is split between whole
+  lines, and event and org names show as typed, not as Slack markup.
 - **AC-8** — GIVEN no week image is available yet WHEN Calendar Images is built
   THEN it still shows the Nearby Special Events button and the Special Events
   list.

@@ -42,6 +42,8 @@ def test_unparseable_saved_settings_fall_back_to_the_cache_and_are_logged(brook_
 @pytest.mark.parametrize(
     ("meta", "expected"),
     [
+        # The channel the preblast was last posted in wins over one a Q has since asked to move it to.
+        ({"preblast_post_channel_id": "C_POSTED", "preblast_channel_id": "C_PREBLAST"}, "C_POSTED"),
         ({"preblast_channel_id": "C_PREBLAST", "slack_channel_id": "C_EVENT"}, "C_PREBLAST"),
         ({"slack_channel_id": "C_EVENT"}, "C_EVENT"),
         (None, "C_ORG"),

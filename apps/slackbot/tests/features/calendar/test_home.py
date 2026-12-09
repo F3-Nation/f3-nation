@@ -2404,10 +2404,10 @@ def test_a_settings_lookup_that_fails_after_an_action_is_logged_not_raised(brook
     brook_event.target_client.chat_update.assert_not_called()
 
 
-def _calendar_images_view(
+def _open_calendar_images(
     monkeypatch, image_names, special_events="1. *Convergence* - Saturday, June 06 - 0600 @ Home AO\n"
 ):
-    """The Calendar Images view pushed for a region with these week images, all reachable."""
+    """Open Calendar Images for a region with these week images, all reachable; return the Slack client."""
     region_record = SimpleNamespace(
         org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_config_special_days_out=None, **image_names
     )
@@ -2417,11 +2417,21 @@ def _calendar_images_view(
     monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
     monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
     client = MagicMock()
+    client.views_push.return_value = {"view": {"id": "V_IMAGES"}}
 
     home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, MagicMock(), {}, region_record)
 
     text_lookup.assert_called_once()
     assert text_lookup.call_args.args[0]["org_id"] == 1
+    return client
+
+
+def _calendar_images_view(monkeypatch, image_names, **kwargs):
+    """The Calendar Images view as the reader ends up seeing it."""
+    client = _open_calendar_images(monkeypatch, image_names, **kwargs)
+    if client.views_update.called:
+        assert client.views_update.call_args.kwargs["view_id"] == "V_IMAGES"
+        return client.views_update.call_args.kwargs["view"]
     return client.views_push.call_args.kwargs["view"]
 
 
@@ -2440,6 +2450,15 @@ def test_calendar_images_show_the_channel_posts_special_events_and_nearby_button
     assert "*Convergence*" in view["blocks"][3]["text"]["text"]
 
 
+def test_calendar_images_open_before_the_special_events_are_looked_up(monkeypatch):
+    client = _open_calendar_images(monkeypatch, {"calendar_image_current": "1-current.png"})
+
+    # The trigger is used before the lookup, which can be slow; the events follow in an update.
+    pushed = client.views_push.call_args.kwargs
+    assert pushed["trigger_id"] == "TRIGGER"
+    assert [b["type"] for b in pushed["view"]["blocks"]] == ["image", "actions"]
+
+
 def test_calendar_images_without_images_still_offer_special_events(monkeypatch):
     view = _calendar_images_view(monkeypatch, {})
 
@@ -2449,9 +2468,23 @@ def test_calendar_images_without_images_still_offer_special_events(monkeypatch):
 
 
 def test_calendar_images_leave_out_an_empty_special_events_list(monkeypatch):
-    view = _calendar_images_view(monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="")
+    client = _open_calendar_images(monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="")
 
-    assert [b["type"] for b in view["blocks"]] == ["image", "actions"]
+    assert [b["type"] for b in client.views_push.call_args.kwargs["view"]["blocks"]] == ["image", "actions"]
+    client.views_update.assert_not_called()
+
+
+def test_a_long_special_events_list_is_split_into_sections_slack_accepts(monkeypatch):
+    lines = [f"{i}. *{'Convergence ' * 30}* - <slack://channel?team=T&id=C&ts=1.0|Click here>\n" for i in range(1, 11)]
+    view = _calendar_images_view(
+        monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="".join(lines)
+    )
+
+    sections = [b["text"]["text"] for b in view["blocks"][3:]]
+    assert len(sections) > 1
+    assert all(len(text) <= 3000 for text in sections)
+    # Each section ends on a whole line, so no link is cut in two.
+    assert "".join(sections) == "".join(lines)
 
 
 def test_calendar_images_still_open_when_the_special_events_lookup_fails(monkeypatch):
@@ -2466,13 +2499,14 @@ def test_calendar_images_still_open_when_the_special_events_lookup_fails(monkeyp
         org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_image_current="1-current.png"
     )
     client = MagicMock()
-
+    client.views_push.return_value = {"view": {"id": "V_IMAGES"}}
     logger = MagicMock()
 
     home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, logger, {}, region_record)
 
     view = client.views_push.call_args.kwargs["view"]
     assert [b["type"] for b in view["blocks"]] == ["image", "actions"]
+    client.views_update.assert_not_called()
     assert (
         logger.log.call_args.kwargs["extra"]["json_fields"]["event"]
         == "slack.calendar_images.view_special_events_failed"

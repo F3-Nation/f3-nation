@@ -18,6 +18,7 @@ from f3_data_models.models import (
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
+from application.preblast import PREBLAST_POST_CHANNEL_META_KEY
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import region_midpoints
 from utilities.helper_functions import (
@@ -87,7 +88,12 @@ def _event_region_id(org: Optional[Org]) -> Optional[int]:
 
 
 def _get_event_preblast_channel(target_settings: Optional[SlackSettings], event: EventInstance) -> Optional[str]:
-    """Return the channel a target region's event preblast was posted in, in `get_preblast_channel`'s order."""
+    """Return the channel a target region's event preblast was posted in.
+
+    The channel it was last posted in comes first: a Q's request to move it is saved before the repost, which can fail.
+    Then `get_preblast_channel`'s order."""
+    if event.meta and event.meta.get(PREBLAST_POST_CHANNEL_META_KEY):
+        return str(event.meta[PREBLAST_POST_CHANNEL_META_KEY])
     if event.meta and event.meta.get("preblast_channel_id"):
         return str(event.meta["preblast_channel_id"])
     if event.meta and event.meta.get("slack_channel_id"):

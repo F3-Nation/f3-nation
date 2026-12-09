@@ -24,7 +24,7 @@ from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
 
 from application.preblast.service import PreblastService
-from features.backblast import build_backblast_form
+from features.backblast import SLACK_SECTION_TEXT_LIMIT, build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     _build_attendance_service,
@@ -942,17 +942,9 @@ def build_calendar_image_form(
             elements=[orm.ButtonElement(label=":world_map: Nearby Special Events", action=actions.NEARBY_EVENTS_OPEN)]
         )
     )
-    # The images are still worth showing when the special events can't be read.
-    try:
-        special_events = special_events_text(vars(region_record))
-    except Exception as e:
-        log_error_event(logger, "slack.calendar_images.view_special_events_failed", e, region_id=region_record.org_id)
-        special_events = ""
-    if special_events:
-        blocks.append(orm.HeaderBlock(label=":tada: Special Events:"))
-        blocks.append(orm.SectionBlock(label=special_events))
     form = orm.BlockView(blocks=blocks)
-    form.post_modal(
+    # Pushed before the special events are read: that lookup can outlast the few seconds the trigger stays valid.
+    pushed = form.post_modal(
         client=client,
         trigger_id=safe_get(body, "trigger_id"),
         title_text="Calendar Images",
@@ -960,6 +952,39 @@ def build_calendar_image_form(
         new_or_add="add",
         submit_button_text="None",
     )
+    # The images are still worth showing when the special events can't be read.
+    try:
+        special_events = special_events_text(vars(region_record))
+    except Exception as e:
+        log_error_event(logger, "slack.calendar_images.view_special_events_failed", e, region_id=region_record.org_id)
+        return
+    view_id = safe_get(pushed, "view", "id")
+    if not special_events or not view_id:
+        return
+    form.add_block(orm.HeaderBlock(label=":tada: Special Events:"))
+    for section in _mrkdwn_sections(special_events):
+        form.add_block(orm.SectionBlock(label=section))
+    form.update_modal(
+        client=client,
+        view_id=view_id,
+        title_text="Calendar Images",
+        callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
+        submit_button_text="None",
+    )
+
+
+def _mrkdwn_sections(text: str) -> List[str]:
+    """Split mrkdwn into pieces within Slack's section text limit, each ending on a whole line."""
+    sections: List[str] = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        if current and len(current) + len(line) > SLACK_SECTION_TEXT_LIMIT:
+            sections.append(current)
+            current = ""
+        current += line
+    if current:
+        sections.append(current)
+    return sections
 
 
 ASSIGN_Q_FORM = orm.BlockView(

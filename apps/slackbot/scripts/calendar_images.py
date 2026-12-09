@@ -46,7 +46,13 @@ from utilities.constants import (
     WEEK_ALT_TEXT,
     WEEK_LABELS,
 )
-from utilities.helper_functions import current_date_cst, log_error_event, safe_convert, update_local_region_records
+from utilities.helper_functions import (
+    current_date_cst,
+    escape_mrkdwn,
+    log_error_event,
+    safe_convert,
+    update_local_region_records,
+)
 from utilities.slack import actions
 from utilities.slack.sdk_orm import image_or_link_block
 from utilities.slack_tokens.client import slack_client_for_team
@@ -859,7 +865,7 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
         events = [e for e in events if (e.start_date - current_date_cst()).days <= special_days_out]
 
     for i, event in enumerate(events[:max_events]):
-        text += f"{i + 1}. *{event.name}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time} @ {event.org.name}\n"  # noqa
+        text += f"{i + 1}. *{escape_mrkdwn(event.name)}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time} @ {escape_mrkdwn(event.org.name)}\n"  # noqa
 
         if event.preblast_ts:
             # TODO: need to make this work for region-level events
