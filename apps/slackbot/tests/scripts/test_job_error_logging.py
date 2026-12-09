@@ -312,6 +312,114 @@ def test_lineup_signup_is_kept_and_the_member_is_told_by_dm_when_the_lineup_chan
     assert failed.json_fields["team_id"] == "T123"
 
 
+def test_yes_per_ao_lineup_failure_still_dms_and_keeps_the_signup(monkeypatch, caplog, capsys):
+    """Removing the yes_per_ao `refreshed = send_q_lineup_message(...)` assignment leaves this red."""
+    client, create, click = _signup(monkeypatch, method="yes_per_ao", q_name=None)
+
+    click()
+
+    log_privacy.assert_private(caplog, capsys)
+    create.assert_called_once()
+    client.chat_postMessage.assert_called_once_with(channel="U_SYNTHETIC_Q", text=q_lineups.LINEUP_NOT_REFRESHED_TEXT)
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert failed.json_fields["slack_error"] == JOIN_REFUSED
+
+
+def test_filled_event_refresh_failure_does_not_sign_up_or_send_the_success_dm(monkeypatch, caplog, capsys):
+    """Dropping the `signed_up` guard would DM a member who was not signed up."""
+    client, create, click = _signup(monkeypatch, method="yes_for_all", q_name="Synthetic Q")
+
+    click()
+
+    log_privacy.assert_private(caplog, capsys)
+    create.assert_not_called()
+    client.chat_postMessage.assert_not_called()
+    client.chat_postEphemeral.assert_called_once()
+    assert "already signed up" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
+def test_failed_ao_lineup_send_counts_as_a_workspace_failure(monkeypatch, caplog, capsys):
+    """A yes_per_ao send that returns False has to land in failed_team_ids."""
+    org = MagicMock(id=11, parent_id=1, meta={"slack_channel_id": "C_AO"})
+    org.name = "AO"
+    item = SimpleNamespace(
+        event=SimpleNamespace(id=100, start_date=current_date_cst(), start_time="0530", series_exception=None),
+        event_type=SimpleNamespace(name="Bootcamp"),
+        org=org,
+        q_name=None,
+    )
+    spaces = [
+        SimpleNamespace(
+            settings={
+                "team_id": "T1",
+                "org_id": 1,
+                "send_q_lineups": True,
+                "send_q_lineups_method": "yes_per_ao",
+            }
+        )
+    ]
+    db = q_lineups.DbManager
+    monkeypatch.setattr(db, "find_records", lambda *args, **kwargs: spaces)
+    monkeypatch.setattr(db, "update_record", MagicMock())
+
+    def pull_data(self, *args, **kwargs):
+        self.items = [item]
+
+    monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data)
+    client = MagicMock()
+    client.chat_postMessage.side_effect = log_privacy.slack_error("not_in_channel")
+    client.conversations_join.side_effect = log_privacy.slack_error(JOIN_REFUSED)
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda *args, **kwargs: client)
+
+    with pytest.raises(RuntimeError, match="skipped for 1 workspace"):
+        q_lineups.send_lineups(force=True)
+
+    log_privacy.assert_private(caplog, capsys)
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert (failed.json_fields["team_id"], failed.json_fields["org_id"]) == ("T1", 11)
+
+
+def _signup(monkeypatch, method, q_name):
+    org = MagicMock(id=21, parent_id=1, meta={"slack_channel_id": "C_AO"} if method == "yes_per_ao" else {})
+    org.name = "AO"
+    item = SimpleNamespace(
+        event=SimpleNamespace(id=100, start_date=current_date_cst(), start_time="0530", series_exception=None),
+        event_type=SimpleNamespace(name="Bootcamp"),
+        org=org,
+        q_name=q_name,
+        slack_avatar_url=None,
+        q_avatar_url=None,
+    )
+
+    def pull_data(self, *args, **kwargs):
+        self.items = [item]
+
+    monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data)
+    monkeypatch.setattr(q_lineups, "get_user", lambda *args, **kwargs: SimpleNamespace(user_id=7))
+    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: [])
+    create = MagicMock()
+    monkeypatch.setattr(q_lineups.DbManager, "create_record", create)
+    client = MagicMock()
+    client.chat_update.side_effect = log_privacy.slack_error("not_in_channel")
+    client.conversations_join.side_effect = log_privacy.slack_error(JOIN_REFUSED)
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda *args, **kwargs: client)
+    body = {
+        "actions": [{"value": "100"}],
+        "user": {"id": "U_SYNTHETIC_Q"},
+        "channel": {"id": "C123"},
+        "message": {
+            "ts": "1700000000.000100",
+            "metadata": {"event_payload": {"send_q_lineups_method": method}},
+        },
+    }
+    settings = SlackSettings(team_id="T123", send_q_lineups_method=method, send_q_lineups_channel="C123")
+    return (
+        client,
+        create,
+        lambda: q_lineups.handle_lineup_signup(body, client, logging.getLogger("tests.signup"), {}, settings),
+    )
+
+
 def test_failed_lineup_signup_dm_is_logged_and_the_signup_kept(unjoinable_lineup_signup, caplog, capsys):
     client, create, click = unjoinable_lineup_signup
     client.chat_postMessage.side_effect = log_privacy.slack_error("cannot_dm_bot")
