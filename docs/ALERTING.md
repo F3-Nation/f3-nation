@@ -157,3 +157,117 @@ member and a Slack workspace admin. `#prod-alerts` is public, so the app needs
 no invite. A private channel would need `/invite @PostHog`. Until Slack is
 connected, `apply --settings-only` applies the spike and ingestion settings
 without the alerts.
+
+## Google Cloud Monitoring
+
+Cloud Monitoring is the backstop for production failures that never reach
+PostHog. Cloud Run writes some of them itself (the process ran out of memory,
+or a request was dropped because no instance was free). The same alerts also
+fire when one application event is logged many times in a few minutes, which
+is the signal that something is looping. Both post to **`#prod-alerts`**, the
+same channel as the PostHog alerts.
+
+The policies live in **`f3data`**. That project is the metrics scope: it
+already monitors itself, and it is granted read access to the metrics of every
+other production app project. One scope means one Slack authorization and one
+set of policies. The projects are:
+
+| Project               | What runs there                |
+| --------------------- | ------------------------------ |
+| `f3-slackbot`         | Slackbot service and jobs      |
+| `f3-api-app`          | API                            |
+| `f3-map-app`          | Map                            |
+| `f3-admin-portal`     | Admin                          |
+| `f3-authentication`   | Auth                           |
+| `f3-me-app`           | Me                             |
+| `f3-region-pages-app` | Region pages                   |
+| `f3data`              | Analytics jobs, and this scope |
+
+Staging, preview, and sandbox projects are not members. The setup script
+refuses a project id that contains `staging`, `preview`, `nonprod`, or
+`sandbox`, and it refuses `f3-nation-dev`.
+
+### Metrics
+
+Each production project has three counters. They count log lines; they are
+not log-match alerts. A log-match alert only sees logs that originate in its
+own project, and a Slack notification channel belongs to one project, so a
+log-match alert in `f3data` would miss every other app.
+
+| Metric                            | Counts                                                                            |
+| --------------------------------- | --------------------------------------------------------------------------------- |
+| `app_error_count`                 | `severity>=ERROR` on a Cloud Run service or job                                   |
+| `cloudrun_platform_failure_count` | Cloud Run's own out-of-memory, no-instance, non-zero exit, and failed-start lines |
+| `error_pipeline_failure_count`    | `observability.capture_exception_failed` and `posthog.capture_exception_failed`   |
+
+`app_error_count` keeps two labels, because the Logging API reads one field
+per label. `event` is `jsonPayload.event` when that value is an event id
+(`api.rpc.handler_error`). `message_event` is the leading event id on
+`jsonPayload.message`, which is where the Slackbot logger puts it. A line
+that matches neither stays unlabeled. The alert ignores unlabeled series, so
+request logs (HTTP 5xx with no event id) and a pile of unrelated errors cannot
+add up into one page. Slackbot's ordinary day is hundreds of errors across
+many events; an alert on the total would fire constantly.
+
+The definitions are `scripts/monitoring/metrics/*.json`.
+
+### Policies
+
+All three policies are in `f3data`. The numbers below are the ones in
+`scripts/monitoring/policies/`. Change them there, then re-run the script.
+
+| Policy                                | Fires when                                                                                                           | Window     |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Production repeated app errors        | The same event on one service or job reaches 30 lines in `f3-slackbot`, or 5 lines in any other project in the scope | 10 minutes |
+| Production Cloud Run platform failure | One matching platform line                                                                                           | 1 minute   |
+| Production error pipeline down        | One `console.error` from `@acme/observability` when a PostHog export fails                                           | 1 minute   |
+
+A service and a job are separate conditions inside the same policy, because a
+Monitoring condition aggregates one resource type. That is still one policy
+per kind of failure, not one policy per app. The higher threshold is the
+project `f3-slackbot` exactly, not every project whose id starts with that
+prefix.
+
+The platform and pipeline policies open one incident on the first matching
+line and do not send another page while that incident stays open. They
+auto-close 30 minutes after the failures stop. A log-match alert's
+"time between notifications" cannot be used here, because those alerts cannot
+see the other projects.
+
+### Run the script
+
+A GCP owner runs this from a machine that is already logged in to gcloud.
+It creates or updates the metrics, the metrics-scope membership, and the
+policies. Running it again updates the same objects.
+
+```bash
+scripts/monitoring/setup-prod-alerts.sh --dry-run
+scripts/monitoring/setup-prod-alerts.sh
+```
+
+`--dry-run` prints each create or update and does not change Google Cloud. It
+still looks up the Slack channel, so the channel has to exist.
+
+The script does not create the Slack channel, print an access token, or send
+a test message.
+
+### Slack, once
+
+The Slack channel type cannot be created from a script. A Slack workspace
+admin does this once:
+
+1. Open Cloud Monitoring for project `f3data`.
+2. Go to Alerting → Edit notification channels → Slack.
+3. Approve the Google Cloud Monitoring Slack app and choose `#prod-alerts`.
+4. Run `scripts/monitoring/setup-prod-alerts.sh`.
+
+Do not point a webhook notification channel at a Slack incoming webhook.
+Slack rejects the payload Cloud Monitoring sends.
+
+After the script succeeds, send a test notification from that channel's page
+in the console and confirm it arrives in `#prod-alerts`.
+
+Cloud Monitoring charges for alert conditions. The current rates are on
+Google's [Observability pricing](https://cloud.google.com/stackdriver/pricing)
+page. Keeping the failure kinds to these three policies is what holds that
+cost down.

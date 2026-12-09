@@ -1,0 +1,68 @@
+{
+  "displayName": "Production error pipeline down",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "ERROR",
+  "userLabels": {
+    "f3_managed_by": "setup_prod_alerts",
+    "f3_alert": "error_pipeline_down"
+  },
+  "notificationChannels": [],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A service logged `observability.capture_exception_failed` or `posthog.capture_exception_failed`. Those lines are the console.error calls in @acme/observability when a PostHog export fails. PostHog alerts can go quiet while this is firing.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`."
+  },
+  "conditions": [
+    {
+      "displayName": "Cloud Run service error pipeline down",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.service_name"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GE",
+        "thresholdValue": 1,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    },
+    {
+      "displayName": "Cloud Run job error pipeline down",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.job_name"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GE",
+        "thresholdValue": 1,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    }
+  ]
+}

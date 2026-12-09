@@ -1,0 +1,26 @@
+{
+  "name": "app_error_count",
+  "description": "ERROR logs from Cloud Run services and jobs. event is jsonPayload.event when that value is an event id. message_event is the leading event id on jsonPayload.message, which is where the Slackbot logger puts it. The Logging API reads one field per label. A line that matches neither stays unlabeled; the repeated-error alert ignores unlabeled series so many unrelated errors cannot add up into one page.",
+  "filter": "severity>=ERROR AND resource.type=(\"cloud_run_revision\" OR \"cloud_run_job\")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "event",
+        "valueType": "STRING",
+        "description": "Event id from jsonPayload.event. Empty when the field is missing or is not an event id."
+      },
+      {
+        "key": "message_event",
+        "valueType": "STRING",
+        "description": "Leading event id on jsonPayload.message. Empty when the message does not start with one."
+      }
+    ]
+  },
+  "labelExtractors": {
+    "event": "REGEXP_EXTRACT(jsonPayload.event, \"^([a-z_]+(\\.[a-z_]+)+)$\")",
+    "message_event": "REGEXP_EXTRACT(jsonPayload.message, \"^([a-z_]+(\\.[a-z_]+)+)\")"
+  }
+}

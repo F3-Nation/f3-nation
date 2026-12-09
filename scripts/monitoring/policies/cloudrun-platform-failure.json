@@ -1,0 +1,68 @@
+{
+  "displayName": "Production Cloud Run platform failure",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "CRITICAL",
+  "userLabels": {
+    "f3_managed_by": "setup_prod_alerts",
+    "f3_alert": "cloudrun_platform_failure"
+  },
+  "notificationChannels": [],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Cloud Run reported a platform failure: the process ran out of memory, no instance was free, a container exited non-zero, or a container failed to start.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`.\n\nOne matching line in a minute opens the incident. Further lines while it stays open do not send another page. It closes after the failures stop."
+  },
+  "conditions": [
+    {
+      "displayName": "Cloud Run service platform failure",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_revision\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.service_name"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GE",
+        "thresholdValue": 1,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    },
+    {
+      "displayName": "Cloud Run job platform failure",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_job\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.job_name"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GE",
+        "thresholdValue": 1,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    }
+  ]
+}
