@@ -30,6 +30,7 @@ from utilities.database.orm import SlackSettings
 from utilities.database.planned_q import is_second_planned_q
 from utilities.helper_functions import (
     current_date_cst,
+    escape_mrkdwn,
     get_user,
     log_error_event,
     safe_convert,
@@ -143,9 +144,10 @@ def send_lineups(force: bool = False, now: datetime | None = None):
     for region_id, slack_settings in combined_regions.items():
         try:
             region_record = DbManager.get(Org, region_id)
+            region_name = escape_mrkdwn(region_record.name)
             blocks: List[dict] = [
                 SectionBlock(
-                    label=f"*Hello HIMs of {region_record.name}! Here are your Q lineups for the week*\n\n"
+                    label=f"*Hello HIMs of {region_name}! Here are your Q lineups for the week*\n\n"
                 ).as_form_field()
             ]
             for org_events in event_org_list.values():
@@ -154,7 +156,7 @@ def send_lineups(force: bool = False, now: datetime | None = None):
                 if org_record.parent_id == region_id and org_events:
                     blocks.extend(
                         [
-                            SectionBlock(label=f"*{org_record.name}:*").as_form_field(),
+                            SectionBlock(label=f"*{escape_mrkdwn(org_record.name)}:*").as_form_field(),
                             DividerBlock().as_form_field(),
                         ]
                     )
@@ -183,7 +185,9 @@ def ao_lineup_blocks(org_events: List[PreblastItem], org: Org, weeks: int) -> Li
     """An AO's lineup message: its heading, then its earliest event rows that fit, then how many events didn't."""
     period = "the week" if weeks == 1 else "the next two weeks"
     blocks = [
-        SectionBlock(label=f"*Hello HIMs of {org.name}! Here is your Q lineup for {period}*").as_form_field(),
+        SectionBlock(
+            label=f"*Hello HIMs of {escape_mrkdwn(org.name)}! Here is your Q lineup for {period}*"
+        ).as_form_field(),
         DividerBlock().as_form_field(),
     ]
     event_blocks = build_lineup_blocks(org_events, org)  # sorts org_events by start
@@ -457,7 +461,7 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
         ]
         for org in {e.org for e in org_info.items}:
             blocks.append(DividerBlock().as_form_field())
-            blocks.append(SectionBlock(label=f"*{org.name}:*").as_form_field())
+            blocks.append(SectionBlock(label=f"*{escape_mrkdwn(org.name)}:*").as_form_field())
             events = [e for e in org_info.items if e.org.id == org.id]
             blocks.extend(build_lineup_blocks(events, org))
         send_q_lineup_message(

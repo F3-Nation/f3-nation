@@ -143,3 +143,13 @@ def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_l
     blocks = slack.chat_update.call_args.kwargs["blocks"]
     assert len(blocks) == 50
     assert blocks[0]["text"]["text"] == "*Hello HIMs of Synthetic AO! Here is your Q lineup for the next two weeks*"
+
+
+def test_ao_lineup_heading_shows_the_ao_name_literally():
+    org = SimpleNamespace(id=2, name="<!channel> & <@U1>")
+
+    blocks = q_lineups.ao_lineup_blocks([], org, weeks=1)
+
+    assert blocks[0]["text"]["text"] == (
+        "*Hello HIMs of &lt;!channel&gt; &amp; &lt;@U1&gt;! Here is your Q lineup for the week*"
+    )
