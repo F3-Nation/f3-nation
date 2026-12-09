@@ -331,6 +331,16 @@ jobs:
       name: ${{ inputs.staging_environment }}
       url: ${{ inputs.staging_url }}
     steps:
+      - name: Require the apply account
+        if: inputs.infra_stack != ''
+        env:
+          SA: ${{ vars.TOFU_APPLY_SA }}
+        run: |
+          if [[ -z "${SA}" ]]; then
+            echo "::error::TOFU_APPLY_SA is not set for this environment"
+            exit 1
+          fi
+
       # The stack is applied with the release's tag, which deploys the image
       # the build job pushed and its settings in one revision. The release
       # tag is recorded in the stack's state, where the drift run reads it.
@@ -430,6 +440,16 @@ jobs:
       name: ${{ inputs.prod_environment }}
       url: ${{ inputs.prod_url }}
     steps:
+      - name: Require the apply account
+        if: inputs.infra_stack != ''
+        env:
+          SA: ${{ vars.TOFU_APPLY_SA }}
+        run: |
+          if [[ -z "${SA}" ]]; then
+            echo "::error::TOFU_APPLY_SA is not set for this environment"
+            exit 1
+          fi
+
       # The image is promoted first, then the stack is applied with the
       # release's tag, which deploys its image and settings in one revision.
       # The release tag is recorded in the stack's state, where the drift
