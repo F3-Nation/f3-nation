@@ -40,8 +40,10 @@ function dueResponse(
   };
 }
 
+type DueAnswer = DueRowsResponse | number;
+
 interface Routes {
-  dueRows?: (url: URL) => DueRowsResponse | number;
+  dueRows?: (url: URL) => DueAnswer | Promise<DueAnswer>;
   orgSearch?: (url: URL) => unknown;
   orgById?: (url: URL) => unknown;
 }
@@ -49,20 +51,20 @@ interface Routes {
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function mockApi(routes: Routes) {
-  fetchMock = vi.fn((input: string) => {
+  fetchMock = vi.fn(async (input: string) => {
     const url = new URL(input);
     let body: unknown = 404;
     if (url.pathname === "/v1/last-reviewed")
-      body = routes.dueRows?.(url) ?? dueResponse();
+      body = (await routes.dueRows?.(url)) ?? dueResponse();
     else if (url.pathname === "/v1/org") body = routes.orgSearch?.(url);
     else if (url.pathname.startsWith("/v1/org/id/"))
       body = routes.orgById?.(url);
     const status = typeof body === "number" ? body : 200;
-    return Promise.resolve({
+    return {
       ok: status === 200,
       status,
       json: () => Promise.resolve(body),
-    });
+    };
   });
   vi.stubGlobal("fetch", fetchMock);
 }
@@ -98,6 +100,20 @@ describe("LastReviewedPage heading", () => {
   it("shows the API's dates in the future tense before the deactivation date", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2027, 2, 1, 23, 59));
+    mockApi({});
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByRole("heading", {
+        name: "Not reviewed since January 1, 2026: due for deactivation on March 1, 2027",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("judges the tense by the viewer's local date, not UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 9:30pm on March 1 in Los Angeles, already March 2 in UTC.
+    vi.setSystemTime(new Date("2027-03-02T05:30:00Z"));
     mockApi({});
     render(<LastReviewedPage />);
     expect(
@@ -374,7 +390,29 @@ describe("LastReviewedPage filters", () => {
     setUrl("?org=77");
     mockApi({ orgById: () => 500 });
     render(<LastReviewedPage />);
-    expect(await screen.findByText("Org 77")).toBeTruthy();
+    expect(await screen.findByText("Org 77 (name unavailable)")).toBeTruthy();
+  });
+
+  it("only offers Include sub-orgs once an org is picked", async () => {
+    mockApi({});
+    render(<LastReviewedPage />);
+    await screen.findByText("Nothing here is due for review.");
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Include sub-orgs",
+      }).disabled,
+    ).toBe(true);
+    cleanup();
+
+    setUrl("?org=5");
+    mockApi({ orgById: () => ({ org: null }) });
+    render(<LastReviewedPage />);
+    await screen.findByText("Nothing here is due for review.");
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Include sub-orgs",
+      }).disabled,
+    ).toBe(false);
   });
 
   it("names an org it can't look up by its id", async () => {
@@ -490,11 +528,144 @@ describe("LastReviewedPage pagination", () => {
 });
 
 describe("LastReviewedPage prerender", () => {
-  it("renders the default view with no URL, as the static export does", async () => {
+  it("renders the default view whatever the URL, as the static export does", async () => {
+    setUrl("?sort=name&page=3");
     const { renderToString } = await import("react-dom/server");
     const html = renderToString(<LastReviewedPage />);
+    expect(html).not.toContain("Page 3");
     expect(html).toContain("Rows due for annual review");
     expect(html).toContain("Whole nation");
     expect(html).toContain('aria-sort="ascending"');
+  });
+});
+
+describe("LastReviewedPage page past the end", () => {
+  it("moves a link to a page past the end to the last page", async () => {
+    setUrl("?page=5");
+    mockApi({
+      dueRows: (url) =>
+        dueResponse({
+          total: 120,
+          rows:
+            url.searchParams.get("offset") === "100"
+              ? [row({ name: "Last page row" })]
+              : [],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByRole("row", { name: /Last page row/ });
+    expect(lastDueQuery().offset).toBe("100");
+    expect(window.location.search).toBe("?page=2");
+    expect(screen.queryByText("Nothing here is due for review.")).toBeNull();
+  });
+});
+
+describe("LastReviewedPage overlapping requests", () => {
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+  }
+
+  it("keeps the heading and page bar while a page loads, and shows only the latest page", async () => {
+    const pages = new Map<string, ReturnType<typeof deferred<DueAnswer>>>();
+    mockApi({
+      dueRows: (url) => {
+        const offset = url.searchParams.get("offset") ?? "0";
+        if (offset === "0")
+          return dueResponse({ total: 250, rows: [row({ name: "Page one" })] });
+        const answer = deferred<DueAnswer>();
+        pages.set(offset, answer);
+        return answer.promise;
+      },
+    });
+    render(<LastReviewedPage />);
+    await screen.findByRole("row", { name: /Page one/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
+    expect(screen.getByText("Page 2 of 3 · 250 rows")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => {
+      expect(pages.has("200")).toBe(true);
+    });
+    pages
+      .get("200")
+      ?.resolve(
+        dueResponse({ total: 250, rows: [row({ name: "Page three" })] }),
+      );
+    await screen.findByRole("row", { name: /Page three/ });
+    pages
+      .get("100")
+      ?.resolve(dueResponse({ total: 250, rows: [row({ name: "Page two" })] }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("row", { name: /Page two/ })).toBeNull();
+    expect(screen.getByRole("row", { name: /Page three/ })).toBeTruthy();
+  });
+
+  it("ignores a cancelled request that fails late", async () => {
+    const slow = deferred<DueAnswer>();
+    mockApi({
+      dueRows: (url) =>
+        url.searchParams.get("sortBy") === "name"
+          ? dueResponse({ total: 1, rows: [row({ name: "Sorted" })] })
+          : slow.promise,
+    });
+    render(<LastReviewedPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    await screen.findByRole("row", { name: /Sorted/ });
+    slow.resolve(500);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("row", { name: /Sorted/ })).toBeTruthy();
+  });
+
+  it("keeps the heading and page bar after a page fails to load", async () => {
+    mockApi({
+      dueRows: (url) =>
+        url.searchParams.get("offset") === "100"
+          ? 500
+          : dueResponse({ total: 250, rows: [row({})] }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByText("Page 1 of 3 · 250 rows");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Previous" })
+        .disabled,
+    ).toBe(false);
+  });
+});
+
+describe("LastReviewedPage hydration", () => {
+  it("asks for the list once, for the URL's view, when the prerendered page hydrates", async () => {
+    setUrl("?org=5");
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+    });
+    const { renderToString } = await import("react-dom/server");
+    const { hydrateRoot } = await import("react-dom/client");
+    const { act } = await import("@testing-library/react");
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<LastReviewedPage />);
+    document.body.appendChild(container);
+    let root: ReturnType<typeof hydrateRoot> | undefined;
+    await act(async () => {
+      root = hydrateRoot(container, <LastReviewedPage />);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(lastDueQuery().orgId).toBe("5");
+    });
+    const dueCalls = fetchMock.mock.calls.filter((call) =>
+      String(call[0]).includes("/v1/last-reviewed"),
+    );
+    expect(dueCalls).toHaveLength(1);
+    act(() => root?.unmount());
+    container.remove();
   });
 });

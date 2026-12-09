@@ -57,6 +57,13 @@ describe("headingText", () => {
 });
 
 describe("localDateString", () => {
+  it("uses the local date where it differs from the UTC date", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    expect(localDateString(new Date("2027-03-02T05:30:00Z"))).toBe(
+      "2027-03-01",
+    );
+  });
+
   it("uses the viewer's local calendar date", () => {
     expect(localDateString(new Date(2027, 2, 2, 0, 30))).toBe("2027-03-02");
     expect(localDateString(new Date(2026, 11, 31, 23, 59))).toBe("2026-12-31");

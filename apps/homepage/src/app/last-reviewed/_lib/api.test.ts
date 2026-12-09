@@ -112,6 +112,25 @@ describe("fetchDueRows", () => {
     expect(seenSignal?.aborted).toBe(true);
   });
 
+  it("aborts a response whose body stalls past ten seconds", async () => {
+    vi.useFakeTimers();
+    let seenSignal: AbortSignal | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        seenSignal = init.signal ?? undefined;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => new Promise(() => undefined),
+        });
+      }),
+    );
+    void fetchDueRows(DEFAULT_VIEW);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(seenSignal?.aborted).toBe(true);
+  });
+
   it("aborts when the caller's signal fires", async () => {
     let seenSignal: AbortSignal | undefined;
     vi.stubGlobal(
@@ -154,6 +173,9 @@ describe("searchOrgs", () => {
     expect(url.pathname).toBe("/v1/org");
     expect(url.searchParams.get("searchTerm")).toBe("Boo & co");
     expect(url.searchParams.get("pageSize")).toBe("20");
+    expect(JSON.parse(url.searchParams.get("sorting") ?? "null")).toEqual([
+      { id: "name", desc: false },
+    ]);
     expect(url.searchParams.getAll("orgTypes")).toEqual([
       "ao",
       "region",

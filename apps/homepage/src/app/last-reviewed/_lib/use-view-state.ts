@@ -17,14 +17,24 @@ function subscribe(onChange: () => void): () => void {
 }
 
 const getSearch = () => window.location.search;
-// The static export prerenders the default view; the browser then reads the
-// URL's view after hydration.
-const getServerSearch = () => "";
+// The static export prerenders with no URL; null tells the page the URL hasn't
+// been read yet, so it doesn't fetch a default view it's about to replace.
+const getServerSearch = () => null;
 
-/** The view in the URL, and a setter that writes a new view back to it. */
-export function useViewState(): [ViewState, (next: ViewState) => void] {
-  const search = useSyncExternalStore(subscribe, getSearch, getServerSearch);
-  const view = useMemo(() => parseViewState(search), [search]);
+/**
+ * The view in the URL (null until the browser has read it), and a setter that
+ * writes a new view back to the URL.
+ */
+export function useViewState(): [ViewState | null, (next: ViewState) => void] {
+  const search = useSyncExternalStore<string | null>(
+    subscribe,
+    getSearch,
+    getServerSearch,
+  );
+  const view = useMemo(
+    () => (search == null ? null : parseViewState(search)),
+    [search],
+  );
   const setView = useCallback((next: ViewState) => {
     const query = viewStateQuery(next);
     window.history.replaceState(null, "", query || window.location.pathname);

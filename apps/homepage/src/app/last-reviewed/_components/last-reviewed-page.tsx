@@ -15,7 +15,7 @@ import {
   orgOptionLabel,
   typeLabel,
 } from "../_lib/display";
-import { viewStateQuery } from "../_lib/url-state";
+import { DEFAULT_VIEW, viewStateQuery } from "../_lib/url-state";
 import { useViewState } from "../_lib/use-view-state";
 import { OrgPicker } from "./org-picker";
 
@@ -32,33 +32,61 @@ type Loaded =
   | { query: string; status: "error" };
 
 /** An org-name lookup for a shared `?org=` link. */
-interface OrgLookup {
-  id: number;
-  org: OrgOption | null;
+type OrgLookup =
+  | { id: number; status: "found"; org: OrgOption }
+  | { id: number; status: "missing" | "failed" };
+
+function lookupLabel(lookup: OrgLookup): string {
+  if (lookup.status === "found") return orgOptionLabel(lookup.org);
+  if (lookup.status === "failed") return `Org ${lookup.id} (name unavailable)`;
+  return `Org ${lookup.id}`;
+}
+
+function pageCountOf(total: number): number {
+  return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
 
 export function LastReviewedPage() {
-  const [view, setView] = useViewState();
-  const query = viewStateQuery(view);
+  const [urlView, setView] = useViewState();
+  // Until the URL is read (the prerender and first hydration), show the default
+  // view but fetch nothing.
+  const view = urlView ?? DEFAULT_VIEW;
+  const query = urlView ? viewStateQuery(urlView) : null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // The heading and page controls keep the last good answer while another page
+  // loads or after one fails, so they don't vanish.
+  const [lastData, setLastData] = useState<DueRowsResponse | null>(null);
   const [picked, setPicked] = useState<OrgOption | null>(null);
   const [lookup, setLookup] = useState<OrgLookup | null>(null);
 
   useEffect(() => {
+    if (urlView == null || query == null) return;
     const controller = new AbortController();
-    fetchDueRows(view, controller.signal).then(
+    fetchDueRows(urlView, controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted)
-          setLoaded({ query, status: "ok", data });
+        if (controller.signal.aborted) return;
+        setLoaded({ query, status: "ok", data });
+        setLastData(data);
       },
       () => {
         if (!controller.signal.aborted) setLoaded({ query, status: "error" });
       },
     );
     return () => controller.abort();
-    // `query` changes exactly when `view` does.
+    // `query` changes exactly when `urlView` does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
+
+  const current = query != null && loaded?.query === query ? loaded : null;
+  const data = current?.status === "ok" ? current.data : null;
+
+  // A shared link can name a page past the end once rows get reviewed: move
+  // to the last page that has rows.
+  useEffect(() => {
+    if (!urlView || !data || data.total === 0) return;
+    const last = pageCountOf(data.total);
+    if (urlView.page > last) setView({ ...urlView, page: last });
+  }, [data, urlView, setView]);
 
   const orgId = view.orgId;
   const needsLookup = orgId != null && picked?.id !== orgId;
@@ -66,9 +94,15 @@ export function LastReviewedPage() {
     if (!needsLookup) return;
     const controller = new AbortController();
     fetchOrgOption(orgId, controller.signal).then(
-      (org) => setLookup({ id: orgId, org }),
+      (org) =>
+        setLookup(
+          org
+            ? { id: orgId, status: "found", org }
+            : { id: orgId, status: "missing" },
+        ),
       () => {
-        if (!controller.signal.aborted) setLookup({ id: orgId, org: null });
+        if (!controller.signal.aborted)
+          setLookup({ id: orgId, status: "failed" });
       },
     );
     return () => controller.abort();
@@ -81,19 +115,10 @@ export function LastReviewedPage() {
       : picked?.id === orgId
         ? orgOptionLabel(picked)
         : lookup?.id === orgId
-          ? lookup.org
-            ? orgOptionLabel(lookup.org)
-            : `Org ${orgId}`
+          ? lookupLabel(lookup)
           : undefined;
 
-  const current = loaded?.query === query ? loaded : null;
-  const data = current?.status === "ok" ? current.data : null;
-  // The heading and page controls keep the last answer while the next page
-  // loads, so they don't flash away on every click.
-  const lastData = loaded?.status === "ok" ? loaded.data : null;
-  const pageCount = lastData
-    ? Math.max(1, Math.ceil(lastData.total / PAGE_SIZE))
-    : 1;
+  const pageCount = lastData ? pageCountOf(lastData.total) : 1;
 
   function update(change: Partial<ViewState>) {
     setView({ ...view, page: 1, ...change });
@@ -130,6 +155,7 @@ export function LastReviewedPage() {
           <input
             type="checkbox"
             checked={view.includeDescendants}
+            disabled={view.orgId == null}
             onChange={(e) => update({ includeDescendants: e.target.checked })}
           />
           Include sub-orgs
@@ -218,7 +244,7 @@ export function LastReviewedPage() {
             Couldn&apos;t load the list. Try again later.
           </p>
         )}
-        {data?.rows.length === 0 && (
+        {data?.total === 0 && (
           <p className="px-4 py-6 text-muted-foreground">
             Nothing here is due for review.
           </p>

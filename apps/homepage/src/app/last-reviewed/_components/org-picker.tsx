@@ -22,8 +22,8 @@ interface OrgPickerProps {
 }
 
 /**
- * Searches orgs by name. The API's signed-out org list holds only active orgs
- * in active branches, so only those can be picked.
+ * Searches orgs by name or description. The API's signed-out org list holds
+ * only active orgs in active branches, so only those can be picked.
  */
 export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
   const inputId = useId();

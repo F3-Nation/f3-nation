@@ -69,8 +69,9 @@ export function fetchDueRows(
 }
 
 /**
- * Orgs of every type whose name matches `term`. Signed-out reads of the org
- * list return only active orgs in active branches.
+ * Orgs of every type whose name or description matches `term`, sorted by
+ * name. Signed-out reads of the org list return only active orgs in active
+ * branches.
  */
 export async function searchOrgs(
   term: string,
@@ -79,6 +80,9 @@ export async function searchOrgs(
   const params = new URLSearchParams({ searchTerm: term });
   for (const type of OrgType) params.append("orgTypes", type);
   params.set("pageSize", String(ORG_SEARCH_LIMIT));
+  // Without a sort the API returns the newest orgs first, which can push an
+  // older region past the first page of matches.
+  params.set("sorting", JSON.stringify([{ id: "name", desc: false }]));
   const data = await apiGet<{ orgs: OrgOption[] }>("/org", params, signal);
   return data.orgs.map(({ id, name, orgType }) => ({ id, name, orgType }));
 }

@@ -153,10 +153,11 @@ The homepage page needs no sign-in and reads `GET /v1/last-reviewed` from the
 browser. Its table shows each row's name, type (the org type, "Location" or
 "Event"), owning org and last review date ("Never" when there is none), with
 an "Inactive branch" badge for `inInactiveBranch` and a "Private" badge for
-`isPrivate`. It shows 100 rows a page with the total. Its org picker searches
-the signed-out org list, so it offers only active orgs in active branches; no
-org picked means the whole nation. "Include sub-orgs" starts on and "Hide
-inactive branches" starts off. The org, both toggles, the sort and the page
+`isPrivate`. It shows 100 rows a page with the total, and a link to a page
+past the end moves to the last page. Its org picker searches the signed-out
+org list by name or description, so it offers only active orgs in active
+branches; no org picked means the whole nation. "Include sub-orgs" starts on,
+and applies only when an org is picked; "Hide inactive branches" starts off. The org, both toggles, the sort and the page
 are kept in the URL as `org`, `subs`, `hideInactive`, `sort`, `dir` and
 `page`, each left out at its default.
 
@@ -170,10 +171,10 @@ are kept in the URL as `org`, `subs`, `hideInactive`, `sort`, `dir` and
 - **AC-21** — GIVEN "Hide inactive branches" is checked WHEN the page loads
   THEN it asks for `hideInactiveBranches=true`, and no row shows the
   "Inactive branch" badge.
-- **AC-22** — GIVEN a click on a column header WHEN the page reloads THEN it
-  asks for that column's `sortBy` ascending, and a second click asks for it
-  descending; reloading the page's URL restores the org, both toggles, the
-  sort and the page.
+- **AC-22** — GIVEN a click on a column header WHEN the page refetches THEN it
+  asks for that column's `sortBy` ascending, or descending when that column is
+  already sorted ascending; reloading the page's URL restores the org, both
+  toggles, the sort and the page.
 - **AC-23** — GIVEN a row WHEN it is shown THEN its name links to the admin
   list page for its type: an org to its org type's page
   (`orgTypeDisplay[type].routeSegment`), a location to `/locations` and an
