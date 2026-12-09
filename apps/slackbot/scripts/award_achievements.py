@@ -213,9 +213,10 @@ def _compute_all_period_metrics(
     )
     rows = [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
     if cadence == "weekly":
-        # Weeks are ISO week numbers keyed by calendar year. Drops weeks past the current ISO week, such as
-        # early-January days in the previous ISO year's last week. When late December falls in the next ISO
-        # year's week 1, this keeps only week 1 and counts those days with early January's.
+        # Weeks are ISO week numbers keyed by calendar year; weeks past the current ISO week are dropped.
+        # Early-January days in the previous ISO year's last week are dropped until the run date reaches that
+        # week number, then counted with late December's week of the same number. When late December falls in
+        # the next ISO year's week 1, this keeps only week 1 and counts those days with early January's.
         rows = [r for r in rows if 1 <= r[2] <= today.isocalendar().week]
     return rows
 
@@ -757,8 +758,8 @@ def main(argv=None):
         "--today", type=str, help="Override today's date (YYYY-MM-DD, UTC) for backfilling / testing", default=None
     )
     args = parser.parse_args(argv)
-    # The hourly runner sets up logging for its jobs; a standalone run needs INFO on stderr to show
-    # each region's delivery counts. A no-op when the root logger already has a handler.
+    # A command-line run needs INFO on stderr to show each region's delivery counts. A no-op when the
+    # root logger already has a handler.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     run(
         achievement_id=args.achievement_id,

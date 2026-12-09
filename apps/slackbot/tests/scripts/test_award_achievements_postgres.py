@@ -161,7 +161,7 @@ def test_qs_count_only_q_attendance(session):
     add_event(session, 1, date(2026, 1, 5), {Q: Attendance_Type.q, PAX: Attendance_Type.co_q})
     add_event(session, 2, date(2026, 1, 6), {Q: Attendance_Type.q})
 
-    assert awards(session, achievement(session, threshold_type="qs", threshold=2)) == {(Q, 2026, 1, 2)}
+    assert awards(session, achievement(session, threshold_type="qs", threshold=1)) == {(Q, 2026, 1, 2)}
 
 
 def test_unique_aos_count_distinct_aos_but_not_region_events(session):
@@ -175,10 +175,10 @@ def test_unique_aos_count_distinct_aos_but_not_region_events(session):
 
 def test_posts_at_ao_count_only_the_filtered_ao(session):
     add_event(session, 1, date(2026, 1, 5), PAX_ONLY)
-    add_event(session, 2, date(2026, 1, 6), PAX_ONLY, org_id=OTHER_AO_ID)
+    add_event(session, 2, date(2026, 2, 6), PAX_ONLY, org_id=OTHER_AO_ID)
     record = achievement(session, threshold_type="posts_at_ao", filters={"include": [{"ao_org_id": OTHER_AO_ID}]})
 
-    assert awards(session, record) == {(PAX, 2026, 1, 1)}
+    assert awards(session, record) == {(PAX, 2026, 2, 1)}
 
 
 @pytest.mark.parametrize(
@@ -197,9 +197,34 @@ def test_posts_at_ao_count_only_the_filtered_ao(session):
 )
 def test_filters_keep_only_the_matching_event(session, filters):
     add_event(session, 1, date(2026, 1, 5), PAX_ONLY)
-    add_event(session, 2, date(2026, 1, 6), PAX_ONLY, org_id=OTHER_AO_ID, type_ids=(COFFEETERIA,), tag_ids=(TAG_ID,))
+    add_event(session, 2, date(2026, 2, 6), PAX_ONLY, org_id=OTHER_AO_ID, type_ids=(COFFEETERIA,), tag_ids=(TAG_ID,))
 
     assert awards(session, achievement(session, filters=filters)) == {(PAX, 2026, 1, 1)}
+
+
+def test_weekly_drops_early_january_days_in_the_previous_iso_year(session):
+    add_event(session, 1, date(2027, 1, 1), PAX_ONLY)  # ISO 2026-W53
+    add_event(session, 2, date(2027, 1, 5), PAX_ONLY)  # ISO 2027-W01
+
+    record = achievement(session, cadence="weekly")
+    assert awards(session, record, today=date(2027, 1, 10)) == {(PAX, 2027, 1, 1)}
+
+
+def test_every_key_in_a_clause_must_match(session):
+    add_event(session, 1, date(2026, 1, 5), PAX_ONLY, tag_ids=(TAG_ID,))
+    add_event(session, 2, date(2026, 2, 5), PAX_ONLY)
+    filters = {"include": [{"event_category": ["first_f"], "event_tag_id": [TAG_ID]}]}
+
+    assert awards(session, achievement(session, filters=filters)) == {(PAX, 2026, 1, 1)}
+
+
+def test_an_event_matching_any_exclude_clause_is_dropped(session):
+    add_event(session, 1, date(2026, 1, 5), PAX_ONLY, tag_ids=(TAG_ID,))
+    add_event(session, 2, date(2026, 2, 5), PAX_ONLY, org_id=OTHER_AO_ID)
+    add_event(session, 3, date(2026, 3, 5), PAX_ONLY)
+    filters = {"exclude": [{"event_tag_id": [TAG_ID]}, {"ao_org_id": OTHER_AO_ID}]}
+
+    assert awards(session, achievement(session, filters=filters)) == {(PAX, 2026, 3, 1)}
 
 
 def test_include_clauses_must_all_match(session):
