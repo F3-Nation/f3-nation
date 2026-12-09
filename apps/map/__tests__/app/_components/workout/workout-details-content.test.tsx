@@ -113,6 +113,9 @@ const locationEvent = (
   aoLogo: null,
   aoWebsite: null,
   aoName: "Alpha AO",
+  recurrencePattern: null,
+  recurrenceInterval: null,
+  indexWithinInterval: null,
   ...overrides,
 });
 
@@ -346,6 +349,9 @@ describe("WorkoutDetailsContent event resolution", () => {
     expect(
       screen.getByText("Some schedule changes may not be showing"),
     ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
   });
 
   it("shows no such notice once the schedule-change list loads", () => {
@@ -1232,6 +1238,72 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(ics.find((l) => l.startsWith("URL:"))).toMatch(
       /\?locationId=10&eventId=-50$/,
     );
+  });
+
+  it("shows an end date only on the schedule that has one", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T15:00:00Z"));
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        roost(1, "tuesday"),
+        roost(2, "thursday"),
+        { ...roost(4, "saturday"), endDate: "2026-12-15" },
+      ]),
+    });
+    try {
+      renderPanel(1);
+      const label = screen.getByText("Through Dec 15, 2026");
+      expect(label.previousElementSibling?.textContent).toContain("SA");
+      expect(screen.getAllByText("Through Dec 15, 2026")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a different workout, another AO and a one-off out of the calendar file", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        roost(1, "tuesday"),
+        roost(2, "thursday"),
+        { ...roost(4, "saturday"), startTime: "0630", endTime: "0730" },
+        locationEvent({
+          id: 5,
+          name: "Havoc",
+          dayOfWeek: "monday",
+          aoName: "The Roost",
+          startTime: "0515",
+          endTime: "0600",
+        }),
+        locationEvent({
+          id: 6,
+          name: "The Roost",
+          dayOfWeek: "wednesday",
+          aoName: "Other AO",
+          startTime: "0515",
+          endTime: "0600",
+        }),
+        locationEvent({
+          id: -7,
+          name: "The Roost",
+          dayOfWeek: "friday",
+          aoName: "The Roost",
+          startTime: "0515",
+          endTime: "0600",
+        }),
+      ]),
+    });
+    renderPanel(1);
+    const ics = await downloadedIcs();
+    expect(ics.filter((line) => line.startsWith("RRULE"))).toEqual([
+      "RRULE:FREQ=WEEKLY;BYDAY=TU,TH",
+      "RRULE:FREQ=WEEKLY;BYDAY=SA",
+    ]);
+    expect(ics.join("\n")).not.toContain("Havoc");
+    expect(screen.getByText("TUE / THU · 5:15–6:00 AM")).toBeTruthy();
+    expect(screen.getByText("SAT · 6:30–7:30 AM")).toBeTruthy();
+    expect(screen.queryByText("MON · 5:15–6:00 AM")).toBeNull();
+    expect(screen.queryByText("WED · 5:15–6:00 AM")).toBeNull();
+    expect(screen.queryByText("FRI · 5:15–6:00 AM")).toBeNull();
   });
 
   it("offers no calendar file for a selected date that is closed", () => {

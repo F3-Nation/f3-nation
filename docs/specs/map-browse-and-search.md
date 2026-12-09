@@ -39,21 +39,24 @@ city X" to "this workout, this address, this time" in a few interactions.
 - **AC-1** — GIVEN an anonymous visitor WHEN the map app loads THEN the map
   renders (`data-testid="map"`) with workout pins/clusters visible at the
   default view, with no sign-in prompt or auth redirect.
-- **AC-2** — GIVEN the map is loaded THEN the search box's placeholder reads
-  "City, zip, or AO name" and its accessible name carries the live workout
-  count ("Search N free, peer-led workouts", falling back to "5000+" until
-  loaded).
+- **AC-2** — GIVEN the map is loaded at 768px wide and up THEN the search
+  box's placeholder reads "City, zip, or AO name" and its accessible name
+  carries the live workout count ("Search N free, peer-led workouts", falling
+  back to "5000+" until loaded).
 - **AC-3** — GIVEN a zoomed-out view with a cluster bubble showing a count
   WHEN the user clicks the cluster THEN the map zooms toward its contents and
   the cluster splits into smaller clusters or individual pins.
 
 - **AC-21** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
-  a workout there has an upcoming change); from zoom 12 up each pin shows its
-  workout days once each in week order ("Tu Th Sa"), a day in its status
-  color when it has one, and the location open in the panel is outlined and
-  raised. Clustering stops one zoom earlier (11), so locations show as their
-  own pins before the labels appear.
+  a workout there has an upcoming change); from zoom 12 up each pin whose
+  label fits without covering another shows its workout days once each in
+  week order ("Tu Th Sa"), a day in its status color when it has one, and the
+  location open in the panel is outlined and raised. The open location's
+  label is placed first; a pin whose label would overlap one already placed
+  stays plain until the map is zoomed in further. Clustering runs through
+  zoom 11, so locations come apart into their own pins at zoom 12, the same
+  zoom their day labels appear.
 
 ### Search
 

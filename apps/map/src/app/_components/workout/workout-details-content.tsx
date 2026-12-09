@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useCallback, useEffect, useMemo } from "react";
+import { Fragment, useCallback, useEffect, useMemo } from "react";
 import {
   ArrowRight,
   CalendarPlus,
@@ -103,6 +103,9 @@ export function createWorkoutEventFromInstance(
     aoLogo: instance.aoLogo,
     aoWebsite: null,
     aoName: instance.aoName,
+    recurrencePattern: null,
+    recurrenceInterval: null,
+    indexWithinInterval: null,
   };
 }
 
@@ -280,6 +283,10 @@ export const WorkoutDetailsContent = ({
       aoName: parentEvent.aos[0]?.aoName ?? null,
       aoLogo: null,
       aoWebsite: null,
+      // byId does not carry cadence; a missing series is filed as weekly.
+      recurrencePattern: null,
+      recurrenceInterval: null,
+      indexWithinInterval: null,
     };
   }, [selectedEventId, displayedEvents, parentEventResponse]);
 
@@ -380,11 +387,6 @@ export const WorkoutDetailsContent = ({
     [location, borrowsLocationAo],
   );
 
-  const endDateLabel = useMemo(
-    () => getEndDateLabel(event?.endDate),
-    [event?.endDate],
-  );
-
   const workoutGroups = useMemo(
     () => groupLocationWorkouts(displayedEvents, dayjs().format("YYYY-MM-DD")),
     [displayedEvents],
@@ -474,8 +476,8 @@ export const WorkoutDetailsContent = ({
     };
     const startTime = selectedInstance?.startTime ?? event.startTime;
     // A selected date is that one date at its own time and place. Otherwise
-    // every schedule the banner shows repeats weekly, minus the known
-    // closures and with every other known change on its own date.
+    // every schedule the banner shows repeats on its own cadence, minus the
+    // known closures and with every other known change on its own date.
     const workouts: IcsWorkout[] = selectedInstance
       ? startTime
         ? [
@@ -510,6 +512,9 @@ export const WorkoutDetailsContent = ({
               startDate: first.startDate,
               endDate: first.endDate,
               oneOff: first.id < 0,
+              recurrencePattern: first.recurrencePattern,
+              recurrenceInterval: first.recurrenceInterval,
+              indexWithinInterval: first.indexWithinInterval,
               // Every change the map knows of: the next 30 days, the span
               // the upcoming-instance list covers.
               exceptions: changes.map((i) => ({
@@ -641,20 +646,23 @@ export const WorkoutDetailsContent = ({
         <div className="flex flex-col items-start gap-1">
           {bannerGroups.map((group, index) => {
             const text = formatScheduleBanner(group);
-            return text ? (
-              <span
-                key={index}
-                className="bg-primary px-3 py-1 text-[11px] font-bold tracking-wider text-primary-foreground uppercase [clip-path:polygon(6px_0,100%_0,calc(100%-6px)_100%,0_100%)]"
-              >
-                {text}
-              </span>
-            ) : null;
+            const endDateLabel = getEndDateLabel(group.events[0]?.endDate);
+            if (!text && !endDateLabel) return null;
+            return (
+              <Fragment key={index}>
+                {text ? (
+                  <span className="bg-primary px-3 py-1 text-[11px] font-bold tracking-wider text-primary-foreground uppercase [clip-path:polygon(6px_0,100%_0,calc(100%-6px)_100%,0_100%)]">
+                    {text}
+                  </span>
+                ) : null}
+                {endDateLabel ? (
+                  <span className="text-xs text-muted-foreground">
+                    {endDateLabel}
+                  </span>
+                ) : null}
+              </Fragment>
+            );
           })}
-          {endDateLabel ? (
-            <span className="text-xs text-muted-foreground">
-              {endDateLabel}
-            </span>
-          ) : null}
           {statusTag ? (
             <StatusTagBadge tag={statusTag} className="mt-1" />
           ) : null}
@@ -690,6 +698,7 @@ export const WorkoutDetailsContent = ({
           </Link>
           {/* A closed date has nothing to put on a calendar. */}
           {event?.startTime &&
+          !isUpcomingInstancesError &&
           selectedInstance?.seriesException !== "closed" ? (
             <IconButton label="Add to calendar" onClick={onAddToCalendar}>
               <CalendarPlus aria-hidden className="size-4" />

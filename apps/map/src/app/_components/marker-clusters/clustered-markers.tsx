@@ -12,6 +12,7 @@ import { getClusterFeatureKey } from "~/utils/get-cluster-feature-key";
 import { getGeojson } from "~/utils/get-geojson";
 import { getMapPosForLeaves } from "~/utils/get-map-pos-for-leaves";
 import { labeledPinIds } from "~/utils/label-collisions";
+import { useTouchDevice } from "~/utils/touch-device-provider";
 import { useSupercluster } from "~/utils/hooks/use-supercluster";
 import { mapStore } from "~/utils/store/map";
 import { selectedItemStore } from "~/utils/store/selected-item";
@@ -47,6 +48,7 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
   const { filteredLocationMarkers } = useFilteredMapResults();
   const selectedLocationId = selectedItemStore.use.locationId();
   const panelLocationId = selectedItemStore.use.panelLocationId();
+  const { isTouchDevice } = useTouchDevice();
 
   // Pins whose day label fits without covering another label. The rest stay
   // plain pins until the map is zoomed in far enough.
@@ -57,6 +59,9 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
       locationMarkers: filteredLocationMarkers ?? [],
       // The open location's label outranks a hovered one that would cover it.
       pinnedIds: [panelLocationId, selectedLocationId],
+      // Drawn raised in FeatureMarker: the open pin, and on touch the
+      // selected one. A desktop hover keeps a plain box.
+      raisedIds: [panelLocationId, isTouchDevice ? selectedLocationId : null],
       zoom,
     });
   }, [
@@ -65,6 +70,7 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
     filteredLocationMarkers,
     selectedLocationId,
     panelLocationId,
+    isTouchDevice,
     zoom,
   ]);
   const handleClusterClick = useCallback(

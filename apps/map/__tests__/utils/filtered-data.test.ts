@@ -96,6 +96,10 @@ describe("activeFilterCount", () => {
     ).toBe(3);
   });
 
+  it("counts Evening on its own", () => {
+    expect(activeFilterCount({ ...initialFilterState, pm: true })).toBe(1);
+  });
+
   it("counts This weekend and a start-time cutoff", () => {
     expect(activeFilterCount({ ...initialFilterState, weekend: true })).toBe(1);
     expect(

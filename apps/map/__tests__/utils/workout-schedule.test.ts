@@ -110,6 +110,52 @@ describe("groupLocationWorkouts", () => {
     ]);
     expect(groups.map((g) => g.id)).toEqual([-5, -6]);
   });
+
+  it("keeps series apart when the name, AO, end time or types differ", () => {
+    const apart = (overrides: Partial<GroupableEvent>) =>
+      groupLocationWorkouts([
+        event({ id: 1 }),
+        event({ id: 2, dayOfWeek: "thursday", ...overrides }),
+      ]);
+    expect(apart({ name: "Havoc" })).toHaveLength(2);
+    expect(apart({ aoName: "Havoc" })).toHaveLength(2);
+    expect(apart({ endTime: "0630" })).toHaveLength(2);
+    expect(apart({ eventTypes: [{ id: 2, name: "Ruck" }] })).toHaveLength(2);
+  });
+
+  it("folds the same types whatever order they are listed in", () => {
+    const groups = groupLocationWorkouts([
+      event({
+        id: 1,
+        eventTypes: [
+          { id: 2, name: "Ruck" },
+          { id: 1, name: "Bootcamp" },
+        ],
+      }),
+      event({
+        id: 2,
+        dayOfWeek: "thursday",
+        eventTypes: [
+          { id: 1, name: "Bootcamp" },
+          { id: 2, name: "Ruck" },
+        ],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+  });
+
+  it("keeps a weekly series apart from a monthly one at the same time", () => {
+    const groups = groupLocationWorkouts([
+      event({ id: 1, recurrencePattern: "weekly" }),
+      event({
+        id: 2,
+        dayOfWeek: "saturday",
+        recurrencePattern: "monthly",
+        indexWithinInterval: 1,
+      }),
+    ]);
+    expect(groups).toHaveLength(2);
+  });
 });
 
 describe("buildWorkoutIcs", () => {
@@ -371,6 +417,72 @@ describe("buildWorkoutIcs", () => {
     );
     expect(out).toContain("DTSTART:20261119T233000");
     expect(out).toContain("DTEND:20261120T003000");
+  });
+
+  it("repeats every other week and on the first Saturday of the month", () => {
+    const biweekly = lines(
+      buildWorkoutIcs(
+        { ...workout, recurrencePattern: "weekly", recurrenceInterval: 2 },
+        "2026-11-18",
+      ),
+    );
+    expect(biweekly).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH");
+    const monthly = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          days: ["saturday"],
+          recurrencePattern: "monthly",
+          indexWithinInterval: 1,
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(monthly).toContain("RRULE:FREQ=MONTHLY;BYDAY=1SA");
+  });
+
+  it("drops a carriage return so a note cannot start a new property, and folds long lines", () => {
+    const description = `${"Meet at the usual spot. ".repeat(20)}Bring water.`;
+    const ics = buildWorkoutIcs(
+      { ...workout, name: "Bootcamp\rBEGIN:VALARM", description },
+      "2026-11-18",
+    );
+    const physical = ics.split("\r\n").filter((line) => line.length > 0);
+    expect(physical.some((line) => line.startsWith("BEGIN:VALARM"))).toBe(
+      false,
+    );
+    for (const line of physical) {
+      expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    }
+    const unfolded = ics.replaceAll("\r\n ", "");
+    expect(unfolded).toContain(`DESCRIPTION:${description}`);
+  });
+
+  it("does not attach a change that falls outside the rule's dates", () => {
+    const afterEnd = buildWorkoutIcs(
+      {
+        ...workout,
+        endDate: "2026-11-30",
+        exceptions: [
+          change("2026-12-03", { startTime: "0700" }),
+          change("2026-12-01", { closed: true }),
+        ],
+      },
+      "2026-11-18",
+    );
+    expect(afterEnd).toContain("DTSTART:20261203T070000");
+    expect(afterEnd).not.toContain("RECURRENCE-ID:");
+    expect(afterEnd).not.toContain("EXDATE:20261201");
+
+    const beforeFirst = buildWorkoutIcs(
+      {
+        ...workout,
+        exceptions: [change("2026-11-17", { startTime: "0700" })],
+      },
+      "2026-11-18",
+    );
+    expect(beforeFirst).toContain("DTSTART:20261117T070000");
+    expect(beforeFirst).not.toContain("RECURRENCE-ID:");
   });
 });
 

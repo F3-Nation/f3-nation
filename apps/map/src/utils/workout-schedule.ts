@@ -1,4 +1,4 @@
-import type { DayOfWeek } from "@acme/shared/app/enums";
+import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 
 import { formatStartTime, STRIP_DAYS } from "~/utils/ao-schedule-summary";
 
@@ -42,6 +42,18 @@ export interface GroupableEvent {
   /** The series' first date (every series has one) and last, if any. */
   startDate?: string | null;
   endDate?: string | null;
+  /**
+   * How the series repeats. Missing or null means every week, which is what
+   * a series stored without a cadence is.
+   */
+  recurrencePattern?: EventCadence | null;
+  /** Weeks or months between occurrences. Missing or null means 1. */
+  recurrenceInterval?: number | null;
+  /**
+   * Which weekday of the month, for a monthly series: 1 is the first, 0 is
+   * the last. Ignored for a weekly series.
+   */
+  indexWithinInterval?: number | null;
 }
 
 export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
@@ -61,10 +73,11 @@ export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
 
 /**
  * Folds a location's workouts into what a visitor thinks of as one workout:
- * the same name, AO, time and types on several days ("Tuesday / Thursday ·
- * 5:15–6:00 AM"). Series that end on different dates, or start on different
- * dates after `today`, stay apart, so one calendar rule never carries another
- * day's bounds. A start on or before `today` is ignored: every series has
+ * the same name, AO, time, types and cadence on several days ("Tuesday /
+ * Thursday · 5:15–6:00 AM"). Series that end on different dates, start on
+ * different dates after `today`, or repeat on a different cadence stay apart,
+ * so one calendar rule never carries another day's bounds or a monthly
+ * series' dates. A start on or before `today` is ignored: every series has
  * one (its creation date), and past ones don't change what happens next.
  * Without `today` start dates are ignored. One-off instances (negative ids)
  * always stand alone.
@@ -79,6 +92,7 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
       today && event.startDate && event.startDate > today
         ? event.startDate
         : null;
+    const pattern = event.recurrencePattern ?? "weekly";
     const key =
       event.id < 0
         ? `instance:${event.id}`
@@ -90,6 +104,9 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
             event.eventTypes.map((t) => t.id).sort((a, b) => a - b),
             startDate,
             event.endDate ?? null,
+            pattern,
+            event.recurrenceInterval ?? 1,
+            pattern === "monthly" ? (event.indexWithinInterval ?? 1) : null,
           ]);
     const existing = groups.get(key);
     if (existing) {
@@ -159,13 +176,46 @@ const parseDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const isoDate = (date: Date) =>
   `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 
-/** Escapes text for an iCalendar TEXT value (RFC 5545 §3.3.11). */
+/**
+ * Escapes text for an iCalendar TEXT value (RFC 5545 §3.3.11). Line breaks
+ * become `\n`; other control characters are dropped so a note cannot smuggle
+ * a new property (a bare CR would).
+ */
 const icsText = (value: string) =>
   value
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
     .replace(/\\/g, "\\\\")
     .replace(/\n/g, "\\n")
     .replace(/,/g, "\\,")
     .replace(/;/g, "\\;");
+
+/**
+ * Folds a content line at 75 octets (RFC 5545 §3.1). Continuation lines start
+ * with a space, which counts toward their 75, and a multibyte character is
+ * never split.
+ */
+const foldIcsLine = (line: string) => {
+  const bytes = new TextEncoder().encode(line);
+  if (bytes.length <= 75) return line;
+  const parts: string[] = [];
+  let offset = 0;
+  let budget = 75;
+  const decoder = new TextDecoder();
+  while (offset < bytes.length) {
+    let end = Math.min(offset + budget, bytes.length);
+    while (end > offset && end < bytes.length) {
+      const byte = bytes[end];
+      if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+      end -= 1;
+    }
+    if (end === offset) end = Math.min(offset + budget, bytes.length);
+    parts.push(decoder.decode(bytes.subarray(offset, end)));
+    offset = end;
+    budget = 74;
+  }
+  return parts.join("\r\n ");
+};
 
 /** One date of a weekly workout that doesn't run as scheduled. */
 interface IcsException {
@@ -196,13 +246,20 @@ export interface IcsWorkout {
   location: string | null;
   description: string;
   url: string;
-  /** Every known change to a date of the weekly workout. */
+  /** Every known change to a date of the repeating workout. */
   exceptions?: readonly IcsException[];
+  /** Missing or null means every week. */
+  recurrencePattern?: EventCadence | null;
+  /** Missing, null, or 1 means every interval. Above 1 is every nth week or month. */
+  recurrenceInterval?: number | null;
+  /** Monthly only: 1 is the first weekday of the month, 0 is the last. */
+  indexWithinInterval?: number | null;
 }
 
 /**
- * A calendar file for one or more workouts: each a weekly RRULE on its days,
- * or a single event for a one-off. Known closures are left out of the rule
+ * A calendar file for one or more workouts: each an RRULE on its days (weekly,
+ * every nth week, or a weekday of the month), or a single event for a one-off.
+ * Known closures are left out of the rule
  * (EXDATE), and any other change (time, place, note) replaces its date's
  * occurrence (RECURRENCE-ID), so the file doesn't remind anyone to attend a
  * cancelled or moved workout. A change on a date the rule doesn't produce (a
@@ -222,7 +279,7 @@ export function buildWorkoutIcs(
     ...[workouts].flat().flatMap((workout) => workoutEvents(workout, today)),
     "END:VCALENDAR",
   ];
-  return `${lines.join("\r\n")}\r\n`;
+  return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
 }
 
 /**
@@ -240,6 +297,31 @@ const endMinutesOf = (
   }
   const end = minutes(endTime);
   return end < startMinutes ? end + 1440 : end;
+};
+
+/** 1 is the first weekday of the month; 0 is the last, which iCalendar writes as -1. */
+const monthIndex = (index: number | null | undefined) => {
+  if (index == null) return 1;
+  if (index === 0) return -1;
+  return index;
+};
+
+/** The repeating workout's RRULE, including an interval above 1 and a monthly weekday. */
+const rrule = (workout: IcsWorkout) => {
+  const until = workout.endDate
+    ? `;UNTIL=${workout.endDate.replace(/-/g, "")}T235959`
+    : "";
+  const interval =
+    workout.recurrenceInterval != null && workout.recurrenceInterval > 1
+      ? `;INTERVAL=${workout.recurrenceInterval}`
+      : "";
+  if (workout.recurrencePattern === "monthly") {
+    const n = monthIndex(workout.indexWithinInterval);
+    const byday = workout.days.map((d) => `${n}${ICS_DAY[d]}`).join(",");
+    return `RRULE:FREQ=MONTHLY;BYDAY=${byday}${interval}${until}`;
+  }
+  const byday = workout.days.map((d) => ICS_DAY[d]).join(",");
+  return `RRULE:FREQ=WEEKLY${interval};BYDAY=${byday}${until}`;
 };
 
 /** A workout's VEVENT lines: its schedule, then one per changed date. */
@@ -294,12 +376,7 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     (!workout.endDate || date <= workout.endDate) &&
     workout.days.some((d) => dayIndex(d) === parseDate(date).getUTCDay());
   if (repeats) {
-    const until = workout.endDate
-      ? `;UNTIL=${workout.endDate.replace(/-/g, "")}T235959`
-      : "";
-    lines.push(
-      `RRULE:FREQ=WEEKLY;BYDAY=${workout.days.map((d) => ICS_DAY[d]).join(",")}${until}`,
-    );
+    lines.push(rrule(workout));
   }
   const exceptions = repeats
     ? [...(workout.exceptions ?? [])].sort((a, b) =>

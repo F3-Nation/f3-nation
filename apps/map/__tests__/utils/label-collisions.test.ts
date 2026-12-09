@@ -94,7 +94,7 @@ describe("pickLabeledPins", () => {
     // fits beside the open one could drop on hover, ending the hover, which
     // brings it back: a flicker.
     const pins = (hoveredRank?: number) => [
-      { id: 1, lat: 35.2, lng: -80.8, segments: 7, pinRank: 0 },
+      { id: 1, lat: 35.2, lng: -80.8, segments: 7, pinRank: 0, raised: true },
       {
         id: 2,
         lat: 35.2,
@@ -112,7 +112,7 @@ describe("pickLabeledPins", () => {
     // so a 1-day label 115px away still touches it.
     const labeled = pickLabeledPins(
       [
-        { id: 1, lat: 35.2, lng: -80.8, segments: 7, pinRank: 0 },
+        { id: 1, lat: 35.2, lng: -80.8, segments: 7, pinRank: 0, raised: true },
         { id: 2, lat: 35.2, lng: -80.8 + 115 * PX, segments: 1 },
       ],
       12,
@@ -166,7 +166,18 @@ describe("labeledPinIds", () => {
     geometry: { coordinates: [lng, 35.2] },
     properties: {},
   });
-  const events = (id: number, days: ("monday" | "tuesday" | "friday")[]) => ({
+  const events = (
+    id: number,
+    days: readonly (
+      | "sunday"
+      | "monday"
+      | "tuesday"
+      | "wednesday"
+      | "thursday"
+      | "friday"
+      | "saturday"
+    )[],
+  ) => ({
     id,
     events: days.map((dayOfWeek, i) => ({
       id: id * 10 + i,
@@ -246,5 +257,40 @@ describe("labeledPinIds", () => {
       zoom: 12,
     });
     expect(labeled.size).toBe(0);
+  });
+
+  it("keeps a plain box for a hover when nothing is open", () => {
+    // 115px away fits beside a plain 7-day label and not beside a raised one.
+    const days = [
+      "sunday",
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday",
+      "saturday",
+    ] as const;
+    const labeled = labeledPinIds({
+      clusters: [point(1, -80.8), point(2, -80.8 + 115 * PX)],
+      modifiedLocationMarkers: {},
+      locationMarkers: [events(1, [...days]), events(2, ["monday"])],
+      pinnedIds: [null, 1],
+      raisedIds: [],
+      zoom: 12,
+    });
+    expect([...labeled].sort()).toEqual([1, 2]);
+  });
+
+  it("ignores a moved pin the current filters hide", () => {
+    // Pin 1 is moved onto pin 2 and ranked first, but it has no workouts, so
+    // it is not drawn and must not take pin 2's label.
+    const labeled = labeledPinIds({
+      clusters: [point(2, -80.8)],
+      modifiedLocationMarkers: { "1": { lat: 35.2, lng: -80.8 + 10 * PX } },
+      locationMarkers: [events(2, ["monday", "tuesday", "friday"])],
+      pinnedIds: [1],
+      zoom: 12,
+    });
+    expect([...labeled]).toEqual([2]);
   });
 });

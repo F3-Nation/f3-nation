@@ -143,6 +143,28 @@ describe("statusTagText", () => {
     expect(statusTagText(detail)).toBe(expected);
   });
 
+  it("names a miscellaneous change, with its name when it has one", () => {
+    expect(
+      statusTagText({
+        ...base,
+        status: "miscellaneous",
+        kind: "instance",
+        date: "2026-11-26",
+      }),
+    ).toBe("Change Thu Nov 26");
+    expect(
+      statusTagText(
+        {
+          ...base,
+          status: "miscellaneous",
+          kind: "instance",
+          date: "2026-11-26",
+        },
+        "Moved",
+      ),
+    ).toBe("Change Thu Nov 26: Moved");
+  });
+
   it("names a special event with its time", () => {
     expect(
       statusTagText(
@@ -184,6 +206,35 @@ describe("rowStatusTag", () => {
         startDate: "2026-11-20",
         startTime: "0700",
         mapStatus: "event-instance",
+      },
+      {
+        ...event,
+        mapStatus: "closed",
+        statusDetail: {
+          status: "closed",
+          kind: "instance",
+          date: "2026-11-28",
+          startTime: null,
+          closedThrough: null,
+        },
+      },
+    ]);
+    expect(tag).toEqual({ status: "closed", text: "Closed Sat Nov 28" });
+  });
+
+  it("names the sooner of two closures, even when the later one is listed first", () => {
+    const tag = rowStatusTag([
+      {
+        ...event,
+        id: 2,
+        mapStatus: "closed",
+        statusDetail: {
+          status: "closed",
+          kind: "instance",
+          date: "2026-12-05",
+          startTime: null,
+          closedThrough: null,
+        },
       },
       {
         ...event,
