@@ -101,6 +101,12 @@ For Codex, add the Playwright MCP server with `codex mcp add playwright -- npx @
 
 Run `pr-local-test` once every review thread is resolved, since it won't recommend approval while any is still open. Each skill file explains its options and verdicts: [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md), [`pr-local-test`](../.agents/skills/pr-local-test/SKILL.md).
 
+### Run the whole review in one go
+
+`/review-pr 1234` takes someone else's PR from bot review through local testing. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits and runs `pr-local-test`, which posts its results. After a ❌ result it waits for the author's fixes and tests again. It ends when the local test recommends approval, ready for your hand review. On a Renovate PR that changes nothing under `.github/` it skips the bots and the inline review and runs only the local test, since a dependency bump is checked by running it.
+
+Starting it approves everything the two skills post. It stops and asks you only for what an agent can't do in your place: checks only a person can run, answers to threads where the author is waiting on you, and anything that blocks a skill, such as Docker not running. It never resolves threads, approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
+
 ### See what your reviews cost
 
 `pnpm review:usage` estimates how many tokens the Claude Code sessions that ran `pr-review-inline` or `pr-local-test` used, for the sessions you started over the last 30 days: a median per skill and model, then one line per session. `--days N` changes the window. Sessions run in other assistants aren't counted.
