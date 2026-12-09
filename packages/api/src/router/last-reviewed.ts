@@ -10,7 +10,7 @@ import { OrgType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
-import { orgAndAncestorsAreActive } from "../org-activity";
+import { inactiveOrgAndDescendantIds } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { publicReadProcedure } from "../shared";
 
@@ -61,6 +61,7 @@ const location = aliasedTable(schema.locations, "location");
 const event = aliasedTable(schema.events, "event");
 const owner = aliasedTable(schema.orgs, "owner");
 const as = (name: string) => sql.identifier(name);
+const inactive = { id: sql`inactive.id` };
 
 const isDue = (lastAnnualReview: AnyColumn) =>
   sql`(${lastAnnualReview} IS NULL OR ${lastAnnualReview} < ${thresholdDate})`;
@@ -75,6 +76,7 @@ const dueRows = (scope: number[] | null) => {
     scope ? sql`AND ${orgId} = ANY(${sql.param(scope)}::int[])` : sql``;
 
   return sql`
+    WITH inactive AS (${inactiveOrgAndDescendantIds()})
     SELECT
       'org' AS entity_type,
       ${org.id} AS id,
@@ -83,10 +85,11 @@ const dueRows = (scope: number[] | null) => {
       ${owner.id} AS owner_org_id,
       ${owner.name} AS owner_org_name,
       ${org.lastAnnualReview}::text AS last_annual_review,
-      NOT ${orgAndAncestorsAreActive(org.parentId)} AS in_inactive_branch,
+      ${inactive.id} IS NOT NULL AS in_inactive_branch,
       false AS is_private
     FROM ${schema.orgs} AS ${as("org")}
     LEFT JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${org.parentId}
+    LEFT JOIN inactive ON ${inactive.id} = ${org.parentId}
     WHERE ${org.isActive} AND ${isDue(org.lastAnnualReview)} ${inScope(org.id)}
 
     UNION ALL
@@ -99,10 +102,11 @@ const dueRows = (scope: number[] | null) => {
       ${owner.id},
       ${owner.name},
       ${location.lastAnnualReview}::text,
-      NOT ${orgAndAncestorsAreActive(location.orgId)},
+      ${inactive.id} IS NOT NULL,
       false
     FROM ${schema.locations} AS ${as("location")}
     INNER JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${location.orgId}
+    LEFT JOIN inactive ON ${inactive.id} = ${location.orgId}
     WHERE ${location.isActive} AND ${isDue(location.lastAnnualReview)} ${inScope(location.orgId)}
 
     UNION ALL
@@ -115,10 +119,11 @@ const dueRows = (scope: number[] | null) => {
       ${owner.id},
       ${owner.name},
       ${event.lastAnnualReview}::text,
-      NOT ${orgAndAncestorsAreActive(event.orgId)},
+      ${inactive.id} IS NOT NULL,
       ${event.isPrivate}
     FROM ${schema.events} AS ${as("event")}
     INNER JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${event.orgId}
+    LEFT JOIN inactive ON ${inactive.id} = ${event.orgId}
     WHERE ${event.isActive} AND ${isDue(event.lastAnnualReview)} ${inScope(event.orgId)}
   `;
 };
