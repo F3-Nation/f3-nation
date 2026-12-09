@@ -95,7 +95,8 @@ const APP_GROUPS: AppGroup[] = [
         description:
           "Orgs, locations and workouts not reviewed this cycle, and when they're due to be deactivated. Filter by org and open each one in Admin.",
         href: "https://apps.f3nation.com/last-reviewed/",
-        localHref: "http://localhost:3005/last-reviewed",
+        // Same origin, so the link works from any local slot's port.
+        localHref: "/last-reviewed/",
       },
       {
         name: "Region Pages",

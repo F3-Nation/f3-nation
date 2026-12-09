@@ -1,5 +1,5 @@
 import type { SortDir, SortKey } from "./types";
-import { SORT_KEYS } from "./types";
+import { PAGE_SIZE, SORT_KEYS } from "./types";
 
 /** What the page shows, kept in the URL so a view can be shared. */
 export interface ViewState {
@@ -23,6 +23,9 @@ export const DEFAULT_VIEW: ViewState = {
 
 // The API's org id column is a Postgres integer.
 const MAX_ORG_ID = 2147483647;
+// The highest page whose offset, (page - 1) * PAGE_SIZE, is a safe integer
+// the API accepts.
+export const MAX_PAGE = Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE) + 1;
 
 function positiveInt(value: string | null, max: number): number | null {
   if (value == null || !/^\d+$/.test(value)) return null;
@@ -49,7 +52,7 @@ export function parseViewState(search: string): ViewState {
       flag(params.get("hideInactive")) ?? DEFAULT_VIEW.hideInactiveBranches,
     sortBy: SORT_KEYS.find((key) => key === sort) ?? DEFAULT_VIEW.sortBy,
     sortDir: dir === "asc" || dir === "desc" ? dir : DEFAULT_VIEW.sortDir,
-    page: positiveInt(params.get("page"), Number.MAX_SAFE_INTEGER) ?? 1,
+    page: positiveInt(params.get("page"), MAX_PAGE) ?? 1,
   };
 }
 

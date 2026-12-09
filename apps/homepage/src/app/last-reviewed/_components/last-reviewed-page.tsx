@@ -5,7 +5,7 @@ import { Badge } from "@acme/ui/badge";
 
 import type { DueRowsResponse, OrgOption, SortKey } from "../_lib/types";
 import type { ViewState } from "../_lib/url-state";
-import { fetchDueRows, fetchOrgOption, PAGE_SIZE } from "../_lib/api";
+import { fetchDueRows, fetchOrgOption } from "../_lib/api";
 import {
   adminBaseUrl,
   adminHref,
@@ -15,6 +15,7 @@ import {
   orgOptionLabel,
   typeLabel,
 } from "../_lib/display";
+import { PAGE_SIZE } from "../_lib/types";
 import { DEFAULT_VIEW, viewStateQuery } from "../_lib/url-state";
 import { useViewState } from "../_lib/use-view-state";
 import { OrgPicker } from "./org-picker";
@@ -46,6 +47,17 @@ function pageCountOf(total: number): number {
   return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
 
+/** Everything in a view but its page: the rows a total counts. */
+function filterKey(view: ViewState): string {
+  return viewStateQuery({ ...view, page: 1 });
+}
+
+/** A successful answer, with the filter that produced its total. */
+interface Answer {
+  filter: string;
+  data: DueRowsResponse;
+}
+
 export function LastReviewedPage() {
   const [urlView, setView] = useViewState();
   // Until the URL is read (the prerender and first hydration), show the default
@@ -53,9 +65,10 @@ export function LastReviewedPage() {
   const view = urlView ?? DEFAULT_VIEW;
   const query = urlView ? viewStateQuery(urlView) : null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  // The heading and page controls keep the last good answer while another page
-  // loads or after one fails, so they don't vanish.
-  const [lastData, setLastData] = useState<DueRowsResponse | null>(null);
+  // The heading keeps the last good answer while another view loads or after
+  // one fails. The page bar keeps it only while the filter is unchanged, since
+  // another filter's total would count the wrong rows.
+  const [lastAnswer, setLastAnswer] = useState<Answer | null>(null);
   const [picked, setPicked] = useState<OrgOption | null>(null);
   const [lookup, setLookup] = useState<OrgLookup | null>(null);
 
@@ -66,7 +79,7 @@ export function LastReviewedPage() {
       (data) => {
         if (controller.signal.aborted) return;
         setLoaded({ query, status: "ok", data });
-        setLastData(data);
+        setLastAnswer({ filter: filterKey(urlView), data });
       },
       () => {
         if (!controller.signal.aborted) setLoaded({ query, status: "error" });
@@ -81,9 +94,9 @@ export function LastReviewedPage() {
   const data = current?.status === "ok" ? current.data : null;
 
   // A shared link can name a page past the end once rows get reviewed: move
-  // to the last page that has rows.
+  // to the last page, or the first when nothing is left.
   useEffect(() => {
-    if (!urlView || !data || data.total === 0) return;
+    if (!urlView || !data) return;
     const last = pageCountOf(data.total);
     if (urlView.page > last) setView({ ...urlView, page: last });
   }, [data, urlView, setView]);
@@ -118,7 +131,10 @@ export function LastReviewedPage() {
           ? lookupLabel(lookup)
           : undefined;
 
-  const pageCount = lastData ? pageCountOf(lastData.total) : 1;
+  const lastData = lastAnswer?.data ?? null;
+  const pageData =
+    lastAnswer?.filter === filterKey(view) ? lastAnswer.data : null;
+  const pageCount = pageData ? pageCountOf(pageData.total) : 1;
 
   function update(change: Partial<ViewState>) {
     setView({ ...view, page: 1, ...change });
@@ -251,7 +267,7 @@ export function LastReviewedPage() {
         )}
       </div>
 
-      {lastData && (
+      {pageData && (
         <nav
           aria-label="Pages"
           className="flex items-center justify-between gap-4 text-sm"
@@ -265,7 +281,7 @@ export function LastReviewedPage() {
             Previous
           </button>
           <span>
-            Page {view.page} of {pageCount} · {lastData.total} rows
+            Page {view.page} of {pageCount} · {pageData.total} rows
           </span>
           <button
             type="button"

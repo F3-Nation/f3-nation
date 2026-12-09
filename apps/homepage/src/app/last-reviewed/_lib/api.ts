@@ -2,8 +2,8 @@ import { OrgType } from "@acme/shared/app/enums";
 
 import type { DueRowsResponse, OrgOption } from "./types";
 import type { ViewState } from "./url-state";
+import { PAGE_SIZE } from "./types";
 
-export const PAGE_SIZE = 100;
 const ORG_SEARCH_LIMIT = 20;
 const TIMEOUT_MS = 10_000;
 const CLIENT = "https://apps.f3nation.com";
@@ -76,15 +76,22 @@ export function fetchDueRows(
 export async function searchOrgs(
   term: string,
   signal?: AbortSignal,
-): Promise<OrgOption[]> {
+): Promise<{ orgs: OrgOption[]; total: number }> {
   const params = new URLSearchParams({ searchTerm: term });
   for (const type of OrgType) params.append("orgTypes", type);
   params.set("pageSize", String(ORG_SEARCH_LIMIT));
   // Without a sort the API returns the newest orgs first, which can push an
   // older region past the first page of matches.
   params.set("sorting", JSON.stringify([{ id: "name", desc: false }]));
-  const data = await apiGet<{ orgs: OrgOption[] }>("/org", params, signal);
-  return data.orgs.map(({ id, name, orgType }) => ({ id, name, orgType }));
+  const data = await apiGet<{ orgs: OrgOption[]; total: number }>(
+    "/org",
+    params,
+    signal,
+  );
+  return {
+    orgs: data.orgs.map(({ id, name, orgType }) => ({ id, name, orgType })),
+    total: data.total,
+  };
 }
 
 /**

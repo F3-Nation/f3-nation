@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchDueRows, fetchOrgOption, PAGE_SIZE, searchOrgs } from "./api";
+import { fetchDueRows, fetchOrgOption, searchOrgs } from "./api";
+import { PAGE_SIZE } from "./types";
 import { DEFAULT_VIEW } from "./url-state";
 
 afterEach(() => {
@@ -162,13 +163,15 @@ describe("fetchDueRows", () => {
 });
 
 describe("searchOrgs", () => {
-  it("searches every org type by name, 20 at a time", async () => {
+  it("searches every org type by name, 20 at a time, with the match count", async () => {
     const fetchMock = mockFetch(200, {
       orgs: [{ id: 5, name: "Boone", orgType: "region", isActive: true }],
+      total: 31,
     });
-    await expect(searchOrgs("Boo & co")).resolves.toEqual([
-      { id: 5, name: "Boone", orgType: "region" },
-    ]);
+    await expect(searchOrgs("Boo & co")).resolves.toEqual({
+      orgs: [{ id: 5, name: "Boone", orgType: "region" }],
+      total: 31,
+    });
     const url = requestedUrl(fetchMock);
     expect(url.pathname).toBe("/v1/org");
     expect(url.searchParams.get("searchTerm")).toBe("Boo & co");

@@ -70,11 +70,11 @@ All variables are `NEXT_PUBLIC_*`, so they are **inlined into the static bundle
 at build time** (there is no server to read them at runtime) and are visible in
 the browser. See [`.env.example`](.env.example).
 
-| Variable                      | Purpose                                                                                                                        |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `NEXT_PUBLIC_API_URL`         | Base URL of the API the `/org` and `/last-reviewed` routes fetch from. Defaults to `https://api.f3nation.com`.                 |
-| `NEXT_PUBLIC_LOCAL_DEV`       | `"true"` points app cards, `/last-reviewed`'s API calls and its admin links at localhost ports, and enables `localHref` links. |
-| `NEXT_PUBLIC_ORG_MAP_API_KEY` | Optional role-less Bearer key for an API that still requires one on the org-chart reads. Unset sends no credential.            |
+| Variable                      | Purpose                                                                                                                                                               |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`         | Base URL of the API the `/org` and `/last-reviewed` routes fetch from. Defaults to `https://api.f3nation.com`.                                                        |
+| `NEXT_PUBLIC_LOCAL_DEV`       | `"true"` points app cards and `/last-reviewed`'s admin links at localhost, enables `localHref` links, and uses the localhost API when `NEXT_PUBLIC_API_URL` is unset. |
+| `NEXT_PUBLIC_ORG_MAP_API_KEY` | Optional role-less Bearer key for an API that still requires one on the org-chart reads. Unset sends no credential.                                                   |
 
 The `/org` route calls public read endpoints and sends no API key unless
 `NEXT_PUBLIC_ORG_MAP_API_KEY` is set. In CI that variable comes from the

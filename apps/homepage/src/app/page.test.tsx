@@ -13,6 +13,7 @@ vi.mock("next/image", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
 });
 
 describe("HomePage", () => {
@@ -22,5 +23,14 @@ describe("HomePage", () => {
     expect(card.getAttribute("href")).toBe(
       "https://apps.f3nation.com/last-reviewed/",
     );
+  });
+
+  it("links to the last-reviewed page on its own origin in local dev", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_DEV", "true");
+    vi.resetModules();
+    const { default: LocalHomePage } = await import("./page");
+    render(<LocalHomePage />);
+    const card = screen.getByRole("link", { name: /Last Reviewed/ });
+    expect(card.getAttribute("href")).toBe("/last-reviewed/");
   });
 });

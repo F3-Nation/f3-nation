@@ -355,14 +355,15 @@ describe("LastReviewedPage filters", () => {
     mockApi({
       orgSearch: () => ({
         orgs: [{ id: 5, name: "Boone", orgType: "region", isActive: true }],
+        total: 1,
       }),
     });
     render(<LastReviewedPage />);
     await screen.findByText("Nothing here is due for review.");
-    fireEvent.change(screen.getByRole("searchbox", { name: "Org" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Org" }), {
       target: { value: "Boo" },
     });
-    fireEvent.click(
+    fireEvent.mouseDown(
       await screen.findByRole("option", { name: "Boone (Region)" }),
     );
 
@@ -667,5 +668,35 @@ describe("LastReviewedPage hydration", () => {
     expect(dueCalls).toHaveLength(1);
     act(() => root?.unmount());
     container.remove();
+  });
+});
+
+describe("LastReviewedPage counts per filter", () => {
+  it("moves a link past the end to the first page when nothing is due", async () => {
+    setUrl("?page=5");
+    mockApi({ dueRows: () => dueResponse({ total: 0, rows: [] }) });
+    render(<LastReviewedPage />);
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(await screen.findByText("Page 1 of 1 · 0 rows")).toBeTruthy();
+  });
+
+  it("hides the page bar when another filter's rows fail to load", async () => {
+    mockApi({
+      dueRows: (url) =>
+        url.searchParams.get("hideInactiveBranches") === "true"
+          ? 500
+          : dueResponse({ total: 250, rows: [row({})] }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByText("Page 1 of 3 · 250 rows");
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Hide inactive branches" }),
+    );
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(/250 rows/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
   });
 });

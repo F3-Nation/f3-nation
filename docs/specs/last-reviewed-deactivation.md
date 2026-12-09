@@ -156,10 +156,12 @@ an "Inactive branch" badge for `inInactiveBranch` and a "Private" badge for
 `isPrivate`. It shows 100 rows a page with the total, and a link to a page
 past the end moves to the last page. Its org picker searches the signed-out
 org list by name or description, so it offers only active orgs in active
-branches; no org picked means the whole nation. "Include sub-orgs" starts on,
-and applies only when an org is picked; "Hide inactive branches" starts off. The org, both toggles, the sort and the page
-are kept in the URL as `org`, `subs`, `hideInactive`, `sort`, `dir` and
-`page`, each left out at its default.
+branches. It lists the first 20 matches by name and says how many more there
+are. No org picked means the whole nation. "Include sub-orgs" starts on, and
+applies only when an org is picked; "Hide inactive branches" starts off. The
+org, both toggles, the sort and the page are kept in the URL as `org`,
+`subs`, `hideInactive`, `sort`, `dir` and `page`, each left out at its
+default.
 
 - **AC-19** — GIVEN the API's `thresholdDate` and `deactivationDate` WHEN the
   page loads THEN its heading reads "Not reviewed since <threshold>: due for

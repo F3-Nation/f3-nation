@@ -4,6 +4,9 @@ export const SORT_KEYS = ["name", "type", "owner", "lastReviewed"] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 export type SortDir = "asc" | "desc";
 
+/** Rows per page, as the API's `limit`. */
+export const PAGE_SIZE = 100;
+
 /** One row of `GET /v1/last-reviewed`. */
 export interface DueRow {
   entityType: "org" | "location" | "event";

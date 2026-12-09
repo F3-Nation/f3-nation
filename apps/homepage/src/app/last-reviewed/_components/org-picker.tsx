@@ -11,7 +11,7 @@ const MIN_SEARCH_LENGTH = 2;
 
 /** A finished search, tagged with the text it was for. */
 type SearchResult =
-  | { term: string; status: "ok"; orgs: OrgOption[] }
+  | { term: string; status: "ok"; orgs: OrgOption[]; total: number }
   | { term: string; status: "error" };
 
 interface OrgPickerProps {
@@ -27,8 +27,16 @@ interface OrgPickerProps {
  */
 export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
   const inputId = useId();
+  const listId = useId();
   const [text, setText] = useState("");
   const [result, setResult] = useState<SearchResult | null>(null);
+  // Bumped by Retry, so an unchanged term can be searched again.
+  const [attempt, setAttempt] = useState(0);
+  // The highlighted option, and the term it belongs to: a new term starts with
+  // nothing highlighted.
+  const [active, setActive] = useState({ term: "", index: -1 });
+  // Escape hides the results for the term it was pressed on.
+  const [dismissedTerm, setDismissedTerm] = useState<string | null>(null);
   const term = text.trim();
   const searching = term.length >= MIN_SEARCH_LENGTH;
 
@@ -38,9 +46,9 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
     const timer = setTimeout(() => {
       // An aborted search is out of date; its answer must not replace a newer one.
       searchOrgs(term, controller.signal).then(
-        (orgs) => {
+        ({ orgs, total }) => {
           if (!controller.signal.aborted)
-            setResult({ term, status: "ok", orgs });
+            setResult({ term, status: "ok", orgs, total });
         },
         () => {
           if (!controller.signal.aborted) setResult({ term, status: "error" });
@@ -51,15 +59,45 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [term, searching]);
+  }, [term, searching, attempt]);
 
   // Only the latest text's results show; an earlier search's never do.
   const current = searching && result?.term === term ? result : null;
+  const open = current != null && dismissedTerm !== term;
+  const options = open && current.status === "ok" ? current.orgs : [];
+  const activeIndex =
+    active.term === term && active.index < options.length ? active.index : -1;
 
   function pick(org: OrgOption) {
     setText("");
+    setActive({ term: "", index: -1 });
     onPick(org);
   }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") {
+      setDismissedTerm(term);
+      return;
+    }
+    if (options.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      const next = (activeIndex + step + options.length) % options.length;
+      setActive({
+        term,
+        index: activeIndex === -1 && step < 0 ? options.length - 1 : next,
+      });
+    } else if (e.key === "Enter") {
+      const org = options[activeIndex];
+      if (org) {
+        e.preventDefault();
+        pick(org);
+      }
+    }
+  }
+
+  const optionId = (index: number) => `${listId}-${index}`;
 
   return (
     <div className="relative w-72 space-y-1 text-sm">
@@ -84,40 +122,68 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
       </div>
       <input
         id={inputId}
-        type="search"
+        type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={options.length > 0}
+        aria-controls={listId}
+        aria-activedescendant={
+          activeIndex >= 0 ? optionId(activeIndex) : undefined
+        }
+        autoComplete="off"
         value={text}
         placeholder="Search orgs by name…"
         className="w-full rounded-md border px-3 py-1.5"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setDismissedTerm(null);
+        }}
+        onKeyDown={onKeyDown}
       />
-      {current && (
+      {open && (
         <div className="absolute z-10 mt-1 w-full rounded-md border bg-background shadow-sm">
           {current.status === "error" ? (
-            <p className="px-3 py-2 text-destructive">
-              Search failed. Try again.
+            <p className="flex items-center justify-between px-3 py-2 text-destructive">
+              Search failed.
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setAttempt((n) => n + 1)}
+              >
+                Retry
+              </button>
             </p>
           ) : current.orgs.length === 0 ? (
             <p className="px-3 py-2 text-muted-foreground">
               No active org matches.
             </p>
           ) : (
-            <ul role="listbox" aria-label="Matching orgs">
-              {current.orgs.map((org) => (
-                <li
-                  key={org.id}
-                  role="option"
-                  aria-selected={false}
-                  tabIndex={0}
-                  className="cursor-pointer px-3 py-2 hover:bg-muted"
-                  onClick={() => pick(org)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") pick(org);
-                  }}
-                >
-                  {orgOptionLabel(org)}
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul id={listId} role="listbox" aria-label="Matching orgs">
+                {current.orgs.map((org, index) => (
+                  <li
+                    key={org.id}
+                    id={optionId(index)}
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    className={`cursor-pointer px-3 py-2 hover:bg-muted ${index === activeIndex ? "bg-muted" : ""}`}
+                    // The input handles the keyboard; mousedown keeps focus in it.
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pick(org);
+                    }}
+                  >
+                    {orgOptionLabel(org)}
+                  </li>
+                ))}
+              </ul>
+              {current.total > current.orgs.length && (
+                <p className="border-t px-3 py-2 text-muted-foreground">
+                  First {current.orgs.length} of {current.total} matches. Type
+                  more to narrow them.
+                </p>
+              )}
+            </>
           )}
         </div>
       )}

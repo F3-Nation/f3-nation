@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { ViewState } from "./url-state";
-import { DEFAULT_VIEW, parseViewState, viewStateQuery } from "./url-state";
+import { PAGE_SIZE } from "./types";
+import {
+  DEFAULT_VIEW,
+  MAX_PAGE,
+  parseViewState,
+  viewStateQuery,
+} from "./url-state";
 
 describe("parseViewState", () => {
   it("returns the defaults for an empty query", () => {
@@ -43,12 +49,21 @@ describe("parseViewState", () => {
     ["page=0", "page"],
     ["page=2.5", "page"],
     ["page=x", "page"],
+    [`page=${MAX_PAGE + 1}`, "page"],
+    ["page=9007199254740991", "page"],
   ] as const)("falls back to the default for %s", (query, key) => {
     expect(parseViewState(`?${query}`)[key]).toBe(DEFAULT_VIEW[key]);
   });
 
   it("accepts the largest org id the API accepts", () => {
     expect(parseViewState("?org=2147483647").orgId).toBe(2147483647);
+  });
+
+  it("accepts the highest page whose offset is a safe integer", () => {
+    const page = parseViewState(`?page=${MAX_PAGE}`).page;
+    expect(page).toBe(MAX_PAGE);
+    expect(Number.isSafeInteger((page - 1) * PAGE_SIZE)).toBe(true);
+    expect(Number.isSafeInteger(MAX_PAGE * PAGE_SIZE)).toBe(false);
   });
 });
 

@@ -29,10 +29,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function input() {
+  return screen.getByRole<HTMLInputElement>("combobox", { name: "Org" });
+}
+
 function type(value: string) {
-  fireEvent.change(screen.getByRole("searchbox", { name: "Org" }), {
-    target: { value },
-  });
+  fireEvent.change(input(), { target: { value } });
+}
+
+function press(key: string) {
+  fireEvent.keyDown(input(), { key });
+}
+
+/** A search answer holding `orgs`, all of the matches. */
+function found(...orgs: OrgOption[]) {
+  return { orgs, total: orgs.length };
 }
 
 /** Run the debounce, then let the search's promise settle. */
@@ -50,7 +61,7 @@ describe("OrgPicker", () => {
   });
 
   it("searches after a pause and picks an org with its type shown", async () => {
-    searchMock.mockResolvedValue([boone, booneAo]);
+    searchMock.mockResolvedValue(found(boone, booneAo));
     const onPick = vi.fn();
     render(<OrgPicker selectedLabel={null} onPick={onPick} />);
 
@@ -62,25 +73,109 @@ describe("OrgPicker", () => {
     await settle();
     expect(searchMock).toHaveBeenCalledWith("Boo", expect.any(AbortSignal));
 
-    fireEvent.click(screen.getByRole("option", { name: "Boone Creek (AO)" }));
+    fireEvent.mouseDown(
+      screen.getByRole("option", { name: "Boone Creek (AO)" }),
+    );
     expect(onPick).toHaveBeenCalledWith(booneAo);
     expect(screen.queryByRole("option")).toBeNull();
-    expect(
-      screen.getByRole<HTMLInputElement>("searchbox", { name: "Org" }).value,
-    ).toBe("");
+    expect(input().value).toBe("");
   });
 
-  it("picks a highlighted org with Enter", async () => {
-    searchMock.mockResolvedValue([boone]);
+  it("moves through the results with the arrow keys and picks one with Enter", async () => {
+    searchMock.mockResolvedValue(found(boone, booneAo));
     const onPick = vi.fn();
     render(<OrgPicker selectedLabel={null} onPick={onPick} />);
     type("Boo");
     await settle();
-    const option = screen.getByRole("option", { name: "Boone (Region)" });
-    fireEvent.keyDown(option, { key: "Tab" });
+    expect(input().getAttribute("aria-expanded")).toBe("true");
+
+    press("Enter");
     expect(onPick).not.toHaveBeenCalled();
-    fireEvent.keyDown(option, { key: "Enter" });
-    expect(onPick).toHaveBeenCalledWith(boone);
+
+    const selected = () =>
+      screen
+        .getAllByRole("option")
+        .filter((o) => o.getAttribute("aria-selected") === "true")
+        .map((o) => o.textContent);
+    press("ArrowDown");
+    expect(selected()).toEqual(["Boone (Region)"]);
+    expect(input().getAttribute("aria-activedescendant")).toBe(
+      screen.getByRole("option", { name: "Boone (Region)" }).id,
+    );
+    press("ArrowDown");
+    expect(selected()).toEqual(["Boone Creek (AO)"]);
+    press("ArrowDown");
+    expect(selected()).toEqual(["Boone (Region)"]);
+    press("ArrowUp");
+    expect(selected()).toEqual(["Boone Creek (AO)"]);
+
+    press("Enter");
+    expect(onPick).toHaveBeenCalledWith(booneAo);
+    expect(input().value).toBe("");
+  });
+
+  it("ignores the arrow keys while there are no results", async () => {
+    searchMock.mockResolvedValue(found());
+    render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
+    press("ArrowDown");
+    type("zzz");
+    await settle();
+    press("ArrowDown");
+    expect(input().getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("ignores a failure from a search the text has moved past", async () => {
+    let rejectFirst: (err: Error) => void = () => undefined;
+    searchMock
+      .mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (rejectFirst = reject)),
+      )
+      .mockResolvedValueOnce(found(boone));
+    render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
+    type("Bo");
+    await settle();
+    type("Boo");
+    await settle();
+    await act(async () => {
+      rejectFirst(new Error("API 500"));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("Search failed.")).toBeNull();
+    expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
+  });
+
+  it("starts from the last result when Arrow Up is pressed first", async () => {
+    searchMock.mockResolvedValue(found(boone, booneAo));
+    const onPick = vi.fn();
+    render(<OrgPicker selectedLabel={null} onPick={onPick} />);
+    type("Boo");
+    await settle();
+    press("ArrowUp");
+    press("Enter");
+    expect(onPick).toHaveBeenCalledWith(booneAo);
+  });
+
+  it("hides the results on Escape until the text changes", async () => {
+    searchMock.mockResolvedValue(found(boone));
+    render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
+    type("Boo");
+    await settle();
+    press("Escape");
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(input().getAttribute("aria-expanded")).toBe("false");
+    type("Boon");
+    await settle();
+    expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
+  });
+
+  it("says how many matches it left out", async () => {
+    searchMock.mockResolvedValue({ orgs: [boone, booneAo], total: 45 });
+    render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
+    type("Boo");
+    await settle();
+    expect(
+      screen.getByText("First 2 of 45 matches. Type more to narrow them."),
+    ).toBeTruthy();
   });
 
   it("doesn't search for fewer than two characters", async () => {
@@ -91,12 +186,13 @@ describe("OrgPicker", () => {
   });
 
   it("drops an earlier search's results when the text changes", async () => {
-    let resolveFirst: (orgs: OrgOption[]) => void = () => undefined;
+    let resolveFirst: (answer: ReturnType<typeof found>) => void = () =>
+      undefined;
     searchMock
       .mockImplementationOnce(
         () => new Promise((resolve) => (resolveFirst = resolve)),
       )
-      .mockResolvedValueOnce([booneAo]);
+      .mockResolvedValueOnce(found(booneAo));
     render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
 
     type("Bo");
@@ -106,7 +202,7 @@ describe("OrgPicker", () => {
     expect(firstSignal?.aborted).toBe(true);
     await settle();
     await act(async () => {
-      resolveFirst([boone]);
+      resolveFirst(found(boone));
       await Promise.resolve();
     });
 
@@ -117,19 +213,26 @@ describe("OrgPicker", () => {
   });
 
   it("says when no active org matches", async () => {
-    searchMock.mockResolvedValue([]);
+    searchMock.mockResolvedValue(found());
     render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
     type("zzz");
     await settle();
     expect(screen.getByText("No active org matches.")).toBeTruthy();
   });
 
-  it("says when the search fails", async () => {
-    searchMock.mockRejectedValue(new Error("API 500"));
+  it("says when the search fails, and retries the same text", async () => {
+    searchMock
+      .mockRejectedValueOnce(new Error("API 500"))
+      .mockResolvedValueOnce(found(boone));
     render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
     type("Boo");
     await settle();
-    expect(screen.getByText("Search failed. Try again.")).toBeTruthy();
+    expect(screen.getByText("Search failed.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(searchMock).toHaveBeenCalledTimes(2);
+    expect(searchMock.mock.calls[1]?.[0]).toBe("Boo");
+    expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
   });
 
   it("shows the picked org and clears back to the whole nation", () => {

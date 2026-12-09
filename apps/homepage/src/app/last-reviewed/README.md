@@ -36,7 +36,7 @@ last-reviewed/
 ├── page.tsx                    # Route entry: metadata + <LastReviewedPage/>
 ├── _components/
 │   ├── last-reviewed-page.tsx  # Heading, toggles, table and paging
-│   └── org-picker.tsx          # Debounced org search
+│   └── org-picker.tsx          # Debounced org search, as a combobox
 └── _lib/
     ├── api.ts                  # Browser fetch helpers
     ├── display.ts              # Heading text, dates, type labels, admin links
