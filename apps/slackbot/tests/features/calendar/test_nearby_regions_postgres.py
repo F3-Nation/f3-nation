@@ -34,6 +34,7 @@ def regions(monkeypatch, isolated_postgres):
     session_factory = sessionmaker(bind=isolated_postgres)
     monkeypatch.setattr(special_queries, "get_session", lambda backend=None: session_factory())
     orgs = [
+        Org(id=900, org_type=Org_Type.area, name="Piedmont", is_active=True),
         Org(id=HOME, org_type=Org_Type.region, name="Home", is_active=True),
         Org(id=10, parent_id=HOME, org_type=Org_Type.ao, name="Home AO", is_active=True),
         # Brook's only location is on its AO, so its centre comes from AO locations.
@@ -57,6 +58,7 @@ def regions(monkeypatch, isolated_postgres):
         (7, 400, 35.5),
         (8, 500, None),
         (9, 600, 35.01),
+        (10, 900, 35.02),
     ]
     with Session(isolated_postgres) as session:
         session.add_all(orgs)
@@ -104,6 +106,7 @@ def special_events(regions, isolated_postgres, monkeypatch):
         (3, "Brook AO Convergence", 20, 3, True),
         (4, "Distant Region Convergence", 400, 7, True),
         (5, "Home AO Regular Beatdown", 10, 2, False),
+        (6, "Piedmont Area Convergence", 900, 10, True),
     ]
     with Session(isolated_postgres) as session:
         for event_id, name, org_id, location_id, highlight in events:
@@ -128,6 +131,8 @@ def test_nearby_special_events_include_the_regions_own_events(special_events):
         ("Brook AO Convergence", 200),
         ("Home AO Convergence", HOME),
         ("Home Region Convergence", HOME),
+        # An event above region level is labelled with the org that hosts it.
+        ("Piedmont Area Convergence", 900),
     ]
 
 
@@ -147,3 +152,14 @@ def test_hc_on_a_region_level_special_event_announces_in_that_region(special_eve
     section = blocks[-1].as_form_field()
     assert json.loads(section["accessory"]["value"])["region_org_id"] == 400
     assert ":house: Distant (35 mi)\n" in section["text"]["text"]
+
+
+def test_hc_on_an_ao_special_event_announces_in_its_parent_region(special_events):
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
+    brook = [row for row in rows if row.event.name == "Brook AO Convergence"]
+
+    blocks = nearby_events._build_nearby_events_blocks(brook, max_miles=25, sort_by="distance", center_found=True)
+
+    section = blocks[-1].as_form_field()
+    assert json.loads(section["accessory"]["value"])["region_org_id"] == 200
+    assert ":house: Brook • Brook AO (14 mi)\n" in section["text"]["text"]

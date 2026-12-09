@@ -80,18 +80,18 @@ def get_target_settings(region_org_id: int, stored: bool = False) -> Optional[Sl
 
 
 def _event_region_id(org: Optional[Org]) -> Optional[int]:
-    """The id of the region an event belongs to: its own org for a region-level event, the parent of its AO."""
+    """The id of the org an event is listed under: an AO event's parent region, otherwise the event's own org."""
     if org is None:
         return None
-    if org.org_type == Org_Type.region:
-        return org.id
-    if org.org_type == Org_Type.ao:
-        return org.parent_id
-    return None
+    return org.parent_id if org.org_type == Org_Type.ao else org.id
 
 
 def _get_event_preblast_channel(target_settings: Optional[SlackSettings], event: EventInstance) -> Optional[str]:
-    """Return the preblast channel for a target region's event."""
+    """Return the channel a target region's event preblast was posted in, in `get_preblast_channel`'s order."""
+    if event.meta and event.meta.get("preblast_channel_id"):
+        return str(event.meta["preblast_channel_id"])
+    if event.meta and event.meta.get("slack_channel_id"):
+        return str(event.meta["slack_channel_id"])
     if (
         target_settings
         and target_settings.default_preblast_destination == "specified_channel"
@@ -489,7 +489,7 @@ def handle_nearby_events_hc_action(
     context: dict,
     region_record: SlackSettings,
 ):
-    """HC or Un-HC on a nearby region's special event, then refresh the modal."""
+    """HC or Un-HC on a special event listed in Nearby Special Events, then refresh the modal."""
     from features.calendar.event_preblast import post_hc_thread_reply
 
     action_id = safe_get(body, "actions", 0, "action_id")

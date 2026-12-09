@@ -2452,3 +2452,28 @@ def test_calendar_images_leave_out_an_empty_special_events_list(monkeypatch):
     view = _calendar_images_view(monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="")
 
     assert [b["type"] for b in view["blocks"]] == ["image", "actions"]
+
+
+def test_calendar_images_still_open_when_the_special_events_lookup_fails(monkeypatch):
+    def broken_lookup(*_a, **_k):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(home.requests, "head", lambda *_a, **_k: SimpleNamespace(status_code=200))
+    monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
+    monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
+    monkeypatch.setattr(home, "special_events_text", broken_lookup)
+    region_record = SimpleNamespace(
+        org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_image_current="1-current.png"
+    )
+    client = MagicMock()
+
+    logger = MagicMock()
+
+    home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, logger, {}, region_record)
+
+    view = client.views_push.call_args.kwargs["view"]
+    assert [b["type"] for b in view["blocks"]] == ["image", "actions"]
+    assert (
+        logger.log.call_args.kwargs["extra"]["json_fields"]["event"]
+        == "slack.calendar_images.view_special_events_failed"
+    )

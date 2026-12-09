@@ -63,16 +63,21 @@ job's refreshed image references and posting timestamp from being saved.
 - **AC-9** — GIVEN highlighted events within the chosen distance of the
   reader's region WHEN Nearby Special Events is built THEN it lists events of
   the reader's own region as well as other regions', each labelled with the
-  region it belongs to: a region-level event's own region, an AO event's
-  parent region.
-- **AC-10** — GIVEN a reader HCs a region-level event from Nearby Special
-  Events WHEN the HC is announced THEN it goes to that region's preblast
-  thread.
+  org it is listed under: an AO event's parent region, any other event's own
+  org (a region, or an area above it).
+- **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
+  HC is announced THEN it goes to the thread of that event's preblast, in the
+  channel the preblast was posted in, using the settings of the region the
+  event is listed under.
+- **AC-11** — GIVEN the special-event lookup fails WHEN Calendar Images is
+  built THEN the view still opens with its images and the Nearby Special
+  Events button, and the failure is logged.
 
 ## 5. Roles & authorization (RBAC)
 
-This feature affects formatting only. It uses Slackbot workspace settings and
-scheduled-job access, not oRPC procedure tiers.
+The calendar post uses Slackbot workspace settings and scheduled-job access.
+Calendar Images and Nearby Special Events are Slack views. None of them is an
+oRPC procedure tier.
 
 | Action                                                   | Allowed                                                                                                                                                                               | Explicitly denied                                                                                |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -82,13 +87,16 @@ scheduled-job access, not oRPC procedure tiers.
 | Run the scheduled calendar refresh                       | The job runtime with its configured database and Slack access                                                                                                                         | Users without access to run that job                                                             |
 
 The menu-access row describes the settings-menu UI gate; the General Calendar
-Settings submit callback does not check admin status itself. Event selection is
-limited to the configured region and its immediate child organizations.
+Settings submit callback does not check admin status itself. The calendar post
+and Calendar Images select events of the configured region and its immediate
+child organizations; Nearby Special Events selects highlighted events of any
+org within the chosen distance.
 
 ## 6. Out of scope / non-goals
 
 - Changing calendar schedules, image storage, or transaction ordering.
-- Changing event queries, access controls, preblast links, or Slack text limits.
+- Changing the calendar post's event query, access controls, preblast links,
+  or Slack text limits.
 - Changing Calendar Home's own schedule or standalone special-event posts.
 
 ## 7. Critical-path test cases
@@ -104,10 +112,13 @@ limited to the configured region and its immediate child organizations.
 
 - Build Calendar Images with and without week images and with an empty
   special-event list; assert the Nearby Special Events button, the list and the
-  absence of Open Full Calendar (AC-7, AC-8).
-- Against Postgres, place highlighted AO and region-level events of the home
-  region and of other regions in and out of range; assert which are listed,
-  the region each carries, and the region an HC announces in (AC-9, AC-10).
+  absence of Open Full Calendar (AC-7, AC-8); make the special-event lookup
+  fail and assert the view still opens (AC-11).
+- Against Postgres, place highlighted AO, region- and area-level events around the home
+  region, its own and other regions', in and out of range; assert which are listed,
+  the org each carries and the region its HC button names (AC-9, AC-10).
+- Look up the announcement channel for events whose preblast channel is stored
+  on the event, and for one that has only its org's channel (AC-10).
 
 These are Python tests of the posting and view paths, not browser Playwright tests. Live
 Slack delivery requires a separately configured test workspace.

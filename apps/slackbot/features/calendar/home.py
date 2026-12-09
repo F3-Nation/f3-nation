@@ -74,6 +74,7 @@ from utilities.helper_functions import (
     escape_mrkdwn,
     get_location_display_name,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
     sort_by_name,
@@ -941,7 +942,12 @@ def build_calendar_image_form(
             elements=[orm.ButtonElement(label=":world_map: Nearby Special Events", action=actions.NEARBY_EVENTS_OPEN)]
         )
     )
-    special_events = special_events_text(vars(region_record))
+    # The images are still worth showing when the special events can't be read.
+    try:
+        special_events = special_events_text(vars(region_record))
+    except Exception as e:
+        log_error_event(logger, "slack.calendar_images.view_special_events_failed", e, region_id=region_record.org_id)
+        special_events = ""
     if special_events:
         blocks.append(orm.HeaderBlock(label=":tada: Special Events:"))
         blocks.append(orm.SectionBlock(label=special_events))
