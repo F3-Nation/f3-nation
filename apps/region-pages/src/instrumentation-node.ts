@@ -7,8 +7,7 @@ import type { env as Env } from "./env";
  * Returns the validated env, or `undefined` after exiting. A startup failure
  * is reported to Cloud Logging only, not PostHog: error reporting is
  * configured from this env, which can't be trusted yet, and a revision that
- * fails to start also fails its deploy. The Cloud Monitoring backstop (#1884)
- * alerts on it.
+ * fails to start also fails its deploy.
  */
 export async function validateEnvOrExit(): Promise<typeof Env | undefined> {
   try {

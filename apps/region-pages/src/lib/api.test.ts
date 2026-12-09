@@ -45,17 +45,20 @@ describe("fetchRegions", () => {
     );
   });
 
-  it("logs a warning and rejects when upstream returns an HTTP error", async () => {
+  // Error, not warn: a background stale-entry refresh never reaches
+  // onRequestError, so a 503 would otherwise stay a Cloud Logging warning.
+  it("logs an error and rejects when upstream returns an HTTP error", async () => {
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response("", { status: 503 }),
     );
 
     await expect(fetchRegions()).rejects.toThrow();
 
-    expect(logWarn).toHaveBeenCalledWith(
+    expect(logError).toHaveBeenCalledWith(
       "region_pages.api.upstream_http_error",
       expect.objectContaining({ status: 503 }),
     );
+    expect(logWarn).not.toHaveBeenCalled();
   });
 
   // Error, not warn: Next swallows failures of a background stale-entry
