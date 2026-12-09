@@ -300,6 +300,7 @@ A regional admin can create keys with roles on the organizations they administer
   // other methods on the same path keep the global requirement.
   const OPTIONAL_AUTH_OPERATIONS: Record<string, readonly string[]> = {
     "/v1/event-instance": ["get"],
+    "/v1/event-instance/calendar-home-schedule": ["get"],
   };
   const httpMethods = [
     "get",

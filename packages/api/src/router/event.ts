@@ -750,6 +750,10 @@ export const eventRouter = {
               .nullable()
               .describe("Event metadata"),
             isPrivate: z.boolean().describe("Whether the event is private"),
+            lastAnnualReview: z
+              .string()
+              .nullable()
+              .describe("Last annual review date"),
             aos: z
               .array(
                 z.object({
@@ -804,6 +808,7 @@ export const eventRouter = {
           created: schema.events.created,
           meta: schema.events.meta,
           isPrivate: schema.events.isPrivate,
+          lastAnnualReview: schema.events.lastAnnualReview,
           aos: sql<{ aoId: number; aoName: string }[]>`COALESCE(
             json_agg(
               DISTINCT jsonb_build_object(
