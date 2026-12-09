@@ -8286,8 +8286,8 @@
             "name": "orgId",
             "schema": {
               "description": "Limit to this org; omit for the whole nation",
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
+              "maximum": 2147483647,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -8303,6 +8303,8 @@
                 },
                 {
                   "enum": [
+                    "0",
+                    "1",
                     "true",
                     "false"
                   ],
@@ -8325,6 +8327,8 @@
                 },
                 {
                   "enum": [
+                    "0",
+                    "1",
                     "true",
                     "false"
                   ],

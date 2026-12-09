@@ -92,7 +92,8 @@ one incident; remove an entry when the code it describes no longer exists.
   and rows under an inactive ancestor org, whatever status filter the caller
   passes. Signed-in callers keep the status filters their sibling procedures
   offer. Sibling queries in the same router are the reference; a new query
-  that filters differently is a finding.
+  that filters differently is a finding. `lastReviewed.all` is the one
+  exception ([rule](packages/api/AGENTS.md#authorization)).
 - **KP-ENV:** A new env var is read the same way as its siblings in that file
   (through the app's env schema where the app has one). A required one that is
   missing or empty fails at startup with a log line; an optional one turns its

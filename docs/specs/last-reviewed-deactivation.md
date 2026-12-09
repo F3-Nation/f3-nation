@@ -13,14 +13,6 @@ are due for review before the deactivation date.
 ## 2. Context & links
 
 - App(s) affected: api, admin, db, shared
-- Epic: [F3-Nation/f3-nation#2007](https://github.com/F3-Nation/f3-nation/issues/2007),
-  with sub-issues
-  [#2000](https://github.com/F3-Nation/f3-nation/issues/2000),
-  [#2002](https://github.com/F3-Nation/f3-nation/issues/2002),
-  [#2003](https://github.com/F3-Nation/f3-nation/issues/2003),
-  [#2004](https://github.com/F3-Nation/f3-nation/issues/2004),
-  [#2005](https://github.com/F3-Nation/f3-nation/issues/2005) and
-  [#2006](https://github.com/F3-Nation/f3-nation/issues/2006)
 - Key code:
   - `packages/shared/src/app/annual-review.ts` (the cycle's dates)
   - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
@@ -126,8 +118,8 @@ There is no other setting.
   consecutive pages with `limit` and `offset` THEN no row appears twice and
   none is skipped.
 - **AC-15** — GIVEN `limit=101` WHEN the endpoint is called THEN it is
-  refused with `BAD_REQUEST`. `limit` is 1–100 (default 100) and `offset` is
-  0 or more (default 0). `total` is the number of matching rows, whatever the
+  refused with `BAD_REQUEST`. `limit` is 1–100 (default 100), `offset` is 0
+  or more (default 0), and `orgId` is 1–2147483647. `total` is the number of matching rows, whatever the
   limit.
 - **AC-16** — GIVEN any call WHEN the endpoint responds THEN the response has
   exactly `rows`, `total`, `thresholdDate` and `deactivationDate`, the dates

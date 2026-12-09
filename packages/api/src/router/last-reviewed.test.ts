@@ -1,6 +1,7 @@
 /**
- * Tests for the public last-reviewed endpoint. Every test scopes its call to
- * orgs it creates, so seeded rows never appear in the results.
+ * Tests for the public last-reviewed endpoint. Tests scope their calls to orgs
+ * they create, or compare totals before and after their own inserts, so seeded
+ * rows never decide an assertion.
  */
 
 import { vi } from "vitest";
@@ -120,11 +121,17 @@ describe("Last Reviewed Router", () => {
   const addEvent = async (
     orgId: number,
     review: Review,
-    options: { isActive?: boolean; isPrivate?: boolean; name?: string } = {},
+    options: {
+      isActive?: boolean;
+      isPrivate?: boolean;
+      name?: string;
+      id?: number;
+    } = {},
   ) => {
     const [event] = await db
       .insert(schema.events)
       .values({
+        id: options.id,
         orgId,
         name: options.name ?? `Event ${uniqueId()}`,
         isActive: options.isActive ?? true,
@@ -290,7 +297,10 @@ describe("Last Reviewed Router", () => {
   describe("inactive branches", () => {
     it("flags rows under an inactive org and hides them on request", async () => {
       const inactiveRegion = await addRegion({ isActive: false });
+      const directLocation = await addLocation(inactiveRegion.id, null);
+      const directEvent = await addEvent(inactiveRegion.id, null);
       const orphanAo = await addOrg("ao", inactiveRegion.id, { review: null });
+      const orphanLocation = await addLocation(orphanAo.id, null);
       const orphanEvent = await addEvent(orphanAo.id, null);
 
       const flagged = await list({ orgId: inactiveRegion.id });
@@ -300,17 +310,20 @@ describe("Last Reviewed Router", () => {
       });
 
       expect(
-        flagged.rows.map((row) => [
-          `${row.entityType}:${row.id}`,
-          row.inInactiveBranch,
-        ]),
-      ).toEqual(
-        expect.arrayContaining([
-          [`org:${orphanAo.id}`, true],
-          [`event:${orphanEvent.id}`, true],
-        ]),
-      );
-      expect(flagged.total).toBe(2);
+        Object.fromEntries(
+          flagged.rows.map((row) => [
+            `${row.entityType}:${row.id}`,
+            row.inInactiveBranch,
+          ]),
+        ),
+      ).toEqual({
+        [`location:${directLocation.id}`]: true,
+        [`event:${directEvent.id}`]: true,
+        [`org:${orphanAo.id}`]: true,
+        [`location:${orphanLocation.id}`]: true,
+        [`event:${orphanEvent.id}`]: true,
+      });
+      expect(flagged.total).toBe(5);
       expect(hidden.rows).toEqual([]);
       expect(hidden.total).toBe(0);
     });
@@ -445,6 +458,36 @@ describe("Last Reviewed Router", () => {
       });
     });
 
+    it("rejects an org id outside the integer range", async () => {
+      await expect(list({ orgId: 3_000_000_000 })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    });
+
+    it("breaks name ties by entity type, then id, across pages", async () => {
+      const region = await addRegion();
+      const name = `Same ${uniqueId()}`;
+      const ao = await addOrg("ao", region.id, { review: "2024-01-01", name });
+      const location = await addLocation(region.id, "2024-01-01", { name });
+      // An id above every other row's, so ordering by id alone would put
+      // the event last.
+      const event = await addEvent(region.id, "2024-01-01", {
+        name,
+        id: 2_000_000_000 - Math.floor(Math.random() * 1_000_000),
+      });
+
+      const pages = [];
+      for (const offset of [0, 1, 2]) {
+        pages.push(await list({ orgId: region.id, limit: 1, offset }));
+      }
+
+      expect(pages.flatMap((page) => keysOf(page.rows))).toEqual([
+        `event:${event.id}`,
+        `location:${location.id}`,
+        `org:${ao.id}`,
+      ]);
+    });
+
     it("accepts query-string values", async () => {
       const region = await addRegion();
       await addLocation(region.id, null);
@@ -459,9 +502,16 @@ describe("Last Reviewed Router", () => {
         offset: "0",
       } as unknown as Input);
 
+      const withDescendants = await list({
+        orgId: String(region.id),
+        includeDescendants: "true",
+      } as unknown as Input);
+
       expect(result.rows).toHaveLength(1);
       expect(result.total).toBe(2);
       expect(keysOf(result.rows)).not.toContain(`org:${ao.id}`);
+      expect(withDescendants.total).toBe(3);
+      expect(keysOf(withDescendants.rows)).toContain(`org:${ao.id}`);
     });
   });
 

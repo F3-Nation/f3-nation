@@ -7,6 +7,7 @@ import {
   thresholdDate,
 } from "@acme/shared/app/annual-review";
 import { OrgType } from "@acme/shared/app/enums";
+import { queryBooleanSchema } from "@acme/shared/app/functions";
 
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { orgAndAncestorsAreActive } from "../org-activity";
@@ -15,11 +16,6 @@ import { publicReadProcedure } from "../shared";
 
 const EntityType = ["org", "location", "event"] as const;
 const SortBy = ["name", "type", "owner", "lastReviewed"] as const;
-
-// Query strings arrive as text, so booleans accept "true"/"false" too.
-const queryBoolean = z
-  .union([z.boolean(), z.enum(["true", "false"])])
-  .transform((value) => value === true || value === "true");
 
 const rowSchema = z.object({
   entityType: z.enum(EntityType).describe("Kind of row"),
@@ -156,12 +152,14 @@ export const lastReviewedRouter = {
         orgId: z.coerce
           .number()
           .int()
+          .min(1)
+          .max(2_147_483_647)
           .optional()
           .describe("Limit to this org; omit for the whole nation"),
-        includeDescendants: queryBoolean
+        includeDescendants: queryBooleanSchema
           .default(true)
           .describe("Also include every org below orgId and what they own"),
-        hideInactiveBranches: queryBoolean
+        hideInactiveBranches: queryBooleanSchema
           .default(false)
           .describe(
             "Leave out rows whose owning org or any org above it is inactive",

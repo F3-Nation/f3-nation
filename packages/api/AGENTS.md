@@ -78,6 +78,11 @@ a permission, on _some_ org. More in
     on the event or series, whatever filters the caller sends.
   - Select an explicit column allowlist (no emails, phones, `meta` or tokens).
   - Bound the page size.
+  - The one exception to the first rule is `lastReviewed.all`, the list of
+    rows due for annual review. It lists active private events and active
+    rows under an inactive org, flagged by `isPrivate` and
+    `inInactiveBranch`, and returns only names, ids, the owning org and
+    review dates.
 - Put a joined table's active/private predicate in the `LEFT JOIN`, not in
   `WHERE`, which drops the base row.
 - An API key acts only through its own role grants, never as its owner: its

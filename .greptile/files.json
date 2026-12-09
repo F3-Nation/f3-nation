@@ -202,6 +202,16 @@
       ]
     },
     {
+      "path": "docs/specs/last-reviewed-deactivation.md",
+      "description": "Feature spec: Annual review dates and rows due for review. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "apps/admin/**",
+        "packages/api/**",
+        "packages/shared/**",
+        "packages/validators/**"
+      ]
+    },
+    {
       "path": "docs/specs/map-browse-and-search.md",
       "description": "Feature spec: Map browse, search & location detail. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/map/**", "packages/api/**"]
