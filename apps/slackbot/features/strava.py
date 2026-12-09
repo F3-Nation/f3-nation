@@ -41,8 +41,9 @@ STRAVA_EXCHANGE_FAILED_MESSAGE = (
 )
 
 
-def _hash_state_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+def _hash_state_token(oauth_state: str) -> str:
+    # Lookup digest for a 256-bit random OAuth state, not a password.
+    return hashlib.sha256(oauth_state.encode("utf-8")).hexdigest()  # codeql[py/weak-sensitive-data-hashing]
 
 
 def issue_strava_oauth_state(slack_user_pk: int) -> str:

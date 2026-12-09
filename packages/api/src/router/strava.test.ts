@@ -185,6 +185,78 @@ describe("Strava connection endpoints", () => {
       message: "strava_provider_failed",
     });
   });
+
+  it("wraps an unexpected failure and leaves the code out of the log", async () => {
+    vi.spyOn(
+      stravaCredentials,
+      "saveStravaConnectionFromCode",
+    ).mockRejectedValue(new Error("synthetic-secret-boom"));
+    await mockAuthWithSession(sessionWithStrava(F3_NATION_ORG_ID, true));
+
+    await expect(
+      createTestClient().strava.saveConnection({
+        userId: 12,
+        code: "synthetic-secret-code",
+      }),
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Strava credential storage failed",
+    });
+  });
+
+  it("exchanges the code with the client the router just read", async () => {
+    const exchange = vi
+      .spyOn(stravaCredentials, "exchangeStravaCode")
+      .mockResolvedValue({
+        accessToken: "synthetic-access",
+        refreshToken: "synthetic-refresh",
+        expiresAt: 400,
+        athleteId: 35,
+      });
+    vi.spyOn(
+      stravaCredentials,
+      "saveStravaConnectionFromCode",
+    ).mockImplementation(async ({ exchange: exchangeCode, code }) => {
+      await exchangeCode(code);
+    });
+    await mockAuthWithSession(sessionWithStrava(F3_NATION_ORG_ID, true));
+
+    await expect(
+      createTestClient().strava.saveConnection({
+        userId: 12,
+        code: "auth-code",
+      }),
+    ).resolves.toEqual({ userId: 12 });
+    expect(exchange).toHaveBeenCalledWith("auth-code", {
+      clientId: "synthetic-id",
+      clientSecret: "synthetic-secret",
+    });
+  });
+
+  it("refreshes through the client the router just read", async () => {
+    const refresh = vi
+      .spyOn(stravaCredentials, "refreshStravaToken")
+      .mockResolvedValue({
+        accessToken: "synthetic-rotated-access",
+        refreshToken: "synthetic-rotated-refresh",
+        expiresAt: 500,
+      });
+    vi.spyOn(stravaCredentials, "getStravaAccessToken").mockImplementation(
+      async ({ refresh: refreshToken }) => {
+        const bundle = await refreshToken("synthetic-refresh-old");
+        return bundle.accessToken;
+      },
+    );
+    await mockAuthWithSession(sessionWithStrava(F3_NATION_ORG_ID, true));
+
+    await expect(
+      createTestClient().strava.accessToken({ userId: 12 }),
+    ).resolves.toEqual({ accessToken: "synthetic-rotated-access" });
+    expect(refresh).toHaveBeenCalledWith("synthetic-refresh-old", {
+      clientId: "synthetic-id",
+      clientSecret: "synthetic-secret",
+    });
+  });
 });
 
 describe("granting the Strava role", () => {
@@ -265,6 +337,22 @@ describe("granting the Strava role", () => {
     const client = createTestClient();
 
     await expect(
+      client.apiKey.revokeStravaCredentials({
+        id: apiKeyId,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).resolves.toEqual({
+      apiKeyId,
+      orgId: F3_NATION_ORG_ID,
+      removed: false,
+    });
+    await expect(
+      client.apiKey.grantStravaCredentials({
+        id: apiKeyId,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).resolves.toEqual({ apiKeyId, orgId: F3_NATION_ORG_ID });
+    await expect(
       client.apiKey.grantStravaCredentials({
         id: apiKeyId,
         orgId: F3_NATION_ORG_ID,
@@ -284,8 +372,15 @@ describe("granting the Strava role", () => {
   it("refuses the role on a region", async () => {
     await mockAuthWithSession(await createNationAdminSession());
     const apiKeyId = await createKey();
+    const client = createTestClient();
     await expect(
-      createTestClient().apiKey.grantStravaCredentials({
+      client.apiKey.grantStravaCredentials({
+        id: apiKeyId,
+        orgId: regionId,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      client.apiKey.revokeStravaCredentials({
         id: apiKeyId,
         orgId: regionId,
       }),

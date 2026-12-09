@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import type { AppDb } from "@acme/db/client";
 import { eq, schema } from "@acme/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +9,7 @@ import {
   assertStravaConfig,
   exchangeStravaCode,
   getStravaAccessToken,
+  readStravaConfig,
   refreshStravaToken,
   saveStravaConnectionFromCode,
   stravaCredentialsAreAudited,
@@ -276,5 +278,150 @@ describe("Strava credential storage", () => {
       refreshToken: "synthetic-rotated-refresh",
       expiresAt: 500,
     });
+  });
+
+  it("reads the client id and secret from the environment", () => {
+    try {
+      const config = readStravaConfig();
+      expect(config.clientId.length).toBeGreaterThan(0);
+      expect(config.clientSecret.length).toBeGreaterThan(0);
+    } catch (error) {
+      expect(error).toMatchObject({ message: "strava_not_configured" });
+    }
+  });
+
+  it("exchanges a code into a stored bundle", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            access_token: "synthetic-access-exchanged",
+            refresh_token: "synthetic-refresh-exchanged",
+            expires_at: 400,
+            athlete: { id: 35 },
+          }),
+        ),
+      ),
+    );
+
+    await expect(exchangeStravaCode("auth-code", CONFIG)).resolves.toEqual({
+      accessToken: "synthetic-access-exchanged",
+      refreshToken: "synthetic-refresh-exchanged",
+      expiresAt: 400,
+      athleteId: 35,
+    });
+  });
+
+  it.each([
+    ["unreachable", () => Promise.reject(new Error("synthetic-down"))],
+    [
+      "not json",
+      () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.reject(new Error("synthetic-body")),
+        } as Response),
+    ],
+    [
+      "unreadable rejection",
+      () =>
+        Promise.resolve({
+          ok: false,
+          status: 502,
+          arrayBuffer: () => Promise.reject(new Error(SECRET_BODY)),
+        } as Response),
+    ],
+    ["not an object", () => Promise.resolve(Response.json([1, 2]))],
+    [
+      "missing fields",
+      () => Promise.resolve(Response.json({ access_token: "" })),
+    ],
+    [
+      "missing athlete",
+      () =>
+        Promise.resolve(
+          Response.json({
+            access_token: "a",
+            refresh_token: "r",
+            expires_at: 1,
+            athlete: { id: "35" },
+          }),
+        ),
+    ],
+  ])(
+    "treats a %s Strava response as a provider failure",
+    async (_label, respond) => {
+      const warn = vi.spyOn(logger, "logWarn");
+      vi.stubGlobal("fetch", vi.fn(respond));
+
+      await expect(
+        exchangeStravaCode("auth-code", CONFIG),
+      ).rejects.toMatchObject({
+        code: "BAD_GATEWAY",
+        message: "strava_provider_failed",
+      });
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).not.toContain(SECRET_BODY);
+      expect(logged).not.toContain("auth-code");
+      expect(logged).not.toContain("synthetic-secret");
+    },
+  );
+
+  it("reports storage failures without the tokens", async () => {
+    const errorLog = vi.spyOn(logger, "logError");
+    const pg = Object.assign(new Error("synthetic-secret-disk"), {
+      code: "23505",
+      constraint_name: "some_other_key",
+    });
+    const failingDb = {
+      insert: () => ({
+        values: () => ({
+          onConflictDoUpdate: () => Promise.reject(pg),
+        }),
+      }),
+    } as unknown as AppDb;
+
+    await expect(
+      saveStravaConnectionFromCode({
+        db: failingDb,
+        userId: 12,
+        code: "auth-code",
+        exchange: exchangeOf(bundle("saved", 35, 400)),
+      }),
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Strava credential storage failed",
+    });
+    const logged = JSON.stringify(errorLog.mock.calls);
+    expect(logged).toContain("23505");
+    expect(logged).not.toContain("synthetic-secret-disk");
+    expect(logged).not.toContain("synthetic-access-saved");
+    expect(logged).not.toContain("auth-code");
+  });
+
+  it("reports a read failure without a token", async () => {
+    const errorLog = vi.spyOn(logger, "logError");
+    const failingDb = {
+      // A non-Error rejection is the case the log must still refuse to record.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      transaction: () => Promise.reject("synthetic-secret-read"),
+    } as unknown as AppDb;
+
+    await expect(
+      getStravaAccessToken({
+        db: failingDb,
+        userId: 12,
+        now: 100,
+        refresh: () => Promise.reject(new Error("must not refresh")),
+      }),
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Strava credential storage failed",
+    });
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain(
+      "synthetic-secret-read",
+    );
   });
 });
