@@ -211,6 +211,25 @@ describe("Attendance Router", () => {
     return row?.attendanceType;
   };
 
+  const pgFailure = (code: string, constraint?: string) =>
+    Object.assign(new Error("Failed query"), {
+      code,
+      constraint_name: constraint,
+    });
+
+  const plannedSignupFixture = async () => {
+    const { ao } = await createTestAO();
+    if (!ao) return;
+    const eventInstance = await createTestEventInstance(ao.id);
+    if (!eventInstance) return;
+    const user = await createTestUser();
+    if (!user) return;
+    await signInAs(user);
+    const database = globalThis.db;
+    if (!database) throw new Error("Database fixture was not initialized");
+    return { eventInstance, user, database };
+  };
+
   // Helper to list why any of a batch of settled calls failed, following
   // each error's cause chain so a database error shows its own message
   const rejectionMessages = (results: PromiseSettledResult<unknown>[]) =>
@@ -655,6 +674,64 @@ describe("Attendance Router", () => {
       }
     });
 
+    it("should let one of two concurrent first-time Q sign-ups win", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) return;
+      const first = await createTestUser();
+      const second = await createTestUser();
+      if (!first || !second) return;
+      const client = createTestClient();
+
+      for (let i = 0; i < 5; i++) {
+        const eventInstance = await createTestEventInstance(ao.id);
+        if (!eventInstance) return;
+        const signUp = (userId: number) =>
+          client.attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId,
+            attendanceType: "q",
+          });
+        const results = await Promise.allSettled([
+          signUp(first.id),
+          signUp(second.id),
+        ]);
+        const rows = await db
+          .select({
+            id: schema.attendance.id,
+            userId: schema.attendance.userId,
+          })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, eventInstance.id),
+              eq(schema.attendance.isPlanned, true),
+              eq(schema.attendance.attendanceType, "q"),
+            ),
+          );
+        createdAttendanceIds.push(...rows.map((row) => row.id));
+
+        const fulfilled = results.filter(
+          (result) => result.status === "fulfilled",
+        );
+        const rejected = results.filter(
+          (result) => result.status === "rejected",
+        );
+        expect(rows).toHaveLength(1);
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        const winner = fulfilled[0];
+        const loser = rejected[0];
+        if (winner?.status !== "fulfilled" || loser?.status !== "rejected")
+          return;
+        expect(winner.value.attendanceId).toBe(rows[0]?.id);
+        expect(loser.reason).toMatchObject({
+          code: "CONFLICT",
+          message: "Event already has a Q assigned",
+        });
+      }
+    });
+
     it("should let two concurrent sign-ups update an existing record without a conflict", async () => {
       const { ao } = await createTestAO();
       if (!ao) return;
@@ -731,6 +808,146 @@ describe("Attendance Router", () => {
           },
         );
         expect(await getAttendanceType(result.attendanceId)).toBe("pax");
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should fail after a second deadlock and keep the query text out of the error", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValue(pgFailure("40P01"));
+      vi.mocked(logError).mockClear();
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "pax",
+          }),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to create attendance record",
+        });
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(logError).toHaveBeenCalledWith(
+          "api.attendance.create_planned_failed",
+          expect.objectContaining({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attempt: 2,
+            code: "40P01",
+          }),
+        );
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should report a second planned Q as a conflict", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValue(
+          pgFailure("23505", "attendance_planned_q_event_instance_id_key"),
+        );
+      vi.mocked(logError).mockClear();
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "q",
+          }),
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: "Event already has a Q assigned",
+        });
+        expect(logError).not.toHaveBeenCalled();
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should report a missing user or event as a conflict", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValue(pgFailure("23503", "attendance_user_id_fkey"));
+      vi.mocked(logWarn).mockClear();
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "pax",
+          }),
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: "The user or event instance does not exist",
+        });
+        expect(logWarn).toHaveBeenCalledWith(
+          "api.attendance.create_planned_missing_reference",
+          expect.objectContaining({
+            constraint: "attendance_user_id_fkey",
+          }),
+        );
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should fail when the record keeps disappearing before it is locked", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockResolvedValue(null);
+      vi.mocked(logError).mockClear();
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "pax",
+          }),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "The attendance record was deleted while it was being saved",
+        });
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(logError).toHaveBeenCalledWith(
+          "api.attendance.create_planned_record_vanished",
+          expect.objectContaining({ attempt: 2 }),
+        );
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should pass an API error from the transaction through unchanged", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValue(new ORPCError("BAD_REQUEST", { message: "nope" }));
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "pax",
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "nope" });
       } finally {
         transaction.mockRestore();
       }

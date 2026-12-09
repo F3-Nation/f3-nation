@@ -237,6 +237,10 @@ async function upsertPlannedAttendance(
           ),
         );
 
+        // No conflict target: both the per-user key and the one-planned-Q
+        // index skip the insert. A target on only the per-user key lets a
+        // second first-time Q for the same person hit the Q index and look
+        // like someone else took the spot.
         await tx
           .insert(schema.attendance)
           .values({
@@ -245,13 +249,7 @@ async function upsertPlannedAttendance(
             isPlanned: true,
             attendanceType: input.attendanceType,
           })
-          .onConflictDoNothing({
-            target: [
-              schema.attendance.userId,
-              schema.attendance.isPlanned,
-              schema.attendance.eventInstanceId,
-            ],
-          });
+          .onConflictDoNothing();
 
         const [attendance] = await tx
           .select({ id: schema.attendance.id })
@@ -265,7 +263,24 @@ async function upsertPlannedAttendance(
           )
           .for("no key update");
 
-        if (!attendance) return null;
+        if (!attendance) {
+          if (input.attendanceType === "q") {
+            const otherQ = await tx
+              .select({ userId: schema.attendance.userId })
+              .from(schema.attendance)
+              .where(
+                and(
+                  eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+                  eq(schema.attendance.isPlanned, true),
+                  eq(schema.attendance.attendanceType, "q"),
+                ),
+              );
+            if (otherQ.some((row) => row.userId !== input.userId)) {
+              throw qTakenError();
+            }
+          }
+          return null;
+        }
 
         const wrote = await writeAttendanceType(
           tx,
