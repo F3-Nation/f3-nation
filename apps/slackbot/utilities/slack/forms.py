@@ -532,9 +532,15 @@ CONFIG_GENERAL_FORM = orm.BlockView(
             optional=False,
             element=orm.RadioButtonsElement(
                 options=orm.as_selector_options(
-                    names=["Send for Qs", "Send even if no Q", "Disable"], values=["q_only", "always", "disable"]
-                ),  # noqa: E501
-                initial_value="q_only",
+                    names=["Send for Qs", "Send even if no Q", "Send only if no Q", "Disable"],
+                    values=[
+                        constants.AUTOMATED_PREBLAST_Q_ONLY,
+                        constants.AUTOMATED_PREBLAST_ALWAYS,
+                        constants.AUTOMATED_PREBLAST_NO_Q_ONLY,
+                        constants.AUTOMATED_PREBLAST_DISABLE,
+                    ],
+                ),
+                initial_value=constants.AUTOMATED_PREBLAST_Q_ONLY,
             ),
         ),
         orm.InputBlock(

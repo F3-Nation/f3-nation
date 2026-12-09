@@ -27,6 +27,7 @@ from sqlalchemy import String, and_, func, or_, select
 from sqlalchemy.orm import aliased
 
 from features.calendar.event_instance import META_DO_NOT_SEND_AUTO_PREBLASTS
+from utilities import constants
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack import actions, orm
@@ -177,7 +178,8 @@ def send_preblast_reminders(force: bool = False):
         )
         if not (
             safe_get(preblast.event.meta, META_DO_NOT_SEND_AUTO_PREBLASTS)
-            or preblast.slack_settings.automated_preblast_option == "disable"
+            or preblast.slack_settings.automated_preblast_option
+            in (constants.AUTOMATED_PREBLAST_DISABLE, constants.AUTOMATED_PREBLAST_NO_Q_ONLY)
         ):
             msg += MSG_TEMPLATE_NOT_ABLE
 

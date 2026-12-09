@@ -512,3 +512,47 @@ def test_automatic_preblast_all_option_preserves_open_q_event(query_data, monkey
     send.assert_called_once()
     assert send.call_args.kwargs["event_instance_id"] == 1
     assert send.call_args.kwargs["region_record"].team_id == "T_DESTINATION"
+
+
+@pytest.mark.parametrize(
+    "has_q,preblast,sent",
+    [(True, None, False), (False, None, True), (True, "The Q's own preblast", True)],
+    ids=["q-without-preblast", "no-q", "q-scheduled-preblast"],
+)
+def test_automatic_preblast_no_q_only_option_sends_only_for_open_q_or_scheduled_preblast(
+    query_data, monkeypatch, has_q, preblast, sent
+):
+    add_identities(query_data, {}, {"id": 11})
+    query_data.session.query(query_data.models.EventInstance).update({"preblast": preblast})
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": "no_q_only"}}
+    )
+    if not has_q:
+        query_data.session.query(query_data.models.Attendance).delete()
+    query_data.session.commit()
+    send = Mock()
+    monkeypatch.setattr(auto_preblast_send.event_preblast, "send_preblast", send)
+    monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
+
+    auto_preblast_send.send_automated_preblasts(force=True)
+
+    assert [call.kwargs["event_instance_id"] for call in send.call_args_list] == ([1] if sent else [])
+
+
+@pytest.mark.parametrize("option,promises_preblast", [("q_only", True), ("no_q_only", False)])
+def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
+    query_data, monkeypatch, option, promises_preblast
+):
+    add_identities(query_data, {})
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": option}}
+    )
+    query_data.session.commit()
+    client = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lambda *args, **kwargs: client)
+
+    preblast_reminders.send_preblast_reminders(force=True)
+
+    client.chat_postMessage.assert_called_once()
+    text = client.chat_postMessage.call_args.kwargs["text"]
+    assert ("I'll still send one out on your behalf" in text) is promises_preblast

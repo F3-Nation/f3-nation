@@ -27,6 +27,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from features.calendar import event_preblast
+from utilities import constants
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack_tokens.client import slack_client_for_team
@@ -147,12 +148,15 @@ def send_automated_preblasts(force: bool = False):
         if safe_get((preblast.event.meta or {}), "do_not_send_auto_preblasts"):
             continue
 
-        automated_option = safe_get(preblast.slack_settings.__dict__, "automated_preblast_option") or "disable"
+        automated_option = (
+            safe_get(preblast.slack_settings.__dict__, "automated_preblast_option")
+            or constants.AUTOMATED_PREBLAST_DISABLE
+        )
         automated_hour = safe_get(preblast.slack_settings.__dict__, "automated_preblast_hour_cst")
         scheduled_hour = safe_get(preblast.slack_settings.__dict__, "scheduled_preblast_hour_cst") or automated_hour
 
         # Skip if feature is disabled
-        if automated_option == "disable":
+        if automated_option == constants.AUTOMATED_PREBLAST_DISABLE:
             continue
 
         # If an hour is configured, require match to current hour
@@ -166,7 +170,14 @@ def send_automated_preblasts(force: bool = False):
                 continue
 
         # Respect option semantics around Q assignment
-        if automated_option == "q_only" and not preblast.q_name:
+        if automated_option == constants.AUTOMATED_PREBLAST_Q_ONLY and not preblast.q_name:
+            continue
+        # A Q's own scheduled preblast (its text is set) still goes out; only the automated one is held back.
+        if (
+            automated_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
+            and preblast.q_name
+            and not preblast.event.preblast
+        ):
             continue
 
         # Do not send for closed events
