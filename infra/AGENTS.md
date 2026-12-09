@@ -43,7 +43,8 @@ These rules apply to files under `infra/` and to each app's stacks under
   `TOFU_APPLY_SA` variable to its account from bootstrap's
   `tofu_apply_service_accounts` output, and pass `infra_stack` to the app's
   deploy workflow. An owner applies each new stack once by hand, with
-  `placeholder_image` set while its repository holds no release image yet.
+  `placeholder_image` set while its repository holds no release image yet,
+  then adds its secrets' values before its first release.
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its
   `tests/` directory with mocked providers.
 - Put the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) for

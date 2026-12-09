@@ -211,8 +211,10 @@ resource "google_cloud_run_v2_service" "this" {
         }
       }
 
+      # A placeholder revision mounts no secrets: a new environment's
+      # secrets have no versions until they're added after its first apply.
       dynamic "env" {
-        for_each = var.env_secrets
+        for_each = var.placeholder_image == null ? var.env_secrets : {}
         content {
           name = env.key
           value_source {

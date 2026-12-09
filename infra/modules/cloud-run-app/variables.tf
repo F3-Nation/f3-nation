@@ -117,7 +117,7 @@ variable "image_tag" {
 }
 
 variable "placeholder_image" {
-  description = "Set only for an environment's first apply, while its cloud-run-builds repository holds no release image yet (for example us-docker.pkg.dev/cloudrun/container/hello); the next release apply, without it, deploys the release's image."
+  description = "Set only for an environment's first apply, while its cloud-run-builds repository holds no release image yet (for example us-docker.pkg.dev/cloudrun/container/hello); the next release apply, without it, deploys the release's image. The placeholder mounts no secrets; add their versions before that release."
   type        = string
   default     = null
 }

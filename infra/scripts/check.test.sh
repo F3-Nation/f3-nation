@@ -89,6 +89,13 @@ run "$tmp_dir/secret"
 assert_eq "a symlinked file is checked too" "1 " "$status $calls"
 rm "$tmp_dir/secret/link.tf"
 
+mkdir -p "$tmp_dir/outside/mod"
+echo '{}' >"$tmp_dir/outside/mod/main.tf.json"
+ln -s "$tmp_dir/outside/mod" "$tmp_dir/secret/mod"
+run "$tmp_dir/secret"
+assert_eq "JSON in a linked module directory fails too" "1 " "$status $calls"
+rm "$tmp_dir/secret/mod"
+
 echo '{}' >"$tmp_dir/secret/extra.tf.json"
 run "$tmp_dir/secret"
 assert_eq "JSON configuration fails before any tofu call" "1 " "$status $calls"

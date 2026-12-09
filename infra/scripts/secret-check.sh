@@ -17,7 +17,9 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-json="$(find "$@" \( -name '*.tf.json' -o -name '*.tofu.json' \) -not -path '*/.terraform/*')" || {
+# find -L follows symlinks, as tofu does when it loads a linked file or
+# module directory, and fails on a link loop or an unreadable directory.
+json="$(find -L "$@" \( -name '*.tf.json' -o -name '*.tofu.json' \) -not -path '*/.terraform/*')" || {
   echo "::error::the secret check couldn't list every file under $*"
   exit 1
 }
@@ -27,12 +29,23 @@ if [[ -n "${json}" ]]; then
   exit 1
 fi
 
+files=()
+list="$(mktemp "${TMPDIR:-/tmp}/secret-check.XXXXXX")" || exit 1
+trap 'rm -f "${list}"' EXIT
+find -L "$@" \( -name '*.tf' -o -name '*.tofu' \) -type f -not -path '*/.terraform/*' -print0 >"${list}" || {
+  echo "::error::the secret check couldn't list every file under $*"
+  exit 1
+}
+while IFS= read -r -d '' file; do files+=("${file}"); done <"${list}"
+if [[ ${#files[@]} -eq 0 ]]; then
+  exit 0
+fi
+
 secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|random_password|tls_private_key|ephemeral_random_password'
-# -R follows symlinks, which tofu also loads. grep exits 1 when nothing
-# matches and 2 when it can't read a file.
+# One grep over every file: it exits 1 when nothing matches and 2 when it
+# can't read a file.
 grep_status=0
-found="$(grep -RnE --include='*.tf' --include='*.tofu' --exclude-dir=.terraform \
-  "^[[:space:]]*(resource|data|ephemeral)[[:space:]]+\"(${secret_kinds})\"" "$@")" || grep_status=$?
+found="$(grep -nE "^[[:space:]]*(resource|data|ephemeral)[[:space:]]+\"(${secret_kinds})\"" -- "${files[@]}")" || grep_status=$?
 if [[ "${grep_status}" -gt 1 ]]; then
   echo "::error::the secret check couldn't read every file under $*"
   exit 1

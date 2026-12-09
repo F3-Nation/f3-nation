@@ -133,6 +133,11 @@ run "a_placeholder_image_skips_the_release_lookup" {
     condition     = length(data.google_artifact_registry_docker_image.release) == 0 && google_cloud_run_v2_service.this.template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/hello"
     error_message = "An environment's first apply runs the placeholder without looking up a release image."
   }
+
+  assert {
+    condition     = [for e in google_cloud_run_v2_service.this.template[0].containers[0].env : e.name] == ["F3_CHANNEL"]
+    error_message = "The placeholder gets the plain env vars and no secret, whose versions don't exist yet."
+  }
 }
 
 run "rejects_an_image_tag_that_isnt_a_version" {
