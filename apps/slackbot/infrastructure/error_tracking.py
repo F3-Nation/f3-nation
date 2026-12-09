@@ -8,8 +8,9 @@ plus the app name), so PostHog alerts and filters work across apps.
 
 It sends nothing unless `POSTHOG_KEY` is set and `SLACKBOT_ENV` is `staging` or
 `production`. No person data is sent: one fixed distinct id per app, no person
-profile, no code variables, and message text is scrubbed of emails, phone
-numbers, Slack user ids, tokens, URL credentials and SQL values before it leaves.
+profile, no code variables, and no free-form message or exception text.
+PostHog gets the event name and the exception type. Scrubbing still runs on
+anything the SDK attaches, as a backstop.
 """
 
 from __future__ import annotations
@@ -29,7 +30,6 @@ ENVIRONMENTS = {"production": "prod", "staging": "staging"}
 FLUSH_TIMEOUT_SECONDS = 2.0
 # Per-request timeout, as the JS exporter's posthog-node client uses.
 SEND_TIMEOUT_SECONDS = 3.0
-MAX_MESSAGE_LENGTH = 1000
 
 # A message that starts with a dot-namespaced event name, e.g.
 # "slack.modal.update_failed error=not_found".
@@ -91,6 +91,24 @@ def scrub(text: str) -> str:
     for pattern, replacement in _SCRUBBERS:
         text = pattern.sub(replacement, text)
     return text
+
+
+def reportable_exception(record: logging.LogRecord, original: BaseException | None) -> BaseException:
+    """An exception safe to export: event name and type, never the message text.
+
+    The original traceback is kept so PostHog can still group by stack. The
+    message itself is not: a regex cannot tell a member id or a response body
+    from an error code, and those show up in API and Slack failures.
+    """
+    event = event_name(record)
+    if original is None:
+        label = event or "logged error"
+    else:
+        label = f"{type(original).__name__}: {event or record.name}"
+    reported = LoggedError(label)
+    if original is not None:
+        reported.__traceback__ = original.__traceback__
+    return reported
 
 
 def _scrub_event(event: Any) -> Any:
@@ -160,13 +178,11 @@ class PostHogErrorHandler(logging.Handler):
             properties["event"] = event
 
         exc_info = record.exc_info
-        if exc_info and exc_info[1] is not None:
-            # A real exception: PostHog groups it by its stack, so one event
-            # name covering many failures (slack.handler.failed) still splits
-            # into one issue per cause.
-            exception: BaseException = exc_info[1]
-        else:
-            exception = LoggedError(scrub(record.getMessage())[:MAX_MESSAGE_LENGTH])
+        original = exc_info[1] if exc_info and exc_info[1] is not None else None
+        # Never the record message or the original exception text. A real
+        # exception keeps its traceback, so PostHog still groups by stack.
+        exception = reportable_exception(record, original)
+        if original is None:
             # No stack to group on: the event name, or else the logging call
             # site, so ids in the message don't split one error into many issues.
             properties["$exception_fingerprint"] = event or f"{record.name}:{record.funcName}:{record.lineno}"

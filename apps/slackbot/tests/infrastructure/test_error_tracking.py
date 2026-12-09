@@ -81,14 +81,18 @@ def test_critical_record_is_sent_as_fatal(test_logger, client):
     assert kwargs["level"] == "fatal"
 
 
-def test_record_with_exception_sends_that_exception_grouped_by_its_stack(test_logger, client):
+def test_record_with_exception_keeps_the_stack_and_drops_the_message(test_logger, client):
     try:
-        raise ValueError("boom")
+        raise ValueError("boom member 48291")
     except ValueError as exc:
         raised = exc
         test_logger.exception("slack.handler.failed type=%s", "view_submission")
     exception, kwargs = client.captures[0]
-    assert exception is raised
+    assert exception is not raised
+    assert exception.__traceback__ is raised.__traceback__
+    assert str(exception) == "ValueError: slack.handler.failed"
+    assert "48291" not in str(exception)
+    assert "view_submission" not in str(exception)
     assert kwargs["level"] == "error"
     # The event name is kept for filtering, but a real exception is grouped by
     # PostHog on its stack, not collapsed into one issue per event name.
@@ -100,7 +104,8 @@ def test_record_without_exception_sends_a_synthetic_one_with_the_message(test_lo
     test_logger.error("Error fetching region logo for org %s", 17)
     exception, kwargs = client.captures[0]
     assert isinstance(exception, LoggedError)
-    assert str(exception) == "Error fetching region logo for org 17"
+    assert str(exception) == "logged error"
+    assert "17" not in str(exception)
     # No stack to group on, so the call site is the group.
     assert kwargs["properties"]["$exception_fingerprint"].startswith(
         "tests.error_tracking:test_record_without_exception_sends_a_synthetic_one_with_the_message:"
@@ -251,7 +256,8 @@ def test_real_sdk_events_have_scrubbed_exception_values(error, secret, kept):
     properties = recorded[0]["properties"]
     values = " ".join(entry["value"] for entry in properties["$exception_list"])
     assert secret not in values
-    assert kept in values
+    assert "slack.thing.failed" in values
+    assert kept not in values
     assert properties["$process_person_profile"] is False
     assert recorded[0]["distinct_id"] == "slackbot"
 
