@@ -207,6 +207,8 @@
       "scope": [
         "apps/admin/**",
         "packages/api/**",
+        "packages/db/**",
+        "packages/db-python/**",
         "packages/shared/**",
         "packages/validators/**"
       ]

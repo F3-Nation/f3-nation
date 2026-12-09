@@ -9387,6 +9387,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List rows due for annual review",
         "tags": [
           "Last Reviewed"
@@ -26156,6 +26162,10 @@
       "name": "Org Chart"
     },
     {
+      "description": "Orgs, locations and events due for annual review",
+      "name": "Last Reviewed"
+    },
+    {
       "description": "Health check endpoints",
       "name": "ping"
     },
@@ -26219,6 +26229,12 @@
       "name": "Org Chart",
       "tags": [
         "Org Chart"
+      ]
+    },
+    {
+      "name": "Last Reviewed",
+      "tags": [
+        "Last Reviewed"
       ]
     },
     {

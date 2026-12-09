@@ -131,8 +131,9 @@ const dueRows = (scope: number[] | null) => {
 /**
  * ORDER BY for the chosen sort. A null sorts first ascending and last
  * descending, so a never-reviewed row counts as the oldest. Ties break by
- * name, and every order ends with entity_type then id, so consecutive pages
- * never share or skip a row.
+ * name, and every order ends with entity_type then id: a fixed result reads
+ * in the same order every time, so consecutive pages over it never share or
+ * skip a row. Rows that change between requests can still shift the pages.
  */
 const orderBy = (
   sortBy: (typeof SortBy)[number],

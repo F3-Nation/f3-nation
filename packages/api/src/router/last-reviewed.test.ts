@@ -38,7 +38,11 @@ type Input = Parameters<
   ReturnType<typeof createTestClient>["lastReviewed"]["all"]
 >[0];
 
-const DAY_BEFORE_THRESHOLD = "2025-12-31";
+const DAY_BEFORE_THRESHOLD = new Date(
+  Date.parse(`${thresholdDate}T00:00:00Z`) - 86_400_000,
+)
+  .toISOString()
+  .slice(0, 10);
 
 describe("Last Reviewed Router", () => {
   const tree = createOrgTree();

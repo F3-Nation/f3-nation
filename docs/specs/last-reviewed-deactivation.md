@@ -68,7 +68,8 @@ There is no other setting.
   and the message "A review date can't be removed. Pick a new date instead.",
   and the stored date is unchanged. A save that leaves the field out keeps
   the stored date.
-- **AC-4** — GIVEN an editor of a different org WHEN they save
+- **AC-4** — GIVEN an editor whose grants, direct or inherited from an
+  ancestor org, don't cover the owning org WHEN they save
   `lastAnnualReview` on a location or event THEN the API refuses it with
   `UNAUTHORIZED`, the same code as the existing update, and the stored date
   is unchanged.
@@ -79,9 +80,11 @@ There is no other setting.
 
 ### Public review dates
 
-- **AC-6** — GIVEN a signed-out caller WHEN they call `event.byId`,
-  `org.byId` or `org.all` THEN each returns the stored `lastAnnualReview`,
+- **AC-6** — GIVEN a signed-out caller WHEN `event.byId`, `org.byId` or
+  `org.all` returns an entity THEN it includes the stored `lastAnnualReview`,
   while `org.byId` and `org.all` still return null for email, phone and meta.
+  These endpoints return no more entities than before: private, inactive and
+  inactive-branch rows stay hidden from them.
 
 ### Rows due for review (`GET /v1/last-reviewed`)
 
@@ -114,7 +117,7 @@ There is no other setting.
   (`org.ao`) and `location` or `event` otherwise. A null key sorts first
   ascending and last descending. Ties break by name, then `entityType`, then
   `id`.
-- **AC-14** — GIVEN a result with tied sort keys WHEN it is read in
+- **AC-14** — GIVEN an unchanged result with tied sort keys WHEN it is read in
   consecutive pages with `limit` and `offset` THEN no row appears twice and
   none is skipped.
 - **AC-15** — GIVEN `limit=101` WHEN the endpoint is called THEN it is
@@ -141,12 +144,12 @@ review dates and flags only: no email, phone, `meta`, description, address or
 user data. Unlike other public reads, it lists private events and rows in
 inactive branches, flagged by `isPrivate` and `inInactiveBranch`.
 
-| Action                                                              | Allowed                                                       | Explicitly denied                         |
-| ------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------- |
-| List rows due for review                                            | Anyone, signed in or not                                      | No one                                    |
-| Read `lastAnnualReview` through `event.byId`, `org.byId`, `org.all` | Anyone, signed in or not                                      | No one                                    |
-| Set `lastAnnualReview` on an org, location or event                 | Whoever that entity's existing update permission check allows | An editor of another org (`UNAUTHORIZED`) |
-| Clear a stored `lastAnnualReview` on a location or event            | No one                                                        | Everyone (`BAD_REQUEST`)                  |
+| Action                                                                         | Allowed                                                       | Explicitly denied                                                  |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------ |
+| List rows due for review                                                       | Anyone, signed in or not                                      | No one                                                             |
+| Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all` return | Anyone, signed in or not                                      | No one                                                             |
+| Set `lastAnnualReview` on an org, location or event                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
+| Clear a stored `lastAnnualReview` on a location or event                       | No one                                                        | Everyone (`BAD_REQUEST`)                                           |
 
 ## 6. Out of scope / non-goals
 
@@ -157,7 +160,8 @@ inactive branches, flagged by `isPrivate` and `inInactiveBranch`.
 - AC-7: the threshold-day boundary for an org, a location and an event.
 - AC-9: an org filter with and without descendants, with a sibling region
   left out.
-- AC-4: an editor of another org can't change a review date.
+- AC-4: an editor whose grants don't cover the owning org can't change a
+  review date.
 
 ## 8. Observability
 
