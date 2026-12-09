@@ -288,6 +288,64 @@ describe("Org Chart Router", () => {
       expect(Array.isArray(result.positions)).toBe(true);
     });
 
+    it("lists the org's position holders", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      if (!region) throw new Error("Failed to create region for test");
+
+      const [user] = await db
+        .insert(schema.users)
+        .values({
+          email: `test-${uniqueId()}@example.com`,
+          f3Name: "Test Leader",
+        })
+        .returning();
+      const [position] = await db
+        .insert(schema.positions)
+        .values({
+          name: `Test Position ${uniqueId()}`,
+          orgId: region.id,
+          isActive: true,
+        })
+        .returning();
+      if (!user || !position) {
+        throw new Error("Failed to create user/position fixtures");
+      }
+      await db.insert(schema.positionsXOrgsXUsers).values({
+        positionId: position.id,
+        orgId: region.id,
+        userId: user.id,
+      });
+
+      try {
+        const result = await createTestClient().orgChart.byId({
+          orgId: region.id,
+        });
+
+        expect(result.positions).toEqual([
+          {
+            positionId: position.id,
+            title: position.name,
+            userId: user.id,
+            f3Name: "Test Leader",
+            avatarUrl: null,
+          },
+        ]);
+      } finally {
+        await db
+          .delete(schema.positionsXOrgsXUsers)
+          .where(eq(schema.positionsXOrgsXUsers.positionId, position.id));
+        await db
+          .delete(schema.positions)
+          .where(eq(schema.positions.id, position.id));
+        await cleanup.user(user.id);
+      }
+    });
+
     it("should throw an error when organization is not found", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);

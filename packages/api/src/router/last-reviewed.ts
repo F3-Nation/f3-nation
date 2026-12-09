@@ -221,15 +221,13 @@ export const lastReviewedRouter = {
         ${input.hideInactiveBranches ? sql`WHERE NOT in_inactive_branch` : sql``}
       `;
 
-      const [rows, [count]] = await Promise.all([
+      const [rows, total] = await Promise.all([
         ctx.db.execute<DueRow>(sql`
           ${filtered}
           ORDER BY ${orderBy(input.sortBy, input.sortDir)}
           LIMIT ${input.limit} OFFSET ${input.offset}
         `),
-        ctx.db.execute<{ total: number }>(
-          sql`SELECT count(*)::int AS total FROM (${filtered}) AS filtered`,
-        ),
+        ctx.db.$count(sql`(${filtered}) AS filtered`),
       ]);
 
       return {
@@ -244,7 +242,7 @@ export const lastReviewedRouter = {
           inInactiveBranch: row.in_inactive_branch,
           isPrivate: row.is_private,
         })),
-        total: count?.total ?? 0,
+        total,
         thresholdDate,
         deactivationDate,
       };
