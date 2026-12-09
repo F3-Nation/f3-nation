@@ -107,7 +107,8 @@ other service setting in one new revision; see
 [`infra/README.md` § App stacks and releases](../infra/README.md#app-stacks-and-releases).
 If the new revision can't start, the apply fails and the previous revision
 keeps serving. Re-deploying an earlier release tag deploys that
-release's image and config together.
+release's image and config together. The stack declares the runtime account
+and its secret grants, so the same apply creates them.
 
 A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
@@ -119,7 +120,7 @@ from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
 Dockerfile the workflow on `main` names.
 
 A workflow that pins a runtime service account (`--service-account` in its
-`staging_flags` / `prod_flags`, or the app's stack) deploys each revision as that account. The
+`staging_flags` / `prod_flags`) deploys each revision as that account. The
 deploy fails, and the previous revision keeps serving, when the account doesn't
 exist in that environment's project or can't read a secret the service
 references. Create the account and its grants before the first release that

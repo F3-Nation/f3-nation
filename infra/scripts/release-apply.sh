@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Applies an app's stack for a release: checks it and its modules with
 # secret-check.sh, plans with the release tag, lists the plan's changes, then
-# applies exactly that plan. A release deploy job runs it to deploy the
-# release: the stack runs the image tagged with its version.
+# applies exactly that plan, unless it deletes or replaces a resource. A
+# release deploy job runs it to deploy the release: the stack runs the image
+# tagged with its version.
 #
 # The repository is public, and so are run logs and summaries: the output
 # lists only each change's action and address and each error's summary and
@@ -22,13 +23,15 @@ summary="$3"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 log="$(mktemp "${TMPDIR:-/tmp}/release-apply.XXXXXX")" || exit 1
-trap 'rm -f "${log}" "${dir}/tfplan"' EXIT
+init_err="$(mktemp "${TMPDIR:-/tmp}/release-apply-init.XXXXXX")" || exit 1
+trap 'rm -f "${log}" "${init_err}" "${dir}/tfplan"' EXIT
 
-# Prints a heading and each error in the -json log, as summary (address).
+# Prints a heading and each error in the -json log, as summary (address),
+# skipping any line that isn't JSON.
 fail() {
   {
     echo "### ${dir}: ${1} failed for ${release}"
-    jq -r 'select(."@level" == "error" and .diagnostic != null)
+    jq -rR 'fromjson? | select(."@level" == "error" and .diagnostic != null)
       | "- \(.diagnostic.summary)\(if .diagnostic.address then " (\(.diagnostic.address))" else "" end)"' \
       "${log}" 2>/dev/null
   } | tee -a "${summary}"
@@ -38,16 +41,22 @@ fail() {
 # The release's own stack and modules, whatever the PR check reported.
 # It prints only file names, line numbers and block headers.
 if ! bash "${here}/secret-check.sh" "${dir}" "$(dirname "${here}")/modules"; then
-  echo '{"@level":"error","diagnostic":{"summary":"a block would put a secret value in state"}}' >"${log}"
+  echo '{"@level":"error","diagnostic":{"summary":"the secret check failed; its ::error:: line in the job log names the cause"}}' >"${log}"
   fail "the secret check"
 fi
 
-if ! tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
-  echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}' >"${log}"
+# On failure the summary gets each error's heading, cut at its first colon,
+# since the rest can name an account or a bucket path.
+if ! tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>"${init_err}"; then
+  {
+    echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}'
+    grep -m5 '^Error: ' "${init_err}" | sed -E 's/^Error: ([^:]*).*/\1/' \
+      | jq -Rc '{"@level":"error","diagnostic":{"summary":.}}'
+  } >"${log}"
   fail init
 fi
 
-tofu -chdir="${dir}" plan -input=false -json -var "release=${release}" -out=tfplan >"${log}" 2>&1 || fail plan
+tofu -chdir="${dir}" plan -input=false -lock-timeout=5m -json -var "release=${release}" -out=tfplan >"${log}" 2>&1 || fail plan
 
 changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
   echo '{"@level":"error","diagnostic":{"summary":"the change list failed to build"}}' >"${log}"
@@ -64,5 +73,12 @@ changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
   fi
 } | tee -a "${summary}"
 
-tofu -chdir="${dir}" apply -input=false -json tfplan >"${log}" 2>&1 || fail apply
+# A release applies without anyone reading its plan, so a change that
+# deletes or replaces a resource is applied by hand after review instead.
+if grep -Eq '^([a-z]+,)*delete(,[a-z]+)* ' <<<"${changes}"; then
+  echo '{"@level":"error","diagnostic":{"summary":"the plan deletes or replaces a resource; apply it by hand after review"}}' >"${log}"
+  fail plan
+fi
+
+tofu -chdir="${dir}" apply -input=false -lock-timeout=5m -json tfplan >"${log}" 2>&1 || fail apply
 echo "Applied." | tee -a "${summary}"

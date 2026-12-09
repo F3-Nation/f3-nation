@@ -73,8 +73,7 @@ apps/me/
 │       ├── gcs.ts                # GCS upload helper
 │       └── types.ts              # TypeScript interfaces
 ├── __tests__/                    # Test suite
-├── scripts/                      # Deployment scripts
-├── apphosting.yaml               # Cloud Run resource config (cpu, memory, etc.)
+└── infra/                        # OpenTofu stacks for the staging and production services
 ```
 
 ## Local Development
@@ -238,19 +237,7 @@ git log me@1.0.0..me@1.1.0 --oneline -- apps/me/
 
 ### First-Time Setup
 
-See [docs/GCP_APP_SETUP.md](../../docs/GCP_APP_SETUP.md) for the full generalized walkthrough. Use these values in the variables block at the top of that doc:
-
-```bash
-APP_NAME="me"
-CLOUDRUN_SERVICE="f3-me"
-GCP_REGION="us-central1"
-GCP_STAGING_PROJECT="f3-me-app-staging"
-GCP_PROD_PROJECT="f3-me-app"
-STAGING_DOMAIN="staging.me.f3nation.com"
-PROD_DOMAIN="me.f3nation.com"
-GH_STAGING_ENV="me-staging"
-GH_PROD_ENV="me-production"
-```
+The staging and production environments are declared in [`infra/staging`](infra/staging/main.tf) and [`infra/production`](infra/production/main.tf), and change only through them; see [`infra/README.md` § App stacks and releases](../../infra/README.md#app-stacks-and-releases). Each GitHub environment (`me-staging`, `me-production`) needs `WIF_SA` and `TOFU_APPLY_SA` set.
 
 App-specific note: F3 Me requires OAuth clients registered in the auth provider — see [OAuth Client Registration](#oauth-client-registration) below.
 

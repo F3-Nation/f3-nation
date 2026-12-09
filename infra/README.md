@@ -88,7 +88,9 @@ the image and its settings start together in one new revision, in either
 direction: a rollback to an earlier release gets that release's settings with
 its image, and redeploying a release whose image was rebuilt deploys the
 rebuild. If the revision can't start, the apply fails and the previous
-revision keeps serving.
+revision keeps serving. A release whose plan deletes or replaces a resource
+fails before applying anything; an owner reviews that plan and applies it by
+hand.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,

@@ -28,6 +28,7 @@ cmd="$1"
 shift
 echo "${cmd} $*" >>"$(dirname "$0")/calls.log"
 if [[ "${cmd}" == "${TOFU_FAIL:-none}" ]]; then
+  echo 'Error: Failed to get existing workspaces: member-name@example.iam lacks storage.objects.list' >&2
   echo '{"@level":"error","diagnostic":{"summary":"Error creating Service","detail":"member-name@example.iam lacks permission","address":"module.app.google_cloud_run_v2_service.this"}}'
   exit 1
 fi
@@ -78,7 +79,8 @@ assert_contains "the summary lists the changes" "update module.app.google_cloud_
 logged="$(cat "$tmp_dir/bin/calls.log")"
 assert_contains "init refuses to change the lock file" "init -input=false -lockfile=readonly" "$logged"
 assert_contains "the plan gets the release tag" "-var release=me@1.2.3 -out=tfplan" "$logged"
-assert_contains "apply applies the saved plan, not a new one" "apply -input=false -json tfplan" "$logged"
+assert_contains "the plan waits for a held lock" "plan -input=false -lock-timeout=5m" "$logged"
+assert_contains "apply applies the saved plan, not a new one" "apply -input=false -lock-timeout=5m -json tfplan" "$logged"
 
 run none '{}'
 assert_contains "a plan with no changes says so" "No changes." "$summary"
@@ -86,11 +88,20 @@ assert_contains "a plan with no changes says so" "No changes." "$summary"
 run init
 assert_eq "a failed init stops before planning" "1 init;" "$status $calls"
 assert_contains "a failed init is reported" "tofu init failed" "$summary"
+assert_contains "a failed init names its error" "- Failed to get existing workspaces" "$summary"
 
 run plan
 assert_eq "a failed plan stops before applying" "1 init;plan;" "$status $calls"
 assert_contains "a failed plan lists each error and its address" \
   "- Error creating Service (module.app.google_cloud_run_v2_service.this)" "$summary"
+
+run none '{"resource_changes":[{"address":"module.app.google_service_account.runtime","change":{"actions":["delete","create"]}}]}'
+assert_eq "a plan that replaces a resource stops before applying" "1 init;plan;show;" "$status $calls"
+assert_contains "a replacing plan is reported" "deletes or replaces a resource" "$summary"
+
+run show
+assert_eq "a change list that can't be built stops before applying" "1 init;plan;show;" "$status $calls"
+assert_contains "a failed change list is reported" "the change list failed to build" "$summary"
 
 run apply
 assert_eq "a failed apply fails" "1 init;plan;show;apply;" "$status $calls"
@@ -106,6 +117,7 @@ printf 'resource "google_service_account_key" "k" {}\n' >"$tmp_dir/stack/key.tf"
 run
 assert_eq "a block that would put a secret in state stops before any tofu call" "1 " "$status $calls"
 assert_contains "the summary names the failed check" "the secret check failed for me@1.2.3" "$summary"
+assert_contains "the summary points at the check's own error" "its ::error:: line in the job log names the cause" "$summary"
 assert_contains "the output names the block" "key.tf:1:resource \"google_service_account_key\"" "$out"
 rm "$tmp_dir/stack/key.tf"
 

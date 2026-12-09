@@ -64,6 +64,7 @@ run() {
   rm -rf "$tmp_dir/repo" "$tmp_dir/bin/inits"
   mkdir -p "$tmp_dir/repo/apps/me/infra/staging" "$tmp_dir/repo/infra/modules"
   touch "$tmp_dir/repo/apps/me/infra/staging/added-after-release.tf"
+  touch "$tmp_dir/repo/infra/modules/added-after-release.tf"
   : >"$tmp_dir/bin/calls.log"
   : >"$tmp_dir/summary"
   status=0
@@ -105,6 +106,12 @@ if [[ -e "$tmp_dir/repo/apps/me/infra/staging/added-after-release.tf" ]]; then
   failures=$((failures + 1))
 else
   echo "PASS: a file added after the release is removed before the plan"
+fi
+if [[ -e "$tmp_dir/repo/infra/modules/added-after-release.tf" ]]; then
+  echo "FAIL: a module file added after the release is left in place"
+  failures=$((failures + 1))
+else
+  echo "PASS: a module file added after the release is removed before the plan"
 fi
 
 RELEASE=me@1.2.3 PLAN_CODE=2 run true

@@ -159,6 +159,16 @@ run "rejects_an_image_tag_that_isnt_a_version" {
   expect_failures = [var.image_tag]
 }
 
+run "rejects_an_image_tag_with_a_suffix" {
+  command = plan
+
+  variables {
+    image_tag = "1.2.3-rc1"
+  }
+
+  expect_failures = [var.image_tag]
+}
+
 run "rejects_an_env_secret_that_isnt_declared" {
   command = plan
 
