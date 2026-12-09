@@ -125,10 +125,17 @@ export default function AdminLocationsModal({
   // A background refetch hands back a new `location`; keep fields the admin
   // has edited and refresh only the untouched ones.
   useEffect(() => {
+    // Honor the pin only while the inputs still show it; once the admin types
+    // over a coordinate, that edit wins and clean fields refresh as usual.
+    const dragged = draggedPin.current;
     const pin =
-      draggedPin.current?.locationId === location?.id
-        ? draggedPin.current
+      dragged &&
+      dragged.locationId === location?.id &&
+      dragged.latitude === form.getValues("latitude") &&
+      dragged.longitude === form.getValues("longitude")
+        ? dragged
         : null;
+    draggedPin.current = pin;
     form.reset(
       {
         id: location?.id ?? undefined,

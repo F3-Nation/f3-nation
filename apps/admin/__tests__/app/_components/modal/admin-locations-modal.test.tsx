@@ -345,6 +345,56 @@ describe("AdminLocationsModal", () => {
     },
   );
 
+  it("lets typed coordinates replace a dragged pin when the location refetches", async () => {
+    mount(9);
+    const lat = () => screen.getByPlaceholderText<HTMLInputElement>("Latitude");
+    const lng = () =>
+      screen.getByPlaceholderText<HTMLInputElement>("Longitude");
+    await waitFor(() => expect(lat().value).toBe("35"));
+
+    const [marker] = screen.getAllByRole("button", { name: "Drag marker" });
+    if (!marker) throw new Error("map stand-in not rendered");
+    fireEvent.click(marker);
+    expect(lat().value).toBe("36.5");
+
+    // The admin types the original coordinates back, undoing the drag.
+    fireEvent.change(lat(), { target: { value: "35" } });
+    fireEvent.change(lng(), { target: { value: "-80" } });
+
+    mocks.byId.mockResolvedValue({
+      location: {
+        id: 9,
+        locationName: "The Park",
+        email: "site-q@example.com",
+        regionId: 5,
+        latitude: 40,
+        longitude: -70,
+        addressCountry: "US",
+        isActive: true,
+      },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+
+    // The undone drag stays gone; the now-clean coordinates take the server's.
+    expect(lat().value).toBe("40");
+    expect(lng().value).toBe("-70");
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: 40, longitude: -70 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   describe("Last Annual Review", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
