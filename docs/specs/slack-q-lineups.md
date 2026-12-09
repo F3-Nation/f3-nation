@@ -132,9 +132,9 @@ its channel.
 ## 8. Observability
 
 - `slack.q_lineups.ao_send_failed` / `slack.q_lineups.region_send_failed`: an
-  AO's or region's lineup failed before it was sent (building it or getting a
-  Slack client). The job goes on with the next one and reports the run as
-  incomplete.
+  AO's or region's lineup raised before it was sent (building it, getting a
+  Slack client, or joining its channel after Slack refused the first post).
+  The job goes on with the next one and reports the run as incomplete.
 - `slack.q_lineups.send_failed_retrying` / `slack.q_lineups.send_failed`: a
   post Slack refused, before and after joining the channel.
 - `slack.q_lineups.record_ts_failed`: the lineup posted but `q_lineup_ts`

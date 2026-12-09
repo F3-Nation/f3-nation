@@ -8,7 +8,13 @@ import pytest
 
 from application.ao import AoData
 from application.ao.service import AoService
-from features.calendar.ao import INHERITED_METADATA_KEY, AoViews, ao_settings_inherited, handle_ao_add
+from features.calendar.ao import (
+    INHERITED_METADATA_KEY,
+    AoViews,
+    ao_settings_inherited,
+    build_ao_add_form,
+    handle_ao_add,
+)
 from infrastructure.api_client.ao_repository import ApiAoRepository
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
@@ -213,3 +219,18 @@ def test_a_field_left_as_shown_follows_the_region_even_if_it_changed_while_the_f
     meta = _submit(_custom_as_shown(day="0", weeks="1"), current, opened, region=PER_AO_REGION)
 
     assert meta["q_lineup"] == {"day": 0}
+
+
+def test_editing_an_ao_saves_only_its_own_settings_when_left_as_the_form_shows_them():
+    current = {"slack_channel_id": "C_AO", "q_lineup": {"day": 5}}
+    slack = MagicMock()
+    with patch("features.calendar.ao._build_location_service") as locations:
+        locations.return_value.get_org_locations.return_value = []
+        build_ao_add_form({"trigger_id": "TR"}, slack, MagicMock(), {}, PER_AO_REGION, edit_ao=_ao(current))
+    (opened,) = [call.kwargs["view"] for call in slack.method_calls if "view" in call.kwargs]
+    (weeks,) = [b for b in opened["blocks"] if b.get("block_id") == actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS]
+
+    meta = _submit(_custom_as_shown(), current, json.loads(opened["private_metadata"]))
+
+    assert weeks["element"]["initial_option"]["value"] == "2"
+    assert meta["q_lineup"] == {"day": 5}

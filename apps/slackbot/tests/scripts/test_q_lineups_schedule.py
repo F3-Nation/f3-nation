@@ -57,9 +57,9 @@ def _event(ao, event_id, start_date, q_name="Synthetic Q", closed=False, q_user_
 def lineup_job(monkeypatch):
     """Runs `send_lineups` against the given settings, AOs and events; returns the lineups it posted."""
 
-    def run(region_settings, aos, events, now=SATURDAY_5PM, force=False):
+    def run(region_settings, aos, events, now=SATURDAY_5PM, force=False, region_name="Region"):
         """`region_settings` is one workspace's settings, or a list for a region linked to several."""
-        region = SimpleNamespace(id=REGION_ID, name="Region", meta={}, parent_id=None)
+        region = SimpleNamespace(id=REGION_ID, name=region_name, meta={}, parent_id=None)
 
         class FakeDb:
             @staticmethod
@@ -84,6 +84,7 @@ def lineup_job(monkeypatch):
                 self.items = list(events)
 
         posted = []
+        run.posted = posted  # readable after a run that raises
 
         def record_post(org, blocks, slack_settings, week_start=None, week_end=None, **_kwargs):
             event_ids = [
@@ -241,6 +242,22 @@ def test_a_combined_lineup_ignores_the_per_ao_options(lineup_job):
     assert [(p["org_id"], p["week_end"], p["open_event_ids"]) for p in posted] == [(REGION_ID, date(2026, 12, 6), [])]
 
 
+def test_a_combined_lineup_shows_region_and_ao_names_literally(lineup_job):
+    ao = _ao(10)
+    ao.name = "<!channel> AO"
+
+    (posted,) = lineup_job(
+        _region_settings(send_q_lineups_method="yes_for_all"),
+        [ao],
+        [_event(ao, 1, NEXT_MONDAY)],
+        region_name="<!here> Region",
+    )
+
+    assert "&lt;!here&gt; Region" in posted["text"]
+    assert "&lt;!channel&gt; AO" in posted["text"]
+    assert "<!" not in posted["text"]
+
+
 def test_an_ao_whose_lineup_fails_to_build_does_not_stop_the_next(lineup_job, monkeypatch, caplog):
     broken = _ao(10)
     working = _ao(20)
@@ -261,6 +278,7 @@ def test_an_ao_whose_lineup_fails_to_build_does_not_stop_the_next(lineup_job, mo
     assert [
         r.json_fields["org_id"] for r in caplog.records if r.getMessage().startswith("slack.q_lineups.ao_send_failed")
     ] == [10]
+    assert [p["org_id"] for p in lineup_job.posted] == [20]
 
 
 def test_a_lineup_with_more_events_than_fit_in_one_message_posts_the_earliest(lineup_job):

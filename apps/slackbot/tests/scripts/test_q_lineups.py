@@ -153,3 +153,70 @@ def test_ao_lineup_heading_shows_the_ao_name_literally():
     assert blocks[0]["text"]["text"] == (
         "*Hello HIMs of &lt;!channel&gt; &amp; &lt;@U1&gt;! Here is your Q lineup for the week*"
     )
+
+
+def test_lineup_shows_the_qs_name_literally(monkeypatch):
+    item = _lineup_item("https://storage.googleapis.com/f3-public-images/user-avatars/42.png")
+    item.q_name = "<!channel>"
+
+    (block,) = q_lineups.build_lineup_blocks([item], SimpleNamespace(name="Synthetic AO"))
+
+    assert "@&lt;!channel&gt;" in block["text"]["text"]
+    assert "<!channel>" not in block["text"]["text"]
+
+
+def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_literally(monkeypatch):
+    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
+
+    class Ao:  # hashable, as the refresh collects AOs in a set
+        id = 2
+        name = "<!channel> AO"
+        parent_id = 1
+        meta = {"slack_channel_id": "C1"}
+
+    ao = Ao()
+    open_event = SimpleNamespace(
+        event=SimpleNamespace(id=1, start_date=date(2026, 11, 30), start_time="0530", series_exception=None),
+        event_type=SimpleNamespace(name="Bootcamp"),
+        org=ao,
+        q_name=None,
+        q_user_id=None,
+        q_avatar_url=None,
+        slack_avatar_url=None,
+    )
+
+    class Events:
+        def __init__(self):
+            self.items = []
+
+        def pull_data(self, filters):
+            self.items = [open_event]
+
+    monkeypatch.setattr(q_lineups, "PreblastList", Events)
+    database = MagicMock()
+    database.find_records.return_value = []
+    monkeypatch.setattr(q_lineups, "DbManager", database)
+    sent = MagicMock()
+    monkeypatch.setattr(q_lineups, "send_q_lineup_message", sent)
+    body = {
+        "actions": [{"value": "1"}],
+        "user": {"id": "U42"},
+        "channel": {"id": "C1"},
+        "message": {
+            "ts": "1.0",
+            "metadata": {
+                "event_payload": {
+                    "send_q_lineups_method": "yes_for_all",
+                    "week_start": "26-11-30",
+                    "week_end": "26-12-06",
+                }
+            },
+        },
+    }
+
+    q_lineups.handle_lineup_signup(body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T1"))
+
+    blocks = sent.call_args.args[1]
+    text = " ".join(block.get("text", {}).get("text", "") for block in blocks)
+    assert "*&lt;!channel&gt; AO:*" in text
+    assert "<!channel>" not in text
