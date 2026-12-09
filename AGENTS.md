@@ -65,8 +65,9 @@ To go on from there without further approvals — mark the PR ready, fix CI fail
 and merge conflicts, and answer review comments until the PR is merged or closed —
 follow [`.agents/skills/deliver-issue/SKILL.md`](.agents/skills/deliver-issue/SKILL.md).
 Approval at `implement-issue`'s publishing gate covers those pushes and replies, and
-nothing more: the skill never merges, force-pushes or resolves threads, and changes
-code only for comments from repository members, collaborators and installed apps.
+resolving the threads `address-pr-comments` fully addressed, and nothing more: the skill
+never merges or force-pushes, and changes code only for comments from repository
+members, collaborators and installed apps.
 
 A skill listed in [`skills-lock.json`](skills-lock.json) is vendored from an
 upstream repository with the [`skills`](https://github.com/vercel-labs/skills)
@@ -103,6 +104,12 @@ or
 [`.agents/skills/pr-local-test/SKILL.md`](.agents/skills/pr-local-test/SKILL.md).
 Who runs each of them, and when, is set by
 [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md).
+To run both on someone else's PR in one unattended pass — wait for the review
+bots, review inline, wait while the author resolves every thread, re-review
+and test, and test again after a failed test — follow
+[`.agents/skills/review-pr/SKILL.md`](.agents/skills/review-pr/SKILL.md).
+Starting it approves everything those two skills post; it never resolves
+threads, approves the PR or queues it for merging.
 `pr-review-inline`'s reviewer prompts are bundled with it, so every assistant
 runs the same prompts, and its `--dry-run` option reviews your own draft PR
 without posting anything.
@@ -269,7 +276,7 @@ These rules cover everything an AI assistant writes to GitHub — issues, pull r
 - **Pre-flight:** run `bash scripts/gh-check.sh` before reading through `gh`, and `bash scripts/gh-check.sh --require-write` before writing. It confirms `gh` is signed in and can reach the repository with the access needed; set `GH_REPO=<owner>/<name>` to check a repository other than the current checkout. If it fails, show the user its message and stop. A CI workflow that grants its agent access through job `permissions:` skips both checks: a failed `gh` call fails the run, and the write check tests push access, which a token limited to the writes it needs doesn't have.
 - **Signature:** end every issue body, PR body, and comment with `_written by <model_name>_`, exactly once, as its final line. Name the actual model or agent (`Claude Opus 5.5`, `Codex`), not a generic label like `AI`. A footer your tool adds on its own goes above it.
 - **Draft PRs:** open pull requests with `gh pr create --draft`; the author marks them ready for review. The hosted review apps skip drafts and start once a PR is marked ready, so work in progress doesn't use up their review runs.
-- **Never resolve review threads.** Resolving them is the PR author's responsibility, once they have read the replies; see [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md#addressing-feedback). The one exception: a hosted review app posting as its own `[bot]` account may resolve the threads it opened, once a reply or a later commit settles them.
+- **Never resolve review threads**, except in two cases. Resolving them is the PR author's responsibility; see [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md#addressing-feedback). The `address-pr-comments` skill resolves a thread it fully addressed, under the conditions in [its Step 5d](.agents/skills/address-pr-comments/SKILL.md#5d--resolve-fully-addressed-threads). A hosted review app posting as its own `[bot]` account may resolve the threads it opened, once a reply or a later commit settles them.
 - **Reply to every review comment you act on**, in its thread, whether you changed code or decided not to, saying what you did and why. A suggestion accepted as is needs no why: the comment already gave it.
 - **When the comment proposes specific code** (a `suggestion` block or a code snippet), open the reply with how much of it you used. A person reads every reply to close the thread and has already read the comment, so the reply holds only what they don't know yet: how much of the code went in, what you changed from it and why, and the commit. Never re-explain the problem or the suggestion; an accepted suggestion gets nothing after `Accepted as is.` but the commit and the signature:
   - `Accepted as is. Fixed in <sha>.`

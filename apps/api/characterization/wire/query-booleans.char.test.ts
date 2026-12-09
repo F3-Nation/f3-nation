@@ -291,6 +291,64 @@ describe.runIf(target.sharesDatabase)("boolean query options", () => {
     expect(body.eventInstances.map(({ id }) => id)).toEqual(eventInstanceIds);
   });
 
+  it("reads event type ids sent over REST once or repeated", async () => {
+    // One type per fixture instance: the standalone one and the series one.
+    const typeIds: number[] = [];
+    try {
+      for (const instanceId of [standaloneInstanceId, eventInstanceId!]) {
+        const [eventType] = await db
+          .insert(schema.eventTypes)
+          .values({ name: `${prefix} Type`, eventCategory: "first_f" })
+          .returning({ id: schema.eventTypes.id });
+        if (!eventType) throw new Error("failed to insert fixture event type");
+        typeIds.push(eventType.id);
+        await db.insert(schema.eventInstancesXEventTypes).values({
+          eventInstanceId: instanceId,
+          eventTypeId: eventType.id,
+        });
+      }
+      // No credential: the path a region's website takes. A lone value
+      // arrives as a scalar, repeated ones as a list.
+      const schedule = async (eventTypeIds: number[]) => {
+        const query = new URLSearchParams({
+          regionOrgId: String(orgIds[0]),
+          aoOrgIds: String(orgIds[0]),
+          startDate: "2026-01-01",
+        });
+        for (const id of eventTypeIds) query.append("eventTypeIds", String(id));
+        const res = await target.invoke(
+          req(`/v1/event-instance/calendar-home-schedule?${query.toString()}`, {
+            headers: {
+              client: "characterization",
+              "x-forwarded-for": `10.97.0.${++requestIndex}`,
+            },
+          }),
+        );
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as EventList;
+        return body.events.map(({ id }) => id);
+      };
+
+      expect(await schedule([typeIds[0]!])).toEqual([standaloneInstanceId]);
+      // The series instance starts a day earlier, so it comes first.
+      expect(await schedule(typeIds)).toEqual([
+        eventInstanceId,
+        standaloneInstanceId,
+      ]);
+    } finally {
+      if (typeIds.length) {
+        await db
+          .delete(schema.eventInstancesXEventTypes)
+          .where(
+            inArray(schema.eventInstancesXEventTypes.eventTypeId, typeIds),
+          );
+        await db
+          .delete(schema.eventTypes)
+          .where(inArray(schema.eventTypes.id, typeIds));
+      }
+    }
+  });
+
   it.each(booleanCases)(
     "scopes map events with REST onlyMine=%s",
     async (value, onlyMine) => {
