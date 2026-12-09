@@ -150,6 +150,8 @@ resource "google_secret_manager_secret_iam_policy" "this" {
 # Read from plain values, not the repository's attributes, so a plan that
 # changes the repository still knows the image.
 data "google_artifact_registry_docker_image" "release" {
+  count = var.placeholder_image == null ? 1 : 0
+
   project       = var.project_id
   location      = var.region
   repository_id = local.builds_repository
@@ -176,7 +178,7 @@ resource "google_cloud_run_v2_service" "this" {
 
     containers {
       name  = var.container_name
-      image = data.google_artifact_registry_docker_image.release.self_link
+      image = var.placeholder_image != null ? var.placeholder_image : one(data.google_artifact_registry_docker_image.release).self_link
 
       ports {
         name           = "http1"

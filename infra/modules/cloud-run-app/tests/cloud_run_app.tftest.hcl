@@ -15,7 +15,7 @@ mock_provider "google" {
 }
 
 override_data {
-  target = data.google_artifact_registry_docker_image.release
+  target = data.google_artifact_registry_docker_image.release[0]
   values = { self_link = "us-central1-docker.pkg.dev/p/cloud-run-builds/f3-app@sha256:0123" }
 }
 
@@ -94,7 +94,7 @@ run "grants_only_what_the_app_needs" {
   }
 
   assert {
-    condition     = data.google_artifact_registry_docker_image.release.image_name == "f3-app:1.2.3" && data.google_artifact_registry_docker_image.release.repository_id == "cloud-run-builds"
+    condition     = data.google_artifact_registry_docker_image.release[0].image_name == "f3-app:1.2.3" && data.google_artifact_registry_docker_image.release[0].repository_id == "cloud-run-builds"
     error_message = "The image is looked up by the release's tag in the environment's own repository."
   }
 
@@ -119,6 +119,19 @@ run "omits_the_reader_binding_with_no_readers" {
   assert {
     condition     = length(data.google_iam_policy.builds.binding) == 1
     error_message = "With no readers the repository policy holds only the deploy account's writer grant."
+  }
+}
+
+run "a_placeholder_image_skips_the_release_lookup" {
+  command = plan
+
+  variables {
+    placeholder_image = "us-docker.pkg.dev/cloudrun/container/hello"
+  }
+
+  assert {
+    condition     = length(data.google_artifact_registry_docker_image.release) == 0 && google_cloud_run_v2_service.this.template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/hello"
+    error_message = "An environment's first apply runs the placeholder without looking up a release image."
   }
 }
 

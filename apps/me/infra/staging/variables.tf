@@ -7,3 +7,9 @@ variable "release" {
     error_message = "release must be a me release tag, such as me@1.2.3."
   }
 }
+
+variable "placeholder_image" {
+  description = "Only for this environment's first apply, before its repository holds a release image; see the module's variable."
+  type        = string
+  default     = null
+}

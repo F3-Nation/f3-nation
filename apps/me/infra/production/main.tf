@@ -67,6 +67,7 @@ module "app" {
   max_instances          = 25
   image_name             = "f3-me"
   image_tag              = trimprefix(var.release, "me@")
+  placeholder_image      = var.placeholder_image
 
   services = local.services
   project_iam_bindings = {

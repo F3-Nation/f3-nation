@@ -82,6 +82,13 @@ run "$tmp_dir/secret"
 assert_eq "a block in a .tofu file fails too" "1 " "$status $calls"
 rm "$tmp_dir/secret/extra.tofu"
 
+mkdir -p "$tmp_dir/outside"
+printf 'resource "google_service_account_key" "k" {}\n' >"$tmp_dir/outside/key.hcl"
+ln -s "$tmp_dir/outside/key.hcl" "$tmp_dir/secret/link.tf"
+run "$tmp_dir/secret"
+assert_eq "a symlinked file is checked too" "1 " "$status $calls"
+rm "$tmp_dir/secret/link.tf"
+
 echo '{}' >"$tmp_dir/secret/extra.tf.json"
 run "$tmp_dir/secret"
 assert_eq "JSON configuration fails before any tofu call" "1 " "$status $calls"

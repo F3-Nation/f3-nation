@@ -28,9 +28,10 @@ if [[ -n "${json}" ]]; then
 fi
 
 secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|random_password|tls_private_key|ephemeral_random_password'
-# grep exits 1 when nothing matches and 2 when it can't read a file.
+# -R follows symlinks, which tofu also loads. grep exits 1 when nothing
+# matches and 2 when it can't read a file.
 grep_status=0
-found="$(grep -rnE --include='*.tf' --include='*.tofu' --exclude-dir=.terraform \
+found="$(grep -RnE --include='*.tf' --include='*.tofu' --exclude-dir=.terraform \
   "^[[:space:]]*(resource|data|ephemeral)[[:space:]]+\"(${secret_kinds})\"" "$@")" || grep_status=$?
 if [[ "${grep_status}" -gt 1 ]]; then
   echo "::error::the secret check couldn't read every file under $*"

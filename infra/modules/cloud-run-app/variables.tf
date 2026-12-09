@@ -116,6 +116,12 @@ variable "image_tag" {
   }
 }
 
+variable "placeholder_image" {
+  description = "Set only for an environment's first apply, while its cloud-run-builds repository holds no release image yet (for example us-docker.pkg.dev/cloudrun/container/hello); the next release apply, without it, deploys the release's image."
+  type        = string
+  default     = null
+}
+
 variable "domain" {
   description = "Custom domain mapped to the service. Its DNS record is managed with the zone, not here."
   type        = string
