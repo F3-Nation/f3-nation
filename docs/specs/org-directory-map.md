@@ -412,7 +412,7 @@ unpopulated tier for one branch requires no per-level code.
   The button is disabled when no rows match, and is not shown on portrait
   phones (AC-41).
 - **AC-45** — GIVEN the Table view with rows in view THEN they are shown a
-  page at a time, as in the Admin app: below the table (or the portrait-phone
+  page at a time, with F3 Apps style pagination: below the table (or the portrait-phone
   accordion, AC-41) a footer has first (`<<`), previous (`<`), "Page n of m", next
   (`>`) and last (`>>`) buttons, "Showing a–b of N rows", and a **Page size**
   select of 10, 20 (the default), 50 or 100. First and previous are disabled

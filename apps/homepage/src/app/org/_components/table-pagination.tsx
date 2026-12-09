@@ -1,6 +1,6 @@
 "use client";
 
-/** Rows per page the Table offers, and its default; as in the Admin app. */
+/** Rows per page the Table offers, and its default (F3 Apps style pagination). */
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 export const DEFAULT_PAGE_SIZE = 20;
 
@@ -23,7 +23,7 @@ const navButton =
 
 /**
  * The footer under the Table: first, previous, "Page n of m", next and last,
- * how many rows are shown, and the page size. Laid out like the Admin app's.
+ * how many rows are shown, and the page size: F3 Apps style pagination.
  */
 export function TablePagination({
   pageIndex,
