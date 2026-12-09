@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@acme/logger": "workspace:*",
+    "@acme/observability": "workspace:*",
     "@acme/shared": "workspace:*",
     "@f3nation/health": "workspace:*",
     "@orpc/client": "catalog:",

@@ -777,3 +777,20 @@ def missing_backblasts_query(
             )
         )
     return output
+
+
+def planned_leader_exists(attendance_model: Any, event_instance_model: Any):
+    """A select column: whether the event row has a planned Q or Co-Q, the leaders its posted preblast lists.
+
+    Takes the models so a caller's own (possibly substituted) classes are correlated with its query.
+    """
+    return (
+        select(attendance_model.id)
+        .where(
+            attendance_model.event_instance_id == event_instance_model.id,
+            attendance_model.is_planned.is_(True),
+            attendance_model.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+        )
+        .exists()
+        .label("has_planned_leader")
+    )
