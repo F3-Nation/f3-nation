@@ -400,7 +400,7 @@ describe("LastReviewedPage filters", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Org" }), {
       target: { value: "Boo" },
     });
-    fireEvent.mouseDown(
+    fireEvent.click(
       await screen.findByRole("option", { name: "Boone (Region)" }),
     );
 

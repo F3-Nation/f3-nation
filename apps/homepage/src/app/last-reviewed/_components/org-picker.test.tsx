@@ -21,8 +21,13 @@ const searchMock = vi.mocked(searchOrgs);
 const boone: OrgOption = { id: 5, name: "Boone", orgType: "region" };
 const booneAo: OrgOption = { id: 6, name: "Boone Creek", orgType: "ao" };
 
+// jsdom has no layout, so it leaves scrollIntoView out.
+const scrollIntoView = vi.fn<(this: Element) => void>();
+
 beforeEach(() => {
   vi.useFakeTimers();
+  scrollIntoView.mockReset();
+  Element.prototype.scrollIntoView = scrollIntoView;
   searchMock.mockReset();
   captureException.mockReset();
 });
@@ -76,9 +81,10 @@ describe("OrgPicker", () => {
     await settle();
     expect(searchMock).toHaveBeenCalledWith("Boo", expect.any(AbortSignal));
 
-    fireEvent.mouseDown(
-      screen.getByRole("option", { name: "Boone Creek (AO)" }),
-    );
+    const option = screen.getByRole("option", { name: "Boone Creek (AO)" });
+    fireEvent.mouseDown(option);
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.click(option);
     expect(onPick).toHaveBeenCalledWith(booneAo);
     expect(screen.queryByRole("option")).toBeNull();
     expect(input().value).toBe("");
@@ -146,6 +152,36 @@ describe("OrgPicker", () => {
     expect(screen.queryByText("Search failed.")).toBeNull();
     expect(captureException).not.toHaveBeenCalled();
     expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
+  });
+
+  it("forgets the highlight when the text changes", async () => {
+    searchMock.mockResolvedValue(found(boone, booneAo));
+    const onPick = vi.fn();
+    render(<OrgPicker selectedLabel={null} onPick={onPick} />);
+    type("Boo");
+    await settle();
+    press("ArrowDown");
+    type("Boon");
+    type("Boo");
+    await settle();
+    press("Enter");
+    expect(onPick).not.toHaveBeenCalled();
+    press("ArrowDown");
+    press("Enter");
+    expect(onPick).toHaveBeenCalledWith(boone);
+  });
+
+  it("scrolls the highlighted result into view", async () => {
+    searchMock.mockResolvedValue(found(boone, booneAo));
+    render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
+    type("Boo");
+    await settle();
+    press("ArrowUp");
+    press("ArrowDown");
+    expect(scrollIntoView.mock.contexts.map((el) => el.textContent)).toEqual([
+      "Boone Creek (AO)",
+      "Boone (Region)",
+    ]);
   });
 
   it("starts from the last result when Arrow Up is pressed first", async () => {
@@ -234,6 +270,7 @@ describe("OrgPicker", () => {
     expect(screen.getByText("Search failed.")).toBeTruthy();
     expect(captureException).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(document.activeElement).toBe(input());
     await settle();
     expect(searchMock).toHaveBeenCalledTimes(2);
     expect(searchMock.mock.calls[1]?.[0]).toBe("Boo");

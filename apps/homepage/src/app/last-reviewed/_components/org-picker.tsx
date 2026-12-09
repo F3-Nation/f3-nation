@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { captureException } from "@acme/observability/browser";
 
@@ -30,6 +30,7 @@ interface OrgPickerProps {
 export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
   const inputId = useId();
   const listId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [result, setResult] = useState<SearchResult | null>(null);
   // Bumped by Retry, so an unchanged term can be searched again.
@@ -88,10 +89,12 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : -1;
       const next = (activeIndex + step + options.length) % options.length;
-      setActive({
-        term,
-        index: activeIndex === -1 && step < 0 ? options.length - 1 : next,
-      });
+      const index = activeIndex === -1 && step < 0 ? options.length - 1 : next;
+      setActive({ term, index });
+      // Focus stays in the input, so the browser won't scroll the list for us.
+      document
+        .getElementById(optionId(index))
+        ?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       const org = options[activeIndex];
       if (org) {
@@ -125,6 +128,7 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
         )}
       </div>
       <input
+        ref={inputRef}
         id={inputId}
         type="text"
         role="combobox"
@@ -141,6 +145,8 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
         onChange={(e) => {
           setText(e.target.value);
           setDismissedTerm(null);
+          // A highlight belongs to the results it was made on.
+          setActive({ term: "", index: -1 });
         }}
         onKeyDown={onKeyDown}
       />
@@ -152,7 +158,11 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
               <button
                 type="button"
                 className="underline"
-                onClick={() => setAttempt((n) => n + 1)}
+                onClick={() => {
+                  setAttempt((n) => n + 1);
+                  // The button goes away when the results arrive.
+                  inputRef.current?.focus();
+                }}
               >
                 Retry
               </button>
@@ -163,19 +173,25 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
             </p>
           ) : (
             <>
-              <ul id={listId} role="listbox" aria-label="Matching orgs">
+              <ul
+                id={listId}
+                role="listbox"
+                aria-label="Matching orgs"
+                className="max-h-72 overflow-y-auto"
+              >
                 {current.orgs.map((org, index) => (
+                  // Keyboard users pick through the input (arrow keys + Enter),
+                  // the standard combobox pattern, so options aren't focusable.
+                  // eslint-disable-next-line jsx-a11y/click-events-have-key-events
                   <li
                     key={org.id}
                     id={optionId(index)}
                     role="option"
                     aria-selected={index === activeIndex}
                     className={`cursor-pointer px-3 py-2 hover:bg-muted ${index === activeIndex ? "bg-muted" : ""}`}
-                    // The input handles the keyboard; mousedown keeps focus in it.
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      pick(org);
-                    }}
+                    // Keeps focus in the input; the pick happens on click.
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pick(org)}
                   >
                     {orgOptionLabel(org)}
                   </li>
