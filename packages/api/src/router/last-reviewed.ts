@@ -68,9 +68,10 @@ const pub = aliasedTable(schema.events, "pub");
 
 /**
  * True when no active, non-private event in an active branch meets at the
- * location, the rule location.all uses to hide a location from anonymous
- * callers. Joins the query's `inactive` set, so the check walks the org tree
- * once per query rather than once per row.
+ * location: the event half of the rule location.all uses to hide a location
+ * from anonymous callers. location.all's other half, the owning org's
+ * branch, is the row's in_inactive_branch. Joins the query's `inactive` set,
+ * so the check walks the org tree once per query rather than once per row.
  */
 const locationIsPrivate = sql`NOT EXISTS (
   SELECT 1 FROM ${schema.events} AS ${as("pub")}

@@ -690,20 +690,32 @@ describe("Last Reviewed Router", () => {
       ]);
 
       const { rows } = await list({ orgId: region.id });
+      const flags = Object.fromEntries(
+        rows
+          .filter((row) => row.entityType === "location")
+          .map((row) => [row.id, row.isPrivate]),
+      );
 
-      expect(
-        Object.fromEntries(
-          rows
-            .filter((row) => row.entityType === "location")
-            .map((row) => [row.id, row.isPrivate]),
-        ),
-      ).toEqual({
+      expect(flags).toEqual({
         [open.id]: false,
         [empty.id]: true,
         [privateOnly.id]: true,
         [inactiveOnly.id]: true,
         [inactiveBranch.id]: true,
       });
+      // The region is active, so signed-out location.all must show exactly
+      // the locations flagged not private: both routes apply the same
+      // event rule.
+      const { locations } = await createTestClient().location.all({
+        regionIds: [region.id],
+        pageSize: 100,
+      });
+      expect(locations.map((l) => l.id).sort((a, b) => a - b)).toEqual(
+        Object.entries(flags)
+          .filter(([, isPrivate]) => !isPrivate)
+          .map(([id]) => Number(id))
+          .sort((a, b) => a - b),
+      );
     });
   });
 });

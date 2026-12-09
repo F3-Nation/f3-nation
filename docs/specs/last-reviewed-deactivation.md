@@ -133,8 +133,12 @@ There is no other setting.
 - **AC-17** — GIVEN a due private event WHEN the endpoint is called THEN it
   is returned with `isPrivate: true`. A due location is returned with
   `isPrivate: true` unless an active, non-private event in an active branch
-  meets there, the rule `location.all` uses to hide a location from
-  signed-out callers. Orgs always return `isPrivate: false`.
+  meets there: the event half of the rule `location.all` uses to hide a
+  location from signed-out callers. `location.all` also hides a location
+  whose owning org is in an inactive branch, which this endpoint reports
+  separately as `inInactiveBranch`, so `isPrivate: false` alone doesn't mean
+  signed-out callers can see the location. Orgs always return
+  `isPrivate: false`.
 - **AC-18** — GIVEN parameters sent as query-string text
   (`includeDescendants=false`, `limit=1`) WHEN the endpoint is called THEN
   they are read as the boolean and number they spell.
