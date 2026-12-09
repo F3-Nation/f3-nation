@@ -8271,6 +8271,263 @@
         ]
       }
     },
+    "/v1/last-reviewed": {
+      "get": {
+        "description": "Return the active orgs, locations and events not reviewed since the threshold date, with the review cycle's dates.",
+        "operationId": "lastReviewed.all",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "hideInactiveBranches",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": false,
+              "description": "Leave out rows whose owning org or any org above it is inactive"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "sortBy",
+            "schema": {
+              "default": "lastReviewed",
+              "description": "Sort key",
+              "enum": [
+                "name",
+                "type",
+                "owner",
+                "lastReviewed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "sortDir",
+            "schema": {
+              "default": "asc",
+              "description": "Sort direction",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "description": "Rows per page",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "description": "Rows to skip",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "rows": {
+                      "items": {
+                        "properties": {
+                          "entityType": {
+                            "description": "Kind of row",
+                            "enum": [
+                              "org",
+                              "location",
+                              "event"
+                            ],
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "ID of the org, location or event",
+                            "type": "number"
+                          },
+                          "inInactiveBranch": {
+                            "description": "True when the owning org or any org above it is inactive",
+                            "type": "boolean"
+                          },
+                          "isPrivate": {
+                            "description": "True for a private event; always false for orgs and locations",
+                            "type": "boolean"
+                          },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date (YYYY-MM-DD); null if never reviewed"
+                          },
+                          "name": {
+                            "description": "Name of the org, location or event",
+                            "type": "string"
+                          },
+                          "orgType": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "ao",
+                                  "region",
+                                  "area",
+                                  "territory",
+                                  "sector",
+                                  "nation"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Org type for an org row; null for locations and events"
+                          },
+                          "ownerOrgId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Owning org: an org's parent, or a location's or event's org. Null for the nation"
+                          },
+                          "ownerOrgName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Owning org's name"
+                          }
+                        },
+                        "required": [
+                          "entityType",
+                          "id",
+                          "name",
+                          "orgType",
+                          "ownerOrgId",
+                          "ownerOrgName",
+                          "lastAnnualReview",
+                          "inInactiveBranch",
+                          "isPrivate"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "total": {
+                      "description": "Rows matching the filters, across all pages",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "rows",
+                    "total",
+                    "thresholdDate",
+                    "deactivationDate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List rows due for annual review",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
     "/v1/location": {
       "get": {
         "description": "Get a paginated list of workout locations with optional filtering and sorting",
