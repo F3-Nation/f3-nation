@@ -148,7 +148,10 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
 
 6. **Settings the release needs.** For each file in `env_files_changed`,
    diff it between the two release commits and list every variable added,
-   removed or newly required, and which service reads it. For each one, and
+   removed or newly required, and which service reads it. For each app
+   [deployed by its stacks](commands.md#how-each-app-is-deployed), also diff
+   `apps/<app>/infra/` between the two commits and list every env var,
+   secret and service setting it adds, changes or removes. For each one, and
    each other setting found while reading what changed, write a step with the exact targeted
    command, a check and a rollback, as [`commands.md`](commands.md) says for
    [how that app is deployed](commands.md#how-each-app-is-deployed).

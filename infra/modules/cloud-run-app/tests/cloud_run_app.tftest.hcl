@@ -122,6 +122,15 @@ run "omits_the_reader_binding_with_no_readers" {
   }
 }
 
+run "secrets_are_deletion_protected" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for s in google_secret_manager_secret.this : s.deletion_protection])
+    error_message = "An older release's stack must fail to apply rather than delete a secret it lacks."
+  }
+}
+
 run "a_placeholder_image_skips_the_release_lookup" {
   command = plan
 

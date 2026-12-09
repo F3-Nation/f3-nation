@@ -14,8 +14,9 @@ release commit (`git show <release_sha>:.github/workflows/deploy-<app>.yml`):
   secret mounts, scaling, accounts), and each deploy job deploys the release
   by applying its environment's stack. A setting changed by hand is undone by
   the next release. Follow [Apps deployed by their stacks](#apps-deployed-by-their-stacks).
-- **With gcloud** otherwise. The deploy changes the image, and settings live
-  only on the service. Follow [Apps deployed with gcloud](#apps-deployed-with-gcloud).
+- **With gcloud** otherwise. The deploy changes the image and any setting its
+  workflow passes as a flag; every other setting lives only on the service.
+  Follow [Apps deployed with gcloud](#apps-deployed-with-gcloud).
 
 ## Blocks
 
@@ -156,11 +157,18 @@ hidden prompt:
   have it fixed in a stack PR before the release ships. Never write a
   `gcloud run services update` for it.
 - **A secret's value** is added by hand, since the stack declares the secret
-  but never its value. Add it before approving the deploy that mounts it: a
-  revision whose secret has no version can't start, and the apply fails.
+  but never its value. A revision whose secret has no version can't start, so
+  a new secret takes two releases: one declares it, its value is added after
+  that release's deploy, and a later one mounts it. A plan whose release
+  declares and mounts the same secret says so in its summary: the deploy
+  will fail.
 
 ### Apps deployed with gcloud
 
+- **A setting the deploy workflow passes as a flag** (`--set-env-vars`,
+  `--update-env-vars`, `--max-instances`, …) changes in that workflow, in a PR
+  that ships in the release; a change on the service is undone by the next
+  deploy.
 - **An env var:** `gcloud run services update … --update-env-vars` or
   `--remove-env-vars` (values with commas use gcloud's `^DELIM^` syntax).
 - **A secret:** add its value, then mount it with
@@ -228,13 +236,36 @@ For each app [deployed by its stacks](#how-each-app-is-deployed) that may be
 rolled back, also add how to make the rollback stick. Its stack still
 declares this release's image and sends traffic to the newest revision, so
 the daily drift run reports the moved traffic until the stack is applied
-again. Once the earlier revision is serving, redeploy the release before this
-one from its tag, which applies that release's stack with its image. That
-runs the staging and production deploy jobs, and production needs approval
-again:
+again. Once the earlier revision is serving, redeploy the release whose
+deploy last succeeded in that environment before this one, from its tag,
+which applies that release's stack with its image. Name it from the deploy
+workflow's runs, not from the release before this one: an environment can
+skip a release.
+
+Before redeploying, plan that tag's stacks against both environments, since
+an older stack drops whatever the newer release added. It prints
+`deletes nothing: true` for each; stop on `false` or any error. (A secret the
+newer release added is deletion-protected, so its apply would fail anyway.)
 
 ```bash
 TAG=<app>@x.y.z
+DIR=$(mktemp -d) && git fetch origin tag "$TAG" && git worktree add --detach "$DIR/wt" "$TAG"
+for ENV in staging production; do
+  D="$DIR/wt/apps/<app>/infra/$ENV"
+  tofu -chdir="$D" init -input=false >/dev/null \
+    && tofu -chdir="$D" plan -lock=false -input=false -var release="$TAG" -out=tfplan >/dev/null \
+    && tofu -chdir="$D" show -json tfplan \
+      | jq -r --arg env "$ENV" '"\($env) deletes nothing: \([.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0)"' \
+    || echo "$ENV deletes nothing: false (plan failed)"
+done
+git worktree remove --force "$DIR/wt"
+```
+
+The redeploy runs both environments: staging applies at once, and production
+waits for approval. Reject that approval when only staging is being rolled
+back.
+
+```bash
 gh workflow run deploy-<app>.yml -R <owner>/<repo> --ref "$TAG" -f tag="$TAG"
 ```
 
