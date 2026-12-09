@@ -521,6 +521,7 @@ def test_automatic_preblast_all_option_preserves_open_q_event(query_data, monkey
         (True, {}, "Synthetic F3 Q", {}, False),
         (True, {}, None, {}, False),
         (True, {"attendance_type": Attendance_Type.co_q}, "Synthetic F3 Q", {}, False),
+        (True, {"attendance_type": Attendance_Type.pax}, "Synthetic F3 Q", {}, True),
         (True, {"is_planned": False}, "Synthetic F3 Q", {}, True),
         (False, {}, None, {}, True),
         (True, {}, "Synthetic F3 Q", {"preblast": "The Q's own preblast"}, True),
@@ -530,6 +531,7 @@ def test_automatic_preblast_all_option_preserves_open_q_event(query_data, monkey
         "q-without-preblast",
         "q-without-f3-name",
         "co-q-only",
+        "hc-only-no-leader",
         "only-actual-q-attendance",
         "no-q",
         "q-scheduled-preblast",
@@ -560,11 +562,40 @@ def test_automatic_preblast_no_q_only_option_sends_only_for_open_q_or_scheduled_
     assert [call.kwargs["event_instance_id"] for call in send.call_args_list] == ([1] if sent else [])
 
 
-@pytest.mark.parametrize("option,promises_preblast", [("q_only", True), ("no_q_only", False)])
+def test_automatic_preblast_no_q_only_option_judges_each_event_by_its_own_leaders(query_data, monkeypatch):
+    add_identities(query_data, {}, {"id": 11})
+    query_data.session.add_all(
+        [
+            query_data.models.EventInstance(
+                id=2, org_id=10, start_date=EVENT_DATE, start_time="0600", is_active=True, meta={}
+            ),
+            query_data.models.EventType_x_EventInstance(event_instance_id=2, event_type_id=1),
+        ]
+    )
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": "no_q_only"}}
+    )
+    query_data.session.commit()
+    send = Mock()
+    monkeypatch.setattr(auto_preblast_send.event_preblast, "send_preblast", send)
+    monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
+
+    auto_preblast_send.send_automated_preblasts(force=True)
+
+    assert [call.kwargs["event_instance_id"] for call in send.call_args_list] == [2]
+
+
+@pytest.mark.parametrize(
+    "option,attendance,promises_preblast",
+    [("q_only", {}, True), ("no_q_only", {}, False), ("no_q_only", {"is_planned": False}, True)],
+    ids=["q-only", "no-q-only-planned-q", "no-q-only-unplanned-q"],
+)
 def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
-    query_data, monkeypatch, option, promises_preblast
+    query_data, monkeypatch, option, attendance, promises_preblast
 ):
     add_identities(query_data, {})
+    if attendance:
+        query_data.session.query(query_data.models.Attendance).update(attendance)
     query_data.session.query(query_data.models.SlackSpace).update(
         {"settings": {**query_data.settings, "automated_preblast_option": option}}
     )

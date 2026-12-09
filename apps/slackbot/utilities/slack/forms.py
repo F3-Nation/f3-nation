@@ -548,7 +548,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
             action=actions.CONFIG_AUTOMATED_PREBLAST_TIME,
             optional=True,
             element=orm.TimepickerElement(),
-            hint="Automated preblasts will be sent this time the day before if one has not been set by the Q.",  # noqa
+            hint="Generic preblasts for the events chosen above go out at this time the day before, when no preblast has been set.",  # noqa
         ),
         orm.InputBlock(
             label="Scheduled Preblast Time (CST)",

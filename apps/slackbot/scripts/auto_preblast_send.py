@@ -29,6 +29,7 @@ from sqlalchemy.orm import aliased
 from features.calendar import event_preblast
 from utilities import constants
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import planned_leader_exists
 from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack_tokens.client import slack_client_for_team
 
@@ -91,14 +92,7 @@ class PreblastList:
                 SelectedSlackUser.slack_id,
                 User.avatar_url.label("q_avatar_url"),
                 SlackSpace.settings,
-                select(Attendance.id)
-                .where(
-                    Attendance.event_instance_id == EventInstance.id,
-                    Attendance.is_planned.is_(True),
-                    Attendance.attendance_type.in_(constants.LEADER_ATTENDANCE_TYPES),
-                )
-                .exists()
-                .label("has_planned_leader"),
+                planned_leader_exists(Attendance, EventInstance),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)

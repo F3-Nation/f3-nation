@@ -29,6 +29,7 @@ from sqlalchemy.orm import aliased
 from features.calendar.event_instance import META_DO_NOT_SEND_AUTO_PREBLASTS
 from utilities import constants
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import planned_leader_exists
 from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
@@ -48,6 +49,8 @@ class PreblastItem:
     q_avatar_url: str
     slack_avatar_url: str
     slack_settings: SlackSettings
+    # Whether anyone is signed up to lead (Q or Co-Q), the same test the day-before job uses under "Send only if no Q".
+    has_planned_leader: bool = False
 
 
 @dataclass
@@ -93,6 +96,7 @@ class PreblastList:
                 func.coalesce(User.avatar_url, SelectedSlackUser.avatar_url).label("q_avatar_url"),
                 SelectedSlackUser.avatar_url.label("slack_avatar_url"),
                 SlackSpace.settings,
+                planned_leader_exists(Attendance, EventInstance),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -129,6 +133,7 @@ class PreblastList:
                 q_avatar_url=r[6],
                 slack_avatar_url=r[7],
                 slack_settings=SlackSettings(**r[8]),
+                has_planned_leader=bool(r[9]),
             )
             for r in records
         ]
@@ -178,8 +183,11 @@ def send_preblast_reminders(force: bool = False):
         )
         if not (
             safe_get(preblast.event.meta, META_DO_NOT_SEND_AUTO_PREBLASTS)
-            or preblast.slack_settings.automated_preblast_option
-            in (constants.AUTOMATED_PREBLAST_DISABLE, constants.AUTOMATED_PREBLAST_NO_Q_ONLY)
+            or preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_DISABLE
+            or (
+                preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
+                and preblast.has_planned_leader
+            )
         ):
             msg += MSG_TEMPLATE_NOT_ABLE
 
