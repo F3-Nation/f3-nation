@@ -308,7 +308,7 @@ def test_a_region_linked_to_two_workspaces_posts_through_the_one_due_now(lineup_
     assert [(p["org_id"], p["team_id"]) for p in posted] == [(10, "T_DUE")]
 
 
-def test_an_ao_that_moved_region_after_it_was_picked_still_posts_and_the_rest_continue(lineup_job):
+def test_an_ao_that_moved_region_after_it_was_picked_is_not_posted_to_its_old_workspace(lineup_job):
     moved = _ao(10)
     stayed = _ao(20)
     moved_now = SimpleNamespace(**{**vars(moved), "parent_id": 99})
@@ -316,7 +316,7 @@ def test_an_ao_that_moved_region_after_it_was_picked_still_posts_and_the_rest_co
 
     posted = lineup_job(_region_settings(), [moved, stayed], events)
 
-    assert [p["org_id"] for p in posted] == [10, 20]
+    assert [p["org_id"] for p in posted] == [20]
 
 
 def test_events_with_two_event_types_count_once_in_the_more_line(lineup_job):

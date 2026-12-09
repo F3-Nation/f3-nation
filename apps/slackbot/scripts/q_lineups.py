@@ -125,6 +125,9 @@ def send_lineups(force: bool = False, now: datetime | None = None):
             if settings.unfilled_only and not any(_is_open(e) for e in org_events):
                 continue
             org_record = org_events[0].org
+            if org_record.parent_id != slack_settings.org_id:
+                # The AO moved region since it was found due; its new region's schedule posts it.
+                continue
             blocks = ao_lineup_blocks(org_events, org_record, settings.weeks)
             send_q_lineup_message(org_record, blocks, slack_settings, start_of_next_week, week_end)
         except Exception as e:
