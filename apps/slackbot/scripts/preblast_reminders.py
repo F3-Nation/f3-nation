@@ -49,7 +49,8 @@ class PreblastItem:
     q_avatar_url: str
     slack_avatar_url: str
     slack_settings: SlackSettings
-    # Whether anyone is signed up to lead (Q or Co-Q), the same test the day-before job uses under "Send only if no Q".
+    # Whether anyone is signed up to lead (Q or Co-Q), by the day-before job's own test, so under "Send only if no Q"
+    # the DM never promises a fallback preblast that job will skip.
     has_planned_leader: bool = False
 
 
