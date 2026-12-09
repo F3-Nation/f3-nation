@@ -47,10 +47,10 @@ fi
 
 # On failure the summary gets each error's heading, cut at its first colon,
 # since the rest can name an account or a bucket path.
-if ! tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>"${init_err}"; then
+if ! tofu -chdir="${dir}" init -no-color -input=false -lockfile=readonly >/dev/null 2>"${init_err}"; then
   {
     echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}'
-    grep -m5 '^Error: ' "${init_err}" | sed -E 's/^Error: ([^:]*).*/\1/' \
+    grep -m5 -E '^(│ )?Error: ' "${init_err}" | sed -E 's/^(│ )?Error: ([^:]*).*/\2/' \
       | jq -Rc '{"@level":"error","diagnostic":{"summary":.}}'
   } >"${log}"
   fail init
@@ -75,7 +75,8 @@ changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
 
 # A release applies without anyone reading its plan, so a change that
 # deletes or replaces a resource is applied by hand after review instead.
-if grep -Eq '^([a-z]+,)*delete(,[a-z]+)* ' <<<"${changes}"; then
+# A removed output destroys nothing, so it doesn't count.
+if grep -Ev '^[^ ]+ output\.' <<<"${changes}" | grep -Eq '^([a-z]+,)*delete(,[a-z]+)* '; then
   echo '{"@level":"error","diagnostic":{"summary":"the plan deletes or replaces a resource; apply it by hand after review"}}' >"${log}"
   fail plan
 fi

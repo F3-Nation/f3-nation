@@ -77,7 +77,7 @@ run
 assert_eq "plans, lists and applies the plan" "0 init;plan;show;apply;" "$status $calls"
 assert_contains "the summary lists the changes" "update module.app.google_cloud_run_v2_service.this" "$summary"
 logged="$(cat "$tmp_dir/bin/calls.log")"
-assert_contains "init refuses to change the lock file" "init -input=false -lockfile=readonly" "$logged"
+assert_contains "init refuses to change the lock file" "init -no-color -input=false -lockfile=readonly" "$logged"
 assert_contains "the plan gets the release tag" "-var release=me@1.2.3 -out=tfplan" "$logged"
 assert_contains "the plan waits for a held lock" "plan -input=false -lock-timeout=5m" "$logged"
 assert_contains "apply applies the saved plan, not a new one" "apply -input=false -lock-timeout=5m -json tfplan" "$logged"
@@ -98,6 +98,9 @@ assert_contains "a failed plan lists each error and its address" \
 run none '{"resource_changes":[{"address":"module.app.google_service_account.runtime","change":{"actions":["delete","create"]}}]}'
 assert_eq "a plan that replaces a resource stops before applying" "1 init;plan;show;" "$status $calls"
 assert_contains "a replacing plan is reported" "deletes or replaces a resource" "$summary"
+
+run none '{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}}],"output_changes":{"old_output":{"actions":["delete"]}}}'
+assert_eq "a removed output doesn't stop the apply" "0 init;plan;show;apply;" "$status $calls"
 
 run show
 assert_eq "a change list that can't be built stops before applying" "1 init;plan;show;" "$status $calls"

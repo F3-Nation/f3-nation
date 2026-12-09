@@ -2,7 +2,8 @@
 # Fails when a configuration under the given directories would put a secret
 # value in state, which is stored in plain text: a secret version or a
 # service account key, read or created, a generated password, key or token,
-# or a database user or certificate that carries one. Secret Manager secrets and their IAM are declared; values are added
+# or a database user or certificate that carries one. An ephemeral block
+# passes: tofu keeps its value out of both the plan and state. Secret Manager secrets and their IAM are declared; values are added
 # outside tofu (infra/README.md). It reads HCL only, so JSON configuration,
 # which tofu also loads, fails too.
 #
@@ -42,11 +43,11 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 0
 fi
 
-secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|google_service_account_jwt|google_kms_secret|google_kms_secret_ciphertext|google_sql_ssl_cert|google_sql_user|random_password|random_string|random_bytes|tls_private_key|ephemeral_random_password'
+secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|google_service_account_jwt|google_kms_secret|google_kms_secret_ciphertext|google_sql_ssl_cert|google_sql_user|random_password|random_string|random_bytes|tls_private_key'
 # One grep over every file: it exits 1 when nothing matches and 2 when it
 # can't read a file.
 grep_status=0
-found="$(grep -nE "^[[:space:]]*(resource|data|ephemeral)[[:space:]]+\"?(${secret_kinds})\"?([[:space:]]|\$)" -- "${files[@]}")" || grep_status=$?
+found="$(grep -nE "^[[:space:]]*(resource|data)[[:space:]]+\"?(${secret_kinds})\"?([[:space:]]|\$)" -- "${files[@]}")" || grep_status=$?
 if [[ "${grep_status}" -gt 1 ]]; then
   echo "::error::the secret check couldn't read every file under $*"
   exit 1
