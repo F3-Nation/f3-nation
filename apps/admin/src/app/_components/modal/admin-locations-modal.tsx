@@ -2,7 +2,7 @@
 
 import { CircleQuestionMark } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
@@ -107,9 +107,28 @@ export default function AdminLocationsModal({
   const formLatitude = form.watch("latitude");
   const formLongitude = form.watch("longitude");
 
+  // A dragged pin is one edit: lat and lng stay together across refetches, even
+  // when the drag only changed one of them.
+  const draggedPin = useRef<{
+    locationId: number | undefined;
+    latitude: string;
+    longitude: string;
+  } | null>(null);
+  const moveMarker = (center: { lat: number; lng: number }) => {
+    const latitude = center.lat.toString();
+    const longitude = center.lng.toString();
+    draggedPin.current = { locationId: location?.id, latitude, longitude };
+    form.setValue("latitude", latitude, { shouldDirty: true });
+    form.setValue("longitude", longitude, { shouldDirty: true });
+  };
+
   // A background refetch hands back a new `location`; keep fields the admin
   // has edited and refresh only the untouched ones.
   useEffect(() => {
+    const pin =
+      draggedPin.current?.locationId === location?.id
+        ? draggedPin.current
+        : null;
     form.reset(
       {
         id: location?.id ?? undefined,
@@ -118,12 +137,16 @@ export default function AdminLocationsModal({
         description: location?.description ?? "",
         isActive: location?.isActive ?? true,
         regionId: location?.regionId ?? undefined,
-        latitude: location?.latitude
-          ? location.latitude.toString()
-          : DEFAULT_CENTER[0].toString(),
-        longitude: location?.longitude
-          ? location.longitude.toString()
-          : DEFAULT_CENTER[1].toString(),
+        latitude:
+          pin?.latitude ??
+          (location?.latitude
+            ? location.latitude.toString()
+            : DEFAULT_CENTER[0].toString()),
+        longitude:
+          pin?.longitude ??
+          (location?.longitude
+            ? location.longitude.toString()
+            : DEFAULT_CENTER[1].toString()),
         addressStreet: location?.addressStreet ?? null,
         addressStreet2: location?.addressStreet2 ?? null,
         addressCity: location?.addressCity ?? null,
@@ -372,14 +395,7 @@ export default function AdminLocationsModal({
                   <div className="mb-4 h-[250px] w-full px-2 md:hidden">
                     <GoogleMapSimple
                       apiKey={googleApiKey}
-                      onCenterChanged={(center) => {
-                        form.setValue("latitude", center.lat.toString(), {
-                          shouldDirty: true,
-                        });
-                        form.setValue("longitude", center.lng.toString(), {
-                          shouldDirty: true,
-                        });
-                      }}
+                      onCenterChanged={moveMarker}
                       latitude={safeParseFloat(formLatitude)}
                       longitude={safeParseFloat(formLongitude)}
                     />
@@ -656,14 +672,7 @@ export default function AdminLocationsModal({
           <div className="hidden md:block md:w-1/2">
             <GoogleMapSimple
               apiKey={googleApiKey}
-              onCenterChanged={(center) => {
-                form.setValue("latitude", center.lat.toString(), {
-                  shouldDirty: true,
-                });
-                form.setValue("longitude", center.lng.toString(), {
-                  shouldDirty: true,
-                });
-              }}
+              onCenterChanged={moveMarker}
               latitude={safeParseFloat(formLatitude)}
               longitude={safeParseFloat(formLongitude)}
             />

@@ -277,6 +277,56 @@ describe("AdminLocationsModal", () => {
     expect(lng().value).toBe("-81.25");
   });
 
+  it("keeps a dragged pin's latitude and longitude together when only one changed", async () => {
+    const parkAt = (latitude: number, longitude: number, email?: string) => ({
+      location: {
+        id: 9,
+        locationName: "The Park",
+        email,
+        regionId: 5,
+        latitude,
+        longitude,
+        addressCountry: "US",
+        isActive: true,
+      },
+    });
+    // The server longitude already equals the dragged one, so the drag only
+    // changes latitude.
+    mocks.byId.mockResolvedValue(parkAt(35, -81.25));
+    mount(9);
+    const lat = () => screen.getByPlaceholderText<HTMLInputElement>("Latitude");
+    const lng = () =>
+      screen.getByPlaceholderText<HTMLInputElement>("Longitude");
+    await waitFor(() => expect(lat().value).toBe("35"));
+
+    const [marker] = screen.getAllByRole("button", { name: "Drag marker" });
+    if (!marker) throw new Error("map stand-in not rendered");
+    fireEvent.click(marker);
+    expect(lat().value).toBe("36.5");
+
+    // Someone else moves the longitude before this admin saves.
+    mocks.byId.mockResolvedValue(parkAt(35, -70, "site-q@example.com"));
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+
+    expect(lat().value).toBe("36.5");
+    expect(lng().value).toBe("-81.25");
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: 36.5, longitude: -81.25 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   describe("Last Annual Review", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
