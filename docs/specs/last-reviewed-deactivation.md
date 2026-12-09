@@ -83,8 +83,8 @@ There is no other setting.
 - **AC-6** — GIVEN a signed-out caller WHEN `event.byId`, `org.byId` or
   `org.all` returns an entity THEN it includes the stored `lastAnnualReview`,
   while `org.byId` and `org.all` still return null for email, phone and meta.
-  These endpoints return no more entities than before: private, inactive and
-  inactive-branch rows stay hidden from them.
+  These endpoints hide private, inactive and inactive-branch rows from
+  signed-out callers.
 
 ### Rows due for review (`GET /v1/last-reviewed`)
 
