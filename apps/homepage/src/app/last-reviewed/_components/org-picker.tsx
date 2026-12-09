@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useState } from "react";
 
+import { captureException } from "@acme/observability/browser";
+
 import type { OrgOption } from "../_lib/types";
 import { searchOrgs } from "../_lib/api";
 import { orgOptionLabel } from "../_lib/display";
@@ -50,8 +52,10 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
           if (!controller.signal.aborted)
             setResult({ term, status: "ok", orgs, total });
         },
-        () => {
-          if (!controller.signal.aborted) setResult({ term, status: "error" });
+        (err: unknown) => {
+          if (controller.signal.aborted) return;
+          captureException(err);
+          setResult({ term, status: "error" });
         },
       );
     }, DEBOUNCE_MS);

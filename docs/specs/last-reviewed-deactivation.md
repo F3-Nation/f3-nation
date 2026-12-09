@@ -157,11 +157,13 @@ an "Inactive branch" badge for `inInactiveBranch` and a "Private" badge for
 past the end moves to the last page. Its org picker searches the signed-out
 org list by name or description, so it offers only active orgs in active
 branches. It lists the first 20 matches by name and says how many more there
-are. No org picked means the whole nation. "Include sub-orgs" starts on, and
-applies only when an org is picked; "Hide inactive branches" starts off. The
-org, both toggles, the sort and the page are kept in the URL as `org`,
-`subs`, `hideInactive`, `sort`, `dir` and `page`, each left out at its
-default.
+are. No org picked means the whole nation. "Include sub-orgs" starts on,
+applies only when an org is picked, and goes back on when the org is cleared;
+"Hide inactive branches" starts off. The org, both toggles, the sort and the
+page are kept in the URL as `org`, `subs`, `hideInactive`, `sort`, `dir` and
+`page`, each left out at its default. A link to an org id the API returns no
+public org for says so, in place of "nothing due". A failed load is reported
+to PostHog, and a request the API rejects (4xx) doesn't suggest trying again.
 
 - **AC-19** — GIVEN the API's `thresholdDate` and `deactivationDate` WHEN the
   page loads THEN its heading reads "Not reviewed since <threshold>: due for

@@ -17,7 +17,7 @@ function getApiBase(): string {
 }
 
 /** An API response that wasn't 2xx; `status` lets callers tell 404 apart. */
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     readonly status: number,
     path: string,

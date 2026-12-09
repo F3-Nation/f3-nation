@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@acme/ui/badge";
 
+import { captureException } from "@acme/observability/browser";
+
 import type { DueRowsResponse, OrgOption, SortKey } from "../_lib/types";
 import type { ViewState } from "../_lib/url-state";
-import { fetchDueRows, fetchOrgOption } from "../_lib/api";
+import { ApiError, fetchDueRows, fetchOrgOption } from "../_lib/api";
 import {
   adminBaseUrl,
   adminHref,
@@ -30,7 +32,8 @@ const COLUMNS: { key: SortKey; label: string }[] = [
 /** A finished request, tagged with the view it was for. */
 type Loaded =
   | { query: string; status: "ok"; data: DueRowsResponse }
-  | { query: string; status: "error" };
+  // `rejected`: the API turned the request down (4xx), so retrying won't help.
+  | { query: string; status: "error"; rejected: boolean };
 
 /** An org-name lookup for a shared `?org=` link. */
 type OrgLookup =
@@ -40,7 +43,7 @@ type OrgLookup =
 function lookupLabel(lookup: OrgLookup): string {
   if (lookup.status === "found") return orgOptionLabel(lookup.org);
   if (lookup.status === "failed") return `Org ${lookup.id} (name unavailable)`;
-  return `Org ${lookup.id}`;
+  return `Org ${lookup.id} (not found or not public)`;
 }
 
 function pageCountOf(total: number): number {
@@ -89,8 +92,12 @@ export function LastReviewedPage() {
           today: localDateString(new Date()),
         });
       },
-      () => {
-        if (!controller.signal.aborted) setLoaded({ query, status: "error" });
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        captureException(err);
+        const rejected =
+          err instanceof ApiError && err.status >= 400 && err.status < 500;
+        setLoaded({ query, status: "error", rejected });
       },
     );
     return () => controller.abort();
@@ -143,6 +150,12 @@ export function LastReviewedPage() {
           ? lookupLabel(lookup)
           : undefined;
 
+  const orgMissing =
+    orgId != null &&
+    picked?.id !== orgId &&
+    lookup?.id === orgId &&
+    lookup.status === "missing";
+
   const pageData =
     lastAnswer?.filter === filterKey(view) ? lastAnswer.data : null;
   const pageCount = pageData ? pageCountOf(pageData.total) : 1;
@@ -159,7 +172,13 @@ export function LastReviewedPage() {
 
   function pickOrg(org: OrgOption | null) {
     setPicked(org);
-    update({ orgId: org?.id ?? null });
+    // Clearing the org also resets "Include sub-orgs", which is disabled
+    // without one, so the next org picked starts with it on.
+    update(
+      org
+        ? { orgId: org.id }
+        : { orgId: null, includeDescendants: DEFAULT_VIEW.includeDescendants },
+    );
   }
 
   const base = adminBaseUrl();
@@ -268,12 +287,16 @@ export function LastReviewedPage() {
         )}
         {current?.status === "error" && (
           <p role="alert" className="px-4 py-6 text-destructive">
-            Couldn&apos;t load the list. Try again later.
+            {current.rejected
+              ? "This view couldn't be loaded. Clear the filters or reload the page."
+              : "Couldn't load the list. Try again later."}
           </p>
         )}
         {data?.total === 0 && (
           <p className="px-4 py-6 text-muted-foreground">
-            Nothing here is due for review.
+            {orgMissing
+              ? "No public org has this id."
+              : "Nothing here is due for review."}
           </p>
         )}
       </div>

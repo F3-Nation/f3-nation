@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DueRow, DueRowsResponse } from "../_lib/types";
 import { LastReviewedPage } from "./last-reviewed-page";
+
+const { captureException } = vi.hoisted(() => ({ captureException: vi.fn() }));
+vi.mock("@acme/observability/browser", () => ({ captureException }));
 
 function row(overrides: Partial<DueRow>): DueRow {
   return {
@@ -84,6 +88,7 @@ function setUrl(search: string) {
 }
 
 beforeEach(() => {
+  captureException.mockReset();
   setUrl("");
   vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.test");
   vi.stubEnv("NEXT_PUBLIC_LOCAL_DEV", "");
@@ -223,12 +228,44 @@ describe("LastReviewedPage table", () => {
     ).toBeTruthy();
   });
 
-  it("shows an error when the list fails to load", async () => {
+  it("shows an error and reports it when the API fails", async () => {
     mockApi({ dueRows: () => 500 });
     render(<LastReviewedPage />);
     expect(
       await screen.findByText("Couldn't load the list. Try again later."),
     ).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't promise a retry will help when the API rejects the request", async () => {
+    mockApi({ dueRows: () => 400 });
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByText(
+        "This view couldn't be loaded. Clear the filters or reload the page.",
+      ),
+    ).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the error when the API doesn't answer within ten seconds", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          }),
+      ),
+    );
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't load the list. Try again later.",
+    );
   });
 
   it("keeps the request's own sort order for the rows", async () => {
@@ -406,7 +443,9 @@ describe("LastReviewedPage filters", () => {
     cleanup();
 
     setUrl("?org=5");
-    mockApi({ orgById: () => ({ org: null }) });
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+    });
     render(<LastReviewedPage />);
     await screen.findByText("Nothing here is due for review.");
     expect(
@@ -420,7 +459,28 @@ describe("LastReviewedPage filters", () => {
     setUrl("?org=77");
     mockApi({ orgById: () => ({ org: null }) });
     render(<LastReviewedPage />);
-    expect(await screen.findByText("Org 77")).toBeTruthy();
+    expect(
+      await screen.findByText("Org 77 (not found or not public)"),
+    ).toBeTruthy();
+    expect(await screen.findByText("No public org has this id.")).toBeTruthy();
+    expect(screen.queryByText("Nothing here is due for review.")).toBeNull();
+  });
+
+  it("goes back to sub-orgs on when the org is cleared", async () => {
+    setUrl("?org=5&subs=0");
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+    });
+    render(<LastReviewedPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Clear" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Include sub-orgs",
+      }).checked,
+    ).toBe(true);
   });
 });
 
@@ -530,12 +590,12 @@ describe("LastReviewedPage pagination", () => {
 
 describe("LastReviewedPage prerender", () => {
   it("renders the default view whatever the URL, as the static export does", async () => {
-    setUrl("?sort=name&page=3");
+    setUrl("?org=5&sort=name&dir=desc&page=3");
     const { renderToString } = await import("react-dom/server");
     const html = renderToString(<LastReviewedPage />);
-    expect(html).not.toContain("Page 3");
     expect(html).toContain("Rows due for annual review");
     expect(html).toContain("Whole nation");
+    expect(html).not.toContain('aria-sort="descending"');
     expect(html).toContain('aria-sort="ascending"');
   });
 });
@@ -620,6 +680,7 @@ describe("LastReviewedPage overlapping requests", () => {
     slow.resolve(500);
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(captureException).not.toHaveBeenCalled();
     expect(screen.getByRole("row", { name: /Sorted/ })).toBeTruthy();
   });
 

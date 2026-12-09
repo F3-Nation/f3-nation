@@ -14,6 +14,8 @@ import { searchOrgs } from "../_lib/api";
 import { OrgPicker } from "./org-picker";
 
 vi.mock("../_lib/api", () => ({ searchOrgs: vi.fn() }));
+const { captureException } = vi.hoisted(() => ({ captureException: vi.fn() }));
+vi.mock("@acme/observability/browser", () => ({ captureException }));
 const searchMock = vi.mocked(searchOrgs);
 
 const boone: OrgOption = { id: 5, name: "Boone", orgType: "region" };
@@ -22,6 +24,7 @@ const booneAo: OrgOption = { id: 6, name: "Boone Creek", orgType: "ao" };
 beforeEach(() => {
   vi.useFakeTimers();
   searchMock.mockReset();
+  captureException.mockReset();
 });
 
 afterEach(() => {
@@ -141,6 +144,7 @@ describe("OrgPicker", () => {
       await Promise.resolve();
     });
     expect(screen.queryByText("Search failed.")).toBeNull();
+    expect(captureException).not.toHaveBeenCalled();
     expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
   });
 
@@ -228,6 +232,7 @@ describe("OrgPicker", () => {
     type("Boo");
     await settle();
     expect(screen.getByText("Search failed.")).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await settle();
     expect(searchMock).toHaveBeenCalledTimes(2);
