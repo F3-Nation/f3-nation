@@ -78,7 +78,7 @@ Public, anonymous directory of F3 regions and their weekly workouts at
     (`src/types/region.ts`), not the full region. Add fields there only if the
     list renders them.
 11. **Tests pin behavior.** Never add a test just to move the coverage number.
-    Declarative files with no logic (layouts, error/not-found shells, env
+    Declarative files with no logic (layouts, the not-found shell, env
     schema, inline SVGs) are excluded from coverage in `vitest.config.ts`.
 12. **Release order:** ship the `api` release containing any `regionPages`
     change before the `region-pages` release that relies on it.
