@@ -58,11 +58,12 @@ workspaces and are never carried into sanitized database copies.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                          | Allowed                                                  | Explicitly denied                                            |
-| ------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------ |
-| Use or update connection        | Server-side Strava integration for the linked F3 user    | General profile routes and API keys                          |
-| Read or edit other profile data | Existing procedure tiers and resource-scoped permissions | Any extra privilege inferred from owning a Strava connection |
-| Copy database                   | Authorized operators using sanitization                  | Unsanitized connection transfer                              |
+| Action                          | Allowed                                                                                                   | Explicitly denied                                                                                          |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Use or update connection        | An API key holding `strava_credentials` on F3 Nation. The API exchanges the code and refreshes the token. | Every other API key, a signed-in session, and a call that names an acting user                             |
+| Grant or revoke that role       | An F3 Nation admin, signed in with their own account, and only on F3 Nation                               | People, any other org, and an admin role by itself                                                         |
+| Read or edit other profile data | Existing procedure tiers and resource-scoped permissions                                                  | Any extra privilege inferred from owning a Strava connection. Profile routes still reject `strava_*` keys. |
+| Copy database                   | Authorized operators using sanitization                                                                   | Unsanitized connection transfer                                                                            |
 
 The table is an application boundary; deployed database-role isolation requires
 separate verification of grants.
@@ -78,6 +79,13 @@ separate verification of grants.
 Operational closure requires deployed verification and an assessment of whether
 staging and production share Strava authority or application secrets, including
 any exposure that requires separately authorized remediation.
+
+The Strava client id and secret are read by the API (`STRAVA_CLIENT_ID`,
+`STRAVA_CLIENT_SECRET`). Deploy the API with those set, and grant the bot's key
+`strava_credentials` on F3 Nation, before deploying the bot that calls the
+credential endpoints. The bot keeps the client id for the authorize URL. Its
+old client secret stays on the bot service, unused, until that API deploy is
+verified, so a bot rollback can still exchange tokens.
 
 The release owner must deploy the API protections, bot and sanitized copy tooling
 before migrating. Normal Cloud Run draining applies. A temporary disconnected

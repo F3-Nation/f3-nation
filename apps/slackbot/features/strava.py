@@ -20,6 +20,7 @@ from slack_sdk import WebClient
 from infrastructure.strava_credentials import (
     StravaNotConnectedError,
     StravaOwnershipConflict,
+    StravaProviderError,
     get_access_token,
     save_connection,
 )
@@ -110,10 +111,10 @@ def _json_response(status: int, body: dict) -> Response:
 
 
 def build_strava_auth_blocks(slack_user_record: SlackUser | None) -> list:
-    if not (os.environ.get(constants.STRAVA_CLIENT_ID) and os.environ.get(constants.STRAVA_CLIENT_SECRET)):
+    if not os.environ.get(constants.STRAVA_CLIENT_ID):
         return [
             slack_orm.SectionBlock(
-                label="Strava client ID and secret are not configured.",  # noqa
+                label="Strava client ID is not configured.",  # noqa
             )
         ]
     if slack_user_record is None:
@@ -311,10 +312,7 @@ def build_strava_modify_form(
 
 
 def strava_exchange_token(request: Request) -> Response:
-    """Exchanges a Strava auth code for tokens and stores them on the user the OAuth state was issued to."""
-    if not os.environ.get(constants.STRAVA_CLIENT_ID) or not os.environ.get(constants.STRAVA_CLIENT_SECRET):
-        return _json_response(500, {"error": "Strava client ID or secret not configured."})
-
+    """Ask the API to exchange a Strava auth code for the user the OAuth state was issued to."""
     user_id = consume_strava_oauth_state(request.args.get("state"))
     if user_id is None:
         return _json_response(400, {"error": STRAVA_STATE_INVALID_MESSAGE})
@@ -324,26 +322,7 @@ def strava_exchange_token(request: Request) -> Response:
         return _json_response(400, {"error": "No code provided."})
 
     try:
-        response = requests.post(
-            url="https://www.strava.com/oauth/token",
-            data={
-                "client_id": os.environ[constants.STRAVA_CLIENT_ID],
-                "client_secret": os.environ[constants.STRAVA_CLIENT_SECRET],
-                "code": code,
-                "grant_type": "authorization_code",
-            },
-            timeout=10,
-        )
-        response.raise_for_status()
-        response_json = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        # The response body can hold tokens; log only the failure type and HTTP status.
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        logging.warning("slack.strava.token_exchange.failed error_type=%s status=%s", type(exc).__name__, status)
-        return _json_response(502, {"error": STRAVA_EXCHANGE_FAILED_MESSAGE})
-
-    try:
-        saved = save_connection(user_id, response_json)
+        saved = save_connection(user_id, code)
     except StravaOwnershipConflict:
         return _json_response(
             409,
@@ -354,6 +333,9 @@ def strava_exchange_token(request: Request) -> Response:
                 )
             },
         )
+    except StravaProviderError:
+        logging.warning("slack.strava.token_exchange.failed")
+        return _json_response(502, {"error": STRAVA_EXCHANGE_FAILED_MESSAGE})
     except ValueError:
         logging.error("strava.exchange.invalid_provider_response")
         saved = False
@@ -366,25 +348,8 @@ def strava_exchange_token(request: Request) -> Response:
 
 
 def check_and_refresh_strava_token(user: User) -> str | None:
-    """Use the isolated connection, refreshing its complete bundle when expired."""
-
-    def refresh(refresh_token: str) -> dict:
-        if not os.environ.get(constants.STRAVA_CLIENT_ID) or not os.environ.get(constants.STRAVA_CLIENT_SECRET):
-            raise ValueError("Strava application credentials are not configured")
-        res = requests.post(
-            "https://www.strava.com/api/v3/oauth/token",
-            data={
-                "client_id": os.environ[constants.STRAVA_CLIENT_ID],
-                "client_secret": os.environ[constants.STRAVA_CLIENT_SECRET],
-                "refresh_token": refresh_token,
-                "grant_type": "refresh_token",
-            },
-            timeout=10,
-        )
-        res.raise_for_status()
-        return res.json()
-
-    return get_access_token(user.id, refresh)
+    """A usable access token. The API refreshes an expired connection."""
+    return get_access_token(user.id)
 
 
 def get_strava_activities(user: User) -> List[Dict]:

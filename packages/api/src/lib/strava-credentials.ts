@@ -1,0 +1,270 @@
+import { ORPCError } from "@orpc/server";
+
+import type { AppDb } from "@acme/db/client";
+import { eq, schema, sql } from "@acme/db";
+import { env } from "@acme/env";
+
+import * as logger from "../logger";
+import { getPgError } from "./user";
+
+/** The role an API key holds to store and refresh Strava connections. */
+export const STRAVA_CREDENTIALS_ROLE = "strava_credentials";
+
+const OWNERSHIP_CONSTRAINT = "user_strava_credentials_athlete_id_key";
+const EXCHANGE_URL = "https://www.strava.com/oauth/token";
+const REFRESH_URL = "https://www.strava.com/api/v3/oauth/token";
+const STRAVA_TIMEOUT_MS = 10_000;
+
+export interface StravaClientConfig {
+  clientId: string;
+  clientSecret: string;
+}
+
+interface StravaBundle {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  athleteId: number;
+}
+
+type RefreshBundle = Omit<StravaBundle, "athleteId">;
+
+export type StravaExchange = (code: string) => Promise<StravaBundle>;
+export type StravaRefresh = (refreshToken: string) => Promise<RefreshBundle>;
+
+/**
+ * Fail closed when either value is missing. Callers pass the env values in
+ * so a test can cover the empty case without changing the process env.
+ */
+export const assertStravaConfig = (config: {
+  clientId: string | undefined;
+  clientSecret: string | undefined;
+}): StravaClientConfig => {
+  if (!config.clientId || !config.clientSecret) {
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "strava_not_configured",
+    });
+  }
+  return { clientId: config.clientId, clientSecret: config.clientSecret };
+};
+
+export const readStravaConfig = (): StravaClientConfig =>
+  assertStravaConfig({
+    clientId: env.STRAVA_CLIENT_ID,
+    clientSecret: env.STRAVA_CLIENT_SECRET,
+  });
+
+const providerFailed = (): never => {
+  throw new ORPCError("BAD_GATEWAY", { message: "strava_provider_failed" });
+};
+
+const positiveInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : undefined;
+
+const nonEmpty = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
+
+const parseBundle = (
+  body: unknown,
+  requireAthlete: boolean,
+): StravaBundle | RefreshBundle => {
+  if (typeof body !== "object" || body === null) return providerFailed();
+  const record = body as Record<string, unknown>;
+  const accessToken = nonEmpty(record.access_token);
+  const refreshToken = nonEmpty(record.refresh_token);
+  const expiresAt = positiveInt(record.expires_at);
+  if (!accessToken || !refreshToken || expiresAt === undefined) {
+    return providerFailed();
+  }
+  if (!requireAthlete) {
+    return { accessToken, refreshToken, expiresAt };
+  }
+  const athlete = record.athlete;
+  const athleteId =
+    typeof athlete === "object" && athlete !== null
+      ? positiveInt((athlete as Record<string, unknown>).id)
+      : undefined;
+  if (athleteId === undefined) return providerFailed();
+  return { accessToken, refreshToken, expiresAt, athleteId };
+};
+
+const postForm = async (
+  url: string,
+  fields: Record<string, string>,
+): Promise<unknown> => {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields),
+      signal: AbortSignal.timeout(STRAVA_TIMEOUT_MS),
+    });
+  } catch (error) {
+    logger.logWarn("api.strava.provider_unreachable", {
+      errorClass: error instanceof Error ? error.name : "unknown",
+    });
+    return providerFailed();
+  }
+  if (!response.ok) {
+    // Drop the body. Strava's error page is not a token, and it is not ours to log.
+    await response.arrayBuffer().catch(() => undefined);
+    logger.logWarn("api.strava.provider_rejected", { status: response.status });
+    return providerFailed();
+  }
+  try {
+    return (await response.json()) as unknown;
+  } catch {
+    return providerFailed();
+  }
+};
+
+export const exchangeStravaCode = async (
+  code: string,
+  config: StravaClientConfig,
+): Promise<StravaBundle> => {
+  const body = await postForm(EXCHANGE_URL, {
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+    code,
+    grant_type: "authorization_code",
+  });
+  return parseBundle(body, true) as StravaBundle;
+};
+
+export const refreshStravaToken = async (
+  refreshToken: string,
+  config: StravaClientConfig,
+): Promise<RefreshBundle> => {
+  const body = await postForm(REFRESH_URL, {
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+  });
+  return parseBundle(body, false);
+};
+
+const storageFailed = (
+  userId: number,
+  operation: string,
+  error: unknown,
+): never => {
+  const pg = getPgError(error);
+  logger.logError("api.strava.storage_failed", {
+    userId,
+    operation,
+    errorClass: error instanceof Error ? error.name : "unknown",
+    pgCode: pg?.code,
+  });
+  throw new ORPCError("INTERNAL_SERVER_ERROR", {
+    message: "Strava credential storage failed",
+  });
+};
+
+/**
+ * Store the bundle Strava returned for `code`. The exchange runs before the
+ * row lock: only the upsert waits, which is what lets a refresh already
+ * holding the row finish before this write replaces it.
+ */
+export const saveStravaConnectionFromCode = async ({
+  db,
+  userId,
+  code,
+  exchange,
+}: {
+  db: AppDb;
+  userId: number;
+  code: string;
+  exchange: StravaExchange;
+}): Promise<void> => {
+  const bundle = await exchange(code);
+  try {
+    await db
+      .insert(schema.userStravaCredentials)
+      .values({
+        userId,
+        athleteId: bundle.athleteId,
+        accessToken: bundle.accessToken,
+        refreshToken: bundle.refreshToken,
+        expiresAt: bundle.expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: schema.userStravaCredentials.userId,
+        set: {
+          athleteId: bundle.athleteId,
+          accessToken: bundle.accessToken,
+          refreshToken: bundle.refreshToken,
+          expiresAt: bundle.expiresAt,
+        },
+      });
+  } catch (error) {
+    if (error instanceof ORPCError) throw error;
+    const pg = getPgError(error);
+    if (pg?.code === "23505" && pg.constraint_name === OWNERSHIP_CONSTRAINT) {
+      logger.logWarn("api.strava.ownership_conflict", { userId });
+      throw new ORPCError("CONFLICT", {
+        message: "strava_ownership_conflict",
+      });
+    }
+    if (pg?.code === "23503") {
+      logger.logWarn("api.strava.user_missing", { userId });
+      throw new ORPCError("NOT_FOUND", { message: "F3 user was not found" });
+    }
+    storageFailed(userId, "save", error);
+  }
+  logger.logInfo("api.strava.connection_saved", { userId });
+};
+
+export const getStravaAccessToken = async ({
+  db,
+  userId,
+  now,
+  refresh,
+}: {
+  db: AppDb;
+  userId: number;
+  now: number;
+  refresh: StravaRefresh;
+}): Promise<string> => {
+  try {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({
+          accessToken: schema.userStravaCredentials.accessToken,
+          refreshToken: schema.userStravaCredentials.refreshToken,
+          expiresAt: schema.userStravaCredentials.expiresAt,
+        })
+        .from(schema.userStravaCredentials)
+        .where(eq(schema.userStravaCredentials.userId, userId))
+        .for("update")
+        .limit(1);
+      if (!row) {
+        logger.logInfo("api.strava.not_connected", { userId });
+        throw new ORPCError("NOT_FOUND", { message: "strava_not_connected" });
+      }
+      if (row.expiresAt > now) return row.accessToken;
+      const bundle = await refresh(row.refreshToken);
+      await tx
+        .update(schema.userStravaCredentials)
+        .set({
+          accessToken: bundle.accessToken,
+          refreshToken: bundle.refreshToken,
+          expiresAt: bundle.expiresAt,
+        })
+        .where(eq(schema.userStravaCredentials.userId, userId));
+      return bundle.accessToken;
+    });
+  } catch (error) {
+    if (error instanceof ORPCError) throw error;
+    return storageFailed(userId, "read", error);
+  }
+};
+
+/** True when the credential table is not on the audit trigger. Tokens must not land in history. */
+export const stravaCredentialsAreAudited = (db: AppDb) =>
+  db.execute(
+    sql`SELECT tgname FROM pg_trigger WHERE tgname = 'zz_audit_user_strava_credentials'`,
+  );

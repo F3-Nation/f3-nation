@@ -38,7 +38,12 @@ describe("resetAllSequences", () => {
 });
 
 describe("seedApiKeys", () => {
-  const roleIds = { adminId: 1, editorId: 2, actForUsersId: 9 };
+  const roleIds = {
+    adminId: 1,
+    editorId: 2,
+    actForUsersId: 9,
+    stravaCredentialsId: 8,
+  };
   const scoped = LOCAL_API_KEYS.filter((k) => k.regionName);
 
   // A db whose inserts record the keys they were given.
@@ -72,6 +77,9 @@ describe("seedApiKeys", () => {
     expect(
       grants.filter((g) => (g as { roleId: number }).roleId === 9),
     ).toEqual([{ apiKeyId: 7, roleId: 9, orgId: 1 }]);
+    expect(
+      grants.filter((g) => (g as { roleId: number }).roleId === 8),
+    ).toEqual([{ apiKeyId: 7, roleId: 8, orgId: 1 }]);
   });
 
   it("throws on a missing region by default", async () => {
@@ -165,6 +173,7 @@ describe("seedDevUsers", () => {
     { id: 3, name: "password_manager" },
     { id: 4, name: "password_reader" },
     { id: 5, name: "act_for_users" },
+    { id: 6, name: "strava_credentials" },
   ];
 
   it("inserts missing roles, upserts each dev user and attaches roles", async () => {
@@ -179,7 +188,12 @@ describe("seedDevUsers", () => {
     const result = await seedDevUsers(db, 1, { Boone: 5 });
     expect(result).toEqual({
       adminUserId: 10,
-      roleIds: { adminId: 1, editorId: 2, actForUsersId: 5 },
+      roleIds: {
+        adminId: 1,
+        editorId: 2,
+        actForUsersId: 5,
+        stravaCredentialsId: 6,
+      },
     });
     // roles, 4 users, and a role link for every user but the role-less one.
     expect(inserts).toHaveLength(1 + 4 + 3);
@@ -189,6 +203,7 @@ describe("seedDevUsers", () => {
       { name: "password_manager" },
       { name: "password_reader" },
       { name: "act_for_users" },
+      { name: "strava_credentials" },
     ]);
   });
 
