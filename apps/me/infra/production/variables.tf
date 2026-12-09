@@ -1,5 +1,5 @@
 variable "release" {
-  description = "The me release tag (me@x.y.z) whose config is applied. The deploy job passes the tag it deploys; the drift run passes the tag the last apply recorded."
+  description = "The me release tag (me@x.y.z) whose config and image are applied. The deploy job passes the tag it deploys; the drift run passes the tag the last apply recorded."
   type        = string
 
   validation {

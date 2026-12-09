@@ -35,8 +35,8 @@ These rules apply to files under `infra/` and to each app's stacks under
   `apps/<app>/infra/staging` and `apps/<app>/infra/production`, built on
   [`modules/cloud-run-app`](modules/cloud-run-app/main.tf), so Release Please
   counts a change to them as a change to the app. Each takes a `release`
-  variable and outputs it, and is marked `released: true` in the drift
-  matrix. Add its apply account to `apply_accounts` in
+  variable, outputs it and passes its version as the module's `image_tag`,
+  and is marked `released: true` in the drift matrix. Add its apply account to `apply_accounts` in
   [`bootstrap/main.tf`](bootstrap/main.tf), list that account as an owner in
   the stack, and pass `infra_stack` to the app's deploy workflow.
 - A module's behavior (a check, a computed policy) gets a `tofu test` in its

@@ -24,7 +24,7 @@ resources its stack declares. Any other project is not yet managed by tofu.
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | [`bootstrap/`](bootstrap/)                                  | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | A project owner, from their own machine                                                |
 | [`modules/project/`](modules/project/)                      | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
-| [`modules/cloud-run-app/`](modules/cloud-run-app/)          | One app environment's project: its Cloud Run service and every setting but the image, its deploy and runtime accounts, image repository, secrets and domain                                   | Used by every app stack                                                                |
+| [`modules/cloud-run-app/`](modules/cloud-run-app/)          | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
 | `apps/<app>/infra/staging/`, `apps/<app>/infra/production/` | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
@@ -71,28 +71,29 @@ difference between the config and live as a change.
 
 ## App stacks and releases
 
-An app's stacks are applied by its release, the same way its image ships, so
-config and code reach each environment together:
+An app's release deploys its image by applying its stacks, so config and
+code reach each environment together:
 
-- The **staging** deploy job applies `apps/<app>/infra/staging` when a release
-  tag is pushed, then deploys the image.
-- The **production** deploy job applies `apps/<app>/infra/production` once a
-  reviewer approves the production deployment, then promotes the image.
+- The **staging** deploy job builds the image when a release tag is pushed,
+  then applies `apps/<app>/infra/staging`.
+- The **production** deploy job, once a reviewer approves the production
+  deployment, copies the image to production's registry, then applies
+  `apps/<app>/infra/production`.
 
 Each job applies the stack at the release commit with
 [`scripts/release-apply.sh`](scripts/release-apply.sh), as the environment's
-`TOFU_APPLY_SA`, and lists the changes in the run summary. The stack is applied
-before the image deploys, so a setting the new code needs is live when it
-starts; remove a setting the running code still reads in a later release than
-the code change that stops reading it. The deploy then changes only the
-service's image.
+`TOFU_APPLY_SA`, and lists the changes in the run summary. The stack runs the
+image tagged with the release's version, so the image and its settings start
+together in one new revision, in either direction: a rollback to an earlier
+release gets that release's settings with its image. If the revision can't
+start, the apply fails and the previous revision keeps serving.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,
 the way a code change does (see
 [`docs/RELEASE_PROCESS.md`](../docs/RELEASE_PROCESS.md)). A change to a shared
 module reaches an app's environments at the app's next release. Re-running a
-deploy for an older release tag applies that release's config too. A release
+deploy for an older release tag deploys that release's image and config. A release
 from before the app had stacks can't be redeployed, since its commit has no
 stack to apply.
 

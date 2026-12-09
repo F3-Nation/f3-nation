@@ -1,8 +1,8 @@
 # me.f3nation.com, in the f3-me-app project. The me-production deploy job,
-# once a reviewer approves it, applies this stack at each me release before
-# it deploys the image (see infra/README.md). Env vars here are the service's
-# whole runtime configuration; NEXT_PUBLIC_POSTHOG_* are build args the
-# deploy workflow sets.
+# once a reviewer approves it, applies this stack at each me release, which
+# also deploys that release's image (see infra/README.md). Env vars here are
+# the service's whole runtime configuration; NEXT_PUBLIC_POSTHOG_* are build
+# args the deploy workflow sets.
 
 locals {
   project_id     = "f3-me-app"
@@ -65,6 +65,8 @@ module "app" {
   workload_identity_pool = "projects/1075411251042/locations/global/workloadIdentityPools/github-actions"
   domain                 = "me.f3nation.com"
   max_instances          = 25
+  image_name             = "f3-me"
+  image_tag              = trimprefix(var.release, "me@")
 
   services = local.services
   project_iam_bindings = {

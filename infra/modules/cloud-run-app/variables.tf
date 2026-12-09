@@ -101,10 +101,19 @@ variable "cpu_idle" {
   default     = true
 }
 
-variable "initial_image" {
-  description = "Image used only when tofu creates the service. Releases deploy every later image, so tofu ignores the image after that."
+variable "image_name" {
+  description = "The image's name in this environment's cloud-run-builds repository, such as f3-me."
   type        = string
-  default     = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "image_tag" {
+  description = "The image tag the service runs: the release's version, which the deploy workflow tags each image with."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+", var.image_tag))
+    error_message = "image_tag must be a release version, such as 1.2.3."
+  }
 }
 
 variable "domain" {

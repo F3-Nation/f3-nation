@@ -1,7 +1,7 @@
 # One Cloud Run app's environment, in a project of its own: the service and
-# everything it runs as, deploys with and reads. A release changes only the
-# image (the deploy workflow runs `gcloud run services update --image`), so
-# tofu ignores the image and owns every other setting.
+# everything it runs as, deploys with and reads. A release applies the stack
+# with its own image tag, so its image and its settings start together in one
+# revision; one that can't start never takes traffic.
 
 locals {
   # Secrets the service reads get the runtime account as a reader.
@@ -163,7 +163,7 @@ resource "google_cloud_run_v2_service" "this" {
 
     containers {
       name  = var.container_name
-      image = var.initial_image
+      image = "${var.region}-docker.pkg.dev/${module.project.project_id}/${google_artifact_registry_repository.builds.repository_id}/${var.image_name}:${var.image_tag}"
 
       ports {
         name           = "http1"
@@ -219,11 +219,10 @@ resource "google_cloud_run_v2_service" "this" {
   depends_on = [google_secret_manager_secret_iam_policy.this]
 
   lifecycle {
-    # The release owns the image; gcloud records itself as the client.
+    # gcloud and the console record themselves as the client.
     ignore_changes = [
       client,
       client_version,
-      template[0].containers[0].image,
     ]
   }
 }

@@ -120,9 +120,9 @@ to the bucket's project. The auth modes are in
 ### Cloud configuration and env vars
 
 [`infra/staging`](infra/staging/main.tf) and
-[`infra/production`](infra/production/main.tf) declare everything about the
-Cloud Run service but its image: env vars, secrets, scaling, accounts and
-IAM. Each release applies them before it deploys the image (see
+[`infra/production`](infra/production/main.tf) declare the whole Cloud Run
+service: the image, env vars, secrets, scaling, accounts and IAM. Each
+release deploys its image by applying them (see
 [`infra/README.md`](../../infra/README.md#app-stacks-and-releases)), and
 changes to them follow [`infra/AGENTS.md`](../../infra/AGENTS.md).
 

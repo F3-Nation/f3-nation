@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Applies an app's stack for a release: plans with the release tag, lists the
 # plan's changes, then applies exactly that plan. A release deploy job runs it
-# before deploying the image, so a setting the new code needs is live first.
+# to deploy the release: the stack runs the image tagged with its version.
 #
 # The repository is public, and so are run logs and summaries: the output
 # lists only each change's action and address and each error's summary and

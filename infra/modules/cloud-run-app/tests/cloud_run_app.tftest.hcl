@@ -1,6 +1,6 @@
-# Checks the access the module grants: who can act as each account, read each
-# secret and pull images. The untracked-resource checks are tested in the
-# project module.
+# Checks the access the module grants (who can act as each account, read each
+# secret and pull images) and the image the service runs. The
+# untracked-resource checks are tested in the project module.
 
 mock_provider "google" {
   mock_data "google_iam_policy" {
@@ -49,6 +49,8 @@ variables {
   project_iam_bindings   = { "roles/owner" = ["user:a@example.com"] }
   domain                 = "staging.app.example.com"
   max_instances          = 5
+  image_name             = "f3-app"
+  image_tag              = "1.2.3"
   env                    = { F3_CHANNEL = "staging" }
   secrets = {
     "oauth-client-secret" = ["serviceAccount:other@p.iam.gserviceaccount.com"]
@@ -87,6 +89,11 @@ run "grants_only_what_the_app_needs" {
   }
 
   assert {
+    condition     = google_cloud_run_v2_service.this.template[0].containers[0].image == "us-central1-docker.pkg.dev/p/cloud-run-builds/f3-app:1.2.3"
+    error_message = "The service runs the release's image from its own environment's repository."
+  }
+
+  assert {
     condition     = length(google_cloud_run_v2_service.this.template[0].containers[0].env) == 2
     error_message = "The service should get the plain and the secret env var."
   }
@@ -103,6 +110,16 @@ run "omits_the_reader_binding_with_no_readers" {
     condition     = length(data.google_iam_policy.builds.binding) == 1
     error_message = "With no readers the repository policy holds only the deploy account's writer grant."
   }
+}
+
+run "rejects_an_image_tag_that_isnt_a_version" {
+  command = plan
+
+  variables {
+    image_tag = "latest"
+  }
+
+  expect_failures = [var.image_tag]
 }
 
 run "rejects_an_env_secret_that_isnt_declared" {
