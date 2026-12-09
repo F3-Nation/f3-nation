@@ -102,8 +102,9 @@ not yet released isn't reported as drift.
 
 A secret's value is never in a stack. Add one with
 `printf '%s' "$VALUE" | gcloud secrets versions add <secret> --project=<project> --data-file=-`;
-the service reads the latest version when its next revision starts, at the
-next deploy.
+each instance reads the latest version when it starts, so new instances get
+it at once and running ones keep the old value until they're replaced; deploy
+to move every instance onto it.
 
 ## IAM is authoritative
 

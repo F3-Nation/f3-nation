@@ -14,21 +14,21 @@ Fill these in and paste the whole block into your terminal. Every subsequent com
 
 ```bash
 # ── App identity ─────────────────────────────────────────────────────────────
-APP_NAME="me"                            # short identifier: me | map | api | auth | admin
-CLOUDRUN_SERVICE="f3-me"                 # Cloud Run service name (usually f3-$APP_NAME)
+APP_NAME="myapp"                         # short identifier: me | map | api | auth | admin
+CLOUDRUN_SERVICE="f3-myapp"              # Cloud Run service name (usually f3-$APP_NAME)
 GCP_REGION="us-central1"                 # GCP region for Cloud Run and Artifact Registry
 
 # ── GCP projects ─────────────────────────────────────────────────────────────
-GCP_STAGING_PROJECT="f3-me-app-staging"  # staging GCP project ID
-GCP_PROD_PROJECT="f3-me-app"             # production GCP project ID
+GCP_STAGING_PROJECT="f3-myapp-staging"   # staging GCP project ID
+GCP_PROD_PROJECT="f3-myapp"              # production GCP project ID
 
 # ── Custom domains ───────────────────────────────────────────────────────────
-STAGING_DOMAIN="staging.me.f3nation.com"
-PROD_DOMAIN="me.f3nation.com"
+STAGING_DOMAIN="staging.myapp.f3nation.com"
+PROD_DOMAIN="myapp.f3nation.com"
 
 # ── GitHub environments ───────────────────────────────────────────────────────
-GH_STAGING_ENV="${APP_NAME}-staging"     # e.g. me-staging
-GH_PROD_ENV="${APP_NAME}-production"     # e.g. me-production
+GH_STAGING_ENV="${APP_NAME}-staging"     # e.g. myapp-staging
+GH_PROD_ENV="${APP_NAME}-production"     # e.g. myapp-production
 
 # ── Derived — do not edit ────────────────────────────────────────────────────
 WIF_PROJECT="f3-github"
