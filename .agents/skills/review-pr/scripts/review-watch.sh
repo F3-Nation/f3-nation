@@ -18,15 +18,14 @@
 #   draft         the PR is a draft, which the review bots skip
 #   bots_pending  a bot has not finished within its grace period, or CodeRabbit's
 #                 current-head check is still running
-#   waiting       the PR has merge conflicts, which only the
-#                 author can fix
 #   reply_needed  every unresolved review thread ends with a comment from the PR's
 #                 author, and at least one of those comments doesn't close the
-#                 thread, so the author is waiting on a reviewer's answer. A
-#                 comment closes it when it opens with one of the reply forms
-#                 AGENTS.md sets for a decided thread (`Fixed in`, `Accepted`,
-#                 `Suggested change not used`, `Not changed`, or `Not changing`):
-#                 the author has decided, and resolving the thread is theirs
+#                 thread (below), so the author is waiting on a reviewer's answer
+#   waiting       the PR has merge conflicts, which only the author can fix, or
+#                 GitHub hasn't worked out yet whether it has any
+#   resolve_needed every unresolved review thread ends with the author's closing
+#                 comment: the author has answered all of them, and only
+#                 resolving them is left
 #   waiting       it is the author's turn: a review thread is unresolved, someone
 #                 requested changes on the head commit (a push since then answers
 #                 it), or the head is --head-not's and no person has edited the
@@ -35,13 +34,18 @@
 #   idle          --wait gave up: nothing changed on the PR for --idle seconds
 #   timeout       --wait reached --timeout before anything else
 #
+# A comment closes its thread when it asks nothing (has no `?`) and either opens
+# with `Accepted`, `Suggested change not used`, `Not changed`, `Not changing` or
+# `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_`
+# signature aside), the shapes address-pr-comments' replies take.
+#
 # Details: `head:` the head commit, `updated_at:` the PR's last update,
 # `ready_at:` when the PR was last marked ready (its creation time if it never
 # was a draft), one `bot: <login> <status>` per review bot, `open_threads:`,
 # `changes_requested:` (logins, or `none`), `answered_threads:` (open threads
 # whose last comment is the author's closing reply, still theirs to resolve)
-# and `mergeable:` (GitHub's MERGEABLE, CONFLICTING or UNKNOWN; only
-# CONFLICTING holds the PR). A PR with more change-requesting
+# and `mergeable:` (GitHub's MERGEABLE, CONFLICTING or UNKNOWN; CONFLICTING
+# and UNKNOWN hold the PR). A PR with more change-requesting
 # reviewers than one read returns is treated as unreadable (exit 1), so a
 # request beyond them can't pass unseen.
 #
@@ -65,7 +69,7 @@
 #
 # --no-bots marks every bot skipped, for a PR whose bot reviews the caller
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
-# returns on merged, closed, reply_needed or ready. Both poll every --interval seconds
+# returns on merged, closed, reply_needed, resolve_needed or ready. Both poll every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
@@ -261,8 +265,9 @@ classify() {
         elif $p.state == "CLOSED" then "closed"
         elif $p.isDraft then "draft"
         elif any($bots[]; .status == "pending") then "bots_pending"
-        elif $p.mergeable == "CONFLICTING" then "waiting"
         elif $open > 0 and ($by_author | length) == $open and $answered < $open then "reply_needed"
+        elif $p.mergeable == "CONFLICTING" or $p.mergeable == "UNKNOWN" then "waiting"
+        elif $open > 0 and $answered == $open then "resolve_needed"
         elif $open > 0 or ($changes | length) > 0 or $held then "waiting"
         else "ready" end,
       "  head: \($p.headRefOid)",
@@ -287,10 +292,13 @@ read_state() {
     echo "review-watch: ${repo}#${pr} has more reviewers than one read returns" >&2
     return 1
   }
+  # shellcheck disable=SC2016 # $b is jq's, not the shell's.
   threads="$(gh api graphql --paginate -f query="$THREADS" -f owner="$owner" -f name="$name" -F pr="$pr" \
     --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
-      | .comments.nodes[0] | {login: (.author.login // "ghost"), closing: ((.body // "")
-        | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))}')" || return 1
+      | .comments.nodes[0] | (.body // "") as $b | {login: (.author.login // "ghost"),
+        closing: (($b | test("\\?") | not)
+          and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
+            or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}')" || return 1
   last="$(jq -sc '.' <<<"$threads")" || return 1
   classify "$as_of" "$last" <<<"$response" || return 1
   printf '  as_of: %s\n' "$as_of"
@@ -312,7 +320,7 @@ while :; do
     misses=0
     state="${out%%$'\n'*}"
     case "$mode:$state" in
-      *:merged | *:closed | *:reply_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
+      *:merged | *:closed | *:reply_needed | *:resolve_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
       wait-bots:waiting | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"
