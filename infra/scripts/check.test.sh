@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for check.sh: which directories it validates and tests, and that it
-# fails when there are none or when a tofu call fails.
+# fails when there are none, when a tofu call fails, or when the secret check
+# finds a block, JSON configuration or a file it can't read.
 # `tofu` is replaced by a stub that logs "<directory> <command>", with
 # everything up to the last /infra/ in the directory removed, and fails for
 # the command in $TOFU_FAIL.
@@ -72,6 +73,28 @@ assert_eq "an indented service account key fails too" "1 " "$status $calls"
 printf 'resource "google_secret_manager_secret" "s" {}\n# google_service_account_key is never declared\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "a secret without its value, and a comment naming a key, pass" "0 $tmp_dir/secret init;$tmp_dir/secret validate;" "$status $calls"
+
+printf 'resource "random_password" "p" {}\n' >"$tmp_dir/secret/extra.tofu"
+run "$tmp_dir/secret"
+assert_eq "a block in a .tofu file fails too" "1 " "$status $calls"
+rm "$tmp_dir/secret/extra.tofu"
+
+echo '{}' >"$tmp_dir/secret/extra.tf.json"
+run "$tmp_dir/secret"
+assert_eq "JSON configuration fails before any tofu call" "1 " "$status $calls"
+rm "$tmp_dir/secret/extra.tf.json"
+
+mkdir -p "$tmp_dir/secret/locked"
+touch "$tmp_dir/secret/locked/main.tf"
+chmod 000 "$tmp_dir/secret/locked/main.tf"
+if [[ -r "$tmp_dir/secret/locked/main.tf" ]]; then
+  echo "SKIP: an unreadable file fails the check (running as root, which reads any file)"
+else
+  run "$tmp_dir/secret"
+  assert_eq "an unreadable file fails the check before any tofu call" "1 " "$status $calls"
+fi
+chmod 644 "$tmp_dir/secret/locked/main.tf"
+rm -r "$tmp_dir/secret/locked"
 
 mkdir -p "$tmp_dir/empty"
 run "$tmp_dir/empty"

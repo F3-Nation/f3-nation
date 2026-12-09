@@ -3,9 +3,10 @@
 # state records, with that tag as its release variable, and anything that
 # stops the plan is an error.
 # `tofu` and `git` are replaced by stubs that log each call to calls.log.
-# The tofu stub prints $RELEASE for `output`, exits with $PLAN_CODE for
-# `plan`, prints a plan whose checks pass for `show -json`, and fails `init`
-# once $INIT_FAIL_AFTER inits have succeeded. The git stub fails `fetch`
+# The tofu stub prints $RELEASE as the `release` output for `output -json`,
+# or fails it when $OUTPUT_FAIL is set; exits with $PLAN_CODE for `plan`;
+# prints a plan whose checks pass for `show -json`; and fails `init` once
+# $INIT_FAIL_AFTER inits have succeeded. The git stub fails `fetch`
 # when $FETCH_FAIL is set, and `checkout` recreates the stack directory.
 # drift-result.sh runs for real.
 # Run directly: bash infra/scripts/drift-plan.test.sh
@@ -37,7 +38,10 @@ case "${cmd}" in
     echo "${n}" >"${here}/inits"
     [[ -n "${INIT_FAIL_AFTER:-}" && "${n}" -gt "${INIT_FAIL_AFTER}" ]] && exit 1
     ;;
-  output) printf '%s' "${RELEASE:-}" ;;
+  output)
+    [[ -n "${OUTPUT_FAIL:-}" ]] && exit 1
+    if [[ -n "${RELEASE:-}" ]]; then jq -nc --arg r "${RELEASE}" '{release: {value: $r}}'; else echo '{}'; fi
+    ;;
   plan) exit "${PLAN_CODE:-0}" ;;
   show) echo '{"checks":[{"address":{"name":"untracked_apis"},"status":"pass"}]}' ;;
 esac
@@ -121,6 +125,11 @@ assert_contains "the summary says no release is recorded" "the state records no 
 
 RELEASE='me@1.2.3; rm -rf /' run true
 assert_eq "a recorded release that isn't a tag is an error" "1 error" "$status $result"
+assert_contains "the summary says the release isn't a tag" "the state records a release that isn't a release tag" "$summary"
+
+RELEASE=me@1.2.3 OUTPUT_FAIL=1 run true
+assert_eq "a state that can't be read is an error" "1 error" "$status $result"
+assert_contains "the summary says the state couldn't be read, not that no release is recorded" "the state couldn't be read" "$summary"
 
 RELEASE=me@1.2.3 FETCH_FAIL=1 run true
 assert_eq "a tag that can't be fetched is an error" "1 error" "$status $result"

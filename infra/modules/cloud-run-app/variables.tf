@@ -111,7 +111,7 @@ variable "image_tag" {
   type        = string
 
   validation {
-    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+", var.image_tag))
+    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.image_tag))
     error_message = "image_tag must be a release version, such as 1.2.3."
   }
 }

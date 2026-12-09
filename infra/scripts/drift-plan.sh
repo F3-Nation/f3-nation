@@ -44,10 +44,18 @@ if ! init; then
   code=1
   error "tofu init failed"
 elif [[ "${released}" == true ]]; then
-  release="$(tofu -chdir="${dir}" output -raw release 2>/dev/null)" || release=""
-  if [[ ! "${release}" =~ ^[a-z0-9-]+@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  # `output -json` prints {} for a state with no outputs and fails only when
+  # it can't read the state, so the two are reported apart.
+  if ! outputs="$(tofu -chdir="${dir}" output -json 2>/dev/null)" ||
+    ! release="$(jq -r '.release.value // ""' <<<"${outputs}" 2>/dev/null)"; then
+    code=1
+    error "the state couldn't be read"
+  elif [[ -z "${release}" ]]; then
     code=1
     error "the state records no release; apply a release first"
+  elif [[ ! "${release}" =~ ^[a-z0-9-]+@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    code=1
+    error "the state records a release that isn't a release tag"
   elif ! git fetch --quiet --depth=1 origin "refs/tags/${release}:refs/tags/${release}" >/dev/null 2>&1 ||
     ! rm -rf "${dir}" infra/modules ||
     ! git checkout --quiet "${release}" -- "${dir}" infra/modules >/dev/null 2>&1; then
