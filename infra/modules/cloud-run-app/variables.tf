@@ -51,7 +51,7 @@ variable "extra_service_accounts" {
 }
 
 variable "secrets" {
-  description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read the secrets env_secrets uses. Values are added outside tofu so they never reach state."
+  description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read every one, mounted or not, so earlier revisions that mount it can still start. Values are added outside tofu so they never reach state."
   type        = map(set(string))
   default     = {}
 }

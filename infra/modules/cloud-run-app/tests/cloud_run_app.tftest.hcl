@@ -84,8 +84,8 @@ run "grants_only_what_the_app_needs" {
   }
 
   assert {
-    condition     = length(data.google_iam_policy.secret["unused-secret"].binding) == 0
-    error_message = "A secret the service doesn't read gets no reader it wasn't given."
+    condition     = local.secret_readers["unused-secret"] == toset(["serviceAccount:runtime@p.iam.gserviceaccount.com"])
+    error_message = "A secret the service doesn't mount stays readable to the runtime account, so earlier revisions that mount it still start."
   }
 
   assert {
