@@ -56,6 +56,8 @@ function filterKey(view: ViewState): string {
 interface Answer {
   filter: string;
   data: DueRowsResponse;
+  /** The viewer's local date when the answer arrived, for the heading's tense. */
+  today: string;
 }
 
 export function LastReviewedPage() {
@@ -79,7 +81,13 @@ export function LastReviewedPage() {
       (data) => {
         if (controller.signal.aborted) return;
         setLoaded({ query, status: "ok", data });
-        setLastAnswer({ filter: filterKey(urlView), data });
+        // The date is read here, in the browser, never during render: the
+        // static export prerenders in UTC on the build machine.
+        setLastAnswer({
+          filter: filterKey(urlView),
+          data,
+          today: localDateString(new Date()),
+        });
       },
       () => {
         if (!controller.signal.aborted) setLoaded({ query, status: "error" });
@@ -106,13 +114,17 @@ export function LastReviewedPage() {
   useEffect(() => {
     if (!needsLookup) return;
     const controller = new AbortController();
+    // A lookup for an org the URL has moved past must not replace the
+    // current org's answer.
     fetchOrgOption(orgId, controller.signal).then(
-      (org) =>
+      (org) => {
+        if (controller.signal.aborted) return;
         setLookup(
           org
             ? { id: orgId, status: "found", org }
             : { id: orgId, status: "missing" },
-        ),
+        );
+      },
       () => {
         if (!controller.signal.aborted)
           setLookup({ id: orgId, status: "failed" });
@@ -131,7 +143,6 @@ export function LastReviewedPage() {
           ? lookupLabel(lookup)
           : undefined;
 
-  const lastData = lastAnswer?.data ?? null;
   const pageData =
     lastAnswer?.filter === filterKey(view) ? lastAnswer.data : null;
   const pageCount = pageData ? pageCountOf(pageData.total) : 1;
@@ -156,11 +167,11 @@ export function LastReviewedPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-3xl font-extrabold tracking-tight text-foreground">
-        {lastData
+        {lastAnswer
           ? headingText(
-              lastData.thresholdDate,
-              lastData.deactivationDate,
-              localDateString(new Date()),
+              lastAnswer.data.thresholdDate,
+              lastAnswer.data.deactivationDate,
+              lastAnswer.today,
             )
           : "Rows due for annual review"}
       </h1>

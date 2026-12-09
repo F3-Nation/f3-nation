@@ -700,3 +700,48 @@ describe("LastReviewedPage counts per filter", () => {
     expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
   });
 });
+
+describe("LastReviewedPage org lookups", () => {
+  it.each([
+    ["succeeds", { org: { id: 5, name: "Boone", orgType: "region" } }],
+    ["fails", 500],
+  ] as const)(
+    "keeps the current org's name when a lookup the URL moved past %s late",
+    async (_outcome, lateAnswer) => {
+      let answerFirst: () => void = () => undefined;
+      setUrl("?org=5");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string) => {
+          const url = new URL(input);
+          if (url.pathname === "/v1/org/id/5")
+            return new Promise((resolve) => {
+              answerFirst = () =>
+                resolve({
+                  ok: lateAnswer !== 500,
+                  status: lateAnswer === 500 ? 500 : 200,
+                  json: () => Promise.resolve(lateAnswer),
+                });
+            });
+          const body =
+            url.pathname === "/v1/org/id/6"
+              ? { org: { id: 6, name: "Metrolina", orgType: "region" } }
+              : dueResponse();
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve(body),
+          });
+        }),
+      );
+      render(<LastReviewedPage />);
+      await screen.findByText("Loading…");
+      window.history.pushState(null, "", "/last-reviewed?org=6");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await screen.findByText("Metrolina (Region)");
+      answerFirst();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.getByText("Metrolina (Region)")).toBeTruthy();
+    },
+  );
+});
