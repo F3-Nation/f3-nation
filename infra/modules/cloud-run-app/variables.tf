@@ -51,7 +51,7 @@ variable "extra_service_accounts" {
 }
 
 variable "secrets" {
-  description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read every one, mounted or not, so earlier revisions that mount it can still start. Values are added outside tofu so they never reach state."
+  description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read the secrets env_secrets and retained_secrets name. Values are added outside tofu so they never reach state."
   type        = map(set(string))
   default     = {}
 }
@@ -69,6 +69,17 @@ variable "env_secrets" {
   validation {
     condition     = alltrue([for id in values(var.env_secrets) : contains(keys(var.secrets), id)])
     error_message = "Every secret env_secrets uses must be declared in secrets."
+  }
+}
+
+variable "retained_secrets" {
+  description = "Secrets an earlier release mounted and this one doesn't, which the runtime account keeps reading so revisions that mount them can still start. Each must be a key of secrets. One leaves this list when the secret itself is removed."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for id in var.retained_secrets : contains(keys(var.secrets), id)])
+    error_message = "Every retained secret must be declared in secrets."
   }
 }
 

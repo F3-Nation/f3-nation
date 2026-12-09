@@ -8,13 +8,12 @@
 locals {
   builds_repository = "cloud-run-builds"
 
-  # The runtime account reads every declared secret, mounted or not, so a
-  # release that stops mounting one leaves it readable to the revisions
-  # before it: a rollback or a failed deploy can still start them. Access
-  # ends only when the secret itself is removed.
+  # The runtime account reads the secrets the service mounts, plus those an
+  # earlier release mounted (retained_secrets), so a rollback or a failed
+  # deploy can still start the revisions before it.
   secret_readers = {
     for id, members in var.secrets :
-    id => setunion(members, [google_service_account.runtime.member])
+    id => setunion(members, contains(values(var.env_secrets), id) || contains(var.retained_secrets, id) ? [google_service_account.runtime.member] : [])
   }
 }
 

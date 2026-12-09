@@ -125,6 +125,12 @@ each instance reads the latest version when it starts, so new instances get
 it at once and running ones keep the old value until they're replaced; deploy
 to move every instance onto it.
 
+The runtime account reads only the secrets the service mounts
+(`env_secrets`) and those in `retained_secrets`. A change that stops mounting
+a secret moves it to `retained_secrets` in the same change, so a rollback or
+a deploy that fails partway can still start the revisions that mount it. It
+leaves that list when the secret itself is removed.
+
 ## IAM is authoritative
 
 Stacks set whole IAM policies (`google_project_iam_policy`,

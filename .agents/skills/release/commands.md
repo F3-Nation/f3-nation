@@ -240,7 +240,17 @@ the next release applies the stack. Expect that report, and don't apply the
 stack by hand in the meantime: the apply would send traffic back to this
 release.
 
-Stopping a secret's mount doesn't affect the rollback: the runtime account
-keeps reading every secret its stack declares, so the earlier revision still
-starts. A release that removes the secret itself stops at the delete check,
-and an owner retires it by hand.
+A release that stops mounting a secret moves it to the stack's
+`retained_secrets`, so the runtime account keeps reading it and the earlier
+revision still starts. When the release's diff of `apps/<app>/infra/` drops a
+secret from `env_secrets` without adding it to `retained_secrets`, say so in
+the plan's summary and have it fixed in a stack PR before the release ships:
+otherwise a rollback, or a deploy that fails partway, leaves a revision that
+can't start new instances.
+
+Removing a secret itself is a reviewed change of its own, since the secret is
+deletion-protected (see
+[`infra/README.md` § App stacks and releases](../../../infra/README.md#app-stacks-and-releases)).
+Once a secret is removed, revisions that mount it can't start new instances:
+flag a rollback to before that release as unsafe for that app, and recommend
+fixing forward.

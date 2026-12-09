@@ -60,7 +60,9 @@ variables {
   secrets = {
     "oauth-client-secret" = ["serviceAccount:other@p.iam.gserviceaccount.com"]
     "unused-secret"       = []
+    "retained-secret"     = []
   }
+  retained_secrets = ["retained-secret"]
   env_secrets      = { OAUTH_CLIENT_SECRET = "oauth-client-secret" }
   artifact_readers = ["serviceAccount:prod-deploy@q.iam.gserviceaccount.com"]
 }
@@ -84,8 +86,13 @@ run "grants_only_what_the_app_needs" {
   }
 
   assert {
-    condition     = local.secret_readers["unused-secret"] == toset(["serviceAccount:runtime@p.iam.gserviceaccount.com"])
-    error_message = "A secret the service doesn't mount stays readable to the runtime account, so earlier revisions that mount it still start."
+    condition     = length(data.google_iam_policy.secret["unused-secret"].binding) == 0
+    error_message = "A secret the service doesn't read gets no reader it wasn't given."
+  }
+
+  assert {
+    condition     = local.secret_readers["retained-secret"] == toset(["serviceAccount:runtime@p.iam.gserviceaccount.com"])
+    error_message = "A retained secret stays readable to the runtime account, so earlier revisions that mount it still start."
   }
 
   assert {
@@ -177,4 +184,14 @@ run "rejects_an_env_secret_that_isnt_declared" {
   }
 
   expect_failures = [var.env_secrets]
+}
+
+run "rejects_a_retained_secret_that_isnt_declared" {
+  command = plan
+
+  variables {
+    retained_secrets = ["session-secret"]
+  }
+
+  expect_failures = [var.retained_secrets]
 }
