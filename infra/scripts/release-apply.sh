@@ -45,8 +45,8 @@ if ! bash "${here}/secret-check.sh" "${dir}" "$(dirname "${here}")/modules"; the
   fail "the secret check"
 fi
 
-# On failure the summary gets each error's heading, cut at its first colon,
-# since the rest can name an account or a bucket path.
+# On failure the summary gets the first five errors' headings, each cut at
+# its first colon, since the rest can name an account or a bucket path.
 if ! tofu -chdir="${dir}" init -no-color -input=false -lockfile=readonly >/dev/null 2>"${init_err}"; then
   {
     echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}'
@@ -81,7 +81,7 @@ changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
 resource_changes="$(grep -Ev '^[^ ]+ output\.' <<<"${changes}")"
 if grep -Eq '^([a-z]+,)*delete(,[a-z]+)* ' <<<"${resource_changes}"; then
   echo '{"@level":"error","diagnostic":{"summary":"the plan deletes or replaces a resource; apply it by hand after review"}}' >"${log}"
-  fail plan
+  fail "the delete check"
 fi
 
 tofu -chdir="${dir}" apply -input=false -lock-timeout=5m -json tfplan >"${log}" 2>&1 || fail apply

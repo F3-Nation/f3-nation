@@ -29,7 +29,11 @@ cmd="$1"
 shift
 echo "${cmd} $*" >>"$(dirname "$0")/calls.log"
 if [[ "${cmd}" == "${TOFU_FAIL:-none}" ]]; then
-  printf '╷\n│ Error: Failed to get existing workspaces: member-name@example.iam lacks storage.objects.list\n│\n╵\n' >&2
+  if [[ -n "${INIT_PLAIN:-}" ]]; then
+    printf '\nError: Backend initialization required: bucket-path/secret-name\n\n' >&2
+  else
+    printf '╷\n│ Error: Failed to get existing workspaces: member-name@example.iam lacks storage.objects.list\n│\n╵\n' >&2
+  fi
   echo '{"@level":"error","diagnostic":{"summary":"Error creating Service","detail":"member-name@example.iam lacks permission","address":"module.app.google_cloud_run_v2_service.this"}}'
   exit 1
 fi
@@ -97,6 +101,15 @@ else
   echo "PASS: a failed init never carries its error's detail"
 fi
 
+INIT_PLAIN=1 run init
+assert_contains "a failed init names its unboxed error" "- Backend initialization required" "$summary"
+if [[ "$out$summary" == *"bucket-path"* ]]; then
+  echo "FAIL: an unboxed init error carries its detail"
+  failures=$((failures + 1))
+else
+  echo "PASS: an unboxed init error never carries its detail"
+fi
+
 run plan
 assert_eq "a failed plan stops before applying" "1 init;plan;" "$status $calls"
 assert_contains "a failed plan lists each error and its address" \
@@ -105,6 +118,11 @@ assert_contains "a failed plan lists each error and its address" \
 run none '{"resource_changes":[{"address":"module.app.google_service_account.runtime","change":{"actions":["delete","create"]}}]}'
 assert_eq "a plan that replaces a resource stops before applying" "1 init;plan;show;" "$status $calls"
 assert_contains "a replacing plan is reported" "deletes or replaces a resource" "$summary"
+assert_contains "a replacing plan names the check" "the delete check failed for me@1.2.3" "$summary"
+run none '{"resource_changes":[{"address":"module.app.google_service_account.runtime","change":{"actions":["delete"]}}]}'
+assert_eq "a plan that deletes a resource stops before applying" "1 init;plan;show;" "$status $calls"
+run none '{"resource_changes":[{"address":"module.app.google_service_account.runtime","change":{"actions":["create","delete"]}}]}'
+assert_eq "a create-before-destroy replace stops before applying" "1 init;plan;show;" "$status $calls"
 
 run none '{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}}],"output_changes":{"old_output":{"actions":["delete"]}}}'
 assert_eq "a removed output doesn't stop the apply" "0 init;plan;show;apply;" "$status $calls"

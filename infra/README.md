@@ -86,18 +86,26 @@ Each job applies the stack at the release commit with
 image tagged with the release's version, by the digest the tag points to, so
 the image and its settings start together in one new revision, in either
 direction: deploying an earlier release gets that release's settings with
-its image, and redeploying a release whose image was rebuilt deploys the
-rebuild. If the revision can't start, the apply fails and the previous
-revision keeps serving. A release whose plan deletes or replaces a resource
-fails before applying anything; an owner reviews that plan and applies it by
-hand.
+its image, unless a later release added a resource (see below), and
+redeploying a release whose image was rebuilt deploys the rebuild. If the
+revision can't start, the apply fails and the previous revision keeps
+serving.
+
+A release whose plan deletes or replaces a resource fails before applying
+anything. An owner reviews that plan and applies it by hand from the release
+tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
+the failed deploy job; the stack then plans no deletes, so the re-run
+applies. Production's job needs staging's, so when staging stops here,
+production deploys only once that re-run passes.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,
 the way a code change does (see
 [`docs/RELEASE_PROCESS.md`](../docs/RELEASE_PROCESS.md)). A change to a shared
 module reaches an app's environments at the app's next release. Re-running a
-deploy for an older release tag deploys that release's image and config. A release
+deploy for an older release tag deploys that release's image and config,
+unless a later release added a resource: that plan deletes it, so the
+deploy stops before applying. A release
 from before the app had stacks can't be redeployed, since its commit has no
 stack to apply.
 

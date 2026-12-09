@@ -2,14 +2,16 @@
 # Fails when a configuration under the given directories would put a secret
 # value in state, which is stored in plain text: a secret version or a
 # service account key, read or created, a generated password, key or token,
-# or a database user or certificate that carries one. An ephemeral block
-# passes: tofu keeps its value out of both the plan and state. Secret Manager secrets and their IAM are declared; values are added
-# outside tofu (infra/README.md). It reads HCL only, so JSON configuration,
-# which tofu also loads, fails too.
+# a database user, certificate or OAuth client credential that carries one,
+# or a database instance given a root password. An ephemeral block passes:
+# tofu keeps its value out of both the plan and state. Secret Manager
+# secrets and their IAM are declared; values are added outside tofu
+# (infra/README.md). It reads HCL only, so JSON configuration, which tofu
+# also loads, fails too.
 #
-# Run before every validate and every release apply, so no configuration
-# that stores a secret value reaches a plan. A block's type may be quoted or
-# bare; both load.
+# check.sh runs it before validating, and release-apply.sh before planning a
+# release; local plans, drift plans and hand applies don't run it. A block's
+# type may be quoted or bare; both load.
 #
 # Usage: secret-check.sh <directory>...
 set -uo pipefail
@@ -43,17 +45,17 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 0
 fi
 
-secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|google_service_account_jwt|google_kms_secret|google_kms_secret_ciphertext|google_sql_ssl_cert|google_sql_user|random_password|random_string|random_bytes|tls_private_key'
+secret_kinds='google_secret_manager_secret_version|google_secret_manager_regional_secret_version|google_secret_manager_secret_version_access|google_secret_manager_regional_secret_version_access|google_service_account_key|google_service_account_access_token|google_service_account_id_token|google_storage_hmac_key|google_apikeys_key|google_client_config|google_service_account_jwt|google_kms_secret|google_kms_secret_asymmetric|google_kms_secret_ciphertext|google_iam_oauth_client_credential|google_sql_ssl_cert|google_sql_user|random_password|random_string|random_bytes|tls_private_key'
 # One grep over every file: it exits 1 when nothing matches and 2 when it
 # can't read a file.
 grep_status=0
-found="$(grep -nE "^[[:space:]]*(resource|data)[[:space:]]+\"?(${secret_kinds})\"?([[:space:]]|\$)" -- "${files[@]}")" || grep_status=$?
+found="$(grep -nE "^[[:space:]]*((resource|data)[[:space:]]+\"?(${secret_kinds})\"?([[:space:]]|\$)|root_password[[:space:]]*=)" -- "${files[@]}")" || grep_status=$?
 if [[ "${grep_status}" -gt 1 ]]; then
   echo "::error::the secret check couldn't read every file under $*"
   exit 1
 fi
 if [[ -n "${found}" ]]; then
-  echo "::error::these blocks would put a secret value in state; add the value outside tofu (infra/README.md):"
+  echo "::error::these lines would put a secret value in state; add the value outside tofu (infra/README.md):"
   echo "${found}"
   exit 1
 fi

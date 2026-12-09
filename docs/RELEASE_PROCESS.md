@@ -107,7 +107,8 @@ other service setting in one new revision; see
 [`infra/README.md` § App stacks and releases](../infra/README.md#app-stacks-and-releases).
 If the new revision can't start, the apply fails and the previous revision
 keeps serving. Re-deploying an earlier release tag deploys that
-release's image and config together. The stack declares the runtime account
+release's image and config together, unless a later release added a
+resource: that plan deletes it, so the deploy stops before applying. The stack declares the runtime account
 and its secret grants, so the same apply creates them.
 
 A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
