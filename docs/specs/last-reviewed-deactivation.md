@@ -8,11 +8,12 @@ Every org, location and event carries the date it was last reviewed. Region
 leaders record that date in admin, and anyone, signed in or not, can list
 the active rows that haven't been reviewed since the current cycle's
 threshold date, so regions can see which of their orgs, locations and events
-are due for review before the deactivation date.
+are due for review before the deactivation date. The homepage's
+`/last-reviewed` page shows that list.
 
 ## 2. Context & links
 
-- App(s) affected: api, admin, db, shared
+- App(s) affected: api, admin, db, shared, homepage
 - Key code:
   - `packages/shared/src/app/annual-review.ts` (the cycle's dates)
   - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
@@ -21,6 +22,7 @@ are due for review before the deactivation date.
   - `apps/admin/src/app/_components/modal/admin-locations-modal.tsx` and
     `admin-workouts-modal.tsx` (the Last Annual Review field)
   - `packages/api/src/router/org.ts` (`SENSITIVE_ORG_FIELD_MASK`)
+  - `apps/homepage/src/app/last-reviewed/` (the page)
 
 ### Review cycle
 
@@ -49,6 +51,8 @@ There is no other setting.
 - As anyone, signed in or not, I want to list the rows due for review in a
   region, or across the nation, so that I can see what needs attention before
   the deactivation date.
+- As a region leader, I want a page that lists my region's due rows with links
+  to where I edit them, so that I can work through them.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -143,6 +147,38 @@ There is no other setting.
   (`includeDescendants=false`, `limit=1`) WHEN the endpoint is called THEN
   they are read as the boolean and number they spell.
 
+### The `/last-reviewed` page
+
+The homepage page needs no sign-in and reads `GET /v1/last-reviewed` from the
+browser. Its table shows each row's name, type (the org type, "Location" or
+"Event"), owning org and last review date ("Never" when there is none), with
+an "Inactive branch" badge for `inInactiveBranch` and a "Private" badge for
+`isPrivate`. It shows 100 rows a page with the total. Its org picker searches
+the signed-out org list, so it offers only active orgs in active branches; no
+org picked means the whole nation. "Include sub-orgs" starts on and "Hide
+inactive branches" starts off. The org, both toggles, the sort and the page
+are kept in the URL as `org`, `subs`, `hideInactive`, `sort`, `dir` and
+`page`, each left out at its default.
+
+- **AC-19** — GIVEN the API's `thresholdDate` and `deactivationDate` WHEN the
+  page loads THEN its heading reads "Not reviewed since <threshold>: due for
+  deactivation on <deactivation date>" up to and on the deactivation date, in
+  the viewer's local time, and "…were due for deactivation on…" after it.
+- **AC-20** — GIVEN a picked region WHEN "Include sub-orgs" is off THEN the
+  page asks for `includeDescendants=false` and shows only the region's own
+  rows; turning it on asks for its AOs' rows too.
+- **AC-21** — GIVEN "Hide inactive branches" is checked WHEN the page loads
+  THEN it asks for `hideInactiveBranches=true`, and no row shows the
+  "Inactive branch" badge.
+- **AC-22** — GIVEN a click on a column header WHEN the page reloads THEN it
+  asks for that column's `sortBy` ascending, and a second click asks for it
+  descending; reloading the page's URL restores the org, both toggles, the
+  sort and the page.
+- **AC-23** — GIVEN a row WHEN it is shown THEN its name links to the admin
+  list page for its type: an org to its org type's page
+  (`orgTypeDisplay[type].routeSegment`), a location to `/locations` and an
+  event to `/workouts`.
+
 ## 5. Roles & authorization (RBAC)
 
 `GET /v1/last-reviewed` uses `publicReadProcedure`. It returns names, ids,
@@ -154,6 +190,7 @@ and `inInactiveBranch`.
 | Action                                                                         | Allowed                                                       | Explicitly denied                                                  |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------ |
 | List rows due for review                                                       | Anyone, signed in or not                                      | No one                                                             |
+| Open the `/last-reviewed` page                                                 | Anyone, signed in or not                                      | No one                                                             |
 | Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all` return | Anyone, signed in or not                                      | No one                                                             |
 | Set `lastAnnualReview` on an org, location or event                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
 | Clear a stored `lastAnnualReview` on a location or event                       | No one                                                        | Everyone (`BAD_REQUEST`)                                           |
@@ -161,6 +198,9 @@ and `inInactiveBranch`.
 ## 6. Out of scope / non-goals
 
 - One-off event instances have no review date of their own.
+- The page's org picker doesn't offer inactive orgs or orgs under an inactive
+  org; their rows still show under an active org above them or the whole
+  nation.
 
 ## 7. Critical-path test cases
 
@@ -169,6 +209,7 @@ and `inInactiveBranch`.
   left out.
 - AC-4: an editor whose grants don't cover the owning org can't change a
   review date.
+- AC-22: a shared `/last-reviewed` URL restores the same view.
 
 ## 8. Observability
 

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+
+import type { ViewState } from "./url-state";
+import { DEFAULT_VIEW, parseViewState, viewStateQuery } from "./url-state";
+
+describe("parseViewState", () => {
+  it("returns the defaults for an empty query", () => {
+    expect(parseViewState("")).toEqual({
+      orgId: null,
+      includeDescendants: true,
+      hideInactiveBranches: false,
+      sortBy: "lastReviewed",
+      sortDir: "asc",
+      page: 1,
+    });
+  });
+
+  it("reads every parameter", () => {
+    expect(
+      parseViewState(
+        "?org=42&subs=0&hideInactive=1&sort=owner&dir=desc&page=3",
+      ),
+    ).toEqual({
+      orgId: 42,
+      includeDescendants: false,
+      hideInactiveBranches: true,
+      sortBy: "owner",
+      sortDir: "desc",
+      page: 3,
+    });
+  });
+
+  it.each([
+    ["org=0", "orgId"],
+    ["org=-4", "orgId"],
+    ["org=1.5", "orgId"],
+    ["org=abc", "orgId"],
+    ["org=2147483648", "orgId"],
+    ["subs=maybe", "includeDescendants"],
+    ["hideInactive=yes", "hideInactiveBranches"],
+    ["sort=created", "sortBy"],
+    ["dir=up", "sortDir"],
+    ["page=0", "page"],
+    ["page=2.5", "page"],
+    ["page=x", "page"],
+  ] as const)("falls back to the default for %s", (query, key) => {
+    expect(parseViewState(`?${query}`)[key]).toBe(DEFAULT_VIEW[key]);
+  });
+
+  it("accepts the largest org id the API accepts", () => {
+    expect(parseViewState("?org=2147483647").orgId).toBe(2147483647);
+  });
+});
+
+describe("viewStateQuery", () => {
+  it("is empty when every value is its default", () => {
+    expect(viewStateQuery(DEFAULT_VIEW)).toBe("");
+  });
+
+  it("writes only the values that differ from the defaults", () => {
+    expect(viewStateQuery({ ...DEFAULT_VIEW, orgId: 7, page: 2 })).toBe(
+      "?org=7&page=2",
+    );
+  });
+
+  it("round-trips every value through the URL", () => {
+    const state: ViewState = {
+      orgId: 9,
+      includeDescendants: false,
+      hideInactiveBranches: true,
+      sortBy: "type",
+      sortDir: "desc",
+      page: 4,
+    };
+    expect(parseViewState(viewStateQuery(state))).toEqual(state);
+  });
+});

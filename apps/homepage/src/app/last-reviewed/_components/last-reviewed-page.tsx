@@ -1,0 +1,256 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Badge } from "@acme/ui/badge";
+
+import type { DueRowsResponse, OrgOption, SortKey } from "../_lib/types";
+import type { ViewState } from "../_lib/url-state";
+import { fetchDueRows, fetchOrgOption, PAGE_SIZE } from "../_lib/api";
+import {
+  adminBaseUrl,
+  adminHref,
+  formatReviewDate,
+  headingText,
+  localDateString,
+  orgOptionLabel,
+  typeLabel,
+} from "../_lib/display";
+import { viewStateQuery } from "../_lib/url-state";
+import { useViewState } from "../_lib/use-view-state";
+import { OrgPicker } from "./org-picker";
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: "name", label: "Name" },
+  { key: "type", label: "Type" },
+  { key: "owner", label: "Owning org" },
+  { key: "lastReviewed", label: "Last reviewed" },
+];
+
+/** A finished request, tagged with the view it was for. */
+type Loaded =
+  | { query: string; status: "ok"; data: DueRowsResponse }
+  | { query: string; status: "error" };
+
+/** An org-name lookup for a shared `?org=` link. */
+interface OrgLookup {
+  id: number;
+  org: OrgOption | null;
+}
+
+export function LastReviewedPage() {
+  const [view, setView] = useViewState();
+  const query = viewStateQuery(view);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [picked, setPicked] = useState<OrgOption | null>(null);
+  const [lookup, setLookup] = useState<OrgLookup | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchDueRows(view, controller.signal).then(
+      (data) => {
+        if (!controller.signal.aborted)
+          setLoaded({ query, status: "ok", data });
+      },
+      () => {
+        if (!controller.signal.aborted) setLoaded({ query, status: "error" });
+      },
+    );
+    return () => controller.abort();
+    // `query` changes exactly when `view` does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+
+  const orgId = view.orgId;
+  const needsLookup = orgId != null && picked?.id !== orgId;
+  useEffect(() => {
+    if (!needsLookup) return;
+    const controller = new AbortController();
+    fetchOrgOption(orgId, controller.signal).then(
+      (org) => setLookup({ id: orgId, org }),
+      () => {
+        if (!controller.signal.aborted) setLookup({ id: orgId, org: null });
+      },
+    );
+    return () => controller.abort();
+  }, [orgId, needsLookup]);
+
+  // null is the whole nation; undefined while the org's name loads.
+  const selectedLabel =
+    orgId == null
+      ? null
+      : picked?.id === orgId
+        ? orgOptionLabel(picked)
+        : lookup?.id === orgId
+          ? lookup.org
+            ? orgOptionLabel(lookup.org)
+            : `Org ${orgId}`
+          : undefined;
+
+  const current = loaded?.query === query ? loaded : null;
+  const data = current?.status === "ok" ? current.data : null;
+  // The heading and page controls keep the last answer while the next page
+  // loads, so they don't flash away on every click.
+  const lastData = loaded?.status === "ok" ? loaded.data : null;
+  const pageCount = lastData
+    ? Math.max(1, Math.ceil(lastData.total / PAGE_SIZE))
+    : 1;
+
+  function update(change: Partial<ViewState>) {
+    setView({ ...view, page: 1, ...change });
+  }
+
+  function sortBy(key: SortKey) {
+    const sortDir =
+      view.sortBy === key && view.sortDir === "asc" ? "desc" : "asc";
+    update({ sortBy: key, sortDir });
+  }
+
+  function pickOrg(org: OrgOption | null) {
+    setPicked(org);
+    update({ orgId: org?.id ?? null });
+  }
+
+  const base = adminBaseUrl();
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-3xl font-extrabold tracking-tight text-foreground">
+        {lastData
+          ? headingText(
+              lastData.thresholdDate,
+              lastData.deactivationDate,
+              localDateString(new Date()),
+            )
+          : "Rows due for annual review"}
+      </h1>
+
+      <div className="flex flex-wrap items-end gap-6">
+        <OrgPicker selectedLabel={selectedLabel} onPick={pickOrg} />
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={view.includeDescendants}
+            onChange={(e) => update({ includeDescendants: e.target.checked })}
+          />
+          Include sub-orgs
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={view.hideInactiveBranches}
+            onChange={(e) => update({ hideInactiveBranches: e.target.checked })}
+          />
+          Hide inactive branches
+        </label>
+      </div>
+
+      <div className="overflow-x-auto rounded-md border">
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs tracking-widest text-muted-foreground uppercase">
+            <tr>
+              {COLUMNS.map(({ key, label }) => {
+                const active = view.sortBy === key;
+                return (
+                  <th
+                    key={key}
+                    scope="col"
+                    className="px-4 py-2"
+                    aria-sort={
+                      active
+                        ? view.sortDir === "asc"
+                          ? "ascending"
+                          : "descending"
+                        : "none"
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="uppercase hover:text-foreground"
+                      onClick={() => sortBy(key)}
+                    >
+                      {label}
+                    </button>
+                    {active && (
+                      <span aria-hidden="true">
+                        {view.sortDir === "asc" ? " ▲" : " ▼"}
+                      </span>
+                    )}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {data?.rows.map((r) => (
+              <tr key={`${r.entityType}-${r.id}`} className="border-t">
+                <th scope="row" className="px-4 py-2 font-normal">
+                  <a
+                    href={adminHref(r, base)}
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    {r.name}
+                  </a>
+                  {r.isPrivate && (
+                    <Badge variant="outline" className="ml-2">
+                      Private
+                    </Badge>
+                  )}
+                  {r.inInactiveBranch && (
+                    <Badge variant="secondary" className="ml-2">
+                      Inactive branch
+                    </Badge>
+                  )}
+                </th>
+                <td className="px-4 py-2">{typeLabel(r)}</td>
+                <td className="px-4 py-2">{r.ownerOrgName ?? "—"}</td>
+                <td className="px-4 py-2 whitespace-nowrap">
+                  {formatReviewDate(r.lastAnnualReview)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!current && (
+          <p className="px-4 py-6 text-muted-foreground">Loading…</p>
+        )}
+        {current?.status === "error" && (
+          <p role="alert" className="px-4 py-6 text-destructive">
+            Couldn&apos;t load the list. Try again later.
+          </p>
+        )}
+        {data?.rows.length === 0 && (
+          <p className="px-4 py-6 text-muted-foreground">
+            Nothing here is due for review.
+          </p>
+        )}
+      </div>
+
+      {lastData && (
+        <nav
+          aria-label="Pages"
+          className="flex items-center justify-between gap-4 text-sm"
+        >
+          <button
+            type="button"
+            className="rounded-md border px-3 py-1 disabled:opacity-50"
+            disabled={view.page <= 1}
+            onClick={() => setView({ ...view, page: view.page - 1 })}
+          >
+            Previous
+          </button>
+          <span>
+            Page {view.page} of {pageCount} · {lastData.total} rows
+          </span>
+          <button
+            type="button"
+            className="rounded-md border px-3 py-1 disabled:opacity-50"
+            disabled={view.page >= pageCount}
+            onClick={() => setView({ ...view, page: view.page + 1 })}
+          >
+            Next
+          </button>
+        </nav>
+      )}
+    </div>
+  );
+}

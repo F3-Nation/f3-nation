@@ -1,0 +1,500 @@
+// @vitest-environment jsdom
+import React from "react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { DueRow, DueRowsResponse } from "../_lib/types";
+import { LastReviewedPage } from "./last-reviewed-page";
+
+function row(overrides: Partial<DueRow>): DueRow {
+  return {
+    entityType: "org",
+    id: 1,
+    name: "Row",
+    orgType: "ao",
+    ownerOrgId: 5,
+    ownerOrgName: "Boone",
+    lastAnnualReview: null,
+    inInactiveBranch: false,
+    isPrivate: false,
+    ...overrides,
+  };
+}
+
+function dueResponse(
+  overrides: Partial<DueRowsResponse> = {},
+): DueRowsResponse {
+  return {
+    rows: [],
+    total: 0,
+    thresholdDate: "2026-01-01",
+    deactivationDate: "2027-03-01",
+    ...overrides,
+  };
+}
+
+interface Routes {
+  dueRows?: (url: URL) => DueRowsResponse | number;
+  orgSearch?: (url: URL) => unknown;
+  orgById?: (url: URL) => unknown;
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function mockApi(routes: Routes) {
+  fetchMock = vi.fn((input: string) => {
+    const url = new URL(input);
+    let body: unknown = 404;
+    if (url.pathname === "/v1/last-reviewed")
+      body = routes.dueRows?.(url) ?? dueResponse();
+    else if (url.pathname === "/v1/org") body = routes.orgSearch?.(url);
+    else if (url.pathname.startsWith("/v1/org/id/"))
+      body = routes.orgById?.(url);
+    const status = typeof body === "number" ? body : 200;
+    return Promise.resolve({
+      ok: status === 200,
+      status,
+      json: () => Promise.resolve(body),
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+}
+
+/** The query of the latest due-rows request, as a plain object. */
+function lastDueQuery(): Record<string, string> {
+  const calls = fetchMock.mock.calls
+    .map((call) => new URL(String(call[0])))
+    .filter((url) => url.pathname === "/v1/last-reviewed");
+  const last = calls[calls.length - 1];
+  if (!last) throw new Error("no due-rows request");
+  return Object.fromEntries(last.searchParams);
+}
+
+function setUrl(search: string) {
+  window.history.replaceState(null, "", `/last-reviewed${search}`);
+}
+
+beforeEach(() => {
+  setUrl("");
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.test");
+  vi.stubEnv("NEXT_PUBLIC_LOCAL_DEV", "");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
+
+describe("LastReviewedPage heading", () => {
+  it("shows the API's dates in the future tense before the deactivation date", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 2, 1, 23, 59));
+    mockApi({});
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByRole("heading", {
+        name: "Not reviewed since January 1, 2026: due for deactivation on March 1, 2027",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("switches to the past tense once the deactivation date has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 2, 2, 0, 1));
+    mockApi({
+      dueRows: () =>
+        dueResponse({
+          thresholdDate: "2025-06-01",
+          deactivationDate: "2027-03-01",
+        }),
+    });
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByRole("heading", {
+        name: "Not reviewed since June 1, 2025: were due for deactivation on March 1, 2027",
+      }),
+    ).toBeTruthy();
+  });
+});
+
+describe("LastReviewedPage table", () => {
+  it("shows each row's name, type, owner, review date, badges and admin link", async () => {
+    mockApi({
+      dueRows: () =>
+        dueResponse({
+          total: 3,
+          rows: [
+            row({ id: 11, name: "The Grind", orgType: "ao" }),
+            row({
+              entityType: "location",
+              id: 12,
+              name: "Park Lot",
+              orgType: null,
+              lastAnnualReview: "2025-04-15",
+              isPrivate: true,
+            }),
+            row({
+              entityType: "event",
+              id: 13,
+              name: "Tuesday Ruck",
+              orgType: null,
+              inInactiveBranch: true,
+            }),
+          ],
+        }),
+    });
+    render(<LastReviewedPage />);
+
+    const grind = await screen.findByRole("row", { name: /The Grind/ });
+    expect(within(grind).getByText("AO")).toBeTruthy();
+    expect(within(grind).getByText("Boone")).toBeTruthy();
+    expect(within(grind).getByText("Never")).toBeTruthy();
+    expect(
+      within(grind)
+        .getByRole("link", { name: "The Grind" })
+        .getAttribute("href"),
+    ).toBe("https://admin.f3nation.com/aos");
+
+    const lot = screen.getByRole("row", { name: /Park Lot/ });
+    expect(within(lot).getByText("Location")).toBeTruthy();
+    expect(within(lot).getByText("April 15, 2025")).toBeTruthy();
+    expect(within(lot).getByText("Private")).toBeTruthy();
+    expect(within(lot).queryByText("Inactive branch")).toBeNull();
+    expect(
+      within(lot).getByRole("link", { name: "Park Lot" }).getAttribute("href"),
+    ).toBe("https://admin.f3nation.com/locations");
+
+    const ruck = screen.getByRole("row", { name: /Tuesday Ruck/ });
+    expect(within(ruck).getByText("Event")).toBeTruthy();
+    expect(within(ruck).getByText("Inactive branch")).toBeTruthy();
+    expect(within(ruck).queryByText("Private")).toBeNull();
+    expect(
+      within(ruck)
+        .getByRole("link", { name: "Tuesday Ruck" })
+        .getAttribute("href"),
+    ).toBe("https://admin.f3nation.com/workouts");
+  });
+
+  it("shows a dash for a row with no owning org", async () => {
+    mockApi({
+      dueRows: () =>
+        dueResponse({
+          total: 1,
+          rows: [
+            row({ name: "F3 Nation", orgType: "nation", ownerOrgName: null }),
+          ],
+        }),
+    });
+    render(<LastReviewedPage />);
+    const nation = await screen.findByRole("row", { name: /F3 Nation/ });
+    expect(within(nation).getByText("—")).toBeTruthy();
+  });
+
+  it("says so when nothing is due", async () => {
+    mockApi({});
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByText("Nothing here is due for review."),
+    ).toBeTruthy();
+  });
+
+  it("shows an error when the list fails to load", async () => {
+    mockApi({ dueRows: () => 500 });
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByText("Couldn't load the list. Try again later."),
+    ).toBeTruthy();
+  });
+
+  it("keeps the request's own sort order for the rows", async () => {
+    mockApi({
+      dueRows: () =>
+        dueResponse({
+          total: 2,
+          rows: [row({ id: 2, name: "Zulu" }), row({ id: 1, name: "Alpha" })],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByRole("row", { name: /Zulu/ });
+    const names = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(names).toEqual(["Zulu", "Alpha"]);
+  });
+});
+
+describe("LastReviewedPage filters", () => {
+  it("asks for only the org's own rows when Include sub-orgs is turned off", async () => {
+    setUrl("?org=5");
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+      dueRows: (url) =>
+        dueResponse({
+          total: 1,
+          rows: [
+            row({
+              name:
+                url.searchParams.get("includeDescendants") === "false"
+                  ? "Boone only"
+                  : "Boone and AOs",
+            }),
+          ],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByRole("row", { name: /Boone and AOs/ });
+    expect(lastDueQuery()).toMatchObject({
+      orgId: "5",
+      includeDescendants: "true",
+    });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include sub-orgs" }));
+
+    await screen.findByRole("row", { name: /Boone only/ });
+    expect(lastDueQuery()).toMatchObject({
+      orgId: "5",
+      includeDescendants: "false",
+    });
+    expect(window.location.search).toBe("?org=5&subs=0");
+  });
+
+  it("asks the API to leave out inactive branches when the box is checked", async () => {
+    mockApi({
+      dueRows: (url) =>
+        dueResponse({
+          total: 2,
+          rows:
+            url.searchParams.get("hideInactiveBranches") === "true"
+              ? [row({ id: 1, name: "Live AO" })]
+              : [
+                  row({ id: 1, name: "Live AO" }),
+                  row({ id: 2, name: "Orphan AO", inInactiveBranch: true }),
+                ],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByRole("row", { name: /Orphan AO/ });
+
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Hide inactive branches",
+    });
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("row", { name: /Orphan AO/ })).toBeNull();
+    });
+    expect(screen.getByRole("row", { name: /Live AO/ })).toBeTruthy();
+    expect(screen.queryByText("Inactive branch")).toBeNull();
+    expect(lastDueQuery().hideInactiveBranches).toBe("true");
+    expect(window.location.search).toBe("?hideInactive=1");
+  });
+
+  it("restores the org, toggles, sort and page from the URL", async () => {
+    setUrl("?org=5&subs=0&hideInactive=1&sort=owner&dir=desc&page=2");
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+      dueRows: () =>
+        dueResponse({ total: 150, rows: [row({ name: "On page 2" })] }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByRole("row", { name: /On page 2/ });
+
+    expect(lastDueQuery()).toEqual({
+      orgId: "5",
+      includeDescendants: "false",
+      hideInactiveBranches: "true",
+      sortBy: "owner",
+      sortDir: "desc",
+      limit: "100",
+      offset: "100",
+    });
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Include sub-orgs",
+      }).checked,
+    ).toBe(false);
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Hide inactive branches",
+      }).checked,
+    ).toBe(true);
+    expect(
+      screen
+        .getByRole("columnheader", { name: /Owning org/ })
+        .getAttribute("aria-sort"),
+    ).toBe("descending");
+    expect(screen.getByText("Page 2 of 2 · 150 rows")).toBeTruthy();
+    expect(await screen.findByText("Boone (Region)")).toBeTruthy();
+  });
+
+  it("asks for a picked org's rows and keeps its name without looking it up", async () => {
+    mockApi({
+      orgSearch: () => ({
+        orgs: [{ id: 5, name: "Boone", orgType: "region", isActive: true }],
+      }),
+    });
+    render(<LastReviewedPage />);
+    await screen.findByText("Nothing here is due for review.");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Org" }), {
+      target: { value: "Boo" },
+    });
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Boone (Region)" }),
+    );
+
+    await waitFor(() => {
+      expect(lastDueQuery().orgId).toBe("5");
+    });
+    expect(window.location.search).toBe("?org=5");
+    expect(screen.getByText("Boone (Region)")).toBeTruthy();
+    const lookedUp = fetchMock.mock.calls.some((call) =>
+      String(call[0]).includes("/v1/org/id/"),
+    );
+    expect(lookedUp).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => {
+      expect(lastDueQuery().orgId).toBeUndefined();
+    });
+    expect(screen.getByText("Whole nation")).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe(
+      "/last-reviewed",
+    );
+  });
+
+  it("names an org by its id when looking up its name fails", async () => {
+    setUrl("?org=77");
+    mockApi({ orgById: () => 500 });
+    render(<LastReviewedPage />);
+    expect(await screen.findByText("Org 77")).toBeTruthy();
+  });
+
+  it("names an org it can't look up by its id", async () => {
+    setUrl("?org=77");
+    mockApi({ orgById: () => ({ org: null }) });
+    render(<LastReviewedPage />);
+    expect(await screen.findByText("Org 77")).toBeTruthy();
+  });
+});
+
+describe("LastReviewedPage sorting", () => {
+  it("sorts by a column ascending, then descending on a second click", async () => {
+    mockApi({});
+    render(<LastReviewedPage />);
+    await screen.findByText("Nothing here is due for review.");
+
+    const lastReviewed = screen.getByRole("columnheader", {
+      name: /Last reviewed/,
+    });
+    expect(lastReviewed.getAttribute("aria-sort")).toBe("ascending");
+
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    await waitFor(() => {
+      expect(lastDueQuery()).toMatchObject({ sortBy: "name", sortDir: "asc" });
+    });
+    expect(
+      screen
+        .getByRole("columnheader", { name: /Name/ })
+        .getAttribute("aria-sort"),
+    ).toBe("ascending");
+    expect(lastReviewed.getAttribute("aria-sort")).toBe("none");
+    expect(window.location.search).toBe("?sort=name");
+
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    await waitFor(() => {
+      expect(lastDueQuery()).toMatchObject({ sortBy: "name", sortDir: "desc" });
+    });
+    expect(window.location.search).toBe("?sort=name&dir=desc");
+  });
+
+  it.each([
+    ["Type", "type"],
+    ["Owning org", "owner"],
+  ])("sorts by %s with the API's %s key", async (label, key) => {
+    mockApi({});
+    render(<LastReviewedPage />);
+    await screen.findByText("Nothing here is due for review.");
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => {
+      expect(lastDueQuery()).toMatchObject({ sortBy: key, sortDir: "asc" });
+    });
+  });
+
+  it("goes back to the first page when the sort changes", async () => {
+    setUrl("?page=3");
+    mockApi({ dueRows: () => dueResponse({ total: 300, rows: [row({})] }) });
+    render(<LastReviewedPage />);
+    await screen.findByText("Page 3 of 3 · 300 rows");
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    await screen.findByText("Page 1 of 3 · 300 rows");
+    expect(lastDueQuery().offset).toBe("0");
+  });
+});
+
+describe("LastReviewedPage pagination", () => {
+  it("pages through the total 100 rows at a time", async () => {
+    mockApi({ dueRows: () => dueResponse({ total: 250, rows: [row({})] }) });
+    render(<LastReviewedPage />);
+    await screen.findByText("Page 1 of 3 · 250 rows");
+    const previous = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Previous",
+    });
+    const next = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Next",
+    });
+    expect(previous.disabled).toBe(true);
+
+    fireEvent.click(next);
+    await screen.findByText("Page 2 of 3 · 250 rows");
+    expect(lastDueQuery().offset).toBe("100");
+    expect(window.location.search).toBe("?page=2");
+
+    fireEvent.click(next);
+    await screen.findByText("Page 3 of 3 · 250 rows");
+    expect(next.disabled).toBe(true);
+
+    fireEvent.click(previous);
+    await screen.findByText("Page 2 of 3 · 250 rows");
+    expect(lastDueQuery().offset).toBe("100");
+  });
+
+  it("goes back to the first page when a filter changes", async () => {
+    setUrl("?page=2");
+    mockApi({ dueRows: () => dueResponse({ total: 150, rows: [row({})] }) });
+    render(<LastReviewedPage />);
+    await screen.findByText("Page 2 of 2 · 150 rows");
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Hide inactive branches" }),
+    );
+    await screen.findByText("Page 1 of 2 · 150 rows");
+    expect(window.location.search).toBe("?hideInactive=1");
+  });
+
+  it("follows the browser's back and forward buttons", async () => {
+    mockApi({ dueRows: () => dueResponse({ total: 250, rows: [row({})] }) });
+    render(<LastReviewedPage />);
+    await screen.findByText("Page 1 of 3 · 250 rows");
+    window.history.pushState(null, "", "/last-reviewed?page=3");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await screen.findByText("Page 3 of 3 · 250 rows");
+    expect(lastDueQuery().offset).toBe("200");
+  });
+});
+
+describe("LastReviewedPage prerender", () => {
+  it("renders the default view with no URL, as the static export does", async () => {
+    const { renderToString } = await import("react-dom/server");
+    const html = renderToString(<LastReviewedPage />);
+    expect(html).toContain("Rows due for annual review");
+    expect(html).toContain("Whole nation");
+    expect(html).toContain('aria-sort="ascending"');
+  });
+});

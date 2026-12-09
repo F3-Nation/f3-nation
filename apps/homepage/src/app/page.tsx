@@ -91,6 +91,13 @@ const APP_GROUPS: AppGroup[] = [
         localHref: "http://localhost:3002",
       },
       {
+        name: "Last Reviewed",
+        description:
+          "Regions, AOs, locations and workouts not reviewed this cycle, and when they're due to be deactivated. Filter by org and open each one in Admin.",
+        href: "https://apps.f3nation.com/last-reviewed/",
+        localHref: "http://localhost:3005/last-reviewed",
+      },
+      {
         name: "Region Pages",
         description:
           "Dedicated pages for F3 regions — workout calendars, member directories, event info, and contact details for each local community.",
