@@ -559,15 +559,22 @@ def handle_nearby_events_hc_action(
                 )
                 if event_record and event_record.preblast_ts:
                     preblast_channel = _get_event_preblast_channel(target_settings, event_record)
+                    # The reader's Slack ID doesn't resolve in another region's workspace.
+                    user_label = None
+                    if target_settings.team_id != region_record.team_id and user_id:
+                        from features.calendar.other_region_preblast import user_label_in_workspace
+
+                        user_label = user_label_in_workspace(user_id, target_settings.team_id)
                     post_hc_thread_reply(
                         client=target_client,
                         logger=logger,
                         region_record=target_settings,
                         preblast_channel=preblast_channel,
-                        preblast_ts=str(event_record.preblast_ts),
+                        preblast_ts=f"{event_record.preblast_ts:.6f}",
                         slack_user_id=slack_user_id,
                         is_hc=is_hc,
                         event_instance_id=event_instance_id,
+                        user_label=user_label,
                     )
         except Exception as e:
             logger.error(f"Error posting HC announcement to target region for event {event_instance_id}: {e}")

@@ -1879,3 +1879,16 @@ def test_a_workspace_without_a_region_lists_no_special_events(monkeypatch):
 
     assert calendar_images.special_events_text({"org_id": None}) == ""
     lookup.assert_not_called()
+
+
+def test_an_untimed_special_event_is_listed_after_the_timed_ones_that_day(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    org = SimpleNamespace(name="Synthetic AO")
+    untimed = SimpleNamespace(name="Untimed", start_date=today, start_time=None, org=org, preblast_ts=None)
+    timed = SimpleNamespace(name="Timed", start_date=today, start_time="0600", org=org, preblast_ts=None)
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lambda **kwargs: [untimed, timed])
+
+    lines = calendar_images.special_events_text({"org_id": 1}).splitlines()
+
+    assert [line.split("*")[1] for line in lines] == ["Timed", "Untimed"]

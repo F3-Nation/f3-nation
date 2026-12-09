@@ -865,7 +865,7 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
         events = [e for e in events if (e.start_date - current_date_cst()).days <= special_days_out]
 
     for i, event in enumerate(events[:max_events]):
-        text += f"{i + 1}. *{escape_mrkdwn(event.name)}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time} @ {escape_mrkdwn(event.org.name)}\n"  # noqa
+        text += f"{i + 1}. *{escape_mrkdwn(event.name)}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time or 'TBD'} @ {escape_mrkdwn(event.org.name)}\n"  # noqa
 
         if event.preblast_ts:
             # TODO: need to make this work for region-level events
@@ -901,7 +901,8 @@ def special_events_text(slack_settings_dict: dict, session=None) -> str:
     else:
         special_events = session.query(EventInstance).options(joinedload(EventInstance.org)).filter(*filters).all()
     # limit to 10 upcoming events
-    special_events = sorted(special_events, key=lambda x: (x.start_date, x.start_time))[:10]
+    # An event with no start time goes after that day's timed events.
+    special_events = sorted(special_events, key=lambda x: (x.start_date, x.start_time is None, x.start_time or ""))[:10]
     return create_special_events_text(special_events, slack_settings_dict)
 
 

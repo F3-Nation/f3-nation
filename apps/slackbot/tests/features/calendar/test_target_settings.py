@@ -55,3 +55,56 @@ def test_a_nearby_hc_announces_where_the_events_preblast_was_posted(meta, expect
     target = SlackSettings(team_id="T_400", default_preblast_destination="ao_channel")
 
     assert nearby_events._get_event_preblast_channel(target, event) == expected
+
+
+def _hc_on_nearby_event(monkeypatch, region_record, target_team_id, preblast_ts):
+    """HC on event 7 listed under region 400 from a workspace in `region_record`; return the reply helper's kwargs."""
+    from features.calendar import event_preblast, other_region_preblast
+
+    database = MagicMock()
+    database.find_first_record.return_value = None
+    database.get.return_value = SimpleNamespace(
+        preblast_ts=preblast_ts, meta={"preblast_post_channel_id": "C_POSTED"}, org=None
+    )
+    monkeypatch.setattr(nearby_events, "DbManager", database)
+    monkeypatch.setattr(nearby_events, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
+    monkeypatch.setattr(nearby_events, "get_target_settings", lambda _org_id: SlackSettings(team_id=target_team_id))
+    monkeypatch.setattr(nearby_events, "slack_client_for_team", lambda _team_id: MagicMock())
+    monkeypatch.setattr(nearby_events, "build_nearby_events_modal", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        other_region_preblast, "user_label_in_workspace", lambda user_id, team_id: f"label:{user_id}@{team_id}"
+    )
+    reply = MagicMock()
+    monkeypatch.setattr(event_preblast, "post_hc_thread_reply", reply)
+    body = {
+        "user": {"id": "U_VISITOR"},
+        "actions": [
+            {
+                "action_id": nearby_events.actions.NEARBY_EVENTS_HC,
+                "value": '{"event_instance_id": 7, "region_org_id": 400}',
+            }
+        ],
+    }
+
+    nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
+
+    return reply.call_args.kwargs
+
+
+def test_a_nearby_hc_reply_keeps_the_thread_timestamps_trailing_zeros(monkeypatch):
+    sent = _hc_on_nearby_event(monkeypatch, SlackSettings(team_id="T_400"), "T_400", 1700000000.1)
+
+    assert sent["preblast_ts"] == "1700000000.100000"
+    assert sent["preblast_channel"] == "C_POSTED"
+
+
+def test_a_visitors_nearby_hc_reply_names_them_as_the_host_workspace_knows_them(monkeypatch):
+    sent = _hc_on_nearby_event(monkeypatch, SlackSettings(team_id="T_HOME"), "T_400", 1700000000.1)
+
+    assert sent["user_label"] == "label:42@T_400"
+
+
+def test_a_nearby_hc_reply_in_the_readers_own_workspace_mentions_them(monkeypatch):
+    sent = _hc_on_nearby_event(monkeypatch, SlackSettings(team_id="T_400"), "T_400", 1700000000.1)
+
+    assert sent.get("user_label") is None

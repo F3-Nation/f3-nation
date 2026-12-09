@@ -61,8 +61,9 @@ job's refreshed image references and posting timestamp from being saved.
   are; a list longer than one Slack section allows is split between whole
   lines, and event and org names show as typed, not as Slack markup.
 - **AC-8** — GIVEN no week image is available yet WHEN Calendar Images is built
-  THEN it still shows the Nearby Special Events button and the Special Events
-  list.
+  THEN it still shows the Nearby Special Events button and applies the same
+  Special Events rules as when images are available: the header and list
+  appear only when an event qualifies.
 - **AC-9** — GIVEN highlighted events within the chosen distance of the
   reader's region WHEN Nearby Special Events is built THEN it lists events of
   the reader's own region as well as other regions', each labelled with the
@@ -114,9 +115,9 @@ org within the chosen distance.
   rejects empty sections; assert the regular post succeeds and the refreshed image references and posting
   timestamp are committed when all special events are excluded (AC-4 and AC-6).
 
-- Build Calendar Images with and without week images and with an empty
-  special-event list; assert the Nearby Special Events button, the list and the
-  absence of Open Full Calendar (AC-7, AC-8); make the special-event lookup
+- Build Calendar Images with and without week images; assert the Nearby
+  Special Events button, the list when an event qualifies, neither header nor
+  list when none does, and the absence of Open Full Calendar (AC-7, AC-8); make the special-event lookup
   fail and assert the view still opens (AC-11).
 - Against Postgres, place highlighted AO, region- and area-level events around the home
   region, its own and other regions', in and out of range; assert which are listed,
