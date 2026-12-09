@@ -330,6 +330,49 @@ describe("Background reloads", () => {
     );
   });
 
+  it("saves an unchanged All level as null when the Organization is kept", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      orgType: null,
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [
+        { id: 42, name: "Example Region", orgType: "region" },
+        { id: 43, name: "Other Region", orgType: "region" },
+      ],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Other Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "43" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: { ...position, orgType: "area", orgId: 99, name: "Renamed" },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: null, orgId: 43 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it("drops the draft when switching to another position", async () => {
     mocks.byId.mockImplementation((input) =>
       Promise.resolve({
@@ -886,6 +929,48 @@ describe("All org levels", () => {
         expect.anything(),
       ),
     );
+  });
+
+  it("keeps the cleared level's organization label after a reload", async () => {
+    const position = {
+      id: 7,
+      name: "Region Q",
+      orgType: "region",
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [{ id: 42, name: "Example Region", orgType: "region" }],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Example Region" });
+    mocks.all.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Renamed",
+        orgType: "area",
+        orgId: 99,
+        orgName: "Other Area",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["position"] });
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "42",
+    );
+    expect(screen.getByRole("option", { name: "Example Region" })).toBeTruthy();
   });
 
   it("ignores an empty level selection without clearing ownership", async () => {
