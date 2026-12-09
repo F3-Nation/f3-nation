@@ -196,8 +196,10 @@ Pass `--head-not <sha>` only when `checkpoints` says the last local test failed 
 PR's current head: a ❌ asks the author for fixes, so the PR isn't ready again until they push.
 When its `needs` is `description`, also pass `--edited-after <that test's time>`: a person's edit
 to the description is then the fix, with no push. The script returns `ready` once the bots are
-done, no review thread is unresolved, nobody has requested changes on the head commit, and the
-head isn't `--head-not`'s (or the description was edited). Run it in the background as in
+done, the PR has no merge conflicts, no review thread is unresolved, nobody has requested
+changes on the head commit, and the head isn't `--head-not`'s (or the description was edited).
+An open thread the author answered with a closing reply (`Fixed in …`, `Not changed: …`) still
+holds the PR: resolving it is the author's turn. Run it in the background as in
 Step 2.
 
 On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. When its
@@ -213,7 +215,7 @@ on the bots, so only the PR's state, its feedback and `--head-not` hold the test
 | `closed`       | Go to [Finish](#finish).                                                                                             |
 | `idle`         | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command.                                |
 | `timeout`      | Only with `--timeout`: wait again.                                                                                   |
-| `reply_needed` | The author answered every open thread and is waiting on a reviewer. [Stop for the reviewer](#stop-for-the-reviewer). |
+| `reply_needed` | The author answered every open thread; one reply asks the reviewer. [Stop for the reviewer](#stop-for-the-reviewer). |
 | `ready`        | Go to [Step 5](#step-5-decide-the-next-check).                                                                       |
 | exit 1         | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.     |
 
@@ -300,8 +302,8 @@ Then act on the verdict:
 Stop, say why in plain language, and wait for the reviewer, when:
 
 - the author is waiting on a reviewer's answer (`reply_needed`): link each open thread whose last
-  comment is the author's. The reviewer answers or resolves them, then says to go on, and the run
-  waits again;
+  comment is the author's and isn't a closing reply. The reviewer answers or resolves them, then
+  says to go on, and the run waits again;
 - a Renovate PR has open review threads: link them, since only a reviewer will resolve them;
 - the local test is about to run a gated PR's code (a fork or an outside contributor): give the
   plan and the safety summary, and wait for the reviewer's go-ahead. When they say not to run
