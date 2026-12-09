@@ -136,3 +136,49 @@ def test_nearby_opens_a_loading_view_before_its_lookups(monkeypatch, view, opene
     updated = client.views_update.call_args.kwargs
     assert updated["view_id"] == "V_NEARBY"
     assert updated["view"]["title"]["text"] == "Nearby Special Events"
+
+
+def _open_nearby(monkeypatch, client, body=None):
+    body = body or {
+        "trigger_id": "TRIGGER",
+        "user": {"id": "U1"},
+        "view": {"id": "V_IMAGES"},
+        "actions": [{"action_id": nearby_events.actions.NEARBY_EVENTS_OPEN}],
+    }
+    client.views_push.return_value = {"view": {"id": "V_NEARBY"}}
+    nearby_events.build_nearby_events_modal(body, client, MagicMock(), {}, SlackSettings(team_id="T_1", org_id=1))
+    return body
+
+
+def test_nearby_leaves_its_loading_view_for_the_dispatchers_error_view(monkeypatch):
+    def failing_user_lookup(*_args, **_kwargs):
+        raise RuntimeError("profile lookup failed")
+
+    monkeypatch.setattr(nearby_events, "get_user", failing_user_lookup)
+    body = {
+        "trigger_id": "TRIGGER",
+        "user": {"id": "U1"},
+        "view": {"id": "V_IMAGES"},
+        "actions": [{"action_id": nearby_events.actions.NEARBY_EVENTS_OPEN}],
+    }
+
+    with pytest.raises(RuntimeError):
+        _open_nearby(monkeypatch, MagicMock(), body)
+
+    assert body[nearby_events.actions.LOADING_ID] == "V_NEARBY"
+
+
+@pytest.mark.parametrize(("slack_error", "raised"), [("invalid_blocks", True), ("not_found", False)])
+def test_a_rejected_nearby_update_reaches_the_dispatcher_unless_the_view_was_closed(monkeypatch, slack_error, raised):
+    from slack_sdk.errors import SlackApiError
+
+    monkeypatch.setattr(nearby_events, "get_user", lambda *_a, **_k: None)
+    monkeypatch.setattr(nearby_events, "get_region_midpoint", lambda *_a, **_k: None)
+    client = MagicMock()
+    client.views_update.side_effect = SlackApiError("update failed", {"ok": False, "error": slack_error})
+
+    if raised:
+        with pytest.raises(SlackApiError):
+            _open_nearby(monkeypatch, client)
+    else:
+        _open_nearby(monkeypatch, client)

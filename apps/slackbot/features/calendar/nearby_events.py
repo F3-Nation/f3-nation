@@ -17,6 +17,7 @@ from f3_data_models.models import (
     SlackSpace,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_
 
@@ -413,6 +414,8 @@ def build_nearby_events_modal(
             new_or_add="add" if existing_view_id else "new",
         )
         loading_id = safe_get(opened, "view", "id")
+        # If a lookup below fails, the dispatcher replaces this view with its error view.
+        body[actions.LOADING_ID] = loading_id
 
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user = get_user(slack_user_id, region_record, client, logger, require_link=False)
@@ -475,14 +478,21 @@ def build_nearby_events_modal(
     callback_id = actions.NEARBY_EVENTS_CALLBACK_ID
 
     if loading_id:
-        # The loading view opened above, or one the dispatcher opened
-        form.update_modal(
-            client=client,
-            view_id=loading_id,
-            title_text=title,
-            callback_id=callback_id,
-            submit_button_text="None",
-        )
+        # Replace the placeholder without adding another view to Slack's modal stack.
+        try:
+            form.update_modal(
+                client=client,
+                view_id=loading_id,
+                title_text=title,
+                callback_id=callback_id,
+                submit_button_text="None",
+                # A rejected update must reach the dispatcher, which tells the reader.
+                raise_on_error=True,
+            )
+        except SlackApiError as e:
+            # The reader closed the view before the results were ready: nothing went wrong.
+            if safe_get(e.response, "error") != "not_found":
+                raise
     elif existing_view_id:
         # Filter dispatch action or HC action from within the nearby events modal → update in place
         form.update_modal(
