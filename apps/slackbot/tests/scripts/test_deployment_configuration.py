@@ -304,6 +304,7 @@ def test_cloud_run_env_updates_service_and_job_classification_with_stub_gcloud(
         assert set(call[call.index("--remove-env-vars") + 1].split(",")) == {
             "ADMIN_TEAM_ID",
             "F3_API_ACT_FOR_USERS",
+            "POSTHOG_HOST",
         }
 
         secret_arg = call[call.index("--update-secrets") + 1]
@@ -532,7 +533,35 @@ def test_values_inherited_from_the_shell_are_ignored(tmp_path: Path):
         assert set(call[call.index("--remove-env-vars") + 1].split(",")) == {
             "ADMIN_TEAM_ID",
             "F3_API_ACT_FOR_USERS",
+            "POSTHOG_HOST",
         }
+
+
+def test_posthog_host_is_set_when_present_and_removed_when_cleared(tmp_path: Path):
+    (tmp_path / "on").mkdir()
+    (tmp_path / "off").mkdir()
+    host = "https://eu.i.posthog.com"
+    on, on_calls = _run_cloud_run_env(
+        tmp_path / "on",
+        "staging",
+        f"EMAIL_FROM=n@example.test\nPOSTHOG_HOST={host}\n",
+        secret_exists=True,
+    )
+    assert on.returncode == 0, on.stdout + on.stderr
+    for call in [c for c in on_calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]:
+        assert f"POSTHOG_HOST={host}" in call[call.index("--update-env-vars") + 1].split("__F3_ENV_DELIM__")
+        assert "POSTHOG_HOST" not in call[call.index("--remove-env-vars") + 1].split(",")
+
+    off, off_calls = _run_cloud_run_env(
+        tmp_path / "off",
+        "staging",
+        "EMAIL_FROM=n@example.test\nPOSTHOG_HOST=\n",
+        secret_exists=True,
+    )
+    assert off.returncode == 0, off.stdout + off.stderr
+    for call in [c for c in off_calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]:
+        assert "POSTHOG_HOST=" not in call[call.index("--update-env-vars") + 1]
+        assert "POSTHOG_HOST" in call[call.index("--remove-env-vars") + 1].split(",")
 
 
 def test_acting_for_users_is_set_when_on_and_removed_when_cleared(tmp_path: Path):

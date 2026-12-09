@@ -358,14 +358,15 @@ for var in "${!PLAIN_VARS[@]}"; do
 done
 
 # Per-environment env vars (from env file, not secrets)
-# --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID or
-# F3_API_ACT_FOR_USERS goes to --remove-env-vars; clearing the latter turns
-# acting for users off.
+# --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID,
+# F3_API_ACT_FOR_USERS or POSTHOG_HOST goes to --remove-env-vars. Clearing
+# the act-for-users flag turns that off. Clearing the host returns reports
+# to the PostHog default.
 REMOVE_ENV_VARS=()
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"
   [[ -n "$value" ]] && UPDATE_ARGS+=("${var}=${value}")
-  if [[ -z "$value" && ("$var" == "ADMIN_TEAM_ID" || "$var" == "F3_API_ACT_FOR_USERS") ]]; then
+  if [[ -z "$value" && ("$var" == "ADMIN_TEAM_ID" || "$var" == "F3_API_ACT_FOR_USERS" || "$var" == "POSTHOG_HOST") ]]; then
     REMOVE_ENV_VARS+=("$var")
   fi
 done

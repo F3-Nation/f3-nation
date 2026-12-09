@@ -63,7 +63,9 @@ _SCRUBBERS: list[tuple[re.Pattern[str], str]] = [
     # Postgres constraint details echo the row's values.
     (re.compile(r"(Key \([^)]*\))=\([^)]*\)"), r"\1=(<redacted>)"),
     # psycopg2's NOT NULL / CHECK violations echo the whole row.
-    (re.compile(r"(Failing row contains )\(.*?\)"), r"\1(<redacted>)"),
+    # The row can contain parentheses and newlines, so this runs to the last
+    # closing parenthesis rather than the first.
+    (re.compile(r"Failing row contains \(.*\)", re.DOTALL), "Failing row contains (<redacted>)"),
     # Credentials in a URL, e.g. postgresql://user:pass@host. Before the email
     # pattern, which would otherwise eat "pass@host".
     (re.compile(r"(://[^:/\s]+:)[^@\s]+@"), r"\1<redacted>@"),

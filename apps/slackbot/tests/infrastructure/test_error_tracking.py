@@ -186,6 +186,11 @@ def test_properties_carry_app_and_environment_and_no_person_data(test_logger, cl
         ("user U012ABCDEF9 missing", "U012ABCDEF9"),
         ("Key (email)=(member@example.invalid) already exists. Key (name)=(Synthetic Name)", "Synthetic Name"),
         ("DETAIL:  Failing row contains (12, Synthetic Name, null, 2026-12-01).", "Synthetic Name"),
+        (
+            "Failing row contains (12, Runner (East), Synthetic First, Synthetic Last, null).",
+            "Synthetic First",
+        ),
+        ("Failing row contains (12, Synthetic\nName, null).", "Synthetic"),
         ("socket token xapp-1-A012-345-abcdef rejected", "xapp-1-A012-345-abcdef"),
         ("could not connect to postgresql://f3user:p%40ss!word@db.internal:5432/f3", "p%40ss!"),
         ("could not connect to postgresql://f3user:p%40ss!word@db.internal:5432/f3", "word@"),
