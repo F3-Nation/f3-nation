@@ -11,6 +11,7 @@ from f3_data_models.models import (
     EventInstance,
     Location,
     Org,
+    Org_Type,
     Org_x_SlackSpace,
     SlackSpace,
 )
@@ -76,6 +77,17 @@ def get_target_settings(region_org_id: int, stored: bool = False) -> Optional[Sl
     saved = parse_stored_settings(slack_space, slack_space.team_id)
     cached = REGION_RECORDS.get(slack_space.team_id)
     return (saved or cached) if stored else (cached or saved)
+
+
+def _event_region_id(org: Optional[Org]) -> Optional[int]:
+    """The id of the region an event belongs to: its own org for a region-level event, the parent of its AO."""
+    if org is None:
+        return None
+    if org.org_type == Org_Type.region:
+        return org.id
+    if org.org_type == Org_Type.ao:
+        return org.parent_id
+    return None
 
 
 def _get_event_preblast_channel(target_settings: Optional[SlackSettings], event: EventInstance) -> Optional[str]:
@@ -174,7 +186,7 @@ def get_nearby_special_events(
     days_ahead: int = DEFAULT_DAYS_AHEAD,
 ) -> List[NearbyEventRow]:
     """
-    Return upcoming special events (highlight=True) from other regions
+    Return upcoming special events (highlight=True) of any region, this one included,
     within max_miles of (center_lat, center_lon).
     """
     today = current_date_cst()
@@ -192,13 +204,13 @@ def get_nearby_special_events(
         joinedloads=[EventInstance.org, EventInstance.location],
     )
 
-    # Filter: AO-level events from other regions with location data within range
+    # Events of every region, this one included, with a mapped location within range; each is paired with the id
+    # of the region it belongs to.
     candidates: List[tuple] = []
     for event in all_events:
-        if not event.org or not event.org.parent_id:
-            continue  # skip region-level events without an AO parent
-        if event.org.parent_id == org_id:
-            continue  # skip current region's events
+        region_id = _event_region_id(event.org)
+        if region_id is None:
+            continue
 
         loc = event.location
         if not loc or not loc.latitude or not loc.longitude:
@@ -206,18 +218,18 @@ def get_nearby_special_events(
 
         dist = haversine_miles(center_lat, center_lon, loc.latitude, loc.longitude)
         if dist <= max_miles:
-            candidates.append((event, dist))
+            candidates.append((event, region_id, dist))
 
     if not candidates:
         return []
 
     # Batch-fetch region orgs
-    region_ids = list({event.org.parent_id for event, _ in candidates})
+    region_ids = list({region_id for _, region_id, _ in candidates})
     region_orgs: List[Org] = DbManager.find_records(Org, [Org.id.in_(region_ids)])
     region_org_dict = {org.id: org for org in region_orgs}
 
     # Batch-fetch all planned attendance for candidate events
-    event_ids = [event.id for event, _ in candidates]
+    event_ids = [event.id for event, _, _ in candidates]
     attendances: List[Attendance] = DbManager.find_records(
         Attendance,
         filters=[
@@ -233,12 +245,12 @@ def get_nearby_special_events(
             user_attending_set.add(att.event_instance_id)
 
     rows = []
-    for event, dist in candidates:
+    for event, region_id, dist in candidates:
         rows.append(
             NearbyEventRow(
                 event=event,
                 ao_org=event.org,
-                region_org=region_org_dict.get(event.org.parent_id),
+                region_org=region_org_dict.get(region_id),
                 distance_miles=dist,
                 hc_count=hc_count_dict.get(event.id, 0),
                 user_attending=event.id in user_attending_set,
@@ -314,7 +326,11 @@ def _build_nearby_events_blocks(
             blocks.append(orm.HeaderBlock(label=f":calendar: {active_date.strftime('%A, %B %d')}"))
 
         region_name = row.region_org.name if row.region_org else "Unknown Region"
-        ao_name = row.ao_org.name if row.ao_org else "Unknown AO"
+        # A region-level event's org is the region itself, so it names no AO.
+        if row.region_org and row.ao_org and row.ao_org.id == row.region_org.id:
+            where = region_name
+        else:
+            where = f"{region_name} • {row.ao_org.name if row.ao_org else 'Unknown AO'}"
         dist_str = f"{row.distance_miles:.0f} mi"
         time_str = row.event.start_time or "TBD"
         hc_emoji = " :white_check_mark:" if row.user_attending else ""
@@ -323,12 +339,14 @@ def _build_nearby_events_blocks(
 
         label = (
             f":star: *{row.event.name}*\n"
-            f":house: {region_name} • {ao_name} ({dist_str})\n"
+            f":house: {where} ({dist_str})\n"
             f":round_pushpin: {location_link}\n"
             f":clock1: {time_str}   :muscle: {row.hc_count} HC(s){hc_emoji}"
         )
 
-        action_value = json.dumps({"event_instance_id": row.event.id, "region_org_id": row.ao_org.parent_id})
+        action_value = json.dumps(
+            {"event_instance_id": row.event.id, "region_org_id": row.region_org.id if row.region_org else None}
+        )
         if row.user_attending:
             action_element = orm.ButtonElement(
                 label="Un-HC",

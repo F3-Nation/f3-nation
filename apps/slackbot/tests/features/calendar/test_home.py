@@ -2402,3 +2402,53 @@ def test_a_settings_lookup_that_fails_after_an_action_is_logged_not_raised(brook
 
     assert "event instance 7" in logger.error.call_args.args[0]
     brook_event.target_client.chat_update.assert_not_called()
+
+
+def _calendar_images_view(
+    monkeypatch, image_names, special_events="1. *Convergence* - Saturday, June 06 - 0600 @ Home AO\n"
+):
+    """The Calendar Images view pushed for a region with these week images, all reachable."""
+    region_record = SimpleNamespace(
+        org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_config_special_days_out=None, **image_names
+    )
+    text_lookup = MagicMock(return_value=special_events)
+    monkeypatch.setattr(home, "special_events_text", text_lookup)
+    monkeypatch.setattr(home.requests, "head", lambda *_a, **_k: SimpleNamespace(status_code=200))
+    monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
+    monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
+    client = MagicMock()
+
+    home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, MagicMock(), {}, region_record)
+
+    text_lookup.assert_called_once()
+    assert text_lookup.call_args.args[0]["org_id"] == 1
+    return client.views_push.call_args.kwargs["view"]
+
+
+def _action_ids(view):
+    return [element["action_id"] for b in view["blocks"] if b["type"] == "actions" for element in b["elements"]]
+
+
+def test_calendar_images_show_the_channel_posts_special_events_and_nearby_button(monkeypatch):
+    view = _calendar_images_view(monkeypatch, {"calendar_image_current": "1-current.png"})
+
+    assert [b["type"] for b in view["blocks"]] == ["image", "actions", "header", "section"]
+    assert view["blocks"][0]["image_url"] == "https://images.example/1-current.png"
+    assert _action_ids(view) == [actions.NEARBY_EVENTS_OPEN]
+    assert actions.OPEN_CALENDAR_BUTTON not in json.dumps(view)
+    assert view["blocks"][2]["text"]["text"] == ":tada: Special Events:"
+    assert "*Convergence*" in view["blocks"][3]["text"]["text"]
+
+
+def test_calendar_images_without_images_still_offer_special_events(monkeypatch):
+    view = _calendar_images_view(monkeypatch, {})
+
+    assert "No calendar images available" in view["blocks"][0]["text"]["text"]
+    assert _action_ids(view) == [actions.NEARBY_EVENTS_OPEN]
+    assert "*Convergence*" in view["blocks"][-1]["text"]["text"]
+
+
+def test_calendar_images_leave_out_an_empty_special_events_list(monkeypatch):
+    view = _calendar_images_view(monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="")
+
+    assert [b["type"] for b in view["blocks"]] == ["image", "actions"]

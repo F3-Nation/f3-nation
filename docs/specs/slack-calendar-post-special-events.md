@@ -5,7 +5,11 @@
 ## 1. Summary
 
 Slack calendar posts include highlighted upcoming events when the workspace's
-Special Days Out setting permits them. An empty special-event list must not
+Special Days Out setting permits them. The Calendar Images view opened from
+Calendar Home shows the same images, special events and Nearby Special Events
+button as the post, without its Open Full Calendar button. Nearby Special
+Events lists highlighted events within the chosen distance from every region,
+the reader's own included. An empty special-event list must not
 produce an invalid Slack section or prevent the regular calendar post and the
 job's refreshed image references and posting timestamp from being saved.
 
@@ -13,9 +17,13 @@ job's refreshed image references and posting timestamp from being saved.
 
 - App affected: `apps/slackbot`
 - Block construction and calendar refresh: [calendar_images.py](../../apps/slackbot/scripts/calendar_images.py)
+- Calendar Images view: [home.py](../../apps/slackbot/features/calendar/home.py)
+- Nearby Special Events view: [nearby_events.py](../../apps/slackbot/features/calendar/nearby_events.py)
 - Settings form and persistence: [config.py](../../apps/slackbot/features/calendar/config.py)
 - Settings menu access: [config.py](../../apps/slackbot/features/config.py)
-- Regression tests: [test_calendar_images.py](../../apps/slackbot/tests/scripts/test_calendar_images.py)
+- Regression tests: [test_calendar_images.py](../../apps/slackbot/tests/scripts/test_calendar_images.py),
+  [test_home.py](../../apps/slackbot/tests/features/calendar/test_home.py) and
+  [test_nearby_regions_postgres.py](../../apps/slackbot/tests/features/calendar/test_nearby_regions_postgres.py)
 
 ## 3. User stories
 
@@ -23,6 +31,10 @@ job's refreshed image references and posting timestamp from being saved.
   no highlighted events fall inside the display window.
 - As a region administrator, I want an inclusive upcoming-event window, an
   unlimited date window, or no special-event section.
+- As a calendar reader using Calendar Home, I want the Calendar Images view to
+  show what the calendar channel shows, so I don't have to visit the channel.
+- As a calendar reader, I want one list of every special event near me, my own
+  region's included, so I don't have to search region by region.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -41,6 +53,21 @@ job's refreshed image references and posting timestamp from being saved.
 - **AC-6** — GIVEN the special-event window excludes every highlighted event
   WHEN calendar generation succeeds and Slack accepts the regular calendar
   post THEN the refreshed image references and posting timestamp are committed.
+- **AC-7** — GIVEN a reader opens Calendar Images from Calendar Home WHEN the
+  view is built THEN it shows the week images, a Nearby Special Events button
+  and the same Special Events header and list a calendar post would carry
+  (AC-1 through AC-5), and no Open Full Calendar button.
+- **AC-8** — GIVEN no week image is available yet WHEN Calendar Images is built
+  THEN it still shows the Nearby Special Events button and the Special Events
+  list.
+- **AC-9** — GIVEN highlighted events within the chosen distance of the
+  reader's region WHEN Nearby Special Events is built THEN it lists events of
+  the reader's own region as well as other regions', each labelled with the
+  region it belongs to: a region-level event's own region, an AO event's
+  parent region.
+- **AC-10** — GIVEN a reader HCs a region-level event from Nearby Special
+  Events WHEN the HC is announced THEN it goes to that region's preblast
+  thread.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -51,6 +78,7 @@ scheduled-job access, not oRPC procedure tiers.
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Open General Calendar Settings through the settings menu | Region administrators; the first user to open the menu when the region has an organization but no admins (who is then made an admin); every user when all-users-admin mode is enabled | Ordinary non-admin members when a region already has admins and all-users-admin mode is disabled |
 | Read a posted calendar                                   | Users with access to the destination Slack channel                                                                                                                                    | Users without channel access                                                                     |
+| Open Calendar Images or Nearby Special Events            | Any workspace member who can open Calendar Home                                                                                                                                       | Nobody else; neither view changes region settings                                                |
 | Run the scheduled calendar refresh                       | The job runtime with its configured database and Slack access                                                                                                                         | Users without access to run that job                                                             |
 
 The menu-access row describes the settings-menu UI gate; the General Calendar
@@ -61,7 +89,7 @@ limited to the configured region and its immediate child organizations.
 
 - Changing calendar schedules, image storage, or transaction ordering.
 - Changing event queries, access controls, preblast links, or Slack text limits.
-- Changing the interactive calendar modal or standalone special-event posts.
+- Changing Calendar Home's own schedule or standalone special-event posts.
 
 ## 7. Critical-path test cases
 
@@ -74,7 +102,14 @@ limited to the configured region and its immediate child organizations.
   rejects empty sections; assert the regular post succeeds and the refreshed image references and posting
   timestamp are committed when all special events are excluded (AC-4 and AC-6).
 
-These are Python tests of the posting path, not browser Playwright tests. Live
+- Build Calendar Images with and without week images and with an empty
+  special-event list; assert the Nearby Special Events button, the list and the
+  absence of Open Full Calendar (AC-7, AC-8).
+- Against Postgres, place highlighted AO and region-level events of the home
+  region and of other regions in and out of range; assert which are listed,
+  the region each carries, and the region an HC announces in (AC-9, AC-10).
+
+These are Python tests of the posting and view paths, not browser Playwright tests. Live
 Slack delivery requires a separately configured test workspace.
 
 ## 8. Observability

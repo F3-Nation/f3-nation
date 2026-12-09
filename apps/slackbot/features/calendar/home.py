@@ -43,6 +43,7 @@ from features.calendar.other_region_preblast import (
     user_label_in_workspace,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from scripts.calendar_images import special_events_text
 from utilities import constants, storage
 from utilities.builders import send_error_response
 from utilities.constants import (
@@ -933,6 +934,17 @@ def build_calendar_image_form(
             blocks.append(orm.SectionBlock(label="Some weeks are still generating and will appear here shortly."))
     else:
         blocks = [orm.SectionBlock(label="No calendar images available. Please wait for them to generate.")]
+    # The rest matches the region's calendar channel post, less its Open Full Calendar button: this view is opened
+    # from the calendar.
+    blocks.append(
+        orm.ActionsBlock(
+            elements=[orm.ButtonElement(label=":world_map: Nearby Special Events", action=actions.NEARBY_EVENTS_OPEN)]
+        )
+    )
+    special_events = special_events_text(vars(region_record))
+    if special_events:
+        blocks.append(orm.HeaderBlock(label=":tada: Special Events:"))
+        blocks.append(orm.SectionBlock(label=special_events))
     form = orm.BlockView(blocks=blocks)
     form.post_modal(
         client=client,

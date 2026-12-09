@@ -1,5 +1,8 @@
+import datetime
+import json
+
 import pytest
-from f3_data_models.models import Base, Location, Org, Org_Type
+from f3_data_models.models import Base, EventInstance, Location, Org, Org_Type
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -87,3 +90,60 @@ def test_active_regions_leave_out_inactive_regions_aos_and_unknown_ids(regions):
     found = special_queries.get_active_regions([HOME, 200, 600, 10, 999])
 
     assert {org.id for org in found} == {HOME, 200}
+
+
+@pytest.fixture
+def special_events(regions, isolated_postgres, monkeypatch):
+    """Highlighted events tomorrow around Home's centre (35.0, -80.0), keyed by name to their event ids."""
+    tomorrow = datetime.date(2026, 6, 2)
+    monkeypatch.setattr(nearby_events, "current_date_cst", lambda: datetime.date(2026, 6, 1))
+    events = [
+        # (id, name, org_id, location_id, highlight)
+        (1, "Home AO Convergence", 10, 2, True),
+        (2, "Home Region Convergence", HOME, 1, True),
+        (3, "Brook AO Convergence", 20, 3, True),
+        (4, "Distant Region Convergence", 400, 7, True),
+        (5, "Home AO Regular Beatdown", 10, 2, False),
+    ]
+    with Session(isolated_postgres) as session:
+        for event_id, name, org_id, location_id, highlight in events:
+            session.add(
+                EventInstance(
+                    id=event_id,
+                    name=name,
+                    org_id=org_id,
+                    location_id=location_id,
+                    start_date=tomorrow,
+                    highlight=highlight,
+                    is_active=True,
+                )
+            )
+        session.commit()
+
+
+def test_nearby_special_events_include_the_regions_own_events(special_events):
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
+
+    assert sorted((row.event.name, row.region_org.id) for row in rows) == [
+        ("Brook AO Convergence", 200),
+        ("Home AO Convergence", HOME),
+        ("Home Region Convergence", HOME),
+    ]
+
+
+def test_a_region_level_special_event_is_labelled_with_its_own_region(special_events):
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=50, user_id=None)
+
+    distant = next(row for row in rows if row.event.name == "Distant Region Convergence")
+    assert (distant.region_org.id, distant.region_org.name) == (400, "Distant")
+
+
+def test_hc_on_a_region_level_special_event_announces_in_that_region(special_events):
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=50, user_id=None)
+    distant = [row for row in rows if row.event.name == "Distant Region Convergence"]
+
+    blocks = nearby_events._build_nearby_events_blocks(distant, max_miles=50, sort_by="distance", center_found=True)
+
+    section = blocks[-1].as_form_field()
+    assert json.loads(section["accessory"]["value"])["region_org_id"] == 400
+    assert ":house: Distant (35 mi)\n" in section["text"]["text"]

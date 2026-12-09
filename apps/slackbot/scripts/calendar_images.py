@@ -874,9 +874,8 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
     return text
 
 
-def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blocks.Block:
-    blocks_list = []
-    # list special events
+def special_events_text(slack_settings_dict: dict, session=None) -> str:
+    """The region's upcoming special events as listed on its calendar post, or "" when none are shown."""
     filters = [
         or_(
             EventInstance.org_id == slack_settings_dict.get("org_id"),
@@ -894,7 +893,12 @@ def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blo
         special_events = session.query(EventInstance).options(joinedload(EventInstance.org)).filter(*filters).all()
     # limit to 10 upcoming events
     special_events = sorted(special_events, key=lambda x: (x.start_date, x.start_time))[:10]
-    msg = create_special_events_text(special_events, slack_settings_dict)
+    return create_special_events_text(special_events, slack_settings_dict)
+
+
+def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blocks.Block:
+    blocks_list = []
+    msg = special_events_text(slack_settings_dict, session)
     if msg:
         blocks_list.append(blocks.HeaderBlock(text=":tada: Special Events:"))
         blocks_list.append(blocks.SectionBlock(text=blocks.MarkdownTextObject(text=msg)))
