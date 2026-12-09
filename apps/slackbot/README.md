@@ -190,7 +190,7 @@ coverage gate used by CI.
 - `utilities/slack/orm.py`: legacy custom Slack UI helper layer
 - `features/achievements.py` and `scripts/award_achievements.py`: achievements, which are not live. The
   Slack screens open only for regions listed in `ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS`, and the hourly runner
-  doesn't run the award job. They are kept as a reference for the planned achievements feature.
+  doesn't run the award job.
 
 Data access currently uses SQLAlchemy/f3-data-models (`packages/db-python`) while API migration work continues.
 

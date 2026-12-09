@@ -2,8 +2,7 @@
 Achievement management feature module.
 
 Not live: these screens open only for regions listed in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS, and nothing
-schedules the automatic award job (scripts/award_achievements.py). The module is kept as a reference for
-the planned achievements feature, which may keep its configuration and announcements in the Slack bot.
+schedules the automatic award job (scripts/award_achievements.py).
 
 This module provides:
 - Achievement configuration (enable/disable, channel selection)

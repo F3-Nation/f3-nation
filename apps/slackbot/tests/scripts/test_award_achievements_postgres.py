@@ -150,6 +150,13 @@ def test_cadence_sets_the_award_period(session, cadence, expected):
     assert awards(session, achievement(session, cadence=cadence)) == expected
 
 
+def test_lifetime_ignores_events_after_the_run_date(session):
+    add_event(session, 1, date(2020, 6, 1), PAX_ONLY)
+    add_event(session, 2, date(2026, 3, 16), PAX_ONLY)
+
+    assert awards(session, achievement(session, cadence="lifetime")) == {(PAX, -1, -1, 1)}
+
+
 def test_qs_count_only_q_attendance(session):
     add_event(session, 1, date(2026, 1, 5), {Q: Attendance_Type.q, PAX: Attendance_Type.co_q})
     add_event(session, 2, date(2026, 1, 6), {Q: Attendance_Type.q})

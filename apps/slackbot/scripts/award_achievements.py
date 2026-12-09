@@ -1,7 +1,7 @@
 """Auto-award achievements script. Not live: nothing schedules it, so it runs only by hand.
 
-Achievements are not live (see features/achievements.py). This script is kept as a reference for the
-planned achievements feature, which is likely to compute awards outside the Slack bot.
+A run without --dry-run writes awards and sends Slack announcements. Achievements are not live (see
+features/achievements.py).
 
 Usage from the repository root:
   uv run --directory apps/slackbot --group scripts python -m scripts.award_achievements --dry-run
@@ -173,6 +173,7 @@ def _compute_all_period_metrics(
     filters = [
         Attendance.is_planned.is_(False),
         EventInstance.is_active.is_(True),
+        EventInstance.start_date <= today,
         *_filter_conditions(achievement.auto_filters or {}),
     ]
     if achievement.specific_org_id:
@@ -184,7 +185,7 @@ def _compute_all_period_metrics(
         period_expr = literal(-1)
     else:
         award_year = literal(year)
-        filters.append(EventInstance.start_date.between(date(year, 1, 1), today))
+        filters.append(EventInstance.start_date >= date(year, 1, 1))
         month = func.extract("month", EventInstance.start_date)
         if cadence == "weekly":
             period_expr = func.extract("week", EventInstance.start_date)
@@ -212,7 +213,9 @@ def _compute_all_period_metrics(
     )
     rows = [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
     if cadence == "weekly":
-        # Drops weeks past the current ISO week, such as early-January days in the previous ISO year's last week.
+        # Weeks are ISO week numbers keyed by calendar year. Drops weeks past the current ISO week, such as
+        # early-January days in the previous ISO year's last week. When late December falls in the next ISO
+        # year's week 1, this keeps only week 1 and counts those days with early January's.
         rows = [r for r in rows if 1 <= r[2] <= today.isocalendar().week]
     return rows
 
