@@ -39,7 +39,7 @@ fail() {
 }
 
 # The release's own stack and modules, whatever the PR check reported.
-# It prints only file names, line numbers and the matched kinds.
+# It prints only file names, line numbers and the matched kind or attribute name.
 if ! bash "${here}/secret-check.sh" "${dir}" "$(dirname "${here}")/modules"; then
   echo '{"@level":"error","diagnostic":{"summary":"the secret check failed; its ::error:: line in the job log names the cause"}}' >"${log}"
   fail "the secret check"
