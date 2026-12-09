@@ -515,14 +515,20 @@ def test_automatic_preblast_all_option_preserves_open_q_event(query_data, monkey
 
 
 @pytest.mark.parametrize(
-    "has_q,preblast,sent",
-    [(True, None, False), (False, None, True), (True, "The Q's own preblast", True)],
-    ids=["q-without-preblast", "no-q", "q-scheduled-preblast"],
+    "has_q,q_f3_name,preblast,sent",
+    [
+        (True, "Synthetic F3 Q", None, False),
+        (True, None, None, False),
+        (False, None, None, True),
+        (True, "Synthetic F3 Q", "The Q's own preblast", True),
+    ],
+    ids=["q-without-preblast", "q-without-f3-name", "no-q", "q-scheduled-preblast"],
 )
 def test_automatic_preblast_no_q_only_option_sends_only_for_open_q_or_scheduled_preblast(
-    query_data, monkeypatch, has_q, preblast, sent
+    query_data, monkeypatch, has_q, q_f3_name, preblast, sent
 ):
     add_identities(query_data, {}, {"id": 11})
+    query_data.session.query(query_data.models.User).filter_by(id=1).update({"f3_name": q_f3_name})
     query_data.session.query(query_data.models.EventInstance).update({"preblast": preblast})
     query_data.session.query(query_data.models.SlackSpace).update(
         {"settings": {**query_data.settings, "automated_preblast_option": "no_q_only"}}

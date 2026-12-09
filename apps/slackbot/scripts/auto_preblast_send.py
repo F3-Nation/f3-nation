@@ -6,7 +6,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Optional
 
 import pytz
 from f3_data_models.models import (
@@ -45,6 +45,8 @@ class PreblastItem:
     slack_user_id: str
     q_avatar_url: str
     slack_settings: SlackSettings
+    # Set whenever someone signed up to Q, even when their user has no F3 name (so q_name is None).
+    q_user_id: Optional[int] = None
 
 
 @dataclass
@@ -89,6 +91,7 @@ class PreblastList:
                 SelectedSlackUser.slack_id,
                 User.avatar_url.label("q_avatar_url"),
                 SlackSpace.settings,
+                firstq_subquery.c.user_id.label("q_user_id"),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -124,6 +127,7 @@ class PreblastList:
                 slack_user_id=r[5],
                 q_avatar_url=r[6],
                 slack_settings=SlackSettings(**r[7]),
+                q_user_id=r[8],
             )
             for r in records
         ]
@@ -175,7 +179,7 @@ def send_automated_preblasts(force: bool = False):
         # A Q's own scheduled preblast (its text is set) still goes out; only the automated one is held back.
         if (
             automated_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
-            and preblast.q_name
+            and preblast.q_user_id is not None
             and not preblast.event.preblast
         ):
             continue
