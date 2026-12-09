@@ -234,12 +234,12 @@ def test_hourly_runner_runs_sweep_first(monkeypatch):
 
 def test_hourly_runner_reports_failed_refreshes_after_running_every_job(monkeypatch):
     calls = []
-    silence_other_jobs(monkeypatch, achievement_callback=lambda: calls.append("achievements"))
+    silence_other_jobs(monkeypatch, completion_callback=lambda *args, **kwargs: calls.append("completion"))
     monkeypatch.setattr(hourly_runner.refresh_slack_tokens, "refresh_expiring_tokens", _sweep_returning(calls, 1))
 
     assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is False
 
-    assert calls == ["sweep", "achievements"]
+    assert calls == ["sweep", "completion"]
 
 
 def test_hourly_runner_continues_when_sweep_fails(monkeypatch):
