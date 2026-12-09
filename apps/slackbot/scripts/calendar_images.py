@@ -906,12 +906,31 @@ def special_events_text(slack_settings_dict: dict, session=None) -> str:
     return create_special_events_text(special_events, slack_settings_dict)
 
 
+# Slack's limit on a section block's text.
+SECTION_TEXT_LIMIT = 3000
+
+
+def mrkdwn_sections(text: str) -> List[str]:
+    """Split mrkdwn into pieces within Slack's section text limit, each ending on a whole line."""
+    sections: List[str] = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        if current and len(current) + len(line) > SECTION_TEXT_LIMIT:
+            sections.append(current)
+            current = ""
+        current += line
+    if current:
+        sections.append(current)
+    return sections
+
+
 def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blocks.Block:
     blocks_list = []
     msg = special_events_text(slack_settings_dict, session)
     if msg:
         blocks_list.append(blocks.HeaderBlock(text=":tada: Special Events:"))
-        blocks_list.append(blocks.SectionBlock(text=blocks.MarkdownTextObject(text=msg)))
+        for section in mrkdwn_sections(msg):
+            blocks_list.append(blocks.SectionBlock(text=blocks.MarkdownTextObject(text=section)))
     return blocks_list
 
 

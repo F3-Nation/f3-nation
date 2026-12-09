@@ -1892,3 +1892,23 @@ def test_an_untimed_special_event_is_listed_after_the_timed_ones_that_day(monkey
     lines = calendar_images.special_events_text({"org_id": 1}).splitlines()
 
     assert [line.split("*")[1] for line in lines] == ["Timed", "Untimed"]
+
+
+def test_a_long_special_events_list_is_posted_in_sections_slack_accepts(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    org = SimpleNamespace(name="Synthetic AO")
+    # Escaping turns each `&` into five characters, so ten long names outgrow one section.
+    events = [
+        SimpleNamespace(name="&" * 300, start_date=today, start_time=f"06{i:02d}", org=org, preblast_ts=None)
+        for i in range(10)
+    ]
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lambda **kwargs: events)
+
+    blocks = [block.to_dict() for block in calendar_images.create_special_events_blocks({"org_id": 1})]
+
+    sections = [block["text"]["text"] for block in blocks[1:]]
+    assert blocks[0]["type"] == "header"
+    assert len(sections) > 1
+    assert all(len(text) <= 3000 for text in sections)
+    assert "".join(sections) == calendar_images.special_events_text({"org_id": 1})

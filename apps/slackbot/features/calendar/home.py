@@ -24,7 +24,7 @@ from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
 
 from application.preblast.service import PreblastService
-from features.backblast import SLACK_SECTION_TEXT_LIMIT, build_backblast_form
+from features.backblast import build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     _build_attendance_service,
@@ -43,7 +43,7 @@ from features.calendar.other_region_preblast import (
     user_label_in_workspace,
 )
 from infrastructure.api_client.exceptions import F3ApiError
-from scripts.calendar_images import special_events_text
+from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
 from utilities.builders import send_error_response
 from utilities.constants import (
@@ -962,7 +962,7 @@ def build_calendar_image_form(
     if not special_events or not view_id:
         return
     form.add_block(orm.HeaderBlock(label=":tada: Special Events:"))
-    for section in _mrkdwn_sections(special_events):
+    for section in mrkdwn_sections(special_events):
         form.add_block(orm.SectionBlock(label=section))
     form.update_modal(
         client=client,
@@ -971,20 +971,6 @@ def build_calendar_image_form(
         callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
         submit_button_text="None",
     )
-
-
-def _mrkdwn_sections(text: str) -> List[str]:
-    """Split mrkdwn into pieces within Slack's section text limit, each ending on a whole line."""
-    sections: List[str] = []
-    current = ""
-    for line in text.splitlines(keepends=True):
-        if current and len(current) + len(line) > SLACK_SECTION_TEXT_LIMIT:
-            sections.append(current)
-            current = ""
-        current += line
-    if current:
-        sections.append(current)
-    return sections
 
 
 ASSIGN_Q_FORM = orm.BlockView(
