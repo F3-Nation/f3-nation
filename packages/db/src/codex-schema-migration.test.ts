@@ -301,6 +301,24 @@ describe("migration 0045_codex_schema", () => {
     expect(rows.rows).toEqual([{ id: "b" }]);
   });
 
+  it("refuses a second DEFERRABLE key that replacing one would leave behind", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(`
+      ALTER TABLE codex.tags ADD CONSTRAINT tags_name_a UNIQUE (name) DEFERRABLE;
+      ALTER TABLE codex.tags ADD CONSTRAINT tags_name_b UNIQUE (name) DEFERRABLE;
+    `);
+    await expect(migrate()).rejects.toThrow(/DROP CONSTRAINT tags_name_a/);
+    await db.exec(
+      "BEGIN; ALTER TABLE codex.tags ADD CONSTRAINT tags_name_unique UNIQUE (name); ALTER TABLE codex.tags DROP CONSTRAINT tags_name_a; COMMIT",
+    );
+    await expect(migrate()).rejects.toThrow(
+      /codex\.tags: DEFERRABLE constraint\(s\) tags_name_b also cover \(name\)/,
+    );
+    await db.exec("ALTER TABLE codex.tags DROP CONSTRAINT tags_name_b");
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
+
   it("drops a reversed bare index with DROP INDEX in the replacement", async () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec(
@@ -486,6 +504,16 @@ describe("migration 0045_codex_schema", () => {
       `);
       await expect(verify()).rejects.toThrow(
         /missing constraints required by migration 0045: tags_name_unique/,
+      );
+    });
+
+    it("fails when another DEFERRABLE key covers the same columns", async () => {
+      await migrate();
+      await db.exec(
+        "ALTER TABLE codex.tags ADD CONSTRAINT tags_name_extra UNIQUE (name) DEFERRABLE",
+      );
+      await expect(verify()).rejects.toThrow(
+        /DEFERRABLE keys that ON CONFLICT writes would infer.*tags\.tags_name_extra/,
       );
     });
 

@@ -116,6 +116,7 @@ DECLARE
 	existing text;
 	existing_is_constraint boolean;
 	existing_deferrable boolean;
+	other_keys text;
 	columns text;
 	bad bigint;
 BEGIN
@@ -179,6 +180,21 @@ BEGIN
 			IF existing_deferrable THEN
 				RAISE EXCEPTION 'codex.%: constraint % is DEFERRABLE, but the Codex app''s ON CONFLICT writes need a NOT DEFERRABLE key. Recreate it without DEFERRABLE as the schema owner and rerun.',
 					spec.tbl, existing;
+			END IF;
+			-- PostgreSQL infers every unique index on the conflict columns, so
+			-- another DEFERRABLE key over them breaks the upserts just the same.
+			SELECT string_agg(c.conname, ', ' ORDER BY c.conname) INTO other_keys
+			FROM pg_constraint c
+			WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl)
+			  AND c.contype IN ('p', 'u') AND c.condeferrable AND c.conname <> spec.conname
+			  AND (
+				SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+				FROM unnest(c.conkey) AS k(attnum)
+				JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+			  ) = (SELECT array_agg(x ORDER BY x) FROM unnest(spec.cols) AS x);
+			IF other_keys IS NOT NULL THEN
+				RAISE EXCEPTION 'codex.%: DEFERRABLE constraint(s) % also cover (%), and ON CONFLICT writes would infer them instead of %. Drop them as the schema owner and rerun.',
+					spec.tbl, other_keys, array_to_string(spec.cols, ', '), spec.conname;
 			END IF;
 			CONTINUE;
 		END IF;
@@ -359,6 +375,32 @@ BEGIN
 	);
 	IF missing IS NOT NULL THEN
 		RAISE EXCEPTION 'codex schema is missing constraints required by migration 0045: %', missing;
+	END IF;
+
+	SELECT string_agg(r.relname || '.' || c.conname, ', ' ORDER BY r.relname, c.conname)
+	INTO missing
+	FROM (VALUES
+		('admins', 'admins_pkey', ARRAY['id']),
+		('admins', 'admins_email_unique', ARRAY['email']),
+		('entries', 'entries_pkey', ARRAY['id']),
+		('entry_references', 'entry_references_pkey', ARRAY['id']),
+		('entry_references', 'unique_source_target', ARRAY['source_entry_id', 'target_entry_id']),
+		('entry_tags', 'entry_tags_pkey', ARRAY['entry_id', 'tag_id']),
+		('references', 'references_pkey', ARRAY['id']),
+		('tags', 'tags_pkey', ARRAY['id']),
+		('tags', 'tags_name_unique', ARRAY['name']),
+		('user_submissions', 'user_submissions_pkey', ARRAY['id'])
+	) AS expected(tbl, conname, cols)
+	JOIN pg_class r ON r.relnamespace = 'codex'::regnamespace AND r.relname = expected.tbl
+	JOIN pg_constraint c ON c.conrelid = r.oid
+	WHERE c.contype IN ('p', 'u') AND c.condeferrable AND c.conname <> expected.conname
+	  AND (
+		SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+		FROM unnest(c.conkey) AS k(attnum)
+		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+	  ) = (SELECT array_agg(x ORDER BY x) FROM unnest(expected.cols) AS x);
+	IF missing IS NOT NULL THEN
+		RAISE EXCEPTION 'codex schema has DEFERRABLE keys that ON CONFLICT writes would infer instead of the expected ones: %', missing;
 	END IF;
 
 	SELECT string_agg(expected.idx, ', ' ORDER BY expected.idx)
