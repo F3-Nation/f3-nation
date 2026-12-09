@@ -17,10 +17,11 @@ from f3_data_models.models import (
     Series_Exception,
     SlackSpace,
 )
-from f3_data_models.utils import DbManager
+from f3_data_models.utils import DbManager, session_scope
 from slack_sdk import WebClient
 from slack_sdk.models.metadata import Metadata
-from sqlalchemy import or_
+from sqlalchemy import cast, func, or_, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 
 from scripts.preblast_reminders import PreblastItem, PreblastList
@@ -34,6 +35,13 @@ from utilities.helper_functions import (
     safe_convert,
     safe_get,
 )
+from utilities.q_lineup_settings import (
+    ALL_AOS,
+    LineupSettings,
+    ao_lineup_settings,
+    region_lineup_settings,
+    region_posts_per_ao,
+)
 from utilities.slack import actions
 from utilities.slack.orm import (
     ActionsBlock,
@@ -46,118 +54,118 @@ from utilities.slack.orm import (
 from utilities.slack_tokens.client import slack_client_for_team
 
 
-def send_lineups(force: bool = False):
+def send_lineups(force: bool = False, now: datetime | None = None):
     """
-    Post next week's Q lineup for each region (or each AO) that has lineups scheduled now.
+    Post the Q lineups due now: a combined lineup for each region posting one for all AOs, and one per AO for
+    regions posting per AO, where each AO follows its own settings when it has them (see
+    ``utilities.q_lineup_settings``). ``force`` posts every lineup that is turned on, whatever its day and hour.
 
     A send that raises, including a failed token lookup, is logged and recorded, the remaining
     regions and AOs are still sent, and a ``RuntimeError`` afterward reports how many workspaces
     failed so the hourly runner records the incomplete run.
     """
-    # get the current time in US/Central timezone
-    current_time = datetime.now(pytz.timezone("US/Central"))
+    current_time = now or datetime.now(pytz.timezone("US/Central"))
     failed_team_ids: set[str] = set()
     slack_spaces = DbManager.find_records(SlackSpace, filters=[True])
     slack_settings_list: List[SlackSettings] = [
         SlackSettings(**s.settings) for s in slack_spaces if safe_get(s.settings, "org_id")
     ]
 
-    # find all slack settings where send_q_lineups is True and the current time matches the configured day and hour
-    include_region_orgs = {
+    def due(settings: LineupSettings) -> bool:
+        return settings.send and (force or settings.is_due(current_time.weekday(), current_time.hour))
+
+    combined_regions = {
         r.org_id: r
         for r in slack_settings_list
-        if r.send_q_lineups
-        and (
-            (
-                (r.send_q_lineups_day or 6) == current_time.weekday()
-                and (r.send_q_lineups_hour_cst or 17) == current_time.hour
-            )
-            or force
-        )
+        if r.send_q_lineups_method == ALL_AOS and due(region_lineup_settings(r))
     }
+    per_ao_regions = {r.org_id: r for r in slack_settings_list if region_posts_per_ao(r)}
 
-    if include_region_orgs:
-        # Figure out current and next weeks based on current start of day
-        # I have the week start on Monday and end on Sunday - if this is run on Sunday, "current" week will start tomorrow # noqa
-        current_date = current_date_cst()
-        start_of_next_week = current_date + timedelta(days=7 - current_date.weekday())
-        end_of_next_week = start_of_next_week + timedelta(days=6)
-        event_list = PreblastList()
-        event_list.pull_data(
-            filters=[
-                EventInstance.start_date >= start_of_next_week,
-                EventInstance.start_date <= end_of_next_week,
-                EventInstance.is_active,  # not canceled
-                or_(Org.id.in_(include_region_orgs), Org.parent_id.in_(include_region_orgs)),
-                # may want to filter out pre-events?
-            ]
-        )
+    # Each AO due now, with the settings it follows.
+    due_aos: Dict[int, LineupSettings] = {}
+    if per_ao_regions:
+        aos = DbManager.find_records(Org, filters=[Org.parent_id.in_(per_ao_regions), Org.is_active])
+        for ao in aos:
+            settings = ao_lineup_settings(per_ao_regions[ao.parent_id], ao.meta)
+            if due(settings):
+                due_aos[ao.id] = settings
 
-        # Build the event organization list
-        event_org_list: Dict[int, List[PreblastItem]] = {}
-        for event in event_list.items:
-            event_org_list.setdefault(event.org.id, []).append(event)
+    if not combined_regions and not due_aos:
+        return
 
-        for region_id, slack_settings in include_region_orgs.items():
-            if slack_settings.send_q_lineups_method == "yes_per_ao":
-                # Send per AO
-                for org_id in event_org_list:
-                    org_events = event_org_list[org_id]
-                    org_record = org_events[0].org
-                    if org_record.parent_id == region_id:
-                        blocks = [
-                            SectionBlock(
-                                label=f"*Hello HIMs of {org_record.name}! Here is your Q lineup for the week*"
-                            ).as_form_field(),
-                            DividerBlock().as_form_field(),
-                        ]
-                        blocks.extend(build_lineup_blocks(org_events, org_record))
-                        try:
-                            send_q_lineup_message(
-                                org_record,
-                                blocks,
-                                slack_settings,
-                                start_of_next_week,
-                                end_of_next_week,
-                            )
-                        except Exception as e:
-                            print(f"Error sending Q lineup for AO {org_record.id}: {type(e).__name__}")
-                            failed_team_ids.add(slack_settings.team_id)
-                            continue
-            elif slack_settings.send_q_lineups_method == "yes_for_all":
-                # Send combined for region
-                region_record = DbManager.get(Org, region_id)
-                blocks: List[dict] = [
-                    SectionBlock(
-                        label=f"*Hello HIMs of {region_record.name}! Here are your Q lineups for the week*\n\n"
-                    ).as_form_field()
-                ]
-                for org_id in event_org_list:
-                    org_events = event_org_list[org_id]
-                    org_record = org_events[0].org
-                    if org_record.parent_id == region_id:
-                        blocks.extend(
-                            [
-                                SectionBlock(label=f"*{org_record.name}:*").as_form_field(),
-                                DividerBlock().as_form_field(),
-                            ]
-                        )
-                        blocks.extend(build_lineup_blocks(org_events, org_record))
-                try:
-                    send_q_lineup_message(
-                        region_record,
-                        blocks,
-                        slack_settings,
-                        start_of_next_week,
-                        end_of_next_week,
-                    )
-                except Exception as e:
-                    print(f"Error sending Q lineup for region {region_record.id}: {type(e).__name__}")
-                    failed_team_ids.add(slack_settings.team_id)
-                    continue
+    # The week runs Monday to Sunday; a Sunday run announces the week starting tomorrow.
+    current_date = current_time.date()
+    start_of_next_week = current_date + timedelta(days=7 - current_date.weekday())
+    end_of_next_week = start_of_next_week + timedelta(days=6)
+    last_day = start_of_next_week + timedelta(days=7 * max([s.weeks for s in due_aos.values()], default=1) - 1)
+    event_list = PreblastList()
+    event_list.pull_data(
+        filters=[
+            EventInstance.start_date >= start_of_next_week,
+            EventInstance.start_date <= last_day,
+            EventInstance.is_active,  # not canceled
+            or_(Org.id.in_(due_aos), Org.parent_id.in_(combined_regions)),
+        ]
+    )
+
+    event_org_list: Dict[int, List[PreblastItem]] = {}
+    for event in event_list.items:
+        event_org_list.setdefault(event.org.id, []).append(event)
+
+    for ao_id, settings in due_aos.items():
+        week_end = start_of_next_week + timedelta(days=7 * settings.weeks - 1)
+        org_events = [e for e in event_org_list.get(ao_id, []) if e.event.start_date <= week_end]
+        if not org_events:
+            continue
+        if settings.unfilled_only and not any(_is_open(e) for e in org_events):
+            continue
+        org_record = org_events[0].org
+        period = "the week" if settings.weeks == 1 else "the next two weeks"
+        blocks = [
+            SectionBlock(
+                label=f"*Hello HIMs of {org_record.name}! Here is your Q lineup for {period}*"
+            ).as_form_field(),
+            DividerBlock().as_form_field(),
+        ]
+        blocks.extend(build_lineup_blocks(org_events, org_record))
+        slack_settings = per_ao_regions[org_record.parent_id]
+        try:
+            send_q_lineup_message(org_record, blocks, slack_settings, start_of_next_week, week_end)
+        except Exception as e:
+            print(f"Error sending Q lineup for AO {org_record.id}: {type(e).__name__}")
+            failed_team_ids.add(slack_settings.team_id)
+
+    for region_id, slack_settings in combined_regions.items():
+        region_record = DbManager.get(Org, region_id)
+        blocks: List[dict] = [
+            SectionBlock(
+                label=f"*Hello HIMs of {region_record.name}! Here are your Q lineups for the week*\n\n"
+            ).as_form_field()
+        ]
+        for org_events in event_org_list.values():
+            org_record = org_events[0].org
+            org_events = [e for e in org_events if e.event.start_date <= end_of_next_week]
+            if org_record.parent_id == region_id and org_events:
+                blocks.extend(
+                    [
+                        SectionBlock(label=f"*{org_record.name}:*").as_form_field(),
+                        DividerBlock().as_form_field(),
+                    ]
+                )
+                blocks.extend(build_lineup_blocks(org_events, org_record))
+        try:
+            send_q_lineup_message(region_record, blocks, slack_settings, start_of_next_week, end_of_next_week)
+        except Exception as e:
+            print(f"Error sending Q lineup for region {region_record.id}: {type(e).__name__}")
+            failed_team_ids.add(slack_settings.team_id)
 
     if failed_team_ids:
         raise RuntimeError(f"Q lineups skipped for {len(failed_team_ids)} workspace(s)")
+
+
+def _is_open(item: PreblastItem) -> bool:
+    """An event still looking for a Q: none signed up, and not closed."""
+    return not item.q_name and item.event.series_exception != Series_Exception.closed
 
 
 def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
@@ -260,6 +268,7 @@ def send_q_lineup_message(
             channel_id = slack_settings.send_q_lineups_channel
         else:
             channel_id = None
+        posted_ts = None
         for attempt in range(2):
             try:
                 if channel_id:
@@ -279,9 +288,7 @@ def send_q_lineup_message(
                             blocks=blocks,
                             metadata=metadata,
                         )
-                        org.meta = org.meta or {}
-                        org.meta["q_lineup_ts"] = resp["ts"]
-                        DbManager.update_record(Org, org.id, {Org.meta: org.meta})
+                        posted_ts = resp["ts"]
                 break  # successfully sent, break out of retry loop
             except Exception as e:
                 context = {"team_id": slack_settings.team_id, "org_id": org.id}
@@ -297,6 +304,28 @@ def send_q_lineup_message(
                 else:
                     log_error_event(logging.getLogger(__name__), "slack.q_lineups.send_failed", e, **context)
                     break  # ran out of tries, break out of retry loop
+        if posted_ts:
+            # Outside the retry loop: a failed save must not post the lineup a second time.
+            try:
+                _record_lineup_ts(org.id, posted_ts)
+            except Exception as e:
+                log_error_event(
+                    logging.getLogger(__name__),
+                    "slack.q_lineups.record_ts_failed",
+                    e,
+                    team_id=slack_settings.team_id,
+                    org_id=org.id,
+                )
+
+
+def _record_lineup_ts(org_id: int, ts: str) -> None:
+    """Merge ``q_lineup_ts`` into the org's current ``meta`` row, leaving every other key as stored now."""
+    with session_scope() as session:
+        session.execute(
+            update(Org)
+            .where(Org.id == org_id)
+            .values(meta=func.coalesce(Org.meta, cast({}, JSONB)).op("||")(func.jsonb_build_object("q_lineup_ts", ts)))
+        )
 
 
 def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):

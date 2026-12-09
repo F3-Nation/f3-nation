@@ -3,13 +3,16 @@ import json
 from logging import Logger
 
 import requests
-from slack_sdk.models.blocks import InputBlock, SectionBlock
-from slack_sdk.models.blocks.basic_components import ConfirmObject, PlainTextObject
+from slack_sdk.models.blocks import ContextBlock, DividerBlock, InputBlock, SectionBlock
+from slack_sdk.models.blocks.basic_components import ConfirmObject, MarkdownTextObject, PlainTextObject
 from slack_sdk.models.blocks.block_elements import (
     ChannelSelectElement,
+    CheckboxesElement,
     FileInputElement,
     PlainTextInputElement,
+    RadioButtonsElement,
     StaticSelectElement,
+    TimePickerElement,
 )
 from slack_sdk.web import WebClient
 
@@ -20,6 +23,7 @@ from application.location.service import LocationService
 from infrastructure.api_client import get_api_ao_repository, get_api_location_repository
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form
+from utilities.constants import AO_SKIP_MONTHLY_SUMMARY_META_KEY
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
     MapUpdateData,
@@ -29,6 +33,12 @@ from utilities.helper_functions import (
     sort_by_name,
     trigger_map_revalidation,
     upload_files_to_storage,
+)
+from utilities.q_lineup_settings import (
+    AO_META_KEY,
+    ao_own_settings,
+    region_lineup_settings,
+    region_posts_per_ao,
 )
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options, image_or_link_block
@@ -69,9 +79,14 @@ class AoViews:
         return form
 
     @staticmethod
-    def build_edit_ao_modal(ao: AoData, locations: list[LocationData]) -> SdkBlockView:
-        """Return the add-AO form pre-filled with *ao*'s existing data."""
+    def build_edit_ao_modal(
+        ao: AoData, locations: list[LocationData], region: SlackSettings | None = None
+    ) -> SdkBlockView:
+        """Return the add-AO form pre-filled with *ao*'s existing data, plus its Q lineup and report settings."""
         form = AoViews.build_add_ao_modal(locations)
+        region = region or SlackSettings(team_id="")
+        form.blocks.extend(_ao_settings_blocks(region))
+        form.set_initial_values(_ao_settings_initial_values(ao.meta, region))
 
         slack_id = safe_get(ao.meta, "slack_channel_id") if ao.meta else None
         initial_values: dict = {actions.CALENDAR_ADD_AO_NAME: ao.name}
@@ -116,6 +131,150 @@ class AoViews:
             for a in aos
         ]
         return SdkBlockView(blocks=blocks)
+
+
+REGION_SETTINGS = "region"
+CUSTOM_SETTINGS = "custom"
+SKIP = "skip"
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _yes_no(action_id: str) -> RadioButtonsElement:
+    return RadioButtonsElement(action_id=action_id, options=as_selector_options(["Yes", "No"], ["yes", "no"]))
+
+
+def _ao_settings_blocks(region: SlackSettings) -> list:
+    """The Edit AO form's Q lineup and monthly summary inputs."""
+    blocks: list = [
+        DividerBlock(),
+        SectionBlock(text=MarkdownTextObject(text="*Q Lineups*"), block_id="ao-q-lineup-header"),
+    ]
+    if not region_posts_per_ao(region):
+        blocks.append(
+            ContextBlock(
+                block_id="ao-q-lineup-not-per-ao",
+                elements=[
+                    MarkdownTextObject(
+                        text=(
+                            ":warning: These settings only take effect when the region's Calendar Settings "
+                            "send Q Lineups One Per AO."
+                        )
+                    )
+                ],
+            )
+        )
+    custom_only = "Used only when this AO uses its own settings."
+    blocks.extend(
+        [
+            InputBlock(
+                label="Q Lineup settings for this AO",
+                block_id=actions.CALENDAR_ADD_AO_Q_LINEUP_MODE,
+                element=RadioButtonsElement(
+                    action_id=actions.CALENDAR_ADD_AO_Q_LINEUP_MODE,
+                    options=as_selector_options(
+                        ["Use the region's settings", "Use this AO's own settings"],
+                        [REGION_SETTINGS, CUSTOM_SETTINGS],
+                    ),
+                ),
+                optional=False,
+            ),
+            InputBlock(
+                label="Send Q Lineups for this AO",
+                block_id=actions.CALENDAR_ADD_AO_Q_LINEUP_SEND,
+                element=_yes_no(actions.CALENDAR_ADD_AO_Q_LINEUP_SEND),
+                optional=True,
+                hint=custom_only,
+            ),
+            InputBlock(
+                label="Q Lineup Day",
+                block_id=actions.CALENDAR_ADD_AO_Q_LINEUP_DAY,
+                element=StaticSelectElement(
+                    action_id=actions.CALENDAR_ADD_AO_Q_LINEUP_DAY,
+                    options=as_selector_options(WEEKDAYS, [str(day) for day in range(7)]),
+                ),
+                optional=True,
+                hint=custom_only,
+            ),
+            InputBlock(
+                label="Q Lineup Time (CST)",
+                block_id=actions.CALENDAR_ADD_AO_Q_LINEUP_TIME,
+                element=TimePickerElement(action_id=actions.CALENDAR_ADD_AO_Q_LINEUP_TIME),
+                optional=True,
+                hint=f"{custom_only} Lineups post on the hour.",
+            ),
+            InputBlock(
+                label="Only post when a Q slot is open",
+                block_id=actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY,
+                element=_yes_no(actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY),
+                optional=True,
+                hint=f"{custom_only} Skips the lineup when every event in it already has a Q.",
+            ),
+            InputBlock(
+                label="Weeks to show",
+                block_id=actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS,
+                element=RadioButtonsElement(
+                    action_id=actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS,
+                    options=as_selector_options(["1 Week", "2 Weeks"], ["1", "2"]),
+                ),
+                optional=True,
+                hint=custom_only,
+            ),
+            DividerBlock(),
+            InputBlock(
+                label="Monthly Summary",
+                block_id=actions.CALENDAR_ADD_AO_MONTHLY_SUMMARY,
+                element=CheckboxesElement(
+                    action_id=actions.CALENDAR_ADD_AO_MONTHLY_SUMMARY,
+                    options=as_selector_options(["Do not post the monthly summary to this AO's channel"], [SKIP]),
+                ),
+                optional=True,
+            ),
+        ]
+    )
+    return blocks
+
+
+def _ao_settings_initial_values(ao_meta: dict | None, region: SlackSettings) -> dict:
+    """The AO's own settings, with any it hasn't set taken from the region."""
+    base = region_lineup_settings(region)
+    own = ao_own_settings(ao_meta) or {}
+
+    def own_or(key, default):
+        return default if own.get(key) is None else own[key]
+
+    return {
+        actions.CALENDAR_ADD_AO_Q_LINEUP_MODE: CUSTOM_SETTINGS
+        if ao_own_settings(ao_meta) is not None
+        else REGION_SETTINGS,
+        actions.CALENDAR_ADD_AO_Q_LINEUP_SEND: "yes" if own_or("send", True) else "no",
+        actions.CALENDAR_ADD_AO_Q_LINEUP_DAY: str(own_or("day", base.day)),
+        actions.CALENDAR_ADD_AO_Q_LINEUP_TIME: f"{own_or('hour_cst', base.hour_cst):02d}:00",
+        actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY: "yes" if own_or("unfilled_only", base.unfilled_only) else "no",
+        actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS: str(own_or("weeks", base.weeks)),
+        actions.CALENDAR_ADD_AO_MONTHLY_SUMMARY: [SKIP] if safe_get(ao_meta, AO_SKIP_MONTHLY_SUMMARY_META_KEY) else [],
+    }
+
+
+def _ao_settings_meta_updates(form_data: dict) -> dict | None:
+    """The ``meta`` changes the Edit AO form's settings ask for; None when the form didn't include them."""
+    if actions.CALENDAR_ADD_AO_Q_LINEUP_MODE not in form_data:
+        return None
+    q_lineup = None
+    if form_data[actions.CALENDAR_ADD_AO_Q_LINEUP_MODE] == CUSTOM_SETTINGS:
+        time = form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_TIME)
+        send = form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_SEND)
+        unfilled_only = form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY)
+        q_lineup = {
+            "send": None if send is None else send == "yes",
+            "day": safe_convert(form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_DAY), int),
+            "hour_cst": safe_convert(time.split(":")[0], int) if time else None,
+            "unfilled_only": None if unfilled_only is None else unfilled_only == "yes",
+            "weeks": safe_convert(form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS), int),
+        }
+        # A field left blank falls back to the region's value.
+        q_lineup = {key: value for key, value in q_lineup.items() if value is not None}
+    skip_summary = SKIP in (form_data.get(actions.CALENDAR_ADD_AO_MONTHLY_SUMMARY) or [])
+    return {AO_META_KEY: q_lineup, AO_SKIP_MONTHLY_SUMMARY_META_KEY: True if skip_summary else None}
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +339,7 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
             description=description,
             slack_channel_id=slack_channel_id,
             default_location_id=default_location_id,
+            meta_updates=_ao_settings_meta_updates(form_data),
         )
         map_action = "map.updated"
         org_id = ao_id
@@ -254,7 +414,7 @@ def build_ao_add_form(
     locations.sort(key=sort_by_name(lambda x: x.name))
 
     if edit_ao:
-        form = AoViews.build_edit_ao_modal(edit_ao, locations)
+        form = AoViews.build_edit_ao_modal(edit_ao, locations, region_record)
         if edit_ao.logo_url:
             try:
                 if requests.head(edit_ao.logo_url).status_code == 200:

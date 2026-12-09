@@ -17,6 +17,8 @@ CALENDAR_CONFIG_Q_LINEUP_METHOD = "calendar_config_q_lineup_method"
 CALENDAR_CONFIG_Q_LINEUP_CHANNEL = "calendar_config_q_lineup_channel"
 CALENDAR_CONFIG_Q_LINEUP_DAY = "calendar_config_q_lineup_day"
 CALENDAR_CONFIG_Q_LINEUP_TIME = "calendar_config_q_lineup_time"
+CALENDAR_CONFIG_Q_LINEUP_UNFILLED_ONLY = "calendar_config_q_lineup_unfilled_only"
+CALENDAR_CONFIG_Q_LINEUP_WEEKS = "calendar_config_q_lineup_weeks"
 CALENDAR_CONFIG_GROUP_BY_OPTION = "calendar_config_group_by_option"
 CALENDAR_CONFIG_OPEN_EVENT_COLOR = "calendar_config_open_event_color"
 CALENDAR_CONFIG_SPECIAL_DAYS_OUT = "calendar_config_special_days_out"
@@ -56,6 +58,8 @@ def build_calendar_general_config_form(
             CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL: region_record.q_image_posting_channel,
             CALENDAR_CONFIG_Q_LINEUP_DAY: safe_convert(region_record.send_q_lineups_day, str) or "6",
             CALENDAR_CONFIG_Q_LINEUP_TIME: q_lineups_time,
+            CALENDAR_CONFIG_Q_LINEUP_UNFILLED_ONLY: "yes" if region_record.send_q_lineups_unfilled_only else "no",
+            CALENDAR_CONFIG_Q_LINEUP_WEEKS: safe_convert(region_record.send_q_lineups_weeks, str) or "1",
             CALENDAR_CONFIG_SPECIAL_DAYS_OUT: region_record.calendar_config_special_days_out,
             CALENDAR_CONFIG_WEEKS_SHOWN: safe_convert(region_record.calendar_weeks_shown, str) or "2",
         }
@@ -86,6 +90,8 @@ def handle_calendar_config_general(
     region_record.send_q_lineups_hour_cst = (
         safe_convert(send_q_lineups_time.split(":")[0], int) if send_q_lineups_time else 17
     )
+    region_record.send_q_lineups_unfilled_only = safe_get(values, CALENDAR_CONFIG_Q_LINEUP_UNFILLED_ONLY) == "yes"
+    region_record.send_q_lineups_weeks = safe_convert(safe_get(values, CALENDAR_CONFIG_Q_LINEUP_WEEKS), int) or 1
     region_record.calendar_config_special_days_out = safe_convert(
         safe_get(values, CALENDAR_CONFIG_SPECIAL_DAYS_OUT), int
     )
@@ -149,6 +155,32 @@ CALENDAR_CONFIG_GENERAL_FORM = orm.BlockView(
             element=orm.TimepickerElement(initial_value="17:00"),
             optional=False,
             hint="These settings only applies if 'Send Q Lineups' is set to 'Yes'.",
+        ),
+        orm.InputBlock(
+            label="Only post AO lineups with an open Q slot",
+            action=CALENDAR_CONFIG_Q_LINEUP_UNFILLED_ONLY,
+            element=orm.RadioButtonsElement(
+                options=orm.as_selector_options(
+                    names=["Yes", "No"],
+                    values=["yes", "no"],
+                ),
+                initial_value="no",
+            ),
+            optional=False,
+            hint="Only for 'One Per AO': skips an AO's lineup when every event in it already has a Q. Each AO can change this in its own settings.",  # noqa
+        ),
+        orm.InputBlock(
+            label="Weeks in each AO lineup",
+            action=CALENDAR_CONFIG_Q_LINEUP_WEEKS,
+            element=orm.RadioButtonsElement(
+                options=orm.as_selector_options(
+                    names=["1 Week", "2 Weeks"],
+                    values=["1", "2"],
+                ),
+                initial_value="1",
+            ),
+            optional=False,
+            hint="Only for 'One Per AO'. Each AO can change this in its own settings.",
         ),
         orm.DividerBlock(),
         orm.InputBlock(

@@ -40,6 +40,7 @@ def query_data(monkeypatch):
             Column("parent_id", Integer),
             Column("name", String),
             Column("meta", JSON),
+            Column("is_active", Boolean),
         ),
         "EventInstance": Table(
             "event_instances",
@@ -136,7 +137,7 @@ def query_data(monkeypatch):
     session.add_all(
         [
             models["Org"](id=100, name="Synthetic Region"),
-            models["Org"](id=10, parent_id=100, name="Synthetic AO", meta={"slack_channel_id": "C_AO"}),
+            models["Org"](id=10, parent_id=100, name="Synthetic AO", meta={"slack_channel_id": "C_AO"}, is_active=True),
             models["EventInstance"](
                 id=1,
                 org_id=10,
@@ -312,10 +313,21 @@ def test_queries_preserve_two_event_types_after_identity_selection(query_data, m
     ]
 
 
+def _serve_lineup_records(query_data, monkeypatch):
+    """Answer the lineup job's Slack space and AO lookups from the test database."""
+    models = query_data.models
+    spaces = query_data.session.query(models.SlackSpace).all()
+    aos = query_data.session.query(models.Org).filter(models.Org.parent_id.isnot(None)).all()
+    monkeypatch.setattr(
+        q_lineups.DbManager,
+        "find_records",
+        lambda cls, *args, **kwargs: spaces if cls is q_lineups.SlackSpace else aos,
+    )
+
+
 def test_lineup_sends_one_entry_with_selected_name_and_avatar(query_data, monkeypatch):
     add_identities(query_data, {}, {"id": 11, "slack_id": "U_OLDER", "slack_updated": 100})
-    spaces = query_data.session.query(query_data.models.SlackSpace).all()
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: spaces)
+    _serve_lineup_records(query_data, monkeypatch)
     send = Mock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
 
@@ -486,8 +498,7 @@ def test_lineup_disabled_region_sends_nothing(query_data, monkeypatch):
         {"settings": {**query_data.settings, "send_q_lineups": False}}
     )
     query_data.session.commit()
-    spaces = query_data.session.query(query_data.models.SlackSpace).all()
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: spaces)
+    _serve_lineup_records(query_data, monkeypatch)
     send = Mock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
 

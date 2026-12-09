@@ -282,6 +282,11 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-q-lineups.md",
+      "description": "Feature spec: weekly Q lineups, per-AO lineup settings and the AO monthly summary opt-out. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]

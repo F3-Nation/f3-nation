@@ -1,0 +1,231 @@
+"""Which lineups the hourly job posts, and what each covers, for regions sending one lineup per AO."""
+
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+import pytz
+from f3_data_models.models import Org, Series_Exception, SlackSpace
+
+from scripts import q_lineups
+
+CST = pytz.timezone("US/Central")
+REGION_ID = 1
+# Saturday 2026-11-28; next week runs Monday 11-30 to Sunday 12-06.
+SATURDAY_5PM = CST.localize(datetime(2026, 11, 28, 17))
+NEXT_MONDAY = date(2026, 11, 30)
+
+
+def _region_settings(**overrides):
+    settings = {
+        "team_id": "T1",
+        "org_id": REGION_ID,
+        "send_q_lineups": True,
+        "send_q_lineups_method": "yes_per_ao",
+        "send_q_lineups_day": 5,
+        "send_q_lineups_hour_cst": 17,
+    }
+    settings.update(overrides)
+    return settings
+
+
+def _ao(ao_id, q_lineup=None):
+    meta = {"slack_channel_id": f"C{ao_id}"}
+    if q_lineup is not None:
+        meta["q_lineup"] = q_lineup
+    return SimpleNamespace(id=ao_id, name=f"AO {ao_id}", parent_id=REGION_ID, meta=meta, is_active=True)
+
+
+def _event(ao, event_id, start_date, q_name="Synthetic Q", closed=False):
+    return SimpleNamespace(
+        event=SimpleNamespace(
+            id=event_id,
+            start_date=start_date,
+            start_time="0530",
+            series_exception=Series_Exception.closed if closed else None,
+        ),
+        event_type=SimpleNamespace(name="Bootcamp"),
+        org=ao,
+        q_name=q_name,
+        q_avatar_url=None,
+        slack_avatar_url=None,
+    )
+
+
+@pytest.fixture
+def lineup_job(monkeypatch):
+    """Runs `send_lineups` against the given settings, AOs and events; returns the lineups it posted."""
+
+    def run(region_settings, aos, events, now=SATURDAY_5PM, force=False):
+        region = SimpleNamespace(id=REGION_ID, name="Region", meta={}, parent_id=None)
+
+        class FakeDb:
+            @staticmethod
+            def find_records(cls, filters):
+                if cls is SlackSpace:
+                    return [SimpleNamespace(settings=region_settings)]
+                if cls is Org:
+                    return aos
+                raise AssertionError(f"unexpected find_records({cls})")
+
+            @staticmethod
+            def get(cls, record_id):
+                assert (cls, record_id) == (Org, REGION_ID)
+                return region
+
+        class FakeEvents:
+            def __init__(self):
+                self.items = []
+
+            def pull_data(self, filters):
+                self.items = list(events)
+
+        posted = []
+
+        def record_post(org, blocks, slack_settings, week_start=None, week_end=None, **_kwargs):
+            event_ids = [
+                block["accessory"]["value"] for block in blocks if block.get("accessory", {}).get("type") == "button"
+            ]
+            posted.append(
+                {
+                    "org_id": org.id,
+                    "week_start": week_start,
+                    "week_end": week_end,
+                    "header": blocks[0]["text"]["text"],
+                    "open_event_ids": event_ids,
+                }
+            )
+
+        monkeypatch.setattr(q_lineups, "DbManager", FakeDb)
+        monkeypatch.setattr(q_lineups, "PreblastList", FakeEvents)
+        monkeypatch.setattr(q_lineups, "send_q_lineup_message", record_post)
+        q_lineups.send_lineups(force=force, now=now)
+        return posted
+
+    return run
+
+
+def test_an_ao_without_its_own_settings_posts_on_the_region_schedule_for_one_week(lineup_job):
+    ao = _ao(10)
+    events = [_event(ao, 1, NEXT_MONDAY), _event(ao, 2, NEXT_MONDAY + timedelta(days=7))]
+
+    posted = lineup_job(_region_settings(), [ao], events)
+
+    assert [(p["org_id"], p["week_start"], p["week_end"]) for p in posted] == [(10, NEXT_MONDAY, date(2026, 12, 6))]
+    assert posted[0]["header"] == "*Hello HIMs of AO 10! Here is your Q lineup for the week*"
+
+
+def test_an_ao_with_its_own_day_and_hour_posts_then_and_not_on_the_region_schedule(lineup_job):
+    region_schedule_ao = _ao(10)
+    own_schedule_ao = _ao(20, q_lineup={"send": True, "day": 0, "hour_cst": 5})
+    events = [_event(region_schedule_ao, 1, NEXT_MONDAY), _event(own_schedule_ao, 2, NEXT_MONDAY)]
+    aos = [region_schedule_ao, own_schedule_ao]
+
+    on_region_schedule = lineup_job(_region_settings(), aos, events)
+    # A Monday run announces the week that starts the following Monday.
+    monday_5am = CST.localize(datetime(2026, 11, 23, 5))
+    on_own_schedule = lineup_job(_region_settings(), aos, events, now=monday_5am)
+
+    assert [p["org_id"] for p in on_region_schedule] == [10]
+    assert [(p["org_id"], p["week_start"]) for p in on_own_schedule] == [(20, NEXT_MONDAY)]
+
+
+def test_an_ao_that_turned_lineups_off_gets_none_even_when_an_admin_forces_a_run(lineup_job):
+    opted_out = _ao(10, q_lineup={"send": False})
+    other = _ao(20)
+    events = [_event(opted_out, 1, NEXT_MONDAY), _event(other, 2, NEXT_MONDAY)]
+
+    posted = lineup_job(
+        _region_settings(), [opted_out, other], events, now=SATURDAY_5PM + timedelta(hours=3), force=True
+    )
+
+    assert [p["org_id"] for p in posted] == [20]
+
+
+def test_a_region_that_does_not_send_lineups_overrules_an_ao_that_turned_them_on(lineup_job):
+    ao = _ao(10, q_lineup={"send": True})
+
+    posted = lineup_job(_region_settings(send_q_lineups=False), [ao], [_event(ao, 1, NEXT_MONDAY)])
+
+    assert posted == []
+
+
+def test_two_weeks_covers_both_weeks_and_says_so(lineup_job):
+    ao = _ao(10)
+    events = [
+        _event(ao, 1, NEXT_MONDAY, q_name=None),
+        _event(ao, 2, NEXT_MONDAY + timedelta(days=13), q_name=None),
+        _event(ao, 3, NEXT_MONDAY + timedelta(days=14), q_name=None),
+    ]
+
+    posted = lineup_job(_region_settings(send_q_lineups_weeks=2), [ao], events)
+
+    assert [(p["week_start"], p["week_end"], p["open_event_ids"]) for p in posted] == [
+        (NEXT_MONDAY, date(2026, 12, 13), ["1", "2"])
+    ]
+    assert posted[0]["header"] == "*Hello HIMs of AO 10! Here is your Q lineup for the next two weeks*"
+
+
+def test_an_ao_can_show_one_week_when_the_region_shows_two(lineup_job):
+    ao = _ao(10, q_lineup={"send": True, "weeks": 1})
+
+    posted = lineup_job(_region_settings(send_q_lineups_weeks=2), [ao], [_event(ao, 1, NEXT_MONDAY)])
+
+    assert [p["week_end"] for p in posted] == [date(2026, 12, 6)]
+
+
+def test_open_slots_only_skips_aos_whose_every_open_event_has_a_q(lineup_job):
+    covered = _ao(10)
+    has_open_slot = _ao(20)
+    closed_only = _ao(30)
+    events = [
+        _event(covered, 1, NEXT_MONDAY),
+        _event(has_open_slot, 2, NEXT_MONDAY),
+        _event(has_open_slot, 3, NEXT_MONDAY + timedelta(days=2), q_name=None),
+        _event(closed_only, 4, NEXT_MONDAY, q_name=None, closed=True),
+    ]
+
+    posted = lineup_job(
+        _region_settings(send_q_lineups_unfilled_only=True), [covered, has_open_slot, closed_only], events
+    )
+
+    assert [p["org_id"] for p in posted] == [20]
+
+
+def test_an_ao_can_post_every_lineup_when_the_region_posts_only_open_ones(lineup_job):
+    covered = _ao(10, q_lineup={"send": True, "unfilled_only": False})
+
+    posted = lineup_job(
+        _region_settings(send_q_lineups_unfilled_only=True), [covered], [_event(covered, 1, NEXT_MONDAY)]
+    )
+
+    assert [p["org_id"] for p in posted] == [10]
+
+
+def test_a_region_scheduled_for_monday_midnight_posts_then(lineup_job):
+    ao = _ao(10)
+    monday_midnight = CST.localize(datetime(2026, 11, 23, 0))
+
+    posted = lineup_job(
+        _region_settings(send_q_lineups_day=0, send_q_lineups_hour_cst=0),
+        [ao],
+        [_event(ao, 1, NEXT_MONDAY)],
+        now=monday_midnight,
+    )
+
+    assert [p["org_id"] for p in posted] == [10]
+
+
+def test_a_combined_lineup_ignores_the_per_ao_options(lineup_job):
+    covered = _ao(10, q_lineup={"send": False})
+    events = [_event(covered, 1, NEXT_MONDAY), _event(covered, 2, NEXT_MONDAY + timedelta(days=7))]
+
+    posted = lineup_job(
+        _region_settings(
+            send_q_lineups_method="yes_for_all", send_q_lineups_unfilled_only=True, send_q_lineups_weeks=2
+        ),
+        [covered],
+        events,
+    )
+
+    assert [(p["org_id"], p["week_end"]) for p in posted] == [(REGION_ID, date(2026, 12, 6))]

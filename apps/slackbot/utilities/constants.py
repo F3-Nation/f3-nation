@@ -411,3 +411,6 @@ WEEK_SCHEDULE_LABELS = {
     "next": "Next week's schedule",
     "third": "In two weeks' schedule",
 }
+
+# AO `orgs.meta` key: True when the AO turned off the monthly summary post to its channel.
+AO_SKIP_MONTHLY_SUMMARY_META_KEY = "skip_monthly_summary"

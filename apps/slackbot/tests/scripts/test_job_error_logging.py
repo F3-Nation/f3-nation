@@ -125,19 +125,19 @@ def test_failed_backblast_dismiss_message_update_logs_privately_and_keeps_dismis
 
 @pytest.fixture
 def lineup(monkeypatch):
-    """`send_q_lineup_message` for one region posting to C123, returning (client, org, update_record, send)."""
+    """`send_q_lineup_message` for one region posting to C123, returning (client, org, record_ts, send)."""
     client = MagicMock()
     monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda *args, **kwargs: client)
-    update = MagicMock()
-    monkeypatch.setattr(q_lineups.DbManager, "update_record", update)
+    record_ts = MagicMock()
+    monkeypatch.setattr(q_lineups, "_record_lineup_ts", record_ts)
     org = SimpleNamespace(id=21, name="Region", meta={})
     settings = SlackSettings(team_id="T123", send_q_lineups_method="yes_for_all", send_q_lineups_channel="C123")
-    return client, org, update, lambda: q_lineups.send_q_lineup_message(org, [], settings)
+    return client, org, record_ts, lambda: q_lineups.send_q_lineup_message(org, [], settings)
 
 
 @pytest.mark.parametrize("make_error", ERRORS)
 def test_failed_lineup_send_logs_privately_then_joins_and_resends(lineup, caplog, capsys, make_error):
-    client, org, update, send = lineup
+    client, org, record_ts, send = lineup
     client.chat_postMessage.side_effect = [make_error(), {"ts": "1700000000.000200"}]
 
     send()
@@ -148,11 +148,11 @@ def test_failed_lineup_send_logs_privately_then_joins_and_resends(lineup, caplog
     assert not log_privacy.error_events(caplog, "slack.q_lineups.send_failed_retrying")
     assert not log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
     client.conversations_join.assert_called_once_with(channel="C123")
-    assert org.meta == {"q_lineup_ts": "1700000000.000200"}
+    record_ts.assert_called_once_with(21, "1700000000.000200")
 
 
 def test_failed_lineup_resend_logs_privately_and_stops(lineup, caplog, capsys):
-    client, org, update, send = lineup
+    client, org, record_ts, send = lineup
     client.chat_postMessage.side_effect = [log_privacy.slack_error("not_in_channel"), log_privacy.database_error()]
 
     send()
@@ -163,7 +163,21 @@ def test_failed_lineup_resend_logs_privately_and_stops(lineup, caplog, capsys):
     (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
     assert (failed.json_fields["org_id"], failed.json_fields["error_type"]) == (21, "StatementError")
     assert client.chat_postMessage.call_count == 2
-    update.assert_not_called()
+    record_ts.assert_not_called()
+
+
+def test_lineup_whose_ts_cannot_be_saved_is_posted_once_and_logged(lineup, caplog, capsys):
+    client, org, record_ts, send = lineup
+    client.chat_postMessage.return_value = {"ts": "1700000000.000200"}
+    record_ts.side_effect = log_privacy.database_error()
+
+    send()
+
+    log_privacy.assert_private(caplog, capsys)
+    client.chat_postMessage.assert_called_once()
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.record_ts_failed")
+    assert (failed.json_fields["org_id"], failed.json_fields["error_type"]) == (21, "StatementError")
+    assert not log_privacy.error_events(caplog, "slack.q_lineups.send_failed_retrying", level=logging.WARNING)
 
 
 @pytest.mark.parametrize("make_error", ERRORS)
