@@ -70,6 +70,7 @@ def query_data(monkeypatch):
             Column("user_id", Integer),
             Column("created", DateTime),
             Column("attendance_type", Enum(Attendance_Type), default=Attendance_Type.pax),
+            Column("is_planned", Boolean, default=True),
         ),
         "User": Table(
             "users",
@@ -515,21 +516,35 @@ def test_automatic_preblast_all_option_preserves_open_q_event(query_data, monkey
 
 
 @pytest.mark.parametrize(
-    "has_q,q_f3_name,preblast,sent",
+    "has_q,attendance,q_f3_name,preblast,sent",
     [
-        (True, "Synthetic F3 Q", None, False),
-        (True, None, None, False),
-        (False, None, None, True),
-        (True, "Synthetic F3 Q", "The Q's own preblast", True),
+        (True, {}, "Synthetic F3 Q", {}, False),
+        (True, {}, None, {}, False),
+        (True, {"attendance_type": Attendance_Type.co_q}, "Synthetic F3 Q", {}, False),
+        (True, {"is_planned": False}, "Synthetic F3 Q", {}, True),
+        (False, {}, None, {}, True),
+        (True, {}, "Synthetic F3 Q", {"preblast": "The Q's own preblast"}, True),
+        (True, {}, "Synthetic F3 Q", {"preblast_rich": {"type": "rich_text", "elements": []}}, True),
     ],
-    ids=["q-without-preblast", "q-without-f3-name", "no-q", "q-scheduled-preblast"],
+    ids=[
+        "q-without-preblast",
+        "q-without-f3-name",
+        "co-q-only",
+        "only-actual-q-attendance",
+        "no-q",
+        "q-scheduled-preblast",
+        "q-scheduled-rich-text-preblast",
+    ],
 )
 def test_automatic_preblast_no_q_only_option_sends_only_for_open_q_or_scheduled_preblast(
-    query_data, monkeypatch, has_q, q_f3_name, preblast, sent
+    query_data, monkeypatch, has_q, attendance, q_f3_name, preblast, sent
 ):
     add_identities(query_data, {}, {"id": 11})
     query_data.session.query(query_data.models.User).filter_by(id=1).update({"f3_name": q_f3_name})
-    query_data.session.query(query_data.models.EventInstance).update({"preblast": preblast})
+    if attendance:
+        query_data.session.query(query_data.models.Attendance).update(attendance)
+    if preblast:
+        query_data.session.query(query_data.models.EventInstance).update(preblast)
     query_data.session.query(query_data.models.SlackSpace).update(
         {"settings": {**query_data.settings, "automated_preblast_option": "no_q_only"}}
     )

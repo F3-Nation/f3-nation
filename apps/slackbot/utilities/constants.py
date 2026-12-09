@@ -68,7 +68,8 @@ FILE_BUCKET_PREFIX = os.environ.get("FILE_BUCKET_PREFIX", "f3nation")
 # Stored values of a region's "Automated Preblast Options" setting (`automated_preblast_option`).
 AUTOMATED_PREBLAST_Q_ONLY = "q_only"
 AUTOMATED_PREBLAST_ALWAYS = "always"
-# Sends the automated preblast only for events nobody has signed up to Q; a preblast the Q scheduled still goes out.
+# Sends the automated preblast only for events nobody has signed up to lead (as Q or Co-Q); a preblast the Q
+# scheduled still goes out.
 AUTOMATED_PREBLAST_NO_Q_ONLY = "no_q_only"
 AUTOMATED_PREBLAST_DISABLE = "disable"
 

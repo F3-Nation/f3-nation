@@ -6,7 +6,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List
 
 import pytz
 from f3_data_models.models import (
@@ -45,8 +45,8 @@ class PreblastItem:
     slack_user_id: str
     q_avatar_url: str
     slack_settings: SlackSettings
-    # Set whenever someone signed up to Q, even when their user has no F3 name (so q_name is None).
-    q_user_id: Optional[int] = None
+    # Whether anyone is signed up to lead (Q or Co-Q), as the posted preblast's Q line counts them, F3 name or not.
+    has_planned_leader: bool = False
 
 
 @dataclass
@@ -91,7 +91,14 @@ class PreblastList:
                 SelectedSlackUser.slack_id,
                 User.avatar_url.label("q_avatar_url"),
                 SlackSpace.settings,
-                firstq_subquery.c.user_id.label("q_user_id"),
+                select(Attendance.id)
+                .where(
+                    Attendance.event_instance_id == EventInstance.id,
+                    Attendance.is_planned.is_(True),
+                    Attendance.attendance_type.in_(constants.LEADER_ATTENDANCE_TYPES),
+                )
+                .exists()
+                .label("has_planned_leader"),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -127,7 +134,7 @@ class PreblastList:
                 slack_user_id=r[5],
                 q_avatar_url=r[6],
                 slack_settings=SlackSettings(**r[7]),
-                q_user_id=r[8],
+                has_planned_leader=bool(r[8]),
             )
             for r in records
         ]
@@ -176,11 +183,10 @@ def send_automated_preblasts(force: bool = False):
         # Respect option semantics around Q assignment
         if automated_option == constants.AUTOMATED_PREBLAST_Q_ONLY and not preblast.q_name:
             continue
-        # A Q's own scheduled preblast (its text is set) still goes out; only the automated one is held back.
         if (
             automated_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
-            and preblast.q_user_id is not None
-            and not preblast.event.preblast
+            and preblast.has_planned_leader
+            and not (preblast.event.preblast or preblast.event.preblast_rich)
         ):
             continue
 
