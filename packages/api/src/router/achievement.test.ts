@@ -530,7 +530,9 @@ describe("Achievement Router", () => {
         await gate;
       });
       try {
-        await deactivated;
+        // `deactivating` settles first only if its setup failed, so that failure
+        // surfaces here instead of as a test timeout.
+        await Promise.race([deactivated, deactivating]);
         const outcome = createTestClient()
           .achievement.crupdate({ name, specificOrgId: region.id })
           .then(
@@ -545,7 +547,7 @@ describe("Achievement Router", () => {
         expect(await achievementsNamed(name)).toEqual([]);
       } finally {
         release();
-        await deactivating;
+        await deactivating.catch(() => undefined);
       }
     });
 
@@ -892,7 +894,9 @@ describe("Achievement Router", () => {
           .where(eq(schema.achievements.id, row.id));
       });
       try {
-        await held;
+        // `removing` settles first only if its setup failed, so that failure
+        // surfaces here instead of as a test timeout.
+        await Promise.race([held, removing]);
         const outcome = createTestClient()
           .achievement.crupdate({ id: row.id, name: "Too late" })
           .then(
@@ -907,7 +911,7 @@ describe("Achievement Router", () => {
         expect(await readAchievement(row.id)).toBeUndefined();
       } finally {
         release();
-        await removing;
+        await removing.catch(() => undefined);
       }
     });
 
@@ -941,7 +945,9 @@ describe("Achievement Router", () => {
         await gate;
       });
       try {
-        await cleared;
+        // `clearing` settles first only if its setup failed, so that failure
+        // surfaces here instead of as a test timeout.
+        await Promise.race([cleared, clearing]);
         const enabling = createTestClient().achievement.crupdate({
           id: row.id,
           autoAward: true,
@@ -961,7 +967,7 @@ describe("Achievement Router", () => {
         });
       } finally {
         release();
-        await clearing;
+        await clearing.catch(() => undefined);
       }
     });
 

@@ -108,7 +108,16 @@ def test_new_automatic_achievement_is_saved_through_the_api_for_the_region(bot):
 
 
 def test_new_manual_achievement_is_saved_with_empty_filters(bot):
-    bot.submit(_form_values(auto=False, description="Earned by hand"))
+    values = _form_values(auto=False, description="Earned by hand")
+    # Rule controls left filled in, with a threshold the API would reject, before switching to Manual.
+    values.update(
+        {
+            **_state(achievements.ACHIEVEMENT_NEW_PERIOD, _choice("monthly")),
+            **_state(achievements.ACHIEVEMENT_NEW_METRIC, _choice("posts")),
+            **_state(achievements.ACHIEVEMENT_NEW_THRESHOLD, {"type": "number_input", "value": "0"}),
+        }
+    )
+    bot.submit(values)
 
     bot.save.assert_called_once_with(
         {
