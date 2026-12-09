@@ -105,9 +105,19 @@ assert_contains "a data source is reported by its kind" "main.tf:1: data google_
 printf 'resource "google_iam_oauth_client_credential" "c" {}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "an OAuth client credential fails too" "1 " "$status $calls"
-printf 'resource "google_compute_ssl_certificate" "c" {}\n' >"$tmp_dir/secret/main.tf"
+for key in private_key pem_private_key private_key_pem; do
+  printf 'resource "google_compute_ssl_certificate" "c" {\n  %s = "key-literal"\n}\n' "$key" >"$tmp_dir/secret/main.tf"
+  run "$tmp_dir/secret"
+  assert_eq "a certificate's $key fails too" "1 " "$status $calls"
+  assert_contains "a certificate's $key is reported by its name" "main.tf:2: $key" "$out"
+  if [[ "$out" == *"key-literal"* ]]; then
+    echo "FAIL: a certificate's $key value is printed"
+    failures=$((failures + 1))
+  fi
+done
+printf 'resource "google_compute_ssl_certificate" "c" {\n  private_key_wo = var.key\n}\nresource "google_certificate_manager_certificate" "m" {\n  managed {\n    domains = ["a.example"]\n  }\n}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
-assert_eq "an SSL certificate with its private key fails too" "1 " "$status $calls"
+assert_eq "a write-only key and a Google-managed certificate pass" "0 $tmp_dir/secret init;$tmp_dir/secret validate;" "$status $calls"
 printf 'resource "google_sql_database_instance" "db" {\n  root_password = "hunter2-literal"\n}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "a database instance's root password fails too" "1 " "$status $calls"
