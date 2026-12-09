@@ -520,11 +520,15 @@ describe("Last Reviewed Router", () => {
       await addLocation(region.id, null);
 
       const page = await list({ orgId: region.id, limit: 1, offset: 0 });
-      const lowestOrg = await list({ orgId: 1, limit: 1 });
+      const lowestOrg = await list({ orgId: 1, includeDescendants: false });
 
       expect(page.rows).toHaveLength(1);
       expect(page.total).toBe(2);
-      expect(lowestOrg.rows.length).toBeLessThanOrEqual(1);
+      expect(
+        lowestOrg.rows.every((row) =>
+          row.entityType === "org" ? row.id === 1 : row.ownerOrgId === 1,
+        ),
+      ).toBe(true);
     });
 
     it("rejects an org id outside the integer range", async () => {
