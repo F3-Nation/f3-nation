@@ -2,7 +2,7 @@ import datetime
 import json
 
 import pytest
-from f3_data_models.models import Base, EventInstance, Location, Org, Org_Type
+from f3_data_models.models import Base, Event, EventInstance, Location, Org, Org_Type, Series_Exception
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -108,6 +108,13 @@ def special_events(regions, isolated_postgres, monkeypatch):
         (5, "Home AO Regular Beatdown", 10, 2, False),
         (6, "Piedmont Area Convergence", 900, 10, True),
     ]
+    # (id, name, org_id, location_id, private event, private series, closed)
+    hidden_from_others = [
+        (7, "Home AO Private Convergence", 10, 2, True, False, False),
+        (8, "Brook AO Private Convergence", 20, 3, True, False, False),
+        (9, "Brook AO Private Series Convergence", 20, 3, False, True, False),
+        (10, "Home AO Closed Convergence", 10, 2, False, False, True),
+    ]
     with Session(isolated_postgres) as session:
         for event_id, name, org_id, location_id, highlight in events:
             session.add(
@@ -121,6 +128,28 @@ def special_events(regions, isolated_postgres, monkeypatch):
                     is_active=True,
                 )
             )
+        for event_id, name, org_id, location_id, private, private_series, closed in hidden_from_others:
+            series_id = None
+            if private_series:
+                series_id = 100 + event_id
+                session.add(
+                    Event(id=series_id, name=name, org_id=org_id, start_date=tomorrow, is_private=True, is_active=True)
+                )
+                session.flush()
+            session.add(
+                EventInstance(
+                    id=event_id,
+                    name=name,
+                    org_id=org_id,
+                    location_id=location_id,
+                    series_id=series_id,
+                    start_date=tomorrow,
+                    highlight=True,
+                    is_active=True,
+                    is_private=private,
+                    series_exception=Series_Exception.closed if closed else None,
+                )
+            )
         session.commit()
 
 
@@ -130,6 +159,8 @@ def test_nearby_special_events_include_the_regions_own_events(special_events):
     assert sorted((row.event.name, row.region_org.id) for row in rows) == [
         ("Brook AO Convergence", 200),
         ("Home AO Convergence", HOME),
+        # A private event is listed only to its own region; other regions' private events and closed events are not.
+        ("Home AO Private Convergence", HOME),
         ("Home Region Convergence", HOME),
         # An event above region level is labelled with the org that hosts it.
         ("Piedmont Area Convergence", 900),

@@ -13,14 +13,16 @@ from f3_data_models.models import (
     Org,
     Org_Type,
     Org_x_SlackSpace,
+    Series_Exception,
     SlackSpace,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
+from sqlalchemy import or_
 
 from application.preblast import PREBLAST_POST_CHANNEL_META_KEY
 from utilities.database.orm import SlackSettings
-from utilities.database.special_queries import region_midpoints
+from utilities.database.special_queries import public_event, region_midpoints
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
@@ -206,6 +208,13 @@ def get_nearby_special_events(
             EventInstance.is_active,
             EventInstance.start_date >= today,
             EventInstance.start_date <= end_date,
+            or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
+            # Private events are listed only to their own region.
+            or_(
+                public_event(),
+                EventInstance.org_id == org_id,
+                EventInstance.org.has(Org.parent_id == org_id),
+            ),
         ],
         joinedloads=[EventInstance.org, EventInstance.location],
     )

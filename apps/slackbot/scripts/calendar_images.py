@@ -882,6 +882,9 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
 
 def special_events_text(slack_settings_dict: dict, session=None) -> str:
     """The region's upcoming special events as listed on its calendar post, or "" when none are shown."""
+    if slack_settings_dict.get("org_id") is None:
+        # Without a region the filters below would match events of every org that has no parent.
+        return ""
     filters = [
         or_(
             EventInstance.org_id == slack_settings_dict.get("org_id"),

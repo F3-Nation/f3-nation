@@ -67,7 +67,8 @@ job's refreshed image references and posting timestamp from being saved.
   reader's region WHEN Nearby Special Events is built THEN it lists events of
   the reader's own region as well as other regions', each labelled with the
   org it is listed under: an AO event's parent region, any other event's own
-  org (a region, or an area above it).
+  org (a region, or an area above it). Closed events are left out, and a
+  private event, or one in a private series, is listed only to its own region.
 - **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
   HC is announced THEN it goes to the thread of that event's preblast, in the
   channel the preblast was posted in, using the settings of the region the

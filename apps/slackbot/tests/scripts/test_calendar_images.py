@@ -1871,3 +1871,11 @@ def test_special_event_names_are_shown_as_typed_not_as_slack_markup(monkeypatch)
         text
         == "1. *&lt;!channel&gt; Convergence* - Wednesday, September 30 - 0600 @ &lt;https://example.com|Home&gt; AO\n"
     )
+
+
+def test_a_workspace_without_a_region_lists_no_special_events(monkeypatch):
+    lookup = MagicMock(return_value=[SimpleNamespace(name="Nation Convergence")])
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lookup)
+
+    assert calendar_images.special_events_text({"org_id": None}) == ""
+    lookup.assert_not_called()

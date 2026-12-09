@@ -98,7 +98,7 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
     )
 
 
-def _public_event():
+def public_event():
     """Neither the event nor its series is private. Private events are hidden from everyone outside their region."""
     return and_(
         EventInstance.is_private.is_(False),
@@ -128,7 +128,7 @@ def calendar_scope_filter(
     if region_ids is not None:
         filters.append(EventInstance.org_id.in_(_orgs_at_or_under(region_ids)))
     if home_region_id is not None:
-        filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, _public_event()))
+        filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, public_event()))
     selections = []
     if ao_ids:
         selections.append(EventInstance.org_id.in_(_orgs_at_or_under(ao_ids)))
@@ -253,7 +253,7 @@ def _open_to_other_regions():
     return and_(
         EventInstance.is_active.is_(True),
         or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
-        _public_event(),
+        public_event(),
         exists()
         .where(
             org.id == EventInstance.org_id,
