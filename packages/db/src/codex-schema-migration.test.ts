@@ -249,6 +249,62 @@ describe("migration 0045_codex_schema", () => {
     expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
   });
 
+  it("gives a replacement procedure for a key in the other column order", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "ALTER TABLE codex.entry_references ADD CONSTRAINT refs_pair_key UNIQUE (target_entry_id, source_entry_id)",
+    );
+    // A rename would keep the reversed order, which the verification rejects,
+    // so the hint installs the declared key before dropping the old one.
+    const error = await migrate().then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toMatch(
+      /already covers \(target_entry_id, source_entry_id\).*BEGIN; ALTER TABLE codex\.entry_references ADD CONSTRAINT unique_source_target UNIQUE \(source_entry_id, target_entry_id\); ALTER TABLE codex\.entry_references DROP CONSTRAINT refs_pair_key; COMMIT/,
+    );
+    expect(error?.message).not.toMatch(/RENAME CONSTRAINT/);
+    await db.exec(
+      "BEGIN; ALTER TABLE codex.entry_references ADD CONSTRAINT unique_source_target UNIQUE (source_entry_id, target_entry_id); ALTER TABLE codex.entry_references DROP CONSTRAINT refs_pair_key; COMMIT",
+    );
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
+
+  it("drops a reversed bare index with DROP INDEX in the replacement", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "CREATE UNIQUE INDEX refs_pair_idx ON codex.entry_references (target_entry_id, source_entry_id)",
+    );
+    await expect(migrate()).rejects.toThrow(/DROP INDEX codex\.refs_pair_idx/);
+  });
+
+  it.each([
+    ["tags", "tags_name_unique", "UNIQUE (name)", "name"],
+    [
+      "entry_tags",
+      "entry_tags_pkey",
+      "PRIMARY KEY (entry_id, tag_id)",
+      "entry_id, tag_id",
+    ],
+  ])(
+    "refuses a DEFERRABLE %s key, which ON CONFLICT cannot use",
+    async (table, name, definition) => {
+      await db.exec(LEGACY_SCHEMA);
+      if (table === "entry_tags") {
+        await db.exec(
+          "ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag",
+        );
+      }
+      await db.exec(
+        `ALTER TABLE codex.${table} ADD CONSTRAINT ${name} ${definition} DEFERRABLE INITIALLY IMMEDIATE`,
+      );
+      await expect(migrate()).rejects.toThrow(
+        new RegExp(`codex\\.${table}: constraint ${name} is DEFERRABLE`),
+      );
+    },
+  );
+
   it("does not count NULLs as duplicates of a unique key", async () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec(`
@@ -389,6 +445,17 @@ describe("migration 0045_codex_schema", () => {
       `);
       await expect(verify()).rejects.toThrow(
         /missing constraints required by migration 0045: tags_pkey/,
+      );
+    });
+
+    it("fails when a key is DEFERRABLE", async () => {
+      await migrate();
+      await db.exec(`
+        ALTER TABLE codex.tags DROP CONSTRAINT tags_name_unique;
+        ALTER TABLE codex.tags ADD CONSTRAINT tags_name_unique UNIQUE (name) DEFERRABLE;
+      `);
+      await expect(verify()).rejects.toThrow(
+        /missing constraints required by migration 0045: tags_name_unique/,
       );
     });
 

@@ -115,6 +115,7 @@ DECLARE
 	existing_cols text[];
 	existing text;
 	existing_is_constraint boolean;
+	existing_deferrable boolean;
 	columns text;
 	bad bigint;
 BEGIN
@@ -152,25 +153,32 @@ BEGIN
 	LOOP
 		existing := NULL;
 		existing_cols := NULL;
+		existing_deferrable := NULL;
 		IF spec.contype = 'p' THEN
 			SELECT c.conname, (
 				SELECT array_agg(a.attname::text ORDER BY k.ord)
 				FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
 				JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-			) INTO existing, existing_cols FROM pg_constraint c
+			), c.condeferrable INTO existing, existing_cols, existing_deferrable FROM pg_constraint c
 			WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl) AND c.contype = 'p';
 		ELSE
 			SELECT c.conname, (
 				SELECT array_agg(a.attname::text ORDER BY k.ord)
 				FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
 				JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-			) INTO existing, existing_cols FROM pg_constraint c
+			), c.condeferrable INTO existing, existing_cols, existing_deferrable FROM pg_constraint c
 			WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl) AND c.contype = 'u' AND c.conname = spec.conname;
 		END IF;
 		IF existing = spec.conname THEN
 			IF existing_cols IS DISTINCT FROM spec.cols THEN
 				RAISE EXCEPTION 'codex.%: constraint % covers (%) but migration 0045 expects (%). Drop it as the schema owner and rerun.',
 					spec.tbl, existing, array_to_string(existing_cols, ', '), array_to_string(spec.cols, ', ');
+			END IF;
+			-- ON CONFLICT cannot use a deferrable key as its arbiter, so the Codex
+			-- app's upserts would fail against it.
+			IF existing_deferrable THEN
+				RAISE EXCEPTION 'codex.%: constraint % is DEFERRABLE, but the Codex app''s ON CONFLICT writes need a NOT DEFERRABLE key. Recreate it without DEFERRABLE as the schema owner and rerun.',
+					spec.tbl, existing;
 			END IF;
 			CONTINUE;
 		END IF;
@@ -187,27 +195,41 @@ BEGIN
 			existing_is_constraint := NULL;
 			SELECT ic.relname, EXISTS (
 				SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype = 'u'
-			) INTO existing, existing_is_constraint
+			), oc.cols INTO existing, existing_is_constraint, existing_cols
 			FROM pg_index i
 			JOIN pg_class ic ON ic.oid = i.indexrelid
-			WHERE i.indrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl)
-			  AND i.indisunique AND i.indisvalid AND NOT i.indisprimary
-			  AND i.indpred IS NULL AND i.indexprs IS NULL
-			  AND (
-				SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+			CROSS JOIN LATERAL (
+				SELECT array_agg(a.attname::text ORDER BY k.ord) AS cols
 				FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
 				JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
 				WHERE k.ord <= i.indnkeyatts
-			  ) = (SELECT array_agg(x ORDER BY x) FROM unnest(spec.cols) AS x)
+			) AS oc
+			WHERE i.indrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl)
+			  AND i.indisunique AND i.indisvalid AND NOT i.indisprimary
+			  AND i.indpred IS NULL AND i.indexprs IS NULL
+			  AND (SELECT array_agg(x ORDER BY x) FROM unnest(oc.cols) AS x)
+			    = (SELECT array_agg(x ORDER BY x) FROM unnest(spec.cols) AS x)
 			LIMIT 1;
 			IF existing IS NOT NULL THEN
-				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0045 expects constraint %. As the schema owner run: % and rerun.',
+				-- The same columns in another order enforce the same rule, but the
+				-- verification below needs the declared order, so a rename cannot
+				-- fix it: install the declared key first, then drop the old one.
+				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0045 expects constraint % on (%). As the schema owner run: % and rerun.',
 					spec.tbl,
 					CASE WHEN existing_is_constraint THEN 'constraint' ELSE 'index' END,
-					existing, array_to_string(spec.cols, ', '), spec.conname,
-					CASE WHEN existing_is_constraint
-						THEN format('ALTER TABLE codex.%I RENAME CONSTRAINT %I TO %I', spec.tbl, existing, spec.conname)
-						ELSE format('ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE USING INDEX %I', spec.tbl, spec.conname, existing)
+					existing, array_to_string(existing_cols, ', '), spec.conname, array_to_string(spec.cols, ', '),
+					CASE
+						WHEN existing_cols = spec.cols AND existing_is_constraint
+							THEN format('ALTER TABLE codex.%I RENAME CONSTRAINT %I TO %I', spec.tbl, existing, spec.conname)
+						WHEN existing_cols = spec.cols
+							THEN format('ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE USING INDEX %I', spec.tbl, spec.conname, existing)
+						ELSE format('BEGIN; ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE (%s); %s; COMMIT',
+							spec.tbl, spec.conname,
+							(SELECT string_agg(format('%I', x), ', ') FROM unnest(spec.cols) AS x),
+							CASE WHEN existing_is_constraint
+								THEN format('ALTER TABLE codex.%I DROP CONSTRAINT %I', spec.tbl, existing)
+								ELSE format('DROP INDEX codex.%I', existing)
+							END)
 					END;
 			END IF;
 		END IF;
@@ -324,6 +346,7 @@ BEGIN
 		  AND r.relname = expected.tbl
 		  AND c.conname = expected.conname
 		  AND c.contype = expected.contype
+		  AND NOT c.condeferrable
 		  AND (
 			SELECT array_agg(a.attname::text ORDER BY k.ord)
 			FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
