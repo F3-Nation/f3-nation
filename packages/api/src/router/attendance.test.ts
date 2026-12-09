@@ -230,6 +230,71 @@ describe("Attendance Router", () => {
     return { eventInstance, user, database };
   };
 
+  // The insert is skipped and the caller's row is absent. `otherUserIds`
+  // is only read when the sign-up is for Q.
+  const missingPlannedRow = (otherUserIds: number[] = []) => {
+    let selects = 0;
+    return {
+      execute: () => Promise.resolve(undefined),
+      insert: () => ({
+        values: () => ({
+          onConflictDoNothing: () => Promise.resolve(undefined),
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selects += 1;
+            const rows =
+              selects === 1 ? [] : otherUserIds.map((userId) => ({ userId }));
+            return Object.assign(Promise.resolve(rows), {
+              for: () => Promise.resolve([]),
+            });
+          },
+        }),
+      }),
+    };
+  };
+
+  // The caller's row locks, then disappears before its type is written.
+  const rowVanishesBeforeTypeWrite = () => {
+    let selects = 0;
+    return {
+      execute: () => Promise.resolve(undefined),
+      insert: () => ({
+        values: () => ({
+          onConflictDoNothing: () => Promise.resolve(undefined),
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selects += 1;
+            const locked = selects === 1 ? [{ id: 1 }] : [];
+            return {
+              for: () => Promise.resolve(locked),
+            };
+          },
+        }),
+      }),
+      update: () => ({
+        set: () => ({ where: () => Promise.resolve(undefined) }),
+      }),
+    };
+  };
+
+  const signUpOnceAgainstStandIn = (
+    database: NonNullable<typeof globalThis.db>,
+    tx: object,
+  ) => {
+    const transaction = vi.spyOn(database, "transaction");
+    transaction.mockImplementationOnce((callback) => {
+      const run = callback as (client: object) => Promise<unknown>;
+      return run(tx);
+    });
+    return transaction;
+  };
+
   // Helper to list why any of a batch of settled calls failed, following
   // each error's cause chain so a database error shows its own message
   const rejectionMessages = (results: PromiseSettledResult<unknown>[]) =>
@@ -948,6 +1013,139 @@ describe("Attendance Router", () => {
             attendanceType: "pax",
           }),
         ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "nope" });
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should retry a non-leader sign-up when the row is missing after the insert", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = signUpOnceAgainstStandIn(
+        database,
+        missingPlannedRow(),
+      );
+      try {
+        const result = await createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "pax",
+        });
+        createdAttendanceIds.push(result.attendanceId);
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(await getAttendanceType(result.attendanceId)).toBe("pax");
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should retry a leader sign-up that only sees the caller's own Q row", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = signUpOnceAgainstStandIn(
+        database,
+        missingPlannedRow([user.id]),
+      );
+      try {
+        const result = await createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "q",
+        });
+        createdAttendanceIds.push(result.attendanceId);
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(await getAttendanceType(result.attendanceId)).toBe("q");
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should retry when the locked row disappears before its type is written", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = signUpOnceAgainstStandIn(
+        database,
+        rowVanishesBeforeTypeWrite(),
+      );
+      try {
+        const result = await createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "pax",
+        });
+        createdAttendanceIds.push(result.attendanceId);
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(await getAttendanceType(result.attendanceId)).toBe("pax");
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should report a unique-index clash that is not the planned Q index", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValue(
+          pgFailure(
+            "23505",
+            "attendance_event_instance_id_user_id_is_planned_key",
+          ),
+        );
+      vi.mocked(logError).mockClear();
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "pax",
+          }),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to create attendance record",
+        });
+        expect(logError).toHaveBeenCalledWith(
+          "api.attendance.create_planned_failed",
+          expect.objectContaining({
+            code: "23505",
+            constraint: "attendance_event_instance_id_user_id_is_planned_key",
+          }),
+        );
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
+    it("should log a non-error failure without a database code", async () => {
+      const ready = await plannedSignupFixture();
+      if (!ready) return;
+      const { eventInstance, user, database } = ready;
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockRejectedValue("database down");
+      vi.mocked(logError).mockClear();
+      try {
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "pax",
+          }),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to create attendance record",
+        });
+        expect(logError).toHaveBeenCalledWith(
+          "api.attendance.create_planned_failed",
+          expect.objectContaining({
+            errorName: "string",
+            attempt: 1,
+          }),
+        );
       } finally {
         transaction.mockRestore();
       }
