@@ -167,7 +167,7 @@ CALENDAR_CONFIG_GENERAL_FORM = orm.BlockView(
                 initial_value="no",
             ),
             optional=False,
-            hint="Only for 'One Per AO': skips an AO's lineup when every event in it already has a Q. Each AO can change this in its own settings.",  # noqa
+            hint="Only for 'One Per AO': skips an AO's lineup when every event in it already has a Q or is closed. Each AO can change this in its own settings.",  # noqa
         ),
         orm.InputBlock(
             label="Weeks in each AO lineup",

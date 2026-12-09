@@ -142,9 +142,26 @@ def test_saving_custom_settings_stores_them_and_keeps_the_rest_of_meta():
     assert meta == {
         "slack_channel_id": "C_AO",
         "q_lineup_ts": "1.2",
-        "q_lineup": {"send": True, "day": 0, "hour_cst": 5, "unfilled_only": True, "weeks": 2},
+        # Send and Weeks match the region, so they keep following it.
+        "q_lineup": {"day": 0, "hour_cst": 5, "unfilled_only": True},
         "skip_monthly_summary": True,
     }
+
+
+def test_own_settings_store_only_what_differs_from_the_region():
+    meta = _submit(
+        {
+            actions.CALENDAR_ADD_AO_Q_LINEUP_MODE: _radio("custom"),
+            actions.CALENDAR_ADD_AO_Q_LINEUP_SEND: _radio("yes"),
+            actions.CALENDAR_ADD_AO_Q_LINEUP_DAY: {"type": "static_select", "selected_option": {"value": "5"}},
+            actions.CALENDAR_ADD_AO_Q_LINEUP_TIME: {"type": "timepicker", "selected_time": "17:00"},
+            actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY: _radio("no"),
+            actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS: _radio("1"),
+        },
+        current_meta={"slack_channel_id": "C_AO"},
+    )
+
+    assert meta["q_lineup"] == {"weeks": 1}
 
 
 def test_switching_back_to_region_settings_removes_the_aos_own():

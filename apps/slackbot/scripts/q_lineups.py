@@ -120,47 +120,73 @@ def send_lineups(force: bool = False, now: datetime | None = None):
         if settings.unfilled_only and not any(_is_open(e) for e in org_events):
             continue
         org_record = org_events[0].org
-        period = "the week" if settings.weeks == 1 else "the next two weeks"
-        blocks = [
-            SectionBlock(
-                label=f"*Hello HIMs of {org_record.name}! Here is your Q lineup for {period}*"
-            ).as_form_field(),
-            DividerBlock().as_form_field(),
-        ]
-        blocks.extend(build_lineup_blocks(org_events, org_record))
         slack_settings = per_ao_regions[org_record.parent_id]
         try:
+            period = "the week" if settings.weeks == 1 else "the next two weeks"
+            blocks = [
+                SectionBlock(
+                    label=f"*Hello HIMs of {org_record.name}! Here is your Q lineup for {period}*"
+                ).as_form_field(),
+                DividerBlock().as_form_field(),
+            ]
+            blocks.extend(_capped_lineup_blocks(org_events, org_record))
             send_q_lineup_message(org_record, blocks, slack_settings, start_of_next_week, week_end)
         except Exception as e:
-            print(f"Error sending Q lineup for AO {org_record.id}: {type(e).__name__}")
+            log_error_event(
+                logging.getLogger(__name__),
+                "slack.q_lineups.ao_send_failed",
+                e,
+                team_id=slack_settings.team_id,
+                org_id=ao_id,
+            )
             failed_team_ids.add(slack_settings.team_id)
 
     for region_id, slack_settings in combined_regions.items():
-        region_record = DbManager.get(Org, region_id)
-        blocks: List[dict] = [
-            SectionBlock(
-                label=f"*Hello HIMs of {region_record.name}! Here are your Q lineups for the week*\n\n"
-            ).as_form_field()
-        ]
-        for org_events in event_org_list.values():
-            org_record = org_events[0].org
-            org_events = [e for e in org_events if e.event.start_date <= end_of_next_week]
-            if org_record.parent_id == region_id and org_events:
-                blocks.extend(
-                    [
-                        SectionBlock(label=f"*{org_record.name}:*").as_form_field(),
-                        DividerBlock().as_form_field(),
-                    ]
-                )
-                blocks.extend(build_lineup_blocks(org_events, org_record))
         try:
+            region_record = DbManager.get(Org, region_id)
+            blocks: List[dict] = [
+                SectionBlock(
+                    label=f"*Hello HIMs of {region_record.name}! Here are your Q lineups for the week*\n\n"
+                ).as_form_field()
+            ]
+            for org_events in event_org_list.values():
+                org_record = org_events[0].org
+                org_events = [e for e in org_events if e.event.start_date <= end_of_next_week]
+                if org_record.parent_id == region_id and org_events:
+                    blocks.extend(
+                        [
+                            SectionBlock(label=f"*{org_record.name}:*").as_form_field(),
+                            DividerBlock().as_form_field(),
+                        ]
+                    )
+                    blocks.extend(build_lineup_blocks(org_events, org_record))
             send_q_lineup_message(region_record, blocks, slack_settings, start_of_next_week, end_of_next_week)
         except Exception as e:
-            print(f"Error sending Q lineup for region {region_record.id}: {type(e).__name__}")
+            log_error_event(
+                logging.getLogger(__name__),
+                "slack.q_lineups.region_send_failed",
+                e,
+                team_id=slack_settings.team_id,
+                org_id=region_id,
+            )
             failed_team_ids.add(slack_settings.team_id)
 
     if failed_team_ids:
         raise RuntimeError(f"Q lineups skipped for {len(failed_team_ids)} workspace(s)")
+
+
+# Slack allows 50 blocks per message: the two heading blocks, the calendar button, and this many events.
+MAX_AO_LINEUP_EVENTS = 46
+
+
+def _capped_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
+    """An AO's lineup blocks for its earliest events that fit in one message, then a pointer to the calendar."""
+    if len(org_events) <= MAX_AO_LINEUP_EVENTS:
+        return build_lineup_blocks(org_events, org)
+    blocks = build_lineup_blocks(org_events, org)[:MAX_AO_LINEUP_EVENTS]
+    more = len(org_events) - MAX_AO_LINEUP_EVENTS
+    blocks.append(SectionBlock(label=f"_…and {more} more. Open the calendar to see them all._").as_form_field())
+    return blocks
 
 
 def _is_open(item: PreblastItem) -> bool:

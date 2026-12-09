@@ -38,7 +38,9 @@ its channel.
   - An AO's own settings live in its `orgs.meta.q_lineup` as
     `{"send", "day", "hour_cst", "unfilled_only", "weeks"}`. Without
     `q_lineup` the AO follows the region; a key missing inside it takes the
-    region's value. The Edit AO form saves it through the F3 API.
+    region's value. The Edit AO form starts every field at the region's value
+    and stores only the fields changed from it, so the rest keep following the
+    region. It saves through the F3 API.
   - `orgs.meta.skip_monthly_summary: true` turns off the AO's monthly summary.
   - After posting, the job merges `q_lineup_ts` (the message's Slack `ts`)
     into the posted org's `meta` in SQL, so `meta` keys written by others in
@@ -79,7 +81,7 @@ its channel.
 - **AC-7 — AO overrides open-slots-only and weeks:** GIVEN a region choosing
   open slots only and two weeks, and an AO choosing all lineups and one week,
   WHEN the job runs, THEN that AO's lineup is posted and covers one week.
-- **AC-8 — Combined lineups unchanged:** GIVEN a region posting one lineup for
+- **AC-8 — Combined lineups cover one week:** GIVEN a region posting one lineup for
   all AOs, WHEN the job runs, THEN it posts one week for every AO with events,
   and ignores the per-AO options and the AOs' own settings.
 - **AC-9 — Edit AO note:** GIVEN a region that isn't posting per AO (Send Q
@@ -87,7 +89,8 @@ its channel.
   Lineups section says its settings only take effect when the region sends
   them One Per AO.
 - **AC-10 — Edit AO saves and clears:** GIVEN Edit AO, WHEN an admin chooses
-  the AO's own settings and saves, THEN `meta.q_lineup` holds them; WHEN they
+  the AO's own settings and saves, THEN `meta.q_lineup` holds the fields that
+  differ from the region's settings; WHEN they
   choose the region's settings and save, THEN `meta.q_lineup` is removed. In
   both cases every other `meta` key is kept.
 - **AC-11 — Saved `ts` keeps other changes:** GIVEN another `meta` key changed
@@ -100,6 +103,9 @@ its channel.
   `meta.skip_monthly_summary`, WHEN the monthly reports run (scheduled or for
   one region), THEN that AO's channel gets nothing and the region and other
   AOs still get theirs.
+- **AC-14 — Long lineups fit one message:** GIVEN an AO with more than 46
+  events in its lineup, WHEN it posts, THEN it lists the earliest 46 and says
+  how many more are on the calendar.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -121,6 +127,10 @@ its channel.
 
 ## 8. Observability
 
+- `slack.q_lineups.ao_send_failed` / `slack.q_lineups.region_send_failed`: an
+  AO's or region's lineup failed before it was sent (building it or getting a
+  Slack client). The job goes on with the next one and reports the run as
+  incomplete.
 - `slack.q_lineups.send_failed_retrying` / `slack.q_lineups.send_failed`: a
   post Slack refused, before and after joining the channel.
 - `slack.q_lineups.record_ts_failed`: the lineup posted but `q_lineup_ts`

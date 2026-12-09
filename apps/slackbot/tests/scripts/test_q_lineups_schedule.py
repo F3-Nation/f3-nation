@@ -93,6 +93,8 @@ def lineup_job(monkeypatch):
                     "week_end": week_end,
                     "header": blocks[0]["text"]["text"],
                     "open_event_ids": event_ids,
+                    # send_q_lineup_message adds the calendar button block.
+                    "block_count": len(blocks) + 1,
                 }
             )
 
@@ -218,7 +220,10 @@ def test_a_region_scheduled_for_monday_midnight_posts_then(lineup_job):
 
 def test_a_combined_lineup_ignores_the_per_ao_options(lineup_job):
     covered = _ao(10, q_lineup={"send": False})
-    events = [_event(covered, 1, NEXT_MONDAY), _event(covered, 2, NEXT_MONDAY + timedelta(days=7))]
+    events = [
+        _event(covered, 1, NEXT_MONDAY),
+        _event(covered, 2, NEXT_MONDAY + timedelta(days=7), q_name=None),
+    ]
 
     posted = lineup_job(
         _region_settings(
@@ -228,4 +233,41 @@ def test_a_combined_lineup_ignores_the_per_ao_options(lineup_job):
         events,
     )
 
-    assert [(p["org_id"], p["week_end"]) for p in posted] == [(REGION_ID, date(2026, 12, 6))]
+    assert [(p["org_id"], p["week_end"], p["open_event_ids"]) for p in posted] == [(REGION_ID, date(2026, 12, 6), [])]
+
+
+def test_an_ao_whose_lineup_fails_to_build_does_not_stop_the_next(lineup_job, monkeypatch, caplog):
+    broken = _ao(10)
+    working = _ao(20)
+    real_build = q_lineups.build_lineup_blocks
+
+    def build(org_events, org):
+        if org.id == broken.id:
+            raise ValueError("synthetic")
+        return real_build(org_events, org)
+
+    monkeypatch.setattr(q_lineups, "build_lineup_blocks", build)
+
+    with pytest.raises(RuntimeError, match="skipped for 1 workspace"):
+        lineup_job(
+            _region_settings(), [broken, working], [_event(broken, 1, NEXT_MONDAY), _event(working, 2, NEXT_MONDAY)]
+        )
+
+    assert [
+        r.json_fields["org_id"] for r in caplog.records if r.getMessage().startswith("slack.q_lineups.ao_send_failed")
+    ] == [10]
+
+
+def test_a_lineup_with_more_events_than_fit_in_one_message_posts_the_earliest(lineup_job):
+    ao = _ao(10)
+    events = [
+        _event(ao, event_id, NEXT_MONDAY + timedelta(days=event_id % 14), q_name=None) for event_id in range(1, 61)
+    ]
+
+    (posted,) = lineup_job(_region_settings(send_q_lineups_weeks=2), [ao], events)
+
+    assert posted["block_count"] == 50
+    assert len(posted["open_event_ids"]) == q_lineups.MAX_AO_LINEUP_EVENTS
+    # 44 events fall on Monday 11-30 to Wednesday 12-09, so the last two posted are on Thursday 12-10.
+    dates = {str(e.event.id): e.event.start_date for e in events}
+    assert max(dates[event_id] for event_id in posted["open_event_ids"]) == date(2026, 12, 10)

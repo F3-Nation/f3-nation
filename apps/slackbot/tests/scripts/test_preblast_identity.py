@@ -1,6 +1,6 @@
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -490,6 +490,35 @@ def test_queries_keep_first_q_attendance_selection(query_data, module):
     assert len(items) == 1
     assert items[0].slack_user_id == "U_SELECTED"
     assert items[0].q_name == ("Selected Slack Q" if module is preblast_reminders else "Synthetic F3 Q")
+
+
+def test_two_week_lineup_queries_events_in_both_weeks(query_data, monkeypatch):
+    add_identities(query_data, {}, {"id": 11})
+    models = query_data.models
+    query_data.session.query(models.SlackSpace).update({"settings": {**query_data.settings, "send_q_lineups_weeks": 2}})
+    query_data.session.add_all(
+        [
+            models.EventInstance(
+                id=2,
+                org_id=10,
+                start_date=EVENT_DATE + timedelta(days=7),
+                start_time="0530",
+                is_active=True,
+                meta={},
+            ),
+            models.EventType_x_EventInstance(event_instance_id=2, event_type_id=1),
+        ]
+    )
+    query_data.session.commit()
+    _serve_lineup_records(query_data, monkeypatch)
+    send = Mock()
+    monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
+
+    q_lineups.send_lineups(force=True)
+
+    _org, blocks, _settings, start, end = send.call_args.args
+    assert (start, end) == (EVENT_DATE, date(2026, 11, 22))
+    assert sum("Bootcamp" in block.get("text", {}).get("text", "") for block in blocks) == 2
 
 
 def test_lineup_disabled_region_sends_nothing(query_data, monkeypatch):
