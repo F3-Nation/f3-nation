@@ -2,7 +2,7 @@
 
 import { CircleQuestionMark } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
@@ -107,29 +107,66 @@ export default function AdminLocationsModal({
   const formLatitude = form.watch("latitude");
   const formLongitude = form.watch("longitude");
 
+  // A dragged pin is one edit: lat and lng stay together across refetches, even
+  // when the drag only changed one of them.
+  const draggedPin = useRef<{
+    locationId: number | undefined;
+    latitude: string;
+    longitude: string;
+  } | null>(null);
+  const moveMarker = (center: { lat: number; lng: number }) => {
+    const latitude = center.lat.toString();
+    const longitude = center.lng.toString();
+    draggedPin.current = { locationId: location?.id, latitude, longitude };
+    form.setValue("latitude", latitude, { shouldDirty: true });
+    form.setValue("longitude", longitude, { shouldDirty: true });
+  };
+
+  // A background refetch hands back a new `location`; keep fields the admin
+  // has edited and refresh only the untouched ones.
   useEffect(() => {
-    form.reset({
-      id: location?.id ?? undefined,
-      name: location?.locationName ?? "",
-      email: location?.email ?? "",
-      description: location?.description ?? "",
-      isActive: location?.isActive ?? true,
-      regionId: location?.regionId ?? undefined,
-      latitude: location?.latitude
-        ? location.latitude.toString()
-        : DEFAULT_CENTER[0].toString(),
-      longitude: location?.longitude
-        ? location.longitude.toString()
-        : DEFAULT_CENTER[1].toString(),
-      addressStreet: location?.addressStreet ?? null,
-      addressStreet2: location?.addressStreet2 ?? null,
-      addressCity: location?.addressCity ?? null,
-      addressState: location?.addressState ?? null,
-      addressZip: location?.addressZip ?? null,
-      addressCountry: location?.addressCountry ?? null,
-      lastAnnualReview: location?.lastAnnualReview ?? undefined,
-      // meta: location?.meta ?? null,
-    });
+    // Honor the pin only while the inputs still show it; once the admin types
+    // over a coordinate, that edit wins and clean fields refresh as usual.
+    const dragged = draggedPin.current;
+    const pin =
+      dragged &&
+      dragged.locationId === location?.id &&
+      dragged.latitude === form.getValues("latitude") &&
+      dragged.longitude === form.getValues("longitude")
+        ? dragged
+        : null;
+    draggedPin.current = pin;
+    form.reset(
+      {
+        id: location?.id ?? undefined,
+        name: location?.locationName ?? "",
+        email: location?.email ?? "",
+        description: location?.description ?? "",
+        isActive: location?.isActive ?? true,
+        regionId: location?.regionId ?? undefined,
+        latitude: location?.latitude
+          ? location.latitude.toString()
+          : DEFAULT_CENTER[0].toString(),
+        longitude: location?.longitude
+          ? location.longitude.toString()
+          : DEFAULT_CENTER[1].toString(),
+        addressStreet: location?.addressStreet ?? null,
+        addressStreet2: location?.addressStreet2 ?? null,
+        addressCity: location?.addressCity ?? null,
+        addressState: location?.addressState ?? null,
+        addressZip: location?.addressZip ?? null,
+        addressCountry: location?.addressCountry ?? null,
+        lastAnnualReview: location?.lastAnnualReview ?? undefined,
+        // meta: location?.meta ?? null,
+      },
+      { keepDirtyValues: true },
+    );
+    // Reapply the pin on top of the server's coordinates instead of making it
+    // the defaults, so typing the saved position back counts as clean again.
+    if (pin) {
+      form.setValue("latitude", pin.latitude, { shouldDirty: true });
+      form.setValue("longitude", pin.longitude, { shouldDirty: true });
+    }
   }, [form, location]);
 
   const isEditing = !!location?.id;
@@ -367,10 +404,7 @@ export default function AdminLocationsModal({
                   <div className="mb-4 h-[250px] w-full px-2 md:hidden">
                     <GoogleMapSimple
                       apiKey={googleApiKey}
-                      onCenterChanged={(center) => {
-                        form.setValue("latitude", center.lat.toString());
-                        form.setValue("longitude", center.lng.toString());
-                      }}
+                      onCenterChanged={moveMarker}
                       latitude={safeParseFloat(formLatitude)}
                       longitude={safeParseFloat(formLongitude)}
                     />
@@ -647,10 +681,7 @@ export default function AdminLocationsModal({
           <div className="hidden md:block md:w-1/2">
             <GoogleMapSimple
               apiKey={googleApiKey}
-              onCenterChanged={(center) => {
-                form.setValue("latitude", center.lat.toString());
-                form.setValue("longitude", center.lng.toString());
-              }}
+              onCenterChanged={moveMarker}
               latitude={safeParseFloat(formLatitude)}
               longitude={safeParseFloat(formLongitude)}
             />

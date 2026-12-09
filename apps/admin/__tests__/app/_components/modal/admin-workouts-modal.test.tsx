@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +20,8 @@ import type * as ModalStore from "~/utils/store/modal";
 const mocks = vi.hoisted(() => ({
   byId: vi.fn<(input: unknown) => Promise<unknown>>(),
   save: vi.fn<(input: unknown) => Promise<unknown>>(),
+  orgs: [] as { id: number; name: string; orgType: string; parentId: number }[],
+  locations: [] as { id: number; locationName: string; regionId: number }[],
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -37,6 +40,33 @@ vi.mock("@acme/ui/dialog", () => ({
   ),
   DialogHeader: ({ children }: { children: ReactNode }) => <>{children}</>,
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+}));
+// Replace only the virtualized UI so the region can be picked in jsdom.
+vi.mock("@acme/ui/virtualized-combobox", () => ({
+  VirtualizedCombobox: ({
+    value,
+    options,
+    onSelect,
+    searchPlaceholder,
+  }: {
+    value?: string;
+    options: { value: string; label: string }[];
+    onSelect: (value: string | string[]) => void;
+    searchPlaceholder: string;
+  }) => (
+    <select
+      aria-label={searchPlaceholder}
+      value={value ?? ""}
+      onChange={(event) => onSelect(event.target.value || [])}
+    >
+      <option value="">Choose</option>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  ),
 }));
 vi.mock("~/orpc/react", async () => ({
   ...(await import("@tanstack/react-query")),
@@ -68,8 +98,19 @@ vi.mock("~/orpc/react", async () => ({
 }));
 vi.mock("~/orpc/client", () => ({
   client: {
-    org: { all: () => Promise.resolve({ orgs: [], total: 0 }) },
-    location: { all: () => Promise.resolve({ locations: [], totalCount: 0 }) },
+    org: {
+      all: ({ orgTypes }: { orgTypes: string[] }) => {
+        const orgs = mocks.orgs.filter((org) => orgTypes.includes(org.orgType));
+        return Promise.resolve({ orgs, total: orgs.length });
+      },
+    },
+    location: {
+      all: () =>
+        Promise.resolve({
+          locations: mocks.locations,
+          totalCount: mocks.locations.length,
+        }),
+    },
     eventType: {
       all: () => Promise.resolve({ eventTypes: [], totalCount: 0 }),
     },
@@ -92,6 +133,8 @@ function mount(id: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.save.mockResolvedValue({});
+  mocks.orgs = [];
+  mocks.locations = [];
 });
 afterEach(() => {
   cleanup();
@@ -148,6 +191,119 @@ describe("AdminWorkoutsModal", () => {
       consoleError.mockRestore();
       consoleWarn.mockRestore();
     }
+  });
+  it("keeps an unsaved edit when the event refetches", async () => {
+    const event = {
+      id: 12,
+      name: "The Grind",
+      locationId: null,
+      email: "grind@example.com",
+      startTime: "0530",
+      endTime: "0615",
+      startDate: "2026-01-05",
+      endDate: null,
+      dayOfWeek: "monday",
+      isActive: true,
+      highlight: false,
+      regions: [{ regionId: 5 }],
+      aos: [{ aoId: 8 }],
+      eventTypes: [{ eventTypeId: 3 }],
+      meta: null,
+    };
+    mocks.byId.mockResolvedValue({ event });
+    mount(12);
+    const name = () => screen.getByPlaceholderText<HTMLInputElement>("Name");
+    await waitFor(() => expect(name().value).toBe("The Grind"));
+
+    fireEvent.change(name(), { target: { value: "Unsaved Name" } });
+
+    mocks.byId.mockResolvedValue({
+      event: {
+        ...event,
+        name: "Renamed Elsewhere",
+        email: "site-q@example.com",
+      },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    // Untouched fields pick up the refetched values; the edited one stays.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(name().value).toBe("Unsaved Name");
+  });
+
+  it("keeps the AO pick's region and location when the event refetches", async () => {
+    // Radix Select scrolls the picked option into view; jsdom has no scrolling.
+    Element.prototype.scrollIntoView = vi.fn();
+    mocks.orgs = [
+      { id: 5, name: "Region A", orgType: "region", parentId: 1 },
+      { id: 6, name: "Region B", orgType: "region", parentId: 1 },
+      { id: 8, name: "AO A", orgType: "ao", parentId: 5 },
+      { id: 9, name: "AO B", orgType: "ao", parentId: 6 },
+    ];
+    mocks.locations = [
+      { id: 20, locationName: "Park A", regionId: 5 },
+      { id: 30, locationName: "Park B", regionId: 6 },
+    ];
+    const event = {
+      id: 12,
+      name: "The Grind",
+      locationId: 20,
+      email: "grind@example.com",
+      startTime: "0530",
+      endTime: "0615",
+      startDate: "2026-01-05",
+      endDate: null,
+      dayOfWeek: "monday",
+      isActive: true,
+      highlight: false,
+      regions: [{ regionId: 5 }],
+      aos: [{ aoId: 8 }],
+      eventTypes: [{ eventTypeId: 3 }],
+      meta: null,
+    };
+    mocks.byId.mockResolvedValue({ event });
+    mount(12);
+    const region = () =>
+      screen.getByLabelText<HTMLSelectElement>("Select a region");
+    // These selects aren't wired to their labels, so find each trigger by
+    // the label next to it.
+    const trigger = (label: string) =>
+      within(
+        screen.getByText(label, { selector: "label" }).parentElement!,
+      ).getByRole("combobox");
+    const ao = () => trigger("AO");
+    const location = () => trigger("Location");
+    await waitFor(() => expect(location().textContent).toBe("Park A"));
+    expect(ao().textContent).toBe("AO A");
+
+    // Move to region B, then pick its AO; that pick moves the location too.
+    fireEvent.change(region(), { target: { value: "6" } });
+    fireEvent.keyDown(ao(), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "AO B" }));
+    await waitFor(() => expect(location().textContent).toBe("Park B"));
+
+    mocks.byId.mockResolvedValue({
+      event: { ...event, email: "site-q@example.com" },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    // The untouched email refreshes; the AO pick and what it filled in stay.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(region().value).toBe("6");
+    expect(ao().textContent).toBe("AO B");
+    expect(location().textContent).toBe("Park B");
   });
 
   describe("Last Annual Review", () => {
