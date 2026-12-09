@@ -13,7 +13,8 @@ not style.
 
 1. **Authorization and data exposure.** A handler that takes an id checks the
    caller against the org that owns the fetched row and any target org.
-   Anonymous paths never return private, inactive or personal data.
+   Anonymous paths never return private, inactive or personal data, except
+   as [`lastReviewed.all`](packages/api/AGENTS.md#authorization) allows.
 2. **Silent failure.** A `catch` that swallows the error, a script that exits 0
    on failure, a gate that passes after checking nothing, a fallback that hides
    an outage.
@@ -44,7 +45,9 @@ says it's covered. Each links to the rule it checks.
   [source-admin home-region correction](docs/specs/admin-user-home-region.md)?
   ([rule](packages/api/AGENTS.md#authorization))
 - **CC-PUBLIC:** Can an anonymous caller reach private, inactive or personal
-  data, or an unbounded page? ([rule](packages/api/AGENTS.md#authorization))
+  data (beyond the
+  [`lastReviewed.all` exception](packages/api/AGENTS.md#authorization)), or an
+  unbounded page? ([rule](packages/api/AGENTS.md#authorization))
 - **CC-TOKENS:** Could a client-supplied claim, an unverified token, a
   replayed code or a non-atomic consume grant access?
   ([rule](apps/auth/AGENTS.md#security-rules))

@@ -41,7 +41,9 @@ const rowSchema = z.object({
     .describe("True when the owning org or any org above it is inactive"),
   isPrivate: z
     .boolean()
-    .describe("True for a private event; always false for orgs and locations"),
+    .describe(
+      "True for a private event, or a location with no active public event in an active branch; always false for orgs",
+    ),
 });
 
 interface DueRow extends Record<string, unknown> {
@@ -62,6 +64,21 @@ const event = aliasedTable(schema.events, "event");
 const owner = aliasedTable(schema.orgs, "owner");
 const as = (name: string) => sql.identifier(name);
 const inactive = { id: sql`inactive.id` };
+const pub = aliasedTable(schema.events, "pub");
+
+/**
+ * True when no active, non-private event in an active branch meets at the
+ * location, the rule location.all uses to hide a location from anonymous
+ * callers. Joins the query's `inactive` set, so the check walks the org tree
+ * once per query rather than once per row.
+ */
+const locationIsPrivate = sql`NOT EXISTS (
+  SELECT 1 FROM ${schema.events} AS ${as("pub")}
+  LEFT JOIN inactive AS ${as("pub_inactive")} ON ${sql.identifier("pub_inactive")}.id = ${pub.orgId}
+  WHERE ${pub.locationId} = ${location.id}
+    AND ${pub.isActive} AND NOT ${pub.isPrivate}
+    AND ${sql.identifier("pub_inactive")}.id IS NULL
+)`;
 
 const isDue = (lastAnnualReview: AnyColumn) =>
   sql`(${lastAnnualReview} IS NULL OR ${lastAnnualReview} < ${thresholdDate})`;
@@ -103,7 +120,7 @@ const dueRows = (scope: number[] | null) => {
       ${owner.name},
       ${location.lastAnnualReview}::text,
       ${inactive.id} IS NOT NULL,
-      false
+      ${locationIsPrivate}
     FROM ${schema.locations} AS ${as("location")}
     INNER JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${location.orgId}
     LEFT JOIN inactive ON ${inactive.id} = ${location.orgId}

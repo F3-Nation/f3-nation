@@ -6,6 +6,19 @@
 
 import { vi } from "vitest";
 
+import type * as orgTree from "../org-tree";
+
+const mockDepthScan = vi.hoisted(() => vi.fn());
+vi.mock("../org-tree", async (importOriginal) => {
+  const original = await importOriginal<typeof orgTree>();
+  return {
+    ...original,
+    logIfOrgTreeExceedsMaxDepth: mockDepthScan.mockImplementation(
+      original.logIfOrgTreeExceedsMaxDepth,
+    ),
+  };
+});
+
 // Use vi.hoisted to ensure mockLimit is available when vi.mock runs (mocks are hoisted)
 const mockLimit = vi.hoisted(() => vi.fn());
 
@@ -131,6 +144,7 @@ describe("Last Reviewed Router", () => {
       isPrivate?: boolean;
       name?: string;
       id?: number;
+      locationId?: number;
     } = {},
   ) => {
     const [event] = await db
@@ -138,6 +152,7 @@ describe("Last Reviewed Router", () => {
       .values({
         id: options.id,
         orgId,
+        locationId: options.locationId,
         name: options.name ?? `Event ${uniqueId()}`,
         isActive: options.isActive ?? true,
         isPrivate: options.isPrivate ?? false,
@@ -331,6 +346,23 @@ describe("Last Reviewed Router", () => {
       expect(flagged.total).toBe(5);
       expect(hidden.rows).toEqual([]);
       expect(hidden.total).toBe(0);
+    });
+
+    it("returns a row under nested inactive orgs once", async () => {
+      const inactiveRegion = await addRegion({ isActive: false });
+      const inactiveAo = await addOrg("ao", inactiveRegion.id, {
+        isActive: false,
+      });
+      const childAo = await addOrg("ao", inactiveAo.id, { review: null });
+      const location = await addLocation(inactiveAo.id, null);
+
+      const { rows, total } = await list({ orgId: inactiveRegion.id });
+
+      expect(keysOf(rows).sort()).toEqual(
+        [`org:${childAo.id}`, `location:${location.id}`].sort(),
+      );
+      expect(total).toBe(2);
+      expect(rows.every((row) => row.inInactiveBranch)).toBe(true);
     });
 
     it("doesn't flag rows whose owners are all active", async () => {
@@ -552,6 +584,16 @@ describe("Last Reviewed Router", () => {
     });
   });
 
+  describe("org tree depth", () => {
+    it("runs the throttled depth scan on each call", async () => {
+      mockDepthScan.mockClear();
+
+      await list();
+
+      expect(mockDepthScan).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("response", () => {
     it("returns the config dates and only the listed fields", async () => {
       const region = await addRegion();
@@ -601,7 +643,6 @@ describe("Last Reviewed Router", () => {
       const region = await addRegion();
       const privateEvent = await addEvent(region.id, null, { isPrivate: true });
       const publicEvent = await addEvent(region.id, null);
-      const location = await addLocation(region.id, null);
 
       const { rows } = await list({ orgId: region.id });
 
@@ -612,7 +653,52 @@ describe("Last Reviewed Router", () => {
       ).toEqual({
         [`event:${privateEvent.id}`]: true,
         [`event:${publicEvent.id}`]: false,
-        [`location:${location.id}`]: false,
+      });
+    });
+
+    it("marks a location private unless an active public event in an active branch meets there", async () => {
+      const region = await addRegion();
+      const inactiveAo = await addOrg("ao", region.id, { isActive: false });
+      // The events are reviewed, so only the locations are due.
+      const at = async (
+        label: string,
+        events: { orgId: number; isActive?: boolean; isPrivate?: boolean }[],
+      ) => {
+        const location = await addLocation(region.id, null, { name: label });
+        for (const event of events) {
+          await addEvent(event.orgId, thresholdDate, {
+            ...event,
+            locationId: location.id,
+          });
+        }
+        return location;
+      };
+      const open = await at("open", [{ orgId: region.id }]);
+      const empty = await at("empty", []);
+      const privateOnly = await at("private only", [
+        { orgId: region.id, isPrivate: true },
+      ]);
+      const inactiveOnly = await at("inactive only", [
+        { orgId: region.id, isActive: false },
+      ]);
+      const inactiveBranch = await at("inactive branch", [
+        { orgId: inactiveAo.id },
+      ]);
+
+      const { rows } = await list({ orgId: region.id });
+
+      expect(
+        Object.fromEntries(
+          rows
+            .filter((row) => row.entityType === "location")
+            .map((row) => [row.id, row.isPrivate]),
+        ),
+      ).toEqual({
+        [open.id]: false,
+        [empty.id]: true,
+        [privateOnly.id]: true,
+        [inactiveOnly.id]: true,
+        [inactiveBranch.id]: true,
       });
     });
   });

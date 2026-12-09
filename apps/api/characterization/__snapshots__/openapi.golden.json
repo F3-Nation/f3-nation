@@ -9291,7 +9291,7 @@
                             "type": "boolean"
                           },
                           "isPrivate": {
-                            "description": "True for a private event; always false for orgs and locations",
+                            "description": "True for a private event, or a location with no active public event in an active branch; always false for orgs",
                             "type": "boolean"
                           },
                           "lastAnnualReview": {

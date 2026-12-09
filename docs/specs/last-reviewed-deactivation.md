@@ -131,8 +131,10 @@ There is no other setting.
   only, otherwise null), `ownerOrgId`, `ownerOrgName`, `lastAnnualReview`,
   `inInactiveBranch` and `isPrivate`.
 - **AC-17** — GIVEN a due private event WHEN the endpoint is called THEN it
-  is returned with `isPrivate: true`. Orgs and locations always return
-  `isPrivate: false`.
+  is returned with `isPrivate: true`. A due location is returned with
+  `isPrivate: true` unless an active, non-private event in an active branch
+  meets there, the rule `location.all` uses to hide a location from
+  signed-out callers. Orgs always return `isPrivate: false`.
 - **AC-18** — GIVEN parameters sent as query-string text
   (`includeDescendants=false`, `limit=1`) WHEN the endpoint is called THEN
   they are read as the boolean and number they spell.
@@ -141,8 +143,9 @@ There is no other setting.
 
 `GET /v1/last-reviewed` uses `publicReadProcedure`. It returns names, ids,
 review dates and flags only: no email, phone, `meta`, description, address or
-user data. Unlike other public reads, it lists private events and rows in
-inactive branches, flagged by `isPrivate` and `inInactiveBranch`.
+user data. Unlike other public reads, it lists private events, locations
+with no public event, and rows in inactive branches, flagged by `isPrivate`
+and `inInactiveBranch`.
 
 | Action                                                                         | Allowed                                                       | Explicitly denied                                                  |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------ |

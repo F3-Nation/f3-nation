@@ -79,7 +79,8 @@ a permission, on _some_ org. More in
   - Select an explicit column allowlist (no emails, phones, `meta` or tokens).
   - Bound the page size.
   - The one exception to the first rule is `lastReviewed.all`, the list of
-    rows due for annual review. It lists active private events and active
+    rows due for annual review. It lists active private events, active
+    locations with no active public event in an active branch, and active
     rows under an inactive org, flagged by `isPrivate` and
     `inInactiveBranch`, and returns only names, ids, the owning org and
     review dates.
