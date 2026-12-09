@@ -6,7 +6,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Optional
 
 import pytz
 from f3_data_models.models import (
@@ -47,6 +47,7 @@ class PreblastItem:
     q_avatar_url: str
     slack_avatar_url: str
     slack_settings: SlackSettings
+    q_user_id: Optional[int] = None  # the first Q signed up; set even when they have no name
 
 
 @dataclass
@@ -92,6 +93,7 @@ class PreblastList:
                 func.coalesce(User.avatar_url, SelectedSlackUser.avatar_url).label("q_avatar_url"),
                 SelectedSlackUser.avatar_url.label("slack_avatar_url"),
                 SlackSpace.settings,
+                firstq_subquery.c.user_id,
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -128,6 +130,7 @@ class PreblastList:
                 q_avatar_url=r[6],
                 slack_avatar_url=r[7],
                 slack_settings=SlackSettings(**r[8]),
+                q_user_id=r[9],
             )
             for r in records
         ]

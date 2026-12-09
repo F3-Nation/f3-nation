@@ -73,3 +73,15 @@ def test_the_form_shows_the_saved_options(monkeypatch):
         "yes",
         "2",
     )
+
+
+def test_reopening_the_form_keeps_a_midnight_lineup_time(monkeypatch):
+    posted = []
+    monkeypatch.setattr(config.orm.BlockView, "post_modal", lambda self, **_kwargs: posted.append(self))
+    region = SlackSettings(team_id="T1", org_id=1, send_q_lineups_hour_cst=0)
+
+    config.build_calendar_general_config_form({"trigger_id": "x"}, MagicMock(), MagicMock(), {}, region)
+
+    (form,) = posted
+    initial = {block.action: block.element.initial_value for block in form.blocks if getattr(block, "element", None)}
+    assert initial[config.CALENDAR_CONFIG_Q_LINEUP_TIME] == "00:00"

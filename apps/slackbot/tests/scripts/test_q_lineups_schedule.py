@@ -36,7 +36,7 @@ def _ao(ao_id, q_lineup=None):
     return SimpleNamespace(id=ao_id, name=f"AO {ao_id}", parent_id=REGION_ID, meta=meta, is_active=True)
 
 
-def _event(ao, event_id, start_date, q_name="Synthetic Q", closed=False):
+def _event(ao, event_id, start_date, q_name="Synthetic Q", closed=False, q_user_id=None):
     return SimpleNamespace(
         event=SimpleNamespace(
             id=event_id,
@@ -47,6 +47,7 @@ def _event(ao, event_id, start_date, q_name="Synthetic Q", closed=False):
         event_type=SimpleNamespace(name="Bootcamp"),
         org=ao,
         q_name=q_name,
+        q_user_id=q_user_id if q_user_id is not None else (1 if q_name else None),
         q_avatar_url=None,
         slack_avatar_url=None,
     )
@@ -57,13 +58,15 @@ def lineup_job(monkeypatch):
     """Runs `send_lineups` against the given settings, AOs and events; returns the lineups it posted."""
 
     def run(region_settings, aos, events, now=SATURDAY_5PM, force=False):
+        """`region_settings` is one workspace's settings, or a list for a region linked to several."""
         region = SimpleNamespace(id=REGION_ID, name="Region", meta={}, parent_id=None)
 
         class FakeDb:
             @staticmethod
             def find_records(cls, filters):
                 if cls is SlackSpace:
-                    return [SimpleNamespace(settings=region_settings)]
+                    spaces = region_settings if isinstance(region_settings, list) else [region_settings]
+                    return [SimpleNamespace(settings=settings) for settings in spaces]
                 if cls is Org:
                     return aos
                 raise AssertionError(f"unexpected find_records({cls})")
@@ -95,6 +98,8 @@ def lineup_job(monkeypatch):
                     "open_event_ids": event_ids,
                     # send_q_lineup_message adds the calendar button block.
                     "block_count": len(blocks) + 1,
+                    "text": " ".join(block.get("text", {}).get("text", "") for block in blocks),
+                    "team_id": slack_settings.team_id,
                 }
             )
 
@@ -271,3 +276,61 @@ def test_a_lineup_with_more_events_than_fit_in_one_message_posts_the_earliest(li
     # 44 events fall on Monday 11-30 to Wednesday 12-09, so the last two posted are on Thursday 12-10.
     dates = {str(e.event.id): e.event.start_date for e in events}
     assert max(dates[event_id] for event_id in posted["open_event_ids"]) == date(2026, 12, 10)
+
+
+def test_open_slots_only_counts_a_q_with_no_name_as_filled(lineup_job):
+    ao = _ao(10)
+    nameless_q = _event(ao, 1, NEXT_MONDAY, q_name=None, q_user_id=7)
+
+    assert lineup_job(_region_settings(send_q_lineups_unfilled_only=True), [ao], [nameless_q]) == []
+    (posted,) = lineup_job(_region_settings(), [ao], [nameless_q])
+    assert posted["open_event_ids"] == []
+    assert "Q signed up" in posted["text"]
+
+
+def test_a_closed_event_without_a_q_offers_no_sign_up(lineup_job):
+    ao = _ao(10)
+    events = [_event(ao, 1, NEXT_MONDAY, q_name=None, closed=True), _event(ao, 2, NEXT_MONDAY, q_name=None)]
+
+    (posted,) = lineup_job(_region_settings(), [ao], events)
+
+    assert posted["open_event_ids"] == ["2"]
+    assert "CLOSED" in posted["text"]
+
+
+def test_a_region_linked_to_two_workspaces_posts_through_the_one_due_now(lineup_job):
+    ao = _ao(10)
+    due_now = _region_settings(team_id="T_DUE")
+    due_later = _region_settings(team_id="T_LATER", send_q_lineups_hour_cst=5)
+
+    posted = lineup_job([due_now, due_later], [ao], [_event(ao, 1, NEXT_MONDAY)])
+
+    assert [(p["org_id"], p["team_id"]) for p in posted] == [(10, "T_DUE")]
+
+
+def test_an_ao_that_moved_region_after_it_was_picked_still_posts_and_the_rest_continue(lineup_job):
+    moved = _ao(10)
+    stayed = _ao(20)
+    moved_now = SimpleNamespace(**{**vars(moved), "parent_id": 99})
+    events = [_event(moved_now, 1, NEXT_MONDAY), _event(stayed, 2, NEXT_MONDAY)]
+
+    posted = lineup_job(_region_settings(), [moved, stayed], events)
+
+    assert [p["org_id"] for p in posted] == [10, 20]
+
+
+def test_events_with_two_event_types_count_once_in_the_more_line(lineup_job):
+    ao = _ao(10)
+    events = []
+    for event_id in range(1, 31):
+        start = NEXT_MONDAY + timedelta(days=event_id % 14)
+        for event_type in ("Bootcamp", "Run"):
+            item = _event(ao, event_id, start, q_name=None)
+            item.event_type = SimpleNamespace(name=event_type)
+            item.event = events[-1].event if events and events[-1].event.id == event_id else item.event
+            events.append(item)
+
+    (posted,) = lineup_job(_region_settings(send_q_lineups_weeks=2), [ao], events)
+
+    # 46 rows show 23 events; the other 7 are counted once each.
+    assert "and 7 more" in posted["text"]

@@ -44,7 +44,7 @@ def build_calendar_general_config_form(
     form = copy.deepcopy(CALENDAR_CONFIG_GENERAL_FORM)
     q_lineups_time = (
         f"{str(region_record.send_q_lineups_hour_cst).zfill(2)}:00"
-        if region_record.send_q_lineups_hour_cst
+        if region_record.send_q_lineups_hour_cst is not None
         else "17:00"
     )
     form.set_initial_values(

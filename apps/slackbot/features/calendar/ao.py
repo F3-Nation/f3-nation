@@ -255,11 +255,32 @@ def _ao_settings_initial_values(ao_meta: dict | None, region: SlackSettings) -> 
     }
 
 
-def _ao_settings_meta_updates(form_data: dict, region: SlackSettings) -> dict | None:
+INHERITED_METADATA_KEY = "q_lineup_inherited"
+
+
+def _region_lineup_values(region: SlackSettings) -> dict:
+    base = region_lineup_settings(region)
+    return {
+        "send": True,
+        "day": base.day,
+        "hour_cst": base.hour_cst,
+        "unfilled_only": base.unfilled_only,
+        "weeks": base.weeks,
+    }
+
+
+def ao_settings_inherited(ao_meta: dict | None, region: SlackSettings) -> dict:
+    """The lineup fields the Edit AO form shows from the region, with the values it shows for them."""
+    own = ao_own_settings(ao_meta) or {}
+    return {key: value for key, value in _region_lineup_values(region).items() if own.get(key) is None}
+
+
+def _ao_settings_meta_updates(form_data: dict, region: SlackSettings, inherited: dict | None) -> dict | None:
     """The ``meta`` changes the Edit AO form's settings ask for; None when the form didn't include them.
 
-    The form starts every field at the region's value, so only fields changed from it are stored; the rest keep
-    following the region if its settings change later.
+    A field is stored when the AO already had it as its own, or when the admin changed it from the region value
+    the form showed (``inherited``, from when the form opened). The rest keep following the region, even if
+    its settings change later. Without ``inherited``, a field is stored when it differs from the region now.
     """
     if actions.CALENDAR_ADD_AO_Q_LINEUP_MODE not in form_data:
         return None
@@ -268,22 +289,19 @@ def _ao_settings_meta_updates(form_data: dict, region: SlackSettings) -> dict | 
         time = form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_TIME)
         send = form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_SEND)
         unfilled_only = form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY)
-        q_lineup = {
+        submitted = {
             "send": None if send is None else send == "yes",
             "day": safe_convert(form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_DAY), int),
             "hour_cst": safe_convert(time.split(":")[0], int) if time else None,
             "unfilled_only": None if unfilled_only is None else unfilled_only == "yes",
             "weeks": safe_convert(form_data.get(actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS), int),
         }
-        base = region_lineup_settings(region)
-        region_values = {
-            "send": True,
-            "day": base.day,
-            "hour_cst": base.hour_cst,
-            "unfilled_only": base.unfilled_only,
-            "weeks": base.weeks,
+        shown_from_region = _region_lineup_values(region) if inherited is None else inherited
+        q_lineup = {
+            key: value
+            for key, value in submitted.items()
+            if value is not None and not (key in shown_from_region and value == shown_from_region[key])
         }
-        q_lineup = {key: value for key, value in q_lineup.items() if value is not None and value != region_values[key]}
     skip_summary = SKIP in (form_data.get(actions.CALENDAR_ADD_AO_MONTHLY_SUMMARY) or [])
     return {AO_META_KEY: q_lineup, AO_SKIP_MONTHLY_SUMMARY_META_KEY: True if skip_summary else None}
 
@@ -350,7 +368,7 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
             description=description,
             slack_channel_id=slack_channel_id,
             default_location_id=default_location_id,
-            meta_updates=_ao_settings_meta_updates(form_data, region_record),
+            meta_updates=_ao_settings_meta_updates(form_data, region_record, metadata.get(INHERITED_METADATA_KEY)),
         )
         map_action = "map.updated"
         org_id = ao_id
@@ -433,7 +451,10 @@ def build_ao_add_form(
             except requests.RequestException as e:
                 logger.error(f"Error fetching AO logo: {e}")
         title_text = "Edit AO"
-        parent_metadata = {"ao_id": edit_ao.id}
+        parent_metadata = {
+            "ao_id": edit_ao.id,
+            INHERITED_METADATA_KEY: ao_settings_inherited(edit_ao.meta, region_record),
+        }
     else:
         form = AoViews.build_add_ao_modal(locations)
         title_text = "Add an AO"

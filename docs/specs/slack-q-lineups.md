@@ -38,9 +38,11 @@ its channel.
   - An AO's own settings live in its `orgs.meta.q_lineup` as
     `{"send", "day", "hour_cst", "unfilled_only", "weeks"}`. Without
     `q_lineup` the AO follows the region; a key missing inside it takes the
-    region's value. The Edit AO form starts every field at the region's value
-    and stores only the fields changed from it, so the rest keep following the
-    region. It saves through the F3 API.
+    region's value. The Edit AO form shows the AO's own values and the
+    region's value for every other field. On save it stores the fields the AO
+    already had, plus any field changed from the region value the form showed;
+    the rest keep following the region, even if the region's settings change
+    while the form is open. It saves through the F3 API.
   - `orgs.meta.skip_monthly_summary: true` turns off the AO's monthly summary.
   - After posting, the job merges `q_lineup_ts` (the message's Slack `ts`)
     into the posted org's `meta` in SQL, so `meta` keys written by others in
@@ -76,8 +78,9 @@ its channel.
   region's), WHEN its lineup posts, THEN it lists the events from next Monday
   through the Sunday after, and its heading says "the next two weeks".
 - **AC-6 — Open slots only:** GIVEN open-slots-only for an AO, WHEN every
-  event in its lineup has a Q or is closed, THEN it gets no lineup; WHEN one
-  event has neither, THEN it does.
+  event in its lineup has a Q signed up (with or without a name) or is closed,
+  THEN it gets no lineup; WHEN one event has neither, THEN it does. A closed
+  event never shows a sign-up button.
 - **AC-7 — AO overrides open-slots-only and weeks:** GIVEN a region choosing
   open slots only and two weeks, and an AO choosing all lineups and one week,
   WHEN the job runs, THEN that AO's lineup is posted and covers one week.
@@ -89,8 +92,8 @@ its channel.
   Lineups section says its settings only take effect when the region sends
   them One Per AO.
 - **AC-10 — Edit AO saves and clears:** GIVEN Edit AO, WHEN an admin chooses
-  the AO's own settings and saves, THEN `meta.q_lineup` holds the fields that
-  differ from the region's settings; WHEN they
+  the AO's own settings and saves, THEN `meta.q_lineup` holds the fields the
+  AO already had and those changed from what the form showed; WHEN they
   choose the region's settings and save, THEN `meta.q_lineup` is removed. In
   both cases every other `meta` key is kept.
 - **AC-11 — Saved `ts` keeps other changes:** GIVEN another `meta` key changed
@@ -104,8 +107,9 @@ its channel.
   one region), THEN that AO's channel gets nothing and the region and other
   AOs still get theirs.
 - **AC-14 — Long lineups fit one message:** GIVEN an AO with more than 46
-  events in its lineup, WHEN it posts, THEN it lists the earliest 46 and says
-  how many more are on the calendar.
+  event rows in its lineup, WHEN it posts or a sign-up refreshes it, THEN it
+  lists the earliest 46 rows and says how many more events are on the
+  calendar.
 
 ## 5. Roles & authorization (RBAC)
 

@@ -1,12 +1,14 @@
 """The Edit AO form's Q lineup and monthly summary settings."""
 
+import json
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from application.ao import AoData
 from application.ao.service import AoService
-from features.calendar.ao import AoViews, handle_ao_add
+from features.calendar.ao import INHERITED_METADATA_KEY, AoViews, ao_settings_inherited, handle_ao_add
 from infrastructure.api_client.ao_repository import ApiAoRepository
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
@@ -96,7 +98,7 @@ def test_edit_form_for_an_ao_on_region_settings_starts_its_custom_fields_from_th
     ] == ["region", "yes", "5", "17:00", "no", "2", []]
 
 
-def _submit(values: dict, current_meta: dict) -> dict:
+def _submit(values: dict, current_meta: dict, private_metadata: dict | None = None, region=PER_AO_REGION) -> dict:
     """Submit the Edit AO form for AO 7 with `values` added; return the `meta` sent to the API."""
     client = MagicMock()
     client.get.return_value = {"org": {"id": 7, "name": "Synthetic AO", "meta": current_meta}}
@@ -110,13 +112,14 @@ def _submit(values: dict, current_meta: dict) -> dict:
     }
     for block_id, state_value in values.items():
         state[block_id] = {block_id: state_value}
-    body = {"user": {"id": "U1"}, "view": {"private_metadata": '{"ao_id": 7}', "state": {"values": state}}}
+    metadata = json.dumps(private_metadata or {"ao_id": 7})
+    body = {"user": {"id": "U1"}, "view": {"private_metadata": metadata, "state": {"values": state}}}
     with (
         patch("features.calendar.ao._build_ao_service", return_value=AoService(ApiAoRepository(client))),
         patch("features.calendar.ao.trigger_map_revalidation"),
         patch("features.calendar.ao.post_bot_log"),
     ):
-        handle_ao_add(body, MagicMock(), MagicMock(), {}, PER_AO_REGION)
+        handle_ao_add(body, MagicMock(), MagicMock(), {}, region)
     (call,) = client.post.call_args_list
     return call.kwargs["json"]["meta"]
 
@@ -180,3 +183,33 @@ def test_switching_back_to_region_settings_removes_the_aos_own():
     )
 
     assert meta == {"slack_channel_id": "C_AO", "q_lineup_ts": "1.2"}
+
+
+def _custom_as_shown(day="5", time="17:00", weeks="2"):
+    return {
+        actions.CALENDAR_ADD_AO_Q_LINEUP_MODE: _radio("custom"),
+        actions.CALENDAR_ADD_AO_Q_LINEUP_SEND: _radio("yes"),
+        actions.CALENDAR_ADD_AO_Q_LINEUP_DAY: {"type": "static_select", "selected_option": {"value": day}},
+        actions.CALENDAR_ADD_AO_Q_LINEUP_TIME: {"type": "timepicker", "selected_time": time},
+        actions.CALENDAR_ADD_AO_Q_LINEUP_UNFILLED_ONLY: _radio("no"),
+        actions.CALENDAR_ADD_AO_Q_LINEUP_WEEKS: _radio(weeks),
+    }
+
+
+def test_an_aos_own_day_is_kept_when_it_matches_the_regions():
+    current = {"slack_channel_id": "C_AO", "q_lineup": {"day": 5}}
+    opened = {"ao_id": 7, INHERITED_METADATA_KEY: ao_settings_inherited(current, PER_AO_REGION)}
+
+    meta = _submit(_custom_as_shown(), current, opened)
+
+    assert meta["q_lineup"] == {"day": 5}
+
+
+def test_a_field_left_as_shown_follows_the_region_even_if_it_changed_while_the_form_was_open():
+    region_when_opened = replace(PER_AO_REGION, send_q_lineups_weeks=1)
+    current = {"slack_channel_id": "C_AO", "q_lineup": {"day": 0}}
+    opened = {"ao_id": 7, INHERITED_METADATA_KEY: ao_settings_inherited(current, region_when_opened)}
+
+    meta = _submit(_custom_as_shown(day="0", weeks="1"), current, opened, region=PER_AO_REGION)
+
+    assert meta["q_lineup"] == {"day": 0}

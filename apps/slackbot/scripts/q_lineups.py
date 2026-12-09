@@ -79,16 +79,20 @@ def send_lineups(force: bool = False, now: datetime | None = None):
         for r in slack_settings_list
         if r.send_q_lineups_method == ALL_AOS and due(region_lineup_settings(r))
     }
-    per_ao_regions = {r.org_id: r for r in slack_settings_list if region_posts_per_ao(r)}
+    per_ao_spaces = [r for r in slack_settings_list if region_posts_per_ao(r)]
 
-    # Each AO due now, with the settings it follows.
-    due_aos: Dict[int, LineupSettings] = {}
-    if per_ao_regions:
-        aos = DbManager.find_records(Org, filters=[Org.parent_id.in_(per_ao_regions), Org.is_active])
-        for ao in aos:
-            settings = ao_lineup_settings(per_ao_regions[ao.parent_id], ao.meta)
-            if due(settings):
-                due_aos[ao.id] = settings
+    # Each AO due now, with the settings it follows and the workspace that posts it. A region linked to
+    # several workspaces posts through the first one whose schedule is due.
+    due_aos: Dict[int, tuple[LineupSettings, SlackSettings]] = {}
+    if per_ao_spaces:
+        aos = DbManager.find_records(Org, filters=[Org.parent_id.in_({r.org_id for r in per_ao_spaces}), Org.is_active])
+        for region in per_ao_spaces:
+            for ao in aos:
+                if ao.parent_id != region.org_id or ao.id in due_aos:
+                    continue
+                settings = ao_lineup_settings(region, ao.meta)
+                if due(settings):
+                    due_aos[ao.id] = (settings, region)
 
     if not combined_regions and not due_aos:
         return
@@ -97,7 +101,7 @@ def send_lineups(force: bool = False, now: datetime | None = None):
     current_date = current_time.date()
     start_of_next_week = current_date + timedelta(days=7 - current_date.weekday())
     end_of_next_week = start_of_next_week + timedelta(days=6)
-    last_day = start_of_next_week + timedelta(days=7 * max([s.weeks for s in due_aos.values()], default=1) - 1)
+    last_day = start_of_next_week + timedelta(days=7 * max([s.weeks for s, _ in due_aos.values()], default=1) - 1)
     event_list = PreblastList()
     event_list.pull_data(
         filters=[
@@ -112,24 +116,16 @@ def send_lineups(force: bool = False, now: datetime | None = None):
     for event in event_list.items:
         event_org_list.setdefault(event.org.id, []).append(event)
 
-    for ao_id, settings in due_aos.items():
-        week_end = start_of_next_week + timedelta(days=7 * settings.weeks - 1)
-        org_events = [e for e in event_org_list.get(ao_id, []) if e.event.start_date <= week_end]
-        if not org_events:
-            continue
-        if settings.unfilled_only and not any(_is_open(e) for e in org_events):
-            continue
-        org_record = org_events[0].org
-        slack_settings = per_ao_regions[org_record.parent_id]
+    for ao_id, (settings, slack_settings) in due_aos.items():
         try:
-            period = "the week" if settings.weeks == 1 else "the next two weeks"
-            blocks = [
-                SectionBlock(
-                    label=f"*Hello HIMs of {org_record.name}! Here is your Q lineup for {period}*"
-                ).as_form_field(),
-                DividerBlock().as_form_field(),
-            ]
-            blocks.extend(_capped_lineup_blocks(org_events, org_record))
+            week_end = start_of_next_week + timedelta(days=7 * settings.weeks - 1)
+            org_events = [e for e in event_org_list.get(ao_id, []) if e.event.start_date <= week_end]
+            if not org_events:
+                continue
+            if settings.unfilled_only and not any(_is_open(e) for e in org_events):
+                continue
+            org_record = org_events[0].org
+            blocks = ao_lineup_blocks(org_events, org_record, settings.weeks)
             send_q_lineup_message(org_record, blocks, slack_settings, start_of_next_week, week_end)
         except Exception as e:
             log_error_event(
@@ -175,23 +171,32 @@ def send_lineups(force: bool = False, now: datetime | None = None):
         raise RuntimeError(f"Q lineups skipped for {len(failed_team_ids)} workspace(s)")
 
 
-# Slack allows 50 blocks per message: the two heading blocks, the calendar button, and this many events.
+# Slack allows 50 blocks per message: the two heading blocks, the calendar button, the "more" line, and this many
+# event rows.
 MAX_AO_LINEUP_EVENTS = 46
 
 
-def _capped_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
-    """An AO's lineup blocks for its earliest events that fit in one message, then a pointer to the calendar."""
-    if len(org_events) <= MAX_AO_LINEUP_EVENTS:
-        return build_lineup_blocks(org_events, org)
-    blocks = build_lineup_blocks(org_events, org)[:MAX_AO_LINEUP_EVENTS]
-    more = len(org_events) - MAX_AO_LINEUP_EVENTS
-    blocks.append(SectionBlock(label=f"_…and {more} more. Open the calendar to see them all._").as_form_field())
+def ao_lineup_blocks(org_events: List[PreblastItem], org: Org, weeks: int) -> List[dict]:
+    """An AO's lineup message: its heading, then its earliest event rows that fit, then how many events didn't."""
+    period = "the week" if weeks == 1 else "the next two weeks"
+    blocks = [
+        SectionBlock(label=f"*Hello HIMs of {org.name}! Here is your Q lineup for {period}*").as_form_field(),
+        DividerBlock().as_form_field(),
+    ]
+    event_blocks = build_lineup_blocks(org_events, org)  # sorts org_events by start
+    if len(event_blocks) <= MAX_AO_LINEUP_EVENTS:
+        return blocks + event_blocks
+    shown = {e.event.id for e in org_events[:MAX_AO_LINEUP_EVENTS]}
+    more = len({e.event.id for e in org_events[MAX_AO_LINEUP_EVENTS:]} - shown)
+    blocks.extend(event_blocks[:MAX_AO_LINEUP_EVENTS])
+    if more:
+        blocks.append(SectionBlock(label=f"_…and {more} more. Open the calendar to see them all._").as_form_field())
     return blocks
 
 
 def _is_open(item: PreblastItem) -> bool:
     """An event still looking for a Q: none signed up, and not closed."""
-    return not item.q_name and item.event.series_exception != Series_Exception.closed
+    return item.q_user_id is None and item.event.series_exception != Series_Exception.closed
 
 
 def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
@@ -207,8 +212,8 @@ def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
         if event.event.series_exception == Series_Exception.closed:
             label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n*CLOSED.*"  # noqa
             accessory = None
-        if event.q_name:
-            q_label = f"@{event.q_name}"  # f"<@{event.slack_user_id}>" if event.slack_user_id else
+        elif event.q_user_id is not None:
+            q_label = f"@{event.q_name}" if event.q_name else "Q signed up"
             label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n{q_label}"  # noqa
             placeholder_url = "https://www.publicdomainpictures.net/pictures/40000/t2/question-mark.jpg"
             image_url = event.slack_avatar_url or event.q_avatar_url or placeholder_url
@@ -381,11 +386,11 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
         Attendance,
         filters=[Attendance.event_instance_id == event_instance_id, Attendance.user_id == user_id],
     )
-    if event_info.q_name:
+    if event_info.q_user_id is not None:
         client.chat_postEphemeral(
             user=slack_user_id,
             channel=slack_channel_id,
-            text=f"Sorry, {event_info.q_name} already signed up for this event.",
+            text=f"Sorry, {event_info.q_name or 'someone else'} already signed up for this event.",
         )
     else:
         try:
@@ -423,7 +428,8 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
                 EventInstance.is_active,
             ],
         )
-        blocks = build_lineup_blocks(org_info.items, event_info.org)
+        weeks = 2 if (this_week_end - this_week_start).days >= 13 else 1
+        blocks = ao_lineup_blocks(org_info.items, event_info.org, weeks)
         send_q_lineup_message(
             event_info.org,
             blocks,
