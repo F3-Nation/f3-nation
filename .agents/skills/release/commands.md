@@ -233,43 +233,9 @@ revision before this release, which works for every app. Add after it which
 apps must not be rolled back once a migration has run, and why.
 
 For each app [deployed by its stacks](#how-each-app-is-deployed) that may be
-rolled back, also add how to make the rollback stick. Its stack still
-declares this release's image and sends traffic to the newest revision, so
-the daily drift run reports the moved traffic until the stack is applied
-again. Once the earlier revision is serving, redeploy the release whose
-deploy last succeeded in that environment before this one, from its tag,
-which applies that release's stack with its image. Name it from the deploy
-workflow's runs, not from the release before this one: an environment can
-skip a release.
-
-Before redeploying, plan that tag's stacks against both environments, since
-an older stack drops whatever the newer release added. It prints
-`deletes nothing: true` for each; stop on `false` or any error. (A secret the
-newer release added is deletion-protected, so its apply would fail anyway.)
-
-```bash
-TAG=<app>@x.y.z
-DIR=$(mktemp -d) && git fetch origin tag "$TAG" && git worktree add --detach "$DIR/wt" "$TAG"
-for ENV in staging production; do
-  D="$DIR/wt/apps/<app>/infra/$ENV"
-  tofu -chdir="$D" init -input=false >/dev/null \
-    && tofu -chdir="$D" plan -lock=false -input=false -var release="$TAG" -out=tfplan >/dev/null \
-    && tofu -chdir="$D" show -json tfplan \
-      | jq -r --arg env "$ENV" '"\($env) deletes nothing: \([.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0)"' \
-    || echo "$ENV deletes nothing: false (plan failed)"
-done
-git worktree remove --force "$DIR/wt"
-```
-
-The redeploy runs both environments: staging applies at once, and production
-waits for approval. Reject that approval when only staging is being rolled
-back.
-
-```bash
-gh workflow run deploy-<app>.yml -R <owner>/<repo> --ref "$TAG" -f tag="$TAG"
-```
-
-(The skill fills in the app, the earlier release's tag and the repository.)
-
-When the earlier release predates the stacks, it can't be redeployed: leave
-traffic on its revision and fix forward in a new release.
+rolled back, also say that the rollback holds until the fix ships in a new
+release. The stack still declares this release's image and sends traffic to
+the newest revision, so the daily drift run reports the moved traffic until
+the next release applies the stack. Expect that report, and don't apply the
+stack by hand in the meantime: the apply would send traffic back to this
+release.
