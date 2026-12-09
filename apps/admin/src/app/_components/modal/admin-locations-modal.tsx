@@ -135,6 +135,16 @@ export default function AdminLocationsModal({
       dragged.longitude === form.getValues("longitude")
         ? dragged
         : null;
+    if (dragged && !pin) {
+      // The admin typed over the pin, so drop the drag as a whole: an axis
+      // still showing the dragged value goes back to the server's.
+      if (form.getValues("latitude") === dragged.latitude) {
+        form.resetField("latitude");
+      }
+      if (form.getValues("longitude") === dragged.longitude) {
+        form.resetField("longitude");
+      }
+    }
     draggedPin.current = pin;
     form.reset(
       {

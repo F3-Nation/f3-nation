@@ -455,6 +455,67 @@ describe("AdminLocationsModal", () => {
     );
   });
 
+  it("drops a one-axis drag as a whole once it is undone after a refetch", async () => {
+    const parkAt = (latitude: number, longitude: number, email: string) => ({
+      location: {
+        id: 9,
+        locationName: "The Park",
+        email,
+        regionId: 5,
+        latitude,
+        longitude,
+        addressCountry: "US",
+        isActive: true,
+      },
+    });
+    const refetchTo = async (
+      latitude: number,
+      longitude: number,
+      email: string,
+    ) => {
+      mocks.byId.mockResolvedValue(parkAt(latitude, longitude, email));
+      await act(async () => {
+        await clients[0]?.refetchQueries();
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByPlaceholderText<HTMLInputElement>("Email").value,
+        ).toBe(email),
+      );
+    };
+    // The server longitude already equals the dragged one, so the drag only
+    // changes latitude.
+    mocks.byId.mockResolvedValue(parkAt(35, -81.25, "first@example.com"));
+    mount(9);
+    const lat = () => screen.getByPlaceholderText<HTMLInputElement>("Latitude");
+    const lng = () =>
+      screen.getByPlaceholderText<HTMLInputElement>("Longitude");
+    await waitFor(() => expect(lat().value).toBe("35"));
+
+    const [marker] = screen.getAllByRole("button", { name: "Drag marker" });
+    if (!marker) throw new Error("map stand-in not rendered");
+    fireEvent.click(marker);
+
+    // The server longitude moves; the drag keeps its pair.
+    await refetchTo(35, -70, "second@example.com");
+    expect(lat().value).toBe("36.5");
+    expect(lng().value).toBe("-81.25");
+
+    // The admin undoes the drag on latitude only, then the server moves again.
+    fireEvent.change(lat(), { target: { value: "35" } });
+    await refetchTo(35, -60, "third@example.com");
+    expect(lat().value).toBe("35");
+    expect(lng().value).toBe("-60");
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: 35, longitude: -60 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   describe("Last Annual Review", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
