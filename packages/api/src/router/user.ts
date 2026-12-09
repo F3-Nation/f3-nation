@@ -738,14 +738,10 @@ export const userRouter = {
               // lets oRPC mask it as an opaque 500 and lose the cause, so log it
               // and surface a generic message that leaks no internals. The raw
               // error is not logged: this query binds profile values (email,
-              // phone, emergency contact), so only the id, SQLSTATE and the
-              // schema names Postgres reports (no values) are.
-              const pgError = getPgError(error);
+              // phone, emergency contact), so only the id and SQLSTATE are.
               logError("api.user.insert_failed", {
                 userId: input.id,
-                code: pgError?.code,
-                constraint: pgError?.constraint_name,
-                table: pgError?.table_name,
+                code: getPgError(error)?.code,
               });
               throw new ORPCError("INTERNAL_SERVER_ERROR", {
                 message: "Unable to save user",
@@ -799,12 +795,10 @@ export const userRouter = {
           });
         }
         // Not the raw error: the transaction's queries bind profile values.
-        const pgError = getPgError(error);
+        // Only the id and SQLSTATE, matching api.me.update_profile_tx_failed.
         logError("api.user.crupdate_tx_failed", {
           userId: input.id,
-          code: pgError?.code,
-          constraint: pgError?.constraint_name,
-          table: pgError?.table_name,
+          code: getPgError(error)?.code,
         });
         throw new ORPCError("INTERNAL_SERVER_ERROR", {
           message: "Unable to save user",

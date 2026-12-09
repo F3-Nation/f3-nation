@@ -98,6 +98,8 @@ describe("redactDatabaseError", () => {
       deep = new Error(`level ${i}`, { cause: deep });
     const serialized = pino.stdSerializers.err(redactDatabaseError(deep));
     expect(serialized.message).toMatch(/^level 11: level 10/);
+    expect(serialized.message).not.toContain("level 0");
+    expect(serialized.message).not.toContain("Failed query");
     expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
@@ -144,6 +146,7 @@ describe("redactDatabaseError", () => {
       'Key (home_region_id)=[redacted] is not present in table "orgs".',
     ],
     ["23505", `Key (email)=(${PII}`, "Key (email)=[redacted]"],
+    ["XX000", `${PII} )=(x) already exists.`, "[redacted]"],
     ["XX000", `Something about ${PII}`, "[redacted]"],
   ])(
     "redacts the values in a %s detail when the driver error is logged itself",
@@ -172,6 +175,61 @@ describe("redactDatabaseError", () => {
     expect((safe.cause as { detail: string }).detail).toBe(
       "Failing row contains [redacted]",
     );
+  });
+
+  it("redacts a driver error matched only by its SQLSTATE", () => {
+    const error = Object.assign(new Error("violation"), {
+      code: "23505",
+      detail: `Key (email)=(${PII}) already exists.`,
+    });
+    expect((redactDatabaseError(error) as { detail: string }).detail).toBe(
+      "Key (email)=[redacted] already exists.",
+    );
+  });
+
+  it("redacts a driver error matched only by the PostgresError name", () => {
+    const error = Object.assign(new Error("violation"), {
+      name: "PostgresError",
+      detail: `Key (email)=(${PII}) already exists.`,
+    });
+    expect((redactDatabaseError(error) as { detail: string }).detail).toBe(
+      "Key (email)=[redacted] already exists.",
+    );
+  });
+
+  it("does not treat a non-SQLSTATE code as a database error", () => {
+    const error = Object.assign(new Error("not a database error"), {
+      code: "ERR_SOMETHING",
+      detail: "kept",
+    });
+    expect(redactDatabaseError(error)).toBe(error);
+  });
+
+  it("redacts an error stored on another property", () => {
+    const error = Object.assign(new Error("save failed"), {
+      original: queryError(),
+    });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+  });
+
+  it("redacts a cause that is a function", () => {
+    const error = Object.assign(new Error("outer"), {
+      cause: () => queryError(),
+    });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+  });
+
+  it("drops a cause function that throws", () => {
+    const error = Object.assign(new Error("outer"), {
+      cause: () => {
+        throw new Error(`params: ${PII}`);
+      },
+    });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(serialized.message).toBe("outer");
+    expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
   it("leaves detail alone outside a database error", () => {

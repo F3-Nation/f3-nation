@@ -9,8 +9,10 @@
 // why the query failed — and an alert matching connection-failure messages
 // can never fire.
 //
-// The redaction itself lives in @acme/logger, whose stdout `err` serializer
-// applies the same rules, so the two paths share one implementation.
+// The redaction helpers live in @acme/logger/redact. The stdout `err`
+// serializer redacts the whole cause chain; this report carries only the
+// top-level error (bound params redacted) and the root cause (params and
+// echoed values redacted).
 
 export {
   redactCauseMessage,

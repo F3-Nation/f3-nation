@@ -91,17 +91,19 @@ Examples from the codebase:
 > just like `ctx`. Log identifiers, not personal data. See
 > [Secrets & sensitive data](../../docs/AI_DEVELOPMENT_GUIDE.md#secrets--sensitive-data).
 
-The one thing the `err` serializer strips for you is a failed query's bound
-values: in every error of the `cause` chain and of an `AggregateError`'s
-`errors` (error-like objects included), Drizzle's `\nparams: …` message suffix
-becomes `[redacted]`, the `params` field (and postgres.js's
-`parameters`/`args`) is dropped, and in database errors the quoted values
-Postgres echoes back and the values in `detail` (`Key (email)=[redacted] already
-exists.`, `Failing row contains [redacted]`) are redacted. The SQL text,
-SQLSTATE and column, table and constraint names stay. The same functions
-(`@acme/logger/redact`) redact the error tracker's copy in
-`@acme/observability`. It only applies to the `err` key, so log errors there,
-never under another `ctx` key.
+Besides replacing audit-history failures wholesale, the `err` serializer strips
+a failed query's bound values: in every error of the `cause` chain (a function
+`cause` is called first), of an `AggregateError`'s `errors`, and of any other
+property that holds an error (error-like objects included), Drizzle's
+`\nparams: …` message suffix becomes `[redacted]`, the `params` field (and
+postgres.js's `parameters`/`args`) is dropped, and in database errors the
+quoted values Postgres echoes back and the values in `detail`
+(`Key (email)=[redacted] already exists.`, `Failing row contains [redacted]`)
+are redacted. The SQL text, SQLSTATE and column, table and constraint names
+stay. `@acme/observability` uses the same helpers (`@acme/logger/redact`) for
+the error tracker's copy, which carries only the top-level error and its root
+cause. It only applies to the `err` key, so log errors there, never under
+another `ctx` key.
 
 ## Log levels
 

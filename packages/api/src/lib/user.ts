@@ -154,7 +154,6 @@ export const isDuplicateEmailError = (error: unknown): boolean => {
 interface PgErrorFields {
   code: string;
   constraint_name?: string;
-  table_name?: string;
 }
 
 const hasPgCode = (value: unknown): value is PgErrorFields =>

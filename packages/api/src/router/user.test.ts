@@ -2385,9 +2385,9 @@ describe("User Router", () => {
       roles: [{ orgId, roleName: "editor" as const }],
     });
 
-    // Only the event and `{ userId, code, constraint, table }` reach the log:
-    // no error argument, so neither the query's params, its message nor the
-    // driver's detail can.
+    // Only the event and `{ userId, code }` reach the log: no error argument,
+    // so neither the query's params, its message, the driver's detail, nor
+    // the schema names on the error can.
     const expectLoggedWithoutError = (event: string) => {
       const calls = logError.mock.calls.filter(([name]) => name === event);
       expect(calls).toEqual([
@@ -2396,8 +2396,6 @@ describe("User Router", () => {
           {
             userId: undefined,
             code: "23514",
-            constraint: "users_phone_check",
-            table: "users",
           },
         ],
       ]);

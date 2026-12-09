@@ -153,8 +153,10 @@ const isDatabaseError = (error: ErrorLike): boolean =>
 
 /**
  * A copy of `error` that is safe to write to the log. In every error of its
- * `.cause` chain and every member of an AggregateError's `errors`, Error or
- * merely error-like (`{ message, stack }`):
+ * `.cause` chain (a function `cause` is called first, and dropped if that
+ * call throws), every member of an AggregateError's `errors`, and every
+ * other property that holds an error, Error or merely error-like
+ * (`{ message, stack }`):
  *
  * - Drizzle's bound params are redacted from the message and stack, wherever
  *   the `Failed query: …` sits in the message, and the `params` field is
@@ -197,7 +199,17 @@ function redactChain(
     return redactChain(linked, childBelowQuery, seen, depth + 1);
   };
 
-  const cause = error.cause;
+  // pino calls a function `cause` (the VError style) and logs the result.
+  // Resolve it before redacting so the raw error never reaches the log.
+  const causeWasFunction = typeof error.cause === "function";
+  let cause: unknown = error.cause;
+  if (causeWasFunction) {
+    try {
+      cause = (error.cause as () => unknown)();
+    } catch {
+      cause = undefined;
+    }
+  }
   const safeCause = redactLinked(cause);
 
   const members = Array.isArray(error.errors)
@@ -211,15 +223,30 @@ function redactChain(
     (safeMembers?.length !== members.length ||
       safeMembers.some((member, index) => member !== members[index]));
 
+  // pino also copies any other enumerable property. One that holds an error
+  // (for example `original`) has to be redacted too, or its params survive.
+  const safeLinked = new Map<string, unknown>();
+  for (const key of Object.keys(error)) {
+    if (key === "cause" || key === "errors" || VALUE_FIELDS.has(key)) continue;
+    const value: unknown = Reflect.get(error, key);
+    if (!isErrorLike(value)) continue;
+    safeLinked.set(key, redactLinked(value));
+  }
+  const linkedChanged = [...safeLinked].some(
+    ([key, safe]) => safe !== Reflect.get(error, key),
+  );
+
   const detail = error.detail;
   const safeDetail =
     inDatabase && typeof detail === "string" ? redactDetail(detail) : detail;
 
   const valueFields = Object.keys(error).filter((key) => VALUE_FIELDS.has(key));
   if (
+    !causeWasFunction &&
     safeMessage === message &&
     safeCause === cause &&
     !membersChanged &&
+    !linkedChanged &&
     safeDetail === detail &&
     valueFields.length === 0
   ) {
@@ -233,7 +260,11 @@ function redactChain(
   ) as ErrorLike;
   for (const key of Object.keys(error)) {
     if (key === "cause" || key === "errors" || VALUE_FIELDS.has(key)) continue;
-    Reflect.set(copy, key, Reflect.get(error, key));
+    Reflect.set(
+      copy,
+      key,
+      safeLinked.has(key) ? safeLinked.get(key) : Reflect.get(error, key),
+    );
   }
   const hidden = (value: unknown) => ({
     value,
