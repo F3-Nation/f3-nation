@@ -15,6 +15,7 @@ import {
   parseFlags,
   plan,
   planAlerts,
+  run,
   simulateSpikes,
   validateConfig,
 } from "./alerts.mjs";
@@ -548,5 +549,48 @@ test("a failed write says earlier changes may already be applied", async () => {
     calls.includes(
       "PATCH /error_tracking/spike_detection_config/update_config/",
     ),
+  );
+});
+
+test("plan --check exits 2 when PostHog differs from the config", async () => {
+  const { api } = fakePostHog();
+  let code = 0;
+  const lines = await quietly(async () => {
+    code = await run(["plan", "--check"], { api });
+  });
+  assert.equal(code, 2);
+  assert.match(lines.join("\n"), /Would apply:/);
+});
+
+test("plan --check exits 0 when PostHog matches the config", async () => {
+  const { api } = fakePostHog();
+  await quietly(() =>
+    plan(committed, { write: true, settingsOnly: false, api }),
+  );
+  let code = 1;
+  const lines = await quietly(async () => {
+    code = await run(["plan", "--check"], { api });
+  });
+  assert.equal(code, 0);
+  assert.ok(lines.includes("PostHog already matches the config."), lines);
+});
+
+test("--check is rejected on commands other than plan", () => {
+  assert.deepEqual(parseFlags("plan", ["--check"]), { check: true });
+  for (const command of ["backtest", "apply", "test"]) {
+    assert.throws(
+      () => parseFlags(command, ["--check"]),
+      /doesn't take --check/,
+    );
+  }
+});
+
+test("plan --check still throws when reading PostHog fails", async () => {
+  const api = async () => {
+    throw new Error("PostHog said no");
+  };
+  await assert.rejects(
+    () => run(["plan", "--check"], { api }),
+    /PostHog said no/,
   );
 });

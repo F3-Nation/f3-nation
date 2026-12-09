@@ -39,7 +39,8 @@ merge queue ("Merge when ready"; PR + every PR queued ahead of it on main)
 merge to main (ruleset "main": PR required, merge queue required, the nine
   │            checks above required, no force-push, no deletion)
   ├─ ci.yml ············· full-workspace required checks
-  └─ docker-cache-refresh per-app GHCR cache repair/refresh
+  ├─ docker-cache-refresh per-app GHCR cache repair/refresh
+  └─ posthog-alerts.yml ·· apply alert-config changes; daily drift check
   │
 release-please.yml ····· accumulates merges into per-app release PRs
   │  └─ release-plan.yml ·· when a release PR merges, files the Staging
@@ -175,6 +176,7 @@ checked-out merge tree.
 | —   | `pr-title.yml`         | PR title lint (`lint-title`)                                                                                                                                                                                                                      | Non-Conventional-Commit squash titles                                                                         | ✅ (separate workflow)          |
 | —   | `pr-release-steps.yml` | PR description check (`release-steps`): a Release steps section that says None or lists steps                                                                                                                                                     | Manual release steps written where the release plan would miss them                                           | ✅ (separate workflow)          |
 | —   | `infra.yml`            | `check`: `tofu fmt -check`, then `tofu validate` in every `infra/` directory with a `.tf` file and `tofu test` in those with a `tests/` directory, with no cloud credentials (PRs, and pushes to `main`, touching `infra/` or `infra.yml`)        | OpenTofu syntax, formatting and module-test regressions                                                       | ❌ advisory (path-filtered)     |
+| —   | `posthog-alerts.yml`   | Push to `main` changing `scripts/posthog/alerts.config.json` or `alerts.mjs`, and `workflow_dispatch` from `main`: `plan` then `apply`. Daily `plan --check`. Environment `posthog-production`. No `pull_request` or `merge_group`.               | PostHog alert settings that no longer match the committed config                                              | ❌ advisory (path-filtered)     |
 
 Local equivalents before pushing: `pnpm format`, `pnpm lint`, `pnpm typecheck`,
 `pnpm build`, `pnpm test` (see [`AGENTS.md`](../AGENTS.md#build-test-and-development-commands)).

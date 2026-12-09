@@ -1,0 +1,85 @@
+name: PostHog alerts
+
+# Applies scripts/posthog/alerts.config.json to PostHog after it merges, and
+# checks once a day that nobody changed the live settings by hand.
+#
+# This does not use .github/actions/setup. alerts.mjs imports only Node
+# built-ins and calls fetch, so a pnpm install would do nothing the job uses.
+# It never runs `test` (that posts to the alert channel) or `backtest`.
+# It never runs on pull_request or merge_group: a job that holds the PostHog
+# key must not execute unreviewed branch code.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/posthog/alerts.config.json
+      - scripts/posthog/alerts.mjs
+  workflow_dispatch:
+  schedule:
+    # Daily drift check, off the hour so it misses the scheduler's peak.
+    - cron: "29 11 * * *"
+
+permissions:
+  contents: read
+
+# An apply must finish. A second merge waits; it is never cancelled mid-write.
+concurrency:
+  group: posthog-alerts
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    # workflow_dispatch can name any ref. The key can silence alerting, so
+    # only main — code that already merged — may run this job.
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: posthog-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Plan
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+        run: |
+          set -o pipefail
+          node scripts/posthog/alerts.mjs plan | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+        run: node scripts/posthog/alerts.mjs apply
+
+  drift:
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: posthog-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check for drift
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+        run: |
+          set -o pipefail
+          node scripts/posthog/alerts.mjs plan --check | tee -a "$GITHUB_STEP_SUMMARY"

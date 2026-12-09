@@ -90,10 +90,20 @@ it hit the limit.
 
 ## Changing the settings
 
-You need a PostHog **personal API key** with access to F3 Monorepo (Settings →
-Personal API keys; scopes: error tracking, hog functions, integrations,
-project and query, with write access to error tracking and hog functions).
-Export it as `POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
+Merging a change to
+[`scripts/posthog/alerts.config.json`](../scripts/posthog/alerts.config.json) or
+[`scripts/posthog/alerts.mjs`](../scripts/posthog/alerts.mjs) into `main` applies
+the config.
+[`.github/workflows/posthog-alerts.yml`](../.github/workflows/posthog-alerts.yml)
+runs `plan`, then `apply`, on that push. Once a day the same workflow runs
+`plan --check` and fails when PostHog no longer matches the file.
+
+Running `apply` by hand is for emergencies, and for checking a change before
+you open a PR. Run `backtest` and `plan` first. You need a PostHog **personal
+API key** with access to F3 Monorepo (Settings → Personal API keys; scopes:
+error tracking, hog functions, integrations, project and query, with write
+access to error tracking and hog functions). Export it as
+`POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
 
 ```bash
 # How often a setting would have alerted over the last 30 days. Flags try
@@ -101,14 +111,18 @@ Export it as `POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
 node scripts/posthog/alerts.mjs backtest --threshold 15 --multiplier 5 --snooze 60
 node scripts/posthog/alerts.mjs backtest --days 14
 
-# Edit scripts/posthog/alerts.config.json, then:
-node scripts/posthog/alerts.mjs plan    # shows what would change; changes nothing
-node scripts/posthog/alerts.mjs apply   # writes it to PostHog
-node scripts/posthog/alerts.mjs test    # posts a sample spiking alert to the channel
+# Edit scripts/posthog/alerts.config.json, then check before the PR:
+node scripts/posthog/alerts.mjs plan          # shows what would change; changes nothing
+node scripts/posthog/alerts.mjs plan --check  # exits 2 when PostHog differs
+
+# By hand: an emergency, or a check of the change before you open the PR.
+# Merging to main is how a change normally goes live.
+node scripts/posthog/alerts.mjs apply
+node scripts/posthog/alerts.mjs test          # posts a sample spiking alert to the channel
 ```
 
 Commit the config change in a PR with the backtest output, so the reason for
-the new value is recorded.
+the new value is recorded. The workflow never runs `test` or `backtest`.
 
 The backtest imitates PostHog's spike detector from exception history. It
 groups events by when they happened, while PostHog groups them by when they
