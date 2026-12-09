@@ -1,9 +1,13 @@
 # One Cloud Run app's environment, in a project of its own: the service and
 # everything it runs as, deploys with and reads. A release applies the stack
 # with its own image tag, so its image and its settings start together in one
-# revision; one that can't start never takes traffic.
+# revision; one that can't start never takes traffic. The service runs the
+# tag's digest, so an image rebuilt under the same tag deploys too, and the
+# drift run reports one that hasn't.
 
 locals {
+  builds_repository = "cloud-run-builds"
+
   # Secrets the service reads get the runtime account as a reader.
   secret_readers = {
     for id, members in var.secrets :
@@ -66,7 +70,7 @@ resource "google_service_account_iam_policy" "runtime" {
 resource "google_artifact_registry_repository" "builds" {
   project       = module.project.project_id
   location      = var.region
-  repository_id = "cloud-run-builds"
+  repository_id = local.builds_repository
   format        = "DOCKER"
 
   # Keeps the 30 newest images, enough to roll back well past any release
@@ -143,6 +147,15 @@ resource "google_secret_manager_secret_iam_policy" "this" {
   policy_data = data.google_iam_policy.secret[each.key].policy_data
 }
 
+# Read from plain values, not the repository's attributes, so a plan that
+# changes the repository still knows the image.
+data "google_artifact_registry_docker_image" "release" {
+  project       = var.project_id
+  location      = var.region
+  repository_id = local.builds_repository
+  image_name    = "${var.image_name}:${var.image_tag}"
+}
+
 resource "google_cloud_run_v2_service" "this" {
   project  = module.project.project_id
   location = var.region
@@ -163,7 +176,7 @@ resource "google_cloud_run_v2_service" "this" {
 
     containers {
       name  = var.container_name
-      image = "${var.region}-docker.pkg.dev/${module.project.project_id}/${google_artifact_registry_repository.builds.repository_id}/${var.image_name}:${var.image_tag}"
+      image = data.google_artifact_registry_docker_image.release.self_link
 
       ports {
         name           = "http1"

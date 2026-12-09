@@ -14,6 +14,11 @@ mock_provider "google" {
   }
 }
 
+override_data {
+  target = data.google_artifact_registry_docker_image.release
+  values = { self_link = "us-central1-docker.pkg.dev/p/cloud-run-builds/f3-app@sha256:0123" }
+}
+
 mock_provider "external" {
   mock_data "external" {
     defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
@@ -89,8 +94,13 @@ run "grants_only_what_the_app_needs" {
   }
 
   assert {
-    condition     = google_cloud_run_v2_service.this.template[0].containers[0].image == "us-central1-docker.pkg.dev/p/cloud-run-builds/f3-app:1.2.3"
-    error_message = "The service runs the release's image from its own environment's repository."
+    condition     = data.google_artifact_registry_docker_image.release.image_name == "f3-app:1.2.3" && data.google_artifact_registry_docker_image.release.repository_id == "cloud-run-builds"
+    error_message = "The image is looked up by the release's tag in the environment's own repository."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.this.template[0].containers[0].image == "us-central1-docker.pkg.dev/p/cloud-run-builds/f3-app@sha256:0123"
+    error_message = "The service runs the tag's digest, so a rebuild under the same tag deploys."
   }
 
   assert {

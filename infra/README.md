@@ -83,10 +83,12 @@ code reach each environment together:
 Each job applies the stack at the release commit with
 [`scripts/release-apply.sh`](scripts/release-apply.sh), as the environment's
 `TOFU_APPLY_SA`, and lists the changes in the run summary. The stack runs the
-image tagged with the release's version, so the image and its settings start
-together in one new revision, in either direction: a rollback to an earlier
-release gets that release's settings with its image. If the revision can't
-start, the apply fails and the previous revision keeps serving.
+image tagged with the release's version, by the digest the tag points to, so
+the image and its settings start together in one new revision, in either
+direction: a rollback to an earlier release gets that release's settings with
+its image, and redeploying a release whose image was rebuilt deploys the
+rebuild. If the revision can't start, the apply fails and the previous
+revision keeps serving.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,
