@@ -39,8 +39,8 @@ jobs:
       prod_environment: me-production
       staging_url: https://staging.me.f3nation.com
       prod_url: https://me.f3nation.com
-      # apps/me/infra owns every setting of the service but its image, and
-      # each deploy job applies its environment's stack first.
+      # apps/me/infra declares the whole service, image included; each deploy
+      # job deploys the release by applying its environment's stack.
       infra_stack: apps/me/infra
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}

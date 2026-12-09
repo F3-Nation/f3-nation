@@ -150,7 +150,8 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
    diff it between the two release commits and list every variable added,
    removed or newly required, and which service reads it. For each one, and
    each other setting found while reading what changed, write a step with the exact targeted
-   command, a check and a rollback (see [`commands.md`](commands.md)).
+   command, a check and a rollback, as [`commands.md`](commands.md) says for
+   [how that app is deployed](commands.md#how-each-app-is-deployed).
    Interactive: read the live value first (read-only) and drop the step if
    it's already right; say so in the summary. When the running app ignores
    the setting, set it before approving the deploy that needs it.
