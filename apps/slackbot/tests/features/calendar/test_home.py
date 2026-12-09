@@ -1372,7 +1372,7 @@ def test_event_types_cover_every_region_in_scope():
 
 
 def test_event_type_filter_offers_only_active_types():
-    # A type a region admin deleted is inactive; the filter must not offer it (#1907).
+    # A type a region admin deleted is inactive; the filter must not offer it.
     body = _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS, value="show")
 
     _, schedule_query = _render([], body)

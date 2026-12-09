@@ -1,4 +1,4 @@
-"""Calendar Home's event-type filter, against a real database (#1907)."""
+"""Calendar Home's event-type filter, against a real database."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
