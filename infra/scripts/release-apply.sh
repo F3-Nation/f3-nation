@@ -75,8 +75,11 @@ changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
 
 # A release applies without anyone reading its plan, so a change that
 # deletes or replaces a resource is applied by hand after review instead.
-# A removed output destroys nothing, so it doesn't count.
-if grep -Ev '^[^ ]+ output\.' <<<"${changes}" | grep -Eq '^([a-z]+,)*delete(,[a-z]+)* '; then
+# A removed output destroys nothing, so it doesn't count. Each grep reads a
+# here-string: in a pipe, grep -q's early exit can fail the writer under
+# pipefail and turn a match into a miss.
+resource_changes="$(grep -Ev '^[^ ]+ output\.' <<<"${changes}")"
+if grep -Eq '^([a-z]+,)*delete(,[a-z]+)* ' <<<"${resource_changes}"; then
   echo '{"@level":"error","diagnostic":{"summary":"the plan deletes or replaces a resource; apply it by hand after review"}}' >"${log}"
   fail plan
 fi

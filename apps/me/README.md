@@ -237,7 +237,14 @@ git log me@1.0.0..me@1.1.0 --oneline -- apps/me/
 
 ### First-Time Setup
 
-The staging and production environments are declared in [`infra/staging`](infra/staging/main.tf) and [`infra/production`](infra/production/main.tf), and change only through them; see [`infra/README.md` § App stacks and releases](../../infra/README.md#app-stacks-and-releases). Each GitHub environment (`me-staging`, `me-production`) needs `WIF_SA` and `TOFU_APPLY_SA` set. Avatar uploads write to the shared public-image buckets, whose grants the stacks don't manage: give each runtime account access as [GCP app setup § Public image uploads](../../docs/GCP_APP_SETUP.md#public-image-uploads) describes, with `IMAGE_FOLDER="user-avatars"`.
+The staging and production environments are declared in [`infra/staging`](infra/staging/main.tf) and [`infra/production`](infra/production/main.tf), and change only through them; see [`infra/README.md` § App stacks and releases](../../infra/README.md#app-stacks-and-releases). Each GitHub environment (`me-staging`, `me-production`) needs `WIF_SA` and `TOFU_APPLY_SA` set. Avatar uploads write to the shared public-image buckets, whose grants the stacks don't manage: give each runtime account access as [GCP app setup § Public image uploads](../../docs/GCP_APP_SETUP.md#public-image-uploads) describes, with these values:
+
+```bash
+CLOUDRUN_SERVICE="f3-me"
+IMAGE_FOLDER="user-avatars"
+STAGING_RUNTIME_SA="cloudrun-f3-me@f3-me-app-staging.iam.gserviceaccount.com"
+PROD_RUNTIME_SA="cloudrun-f3-me@f3-me-app.iam.gserviceaccount.com"
+```
 
 App-specific note: F3 Me requires OAuth clients registered in the auth provider — see [OAuth Client Registration](#oauth-client-registration) below.
 

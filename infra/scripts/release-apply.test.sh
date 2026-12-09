@@ -3,7 +3,8 @@
 # release tag, stops at the first failed step, never prints an error's
 # detail, and runs nothing when the secret check fails.
 # `tofu` is replaced by a stub that logs each subcommand with its arguments
-# to calls.log, prints $PLAN_JSON for `show -json`, and for the subcommand in
+# to calls.log, prints $PLAN_JSON (or the file $PLAN_FILE names) for
+# `show -json`, and for the subcommand in
 # $TOFU_FAIL prints an error diagnostic whose detail is secret and fails.
 # Run directly: bash infra/scripts/release-apply.test.sh
 set -uo pipefail
@@ -28,12 +29,12 @@ cmd="$1"
 shift
 echo "${cmd} $*" >>"$(dirname "$0")/calls.log"
 if [[ "${cmd}" == "${TOFU_FAIL:-none}" ]]; then
-  echo 'Error: Failed to get existing workspaces: member-name@example.iam lacks storage.objects.list' >&2
+  printf '╷\n│ Error: Failed to get existing workspaces: member-name@example.iam lacks storage.objects.list\n│\n╵\n' >&2
   echo '{"@level":"error","diagnostic":{"summary":"Error creating Service","detail":"member-name@example.iam lacks permission","address":"module.app.google_cloud_run_v2_service.this"}}'
   exit 1
 fi
 if [[ "${cmd}" == show ]]; then
-  echo "${PLAN_JSON}"
+  if [[ -n "${PLAN_FILE:-}" ]]; then cat "${PLAN_FILE}"; else echo "${PLAN_JSON}"; fi
 fi
 exit 0
 STUB
@@ -88,7 +89,13 @@ assert_contains "a plan with no changes says so" "No changes." "$summary"
 run init
 assert_eq "a failed init stops before planning" "1 init;" "$status $calls"
 assert_contains "a failed init is reported" "tofu init failed" "$summary"
-assert_contains "a failed init names its error" "- Failed to get existing workspaces" "$summary"
+assert_contains "a failed init names its boxed error" "- Failed to get existing workspaces" "$summary"
+if [[ "$out$summary" == *"member-name@example.iam"* ]]; then
+  echo "FAIL: a failed init carries its error's detail"
+  failures=$((failures + 1))
+else
+  echo "PASS: a failed init never carries its error's detail"
+fi
 
 run plan
 assert_eq "a failed plan stops before applying" "1 init;plan;" "$status $calls"
@@ -101,6 +108,12 @@ assert_contains "a replacing plan is reported" "deletes or replaces a resource" 
 
 run none '{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}}],"output_changes":{"old_output":{"actions":["delete"]}}}'
 assert_eq "a removed output doesn't stop the apply" "0 init;plan;show;apply;" "$status $calls"
+
+# A change list far larger than a pipe's buffer, with the replacement first.
+jq -nc '{resource_changes: ([{address: "module.app.google_service_account.runtime", change: {actions: ["delete", "create"]}}] + [range(20000) | {address: "module.app.google_project_iam_member.m\(.)", change: {actions: ["update"]}}])}' >"$tmp_dir/big.json"
+PLAN_FILE="$tmp_dir/big.json" run none
+unset PLAN_FILE
+assert_eq "a large plan that replaces a resource first stops before applying" "1 init;plan;show;" "$status $calls"
 
 run show
 assert_eq "a change list that can't be built stops before applying" "1 init;plan;show;" "$status $calls"
