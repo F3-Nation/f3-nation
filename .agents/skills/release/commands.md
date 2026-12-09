@@ -239,3 +239,23 @@ the newest revision, so the daily drift run reports the moved traffic until
 the next release applies the stack. Expect that report, and don't apply the
 stack by hand in the meantime: the apply would send traffic back to this
 release.
+
+When the release's diff of `apps/<app>/infra/` drops a secret from the
+app's mounted secrets, the apply also removes the runtime account's read
+access to it. The earlier revision still mounts that secret: instances
+already running keep serving, but any new instance fails to start. Flag the
+rollback as a risk for that app, and recommend fixing forward in a new
+release. Last in "If something goes wrong", for when a fix will take too
+long, give the rollback in this order: restore the access, check it, then
+move traffic.
+
+```bash
+gcloud secrets add-iam-policy-binding <secret> --project=<project> \
+  --member="serviceAccount:<runtime account>" --role=roles/secretmanager.secretAccessor >/dev/null
+gcloud secrets get-iam-policy <secret> --project=<project> --format=json \
+  | jq --arg m "serviceAccount:<runtime account>" '[.bindings[]? | select(.role == "roles/secretmanager.secretAccessor") | .members[]] | index($m) != null'
+```
+
+The check prints `true`; move traffic only then. One pair per dropped
+secret. The next release's apply removes the access again, and the drift
+run reports it until then.
