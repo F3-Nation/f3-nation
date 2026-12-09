@@ -15,6 +15,7 @@ import type { LeadershipData } from "../_lib/api";
 import { downloadCsv } from "../_lib/leadership-csv";
 import { useAoSearch } from "../_lib/use-ao-search";
 import { DEFAULT_TABLE_OPTIONS } from "../_lib/leadership-table";
+import { captureException } from "@acme/observability/browser";
 import { OrgTable } from "./org-table";
 
 vi.mock("../_lib/api", () => ({
@@ -25,6 +26,7 @@ vi.mock(import("../_lib/leadership-csv"), async (importOriginal) => ({
   ...(await importOriginal()),
   downloadCsv: vi.fn(),
 }));
+vi.mock("@acme/observability/browser", () => ({ captureException: vi.fn() }));
 vi.mock("../_lib/use-ao-search", () => ({
   useAoSearch: vi.fn(() => ({ results: [], loading: false, error: false })),
 }));
@@ -318,7 +320,12 @@ describe("OrgTable", () => {
   it("downloads the filtered rows in the current sort as CSV", async () => {
     await renderLoaded();
     fireEvent.click(within(openFilter("Region")).getByLabelText("Boone"));
-    fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+    // Not until the region's AOs are in.
+    const download = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "Download CSV" });
+    expect(download().disabled).toBe(true);
+    await waitFor(() => expect(download().disabled).toBe(false));
+    fireEvent.click(download());
     expect(downloadCsv).toHaveBeenCalledTimes(1);
     const [csv, filename] = vi.mocked(downloadCsv).mock.calls[0]!;
     expect(csv.split("\r\n")).toEqual([
@@ -612,7 +619,7 @@ describe("OrgTable", () => {
     expect(window.location.search).toBe("?view=table&orgs=2,3,5&nearest=1");
   });
 
-  it("starts from the given options, dropping unknown positions and roles", async () => {
+  it("starts from the given options, setting aside unknown positions and roles", async () => {
     window.history.replaceState(null, "", "./");
     await renderWithPositions({
       initialTableOptions: {
@@ -631,9 +638,11 @@ describe("OrgTable", () => {
     fireEvent.click(document.body);
     // Site Q is open at both regions.
     expect(document.querySelectorAll("[data-open]")).toHaveLength(2);
+    // Picks that may be AO ones stay in the URL; a level that can't exist
+    // ("bogus") is dropped.
     await waitFor(() =>
       expect(window.location.search).toBe(
-        "?view=table&positions=2&open=1&roles=sector.admin",
+        "?view=table&positions=2,404&open=1&roles=sector.admin,ao.admin",
       ),
     );
 
@@ -649,7 +658,7 @@ describe("OrgTable", () => {
     expect(filterButton("Role").textContent).toContain("Admin");
     fireEvent.click(within(roles).getByRole("button", { name: "Clear" }));
     expect(filterButton("Role").textContent).toContain("All");
-    expect(window.location.search).toBe("?view=table&positions=2&open=1");
+    expect(window.location.search).toBe("?view=table&positions=2,404&open=1");
   });
 
   it("leaves out in-scope orgs with nobody listed", async () => {
@@ -665,7 +674,7 @@ describe("OrgTable", () => {
       "Boone (Region)",
     );
     expect(screen.queryByText("NO PAX LISTED")).toBeNull();
-    expect(screen.queryByText("NO POSITION FILLED")).toBeNull();
+    expect(screen.queryByText("NO POSITIONS FILLED")).toBeNull();
   });
 
   it("shows orgs as an accordion on portrait phones", async () => {
@@ -939,6 +948,12 @@ describe("OrgTable", () => {
     expect(hoverable()).toBe(false);
     fireEvent.pointerLeave(star.parentElement!);
     expect(hoverable()).toBe(true);
+    // A second tap closes it for good, even with the pointer still over it.
+    fireEvent.click(star);
+    fireEvent.click(star);
+    expect(note().hasAttribute("data-open")).toBe(false);
+    expect(hoverable()).toBe(false);
+    fireEvent.pointerLeave(star.parentElement!);
     fireEvent.click(star);
     fireEvent.blur(star);
     expect(note().hasAttribute("data-open")).toBe(false);
@@ -1134,18 +1149,36 @@ describe("OrgTable", () => {
     vi.mocked(fetchLeadershipAos).mockImplementationOnce(
       () => new Promise((_, r) => (reject = r)),
     );
-    await renderWithPositions({
-      initialOrgIds: [7, 20],
-      initialTableOptions: { ...DEFAULT_TABLE_OPTIONS, positionIds: [5] },
+    vi.mocked(fetchLeadership).mockResolvedValue({
+      orgs: ORGS,
+      positions: POSITIONS,
+      leaders: LEADERS,
     });
-    expect(screen.getByText(/Loading AOs…/)).toBeTruthy();
+    render(
+      <OrgTable
+        initialOrgIds={[7, 20]}
+        initialTableOptions={{ ...DEFAULT_TABLE_OPTIONS, positionIds: [5] }}
+      />,
+    );
+    await screen.findByText(/Loading AOs…/);
     expect(window.location.search).toBe(
       "?view=table&orgs=2,3,5,7,20&positions=5",
     );
-    reject(new Error("API 500"));
+    // The AO position (5) isn't in yet: no rows, rather than every position,
+    // and no download.
+    const noMatch = "No positions or roles match these filters.";
+    const download = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "Download CSV" });
+    expect(screen.getByText(noMatch)).toBeTruthy();
+    expect(download().disabled).toBe(true);
+    const err = new Error("API 500");
+    reject(err);
     await waitFor(() =>
       expect(screen.getByText(/Couldn't load AOs/)).toBeTruthy(),
     );
+    expect(captureException).toHaveBeenCalledWith(err, { regionIds: [7] });
+    expect(screen.getByText(noMatch)).toBeTruthy();
+    expect(download().disabled).toBe(true);
     expect(window.location.search).toBe(
       "?view=table&orgs=2,3,5,7,20&positions=5",
     );
@@ -1246,6 +1279,44 @@ describe("OrgTable", () => {
       expect(window.location.search).toBe("?view=table");
     });
 
+    it("isn't checked if its region is unchecked and checked again while it loads", async () => {
+      window.history.replaceState(null, "", "./");
+      let resolve: (d: LeadershipData) => void = () => undefined;
+      vi.mocked(fetchLeadershipAos).mockImplementationOnce(
+        () => new Promise((r) => (resolve = r)),
+      );
+      await renderWithPositions();
+      pickAo(21, "Gator Run", 8);
+      const regions = openFilter("Region");
+      fireEvent.click(within(regions).getByLabelText("Coral Gables"));
+      fireEvent.click(within(regions).getByLabelText("Coral Gables"));
+      fireEvent.click(document.body);
+      resolve({ orgs: AOS.slice(1), positions: [], leaders: [] });
+      await waitFor(() => expect(filterButton("AO")).toBeTruthy());
+      // The whole region shows, not the old pick.
+      expect(filterButton("AO").textContent).toContain("All");
+      expect(fetchLeadershipAos).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries its region's load if that failed", async () => {
+      window.history.replaceState(null, "", "./");
+      vi.mocked(fetchLeadershipAos)
+        .mockRejectedValueOnce(new Error("API 500"))
+        .mockResolvedValueOnce({
+          orgs: AOS.slice(1),
+          positions: [],
+          leaders: [],
+        });
+      await renderWithPositions({ initialOrgIds: [8] });
+      await screen.findByText(/Couldn't load AOs/);
+      pickAo(21, "Gator Run", 8);
+      expect(fetchLeadershipAos).toHaveBeenCalledTimes(2);
+      expect(fetchLeadershipAos).toHaveBeenLastCalledWith([8]);
+      await waitFor(() =>
+        expect(filterButton("AO").textContent).toContain("Gator Run"),
+      );
+    });
+
     it("keeps the suggestions closed, and comes from the cache once loaded", async () => {
       window.history.replaceState(null, "", "./");
       vi.mocked(fetchLeadershipAos).mockImplementation((regionIds) =>
@@ -1270,6 +1341,129 @@ describe("OrgTable", () => {
       expect(filterButton("AO").textContent).toContain("Gator Run");
       expect(fetchLeadershipAos).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("doesn't offer Nation in search, as it isn't a filter", async () => {
+    window.history.replaceState(null, "", "./");
+    await renderWithPositions();
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "Nation" },
+    });
+    expect(screen.queryByRole("option", { name: /^Nation/ })).toBeNull();
+  });
+
+  it("splits one AO load for two regions between them", async () => {
+    window.history.replaceState(null, "", "./");
+    const leader = (orgId: number, userId: number, f3Name: string) => ({
+      orgId,
+      kind: "position" as const,
+      id: 5,
+      title: "AO Q",
+      userId,
+      f3Name,
+      avatarUrl: null,
+      homeRegionName: null,
+    });
+    vi.mocked(fetchLeadershipAos).mockResolvedValue({
+      orgs: [org(20, "Duck Pond", "ao", 7), org(21, "Gator Run", "ao", 8)],
+      positions: [
+        { id: 5, name: "AO Q", orgType: "ao", orgId: null },
+        { id: 7, name: "Pond Q", orgType: "ao", orgId: 7 },
+      ],
+      leaders: [leader(20, 31, "Mallard"), leader(21, 32, "Croc")],
+    });
+    await renderWithPositions({ initialOrgIds: [7, 8] });
+    await waitFor(() => expect(filterButton("AO")).toBeTruthy());
+    expect(fetchLeadershipAos).toHaveBeenCalledTimes(1);
+    expect(fetchLeadershipAos).toHaveBeenCalledWith([7, 8]);
+    const aoRows = () =>
+      bodyRows()
+        .map((r) => r.textContent)
+        .filter((t) => t.includes("(AO)"));
+    expect(aoRows()).toEqual([
+      expect.stringMatching(/^Duck Pond \(AO\).*Mallard/),
+      expect.stringMatching(/^Gator Run \(AO\).*Croc/),
+    ]);
+    // Boone's own AO position is offered for Boone's AO only.
+    const positions = openFilter("Position");
+    expect(within(positions).getByLabelText("Pond Q (Boone)")).toBeTruthy();
+    fireEvent.click(document.body);
+    clickPinned("Position", "Show open positions");
+    const openAt = () =>
+      [...document.querySelectorAll("[data-open]")]
+        .map((r) => r.textContent)
+        .filter((t) => t.includes("Pond Q"));
+    expect(openAt()).toEqual([expect.stringMatching(/^Duck Pond \(AO\)/)]);
+
+    // Unchecking Coral Gables hides its AO, with no new load.
+    const regions = openFilter("Region");
+    fireEvent.click(within(regions).getByLabelText("Coral Gables"));
+    fireEvent.click(document.body);
+    expect(aoRows()).toEqual([
+      expect.stringMatching(/^Duck Pond \(AO\).*Mallard/),
+      expect.stringMatching(/^Duck Pond \(AO\)NO PAX LISTEDPond Q/),
+    ]);
+    const aos = openFilter("AO");
+    expect(within(aos).queryByLabelText("Gator Run")).toBeNull();
+    fireEvent.click(document.body);
+    expect(fetchLeadershipAos).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the accordion on the first person an AO load brings", async () => {
+    window.history.replaceState(null, "", "./");
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    try {
+      let resolve: (d: LeadershipData) => void = () => undefined;
+      vi.mocked(fetchLeadershipAos).mockImplementationOnce(
+        () => new Promise((r) => (resolve = r)),
+      );
+      vi.mocked(fetchLeadership).mockResolvedValue({
+        orgs: ORGS,
+        positions: POSITIONS,
+        leaders: [],
+      });
+      render(
+        <OrgTable
+          initialOrgIds={[7]}
+          initialTableOptions={{ ...DEFAULT_TABLE_OPTIONS, showOpen: true }}
+        />,
+      );
+      const headers = () =>
+        within(screen.getByRole("list", { name: "Positions and roles by org" }))
+          .getAllByRole("button")
+          .map((b) => `${b.textContent} ${b.getAttribute("aria-expanded")}`);
+      // Only open positions: nothing starts open.
+      await waitFor(() => expect(headers()).toEqual(["▶Boone (Region) false"]));
+      resolve({
+        orgs: [org(20, "Duck Pond", "ao", 7)],
+        positions: [{ id: 5, name: "AO Q", orgType: "ao", orgId: null }],
+        leaders: [
+          {
+            orgId: 20,
+            kind: "position",
+            id: 5,
+            title: "AO Q",
+            userId: 31,
+            f3Name: "Mallard",
+            avatarUrl: null,
+            homeRegionName: null,
+          },
+        ],
+      });
+      await waitFor(() =>
+        expect(headers()).toEqual([
+          "▶Boone (Region) false",
+          "▼Duck Pond (AO) true",
+        ]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("pages the rows, 20 at a time, going back to page 1 when the view changes", async () => {

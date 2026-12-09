@@ -68,22 +68,26 @@ const leadershipOutput = z.object({
       parentId: z.number().nullable().describe("Parent organization ID"),
     }),
   ),
-  positions: z.array(
-    z.object({
-      id: z.number().describe("Position ID"),
-      name: z.string().describe("Position name"),
-      orgType: z
-        .enum(OrgType)
-        .nullable()
-        .describe("Org level the position belongs to; null for any level"),
-      orgId: z
-        .number()
-        .nullable()
-        .describe(
-          "Org that owns this position; null when every org at its level can hold it",
-        ),
-    }),
-  ),
+  positions: z
+    .array(
+      z.object({
+        id: z.number().describe("Position ID"),
+        name: z.string().describe("Position name"),
+        orgType: z
+          .enum(OrgType)
+          .nullable()
+          .describe("Org level the position belongs to; null for any level"),
+        orgId: z
+          .number()
+          .nullable()
+          .describe(
+            "Org that owns this position; null when every org at its level can hold it",
+          ),
+      }),
+    )
+    .describe(
+      "Active positions the listed orgs can hold, filled or not (unfilled ones are open positions)",
+    ),
   leaders: z.array(
     z.object({
       orgId: z.number().describe("Organization ID"),
@@ -692,10 +696,11 @@ export const orgChartRouter = {
       tags: ["Org Chart"],
       summary: "List AO leadership for regions",
       description:
-        "Return the active AOs of the given active regions, the AO-level positions they can hold (shared ones, and those owned by the regions or AOs), and every position holder and admin/editor role holder at those AOs, for the directory's Table view once regions are picked.",
+        "Return the active AOs of the given active regions, the AO-level positions they can hold (shared ones, and those owned by the regions or AOs) and the no-level positions those AOs own, and every position holder and admin/editor role holder at those AOs, for the directory's Table view once regions are picked.",
     })
     .output(leadershipOutput)
     .handler(async ({ context: ctx, input }) => {
+      void logIfOrgTreeExceedsMaxDepth(ctx.db);
       const inRegions = and(
         eq(schema.orgs.orgType, "ao"),
         inArray(schema.orgs.parentId, input.regionIds),

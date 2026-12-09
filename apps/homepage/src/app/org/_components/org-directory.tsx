@@ -33,7 +33,7 @@ export function OrgDirectory() {
   const [view, setView] = useState<DirectoryView>(readViewFromUrl);
   // The Table's ids to check on load: from the URL, or from the Map on switch.
   const [tableOrgIds, setTableOrgIds] = useState(readTableOrgIdsFromUrl);
-  // The Table's Position filter and Show open positions: from the URL at
+  // The Table's Position and Role filters and pinned checkboxes: from the URL at
   // load, then kept current by the Table so a trip to the Map keeps them.
   const [initialOptions] = useState(readTableOptionsFromUrl);
   const tableOptionsRef = useRef<TableOptions>(initialOptions);

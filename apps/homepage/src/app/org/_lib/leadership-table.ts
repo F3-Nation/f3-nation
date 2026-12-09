@@ -154,9 +154,8 @@ export function buildRows(
 
 /**
  * Rows sorted by a column; ties (and no sort) keep the default order. Sorting
- * by PAX keeps placeholder rows (empty orgs, open positions) last in either
- * direction; sorting by Position/Role keeps empty-org rows last and sorts open
- * positions by name with the rest.
+ * by PAX keeps open (placeholder) rows last in either direction; sorting by
+ * Position/Role sorts them by name with the rest.
  */
 export function sortRows<Row extends TableRow>(
   rows: Row[],
@@ -332,7 +331,7 @@ export const DEFAULT_TABLE_OPTIONS: TableOptions = {
 /**
  * The positions `org` can hold: active ones at its level (or at no level)
  * that every such org shares, that belong to the org itself, or — for an AO —
- * that belong to its region, as the admin app assigns them.
+ * that belong to its region.
  */
 export function positionsForOrg(
   org: Org,
@@ -361,8 +360,8 @@ export function positionsForOrg(
  * missing a role (admin, editor) gets the holders of that role at its nearest
  * ancestor that has any (rows with `via`), for the checked roles only when any
  * are checked. An unfilled position shows only as an open row, so an org with
- * nobody listed is missing unless Show open positions is on. All in the
- * default order.
+ * nobody listed has no rows unless an open or nearest option gives it some.
+ * All in the default order.
  */
 export function filterRows(
   rows: LeaderRow[],
@@ -604,7 +603,7 @@ export function mapFocusOrgId(
 export interface OrgGroup {
   org: Org;
   rows: TableRow[];
-  /** True when the org has nobody listed (only open-position rows). */
+  /** True when the org has nobody listed (only open position or role rows). */
   empty: boolean;
 }
 

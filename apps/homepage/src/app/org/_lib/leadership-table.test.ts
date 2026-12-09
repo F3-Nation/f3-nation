@@ -672,6 +672,33 @@ describe("filterRows with roles and nearest roles", () => {
     orgById,
   );
 
+  it("lists Nation's rows on the landing view, and its open roles", () => {
+    // No org filter and nothing picked: Nation and the broadest layer.
+    expect(
+      filterRows(rows, {}, layers, orgById, POSITIONS).map(describeRow),
+    ).toEqual(["Nation: admin = Mainframe", "Nation: editor = Patch"]);
+    // With Show open roles: Nation's missing editor, and the sector's roles.
+    const noEditor = buildRows(
+      [leader(1, "admin", "Mainframe", "role")],
+      orgById,
+    );
+    expect(
+      filterRows(
+        noEditor,
+        {},
+        layers,
+        orgById,
+        POSITIONS,
+        options({ showOpenRoles: true }),
+      ).map(describeRow),
+    ).toEqual([
+      "Nation: admin = Mainframe",
+      "Nation: editor = open",
+      "Southeast: admin = open",
+      "Southeast: editor = open",
+    ]);
+  });
+
   it("keeps checked roles at the checked level only, with checked positions", () => {
     expect(
       filterRows(rows, {}, layers, orgById, POSITIONS, {

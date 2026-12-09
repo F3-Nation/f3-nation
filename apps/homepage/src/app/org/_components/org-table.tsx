@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { captureException } from "@acme/observability/browser";
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 
 import type {
@@ -88,10 +89,7 @@ type LoadState =
   | { status: "error"; message: string }
   | { status: "loaded"; base: LeadershipData };
 
-/**
- * Split one AO response by region, so each region's AOs (their positions and
- * leaders included) can be shown or left out on their own.
- */
+/** `set` without `ids` (the same set when it has none of them). */
 function withoutIds(
   set: ReadonlySet<number>,
   ids: readonly number[],
@@ -100,6 +98,10 @@ function withoutIds(
   return new Set([...set].filter((id) => !ids.includes(id)));
 }
 
+/**
+ * Split one AO response by region, so each region's AOs (their positions and
+ * leaders included) can be shown or left out on their own.
+ */
 function splitByRegion(
   regionIds: readonly number[],
   { orgs, positions, leaders }: LeadershipData,
@@ -202,9 +204,9 @@ interface OrgTableProps {
   initialOrgIds?: readonly number[];
   /** Told the org the Map should open on whenever the filters change. */
   onMapFocusChange?: (orgId: number | null) => void;
-  /** The Position filter and Show open positions to start with. */
+  /** The Position and Role filters and their pinned checkboxes to start with. */
   initialTableOptions?: TableOptions;
-  /** Told the Position filter and Show open positions whenever they change. */
+  /** Told the Position and Role filters and their pinned checkboxes whenever they change. */
   onTableOptionsChange?: (options: TableOptions) => void;
 }
 
@@ -245,10 +247,12 @@ export function OrgTable({
   >(new Map());
   // Regions whose AOs failed to load; checking one again retries it.
   const [aoFailed, setAoFailed] = useState<ReadonlySet<number>>(new Set());
-  // Regions asked for (loaded or loading), and AOs to check once theirs load
-  // (from the URL or a search pick).
+  // Regions asked for (loaded or loading), and AOs to check once theirs load:
+  // AO id → its region (a search pick), or null (from the URL).
   const aoRequestedRef = useRef(new Set<number>());
-  const pendingAoIdsRef = useRef(new Set<number>());
+  const pendingAoIdsRef = useRef(new Map<number, number | null>());
+  // Bumped to retry a failed region the visitor asks for again.
+  const [aoRetry, setAoRetry] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,7 +262,7 @@ export function OrgTable({
         const orgById = new Map(base.orgs.map((org) => [org.id, org]));
         // AOs aren't in the base data: check them once their regions load.
         for (const id of initialOrgIds) {
-          if (!orgById.has(id)) pendingAoIdsRef.current.add(id);
+          if (!orgById.has(id)) pendingAoIdsRef.current.set(id, null);
         }
         setFilters(
           filtersFromOrgIds(initialOrgIds, getFilterLayers(orgById), orgById),
@@ -312,12 +316,22 @@ export function OrgTable({
             .reduce((acc, o) => checkOrg(acc, o, layers, orgById), f),
         );
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        captureException(err, { regionIds: missing });
         // Let a later check of these regions try again.
         for (const id of missing) aoRequestedRef.current.delete(id);
         setAoFailed((cur) => new Set([...cur, ...missing]));
       });
-  }, [base, checkedRegionIds]);
+  }, [base, checkedRegionIds, aoRetry]);
+
+  // A search pick whose region is unchecked before its AOs load is dropped.
+  useEffect(() => {
+    for (const [id, regionId] of pendingAoIdsRef.current) {
+      if (regionId != null && !checkedRegionIds.includes(regionId)) {
+        pendingAoIdsRef.current.delete(id);
+      }
+    }
+  }, [checkedRegionIds]);
 
   const data = useMemo(
     () => (base ? mergeData(base, aoByRegion, checkedRegionIds) : null),
@@ -343,6 +357,33 @@ export function OrgTable({
       roleKeys: options.roleKeys.filter((k) => knownRoles.has(k)),
     };
   }, [data, options]);
+  // What the rows are filtered by. While AOs are loading (or failed), picks
+  // set aside for them match nothing, rather than widening to every row.
+  const rowOptions = useMemo((): TableOptions => {
+    if (aoResolved) return shownOptions;
+    const narrow = <T,>(
+      picked: readonly T[],
+      shown: readonly T[],
+      none: T,
+    ): readonly T[] =>
+      picked.length > 0 && shown.length === 0 ? [none] : shown;
+    return {
+      ...shownOptions,
+      positionIds: narrow(options.positionIds, shownOptions.positionIds, -1),
+      roleKeys: narrow(options.roleKeys, shownOptions.roleKeys, "ao.pending"),
+    };
+  }, [aoResolved, options, shownOptions]);
+  // What the URL keeps: every pick that may be an AO one (any position id the
+  // base data lacks, any AO role) stays until cleared, so a refresh restores
+  // it; only roles at levels that can't exist are dropped.
+  const urlOptions = useMemo((): TableOptions => {
+    if (!base) return options;
+    const levels = new Set<string>([...base.orgs.map((o) => o.orgType), "ao"]);
+    return {
+      ...options,
+      roleKeys: options.roleKeys.filter((k) => levels.has(k.split(".")[0]!)),
+    };
+  }, [base, options]);
 
   // Keep the URL and the Map's landing org in step with the filters, once the
   // filters have been restored (writing earlier would wipe the URL's orgs).
@@ -353,14 +394,13 @@ export function OrgTable({
     const orgIds = checkedOrgIds(filters, data.layers);
     const pending = aoResolved
       ? []
-      : [...pendingAoIdsRef.current].filter((id) => !orgIds.includes(id));
-    writeTableUrlState(
-      [...orgIds, ...pending],
-      aoResolved ? shownOptions : options,
-    );
+      : [...pendingAoIdsRef.current.keys()].filter(
+          (id) => !orgIds.includes(id),
+        );
+    writeTableUrlState([...orgIds, ...pending], urlOptions);
     // The Map can't open on an AO, so its filter doesn't pick the Map's org.
     onMapFocusChange?.(mapFocusOrgId(filters, mapLayers(data.layers)));
-  }, [data, filters, shownOptions, options, aoResolved, onMapFocusChange]);
+  }, [data, filters, urlOptions, aoResolved, onMapFocusChange]);
 
   useEffect(() => {
     onTableOptionsChange?.(options);
@@ -376,12 +416,12 @@ export function OrgTable({
               data.layers,
               data.orgById,
               data.positions,
-              shownOptions,
+              rowOptions,
             ),
             sort,
           )
         : [],
-    [data, filters, shownOptions, sort],
+    [data, filters, rowOptions, sort],
   );
 
   // Back to the first page whenever the filters, options or sort change.
@@ -450,15 +490,18 @@ export function OrgTable({
   const getSearchResults = useCallback(
     (query: string): Org[] => {
       if (!base) return [];
-      return base.orgs
-        .filter((o) => o.orgType !== "ao")
-        .map((org) => ({ org, score: fuzzyScore(query, org.name) }))
-        .filter((x): x is { org: Org; score: number } => x.score != null)
-        .sort(
-          (a, b) => b.score - a.score || a.org.name.localeCompare(b.org.name),
-        )
-        .slice(0, 8)
-        .map((x) => x.org);
+      return (
+        base.orgs
+          // AOs come from the server search; Nation isn't a filter.
+          .filter((o) => o.orgType !== "ao" && o.orgType !== "nation")
+          .map((org) => ({ org, score: fuzzyScore(query, org.name) }))
+          .filter((x): x is { org: Org; score: number } => x.score != null)
+          .sort(
+            (a, b) => b.score - a.score || a.org.name.localeCompare(b.org.name),
+          )
+          .slice(0, 8)
+          .map((x) => x.org)
+      );
     },
     [base],
   );
@@ -494,11 +537,13 @@ export function OrgTable({
         setFilters((f) => checkOrg(f, cachedAo, layers, orgById));
         return true;
       }
-      pendingAoIdsRef.current.add(ao.id);
+      pendingAoIdsRef.current.set(ao.id, ao.regionId);
       selectOrg(region);
+      // Its region already checked, but failed: load it again.
+      if (aoFailed.has(ao.regionId)) setAoRetry((n) => n + 1);
       return true;
     },
-    [data, aoByRegion, selectOrg],
+    [data, aoByRegion, aoFailed, selectOrg],
   );
 
   const openRows = visibleRows.filter(isOpenRow);
@@ -536,7 +581,7 @@ export function OrgTable({
     shownOptions.roleKeys.length > 0 ||
     PINNED_OPTIONS.some((k) => options[k] !== DEFAULT_TABLE_OPTIONS[k]) ||
     layers.some((l) => (filters[l]?.length ?? 0) > 0);
-  // Search lists layers leaf → root, like the map, and offers no AOs.
+  // Local search lists layers leaf → root, like the map; AOs come from the server search.
   const searchLayers = useMemo(() => mapLayers(layers).reverse(), [layers]);
 
   return (
@@ -569,7 +614,7 @@ export function OrgTable({
             />
           </div>
           {/* Stacked on portrait phones and tablets; elsewhere two rows, the org
-              filters then Position and its options. Keyed to the same split as
+              filters then the Position and Role filters. Keyed to the same split as
               the accordion so the two can't disagree. */}
           <div className="org-wide:flex org-wide:flex-wrap grid grid-cols-1 gap-3">
             {data &&
@@ -714,7 +759,9 @@ export function OrgTable({
                 {!phonePortrait && (
                   <button
                     type="button"
-                    disabled={visibleRows.length === 0}
+                    // Not until the AOs a link names are in (or while they
+                    // failed): the rows would be missing them.
+                    disabled={visibleRows.length === 0 || aoLoading || aoError}
                     onClick={() =>
                       downloadCsv(
                         leadershipCsv(visibleRows),
@@ -736,6 +783,10 @@ export function OrgTable({
                   key={[
                     checkedOrgIds(filters, layers).join(","),
                     JSON.stringify(shownOptions),
+                    // New AO rows may give it its first person to open.
+                    checkedRegionIds
+                      .filter((id) => aoByRegion.has(id))
+                      .join(","),
                     pageIndex,
                     pageSize,
                   ].join("|")}

@@ -148,7 +148,7 @@ export function fetchLeadership(): Promise<LeadershipData> {
   return fetchLeadershipFrom("/org-chart/leadership");
 }
 
-/** The AOs of `regionIds`, their AO-level positions, and who holds them. */
+/** The AOs of `regionIds`, the positions they can hold, and who holds them. */
 export function fetchLeadershipAos(
   regionIds: readonly number[],
 ): Promise<LeadershipData> {

@@ -14574,6 +14574,7 @@
                       "type": "array"
                     },
                     "positions": {
+                      "description": "Active positions the listed orgs can hold, filled or not (unfilled ones are open positions)",
                       "items": {
                         "properties": {
                           "id": {
@@ -14646,7 +14647,7 @@
     },
     "/v1/org-chart/leadership/aos": {
       "get": {
-        "description": "Return the active AOs of the given active regions, the AO-level positions they can hold (shared ones, and those owned by the regions or AOs), and every position holder and admin/editor role holder at those AOs, for the directory's Table view once regions are picked.",
+        "description": "Return the active AOs of the given active regions, the AO-level positions they can hold (shared ones, and those owned by the regions or AOs) and the no-level positions those AOs own, and every position holder and admin/editor role holder at those AOs, for the directory's Table view once regions are picked.",
         "operationId": "orgChart.leadershipAos",
         "parameters": [
           {
@@ -14807,6 +14808,7 @@
                       "type": "array"
                     },
                     "positions": {
+                      "description": "Active positions the listed orgs can hold, filled or not (unfilled ones are open positions)",
                       "items": {
                         "properties": {
                           "id": {

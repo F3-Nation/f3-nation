@@ -598,18 +598,41 @@ describe("Org Chart Router", () => {
           orgType: "ao",
           parentId: closed.id,
         });
-        if (!ao || !closedAo) throw new Error("Failed to create AO fixtures");
-        // Any level, owned by an AO (or by the closed region's AO).
+        // Inactive itself, under the active region.
+        const sleepyAo = await createOrg({
+          orgType: "ao",
+          parentId: region.id,
+        });
+        if (!ao || !closedAo || !sleepyAo) {
+          throw new Error("Failed to create AO fixtures");
+        }
+        await db
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, sleepyAo.id));
         created.push(
           ...(await db
             .insert(schema.positions)
             .values([
+              // 7, 8: any level, owned by an AO (or by the closed region's AO).
               { name: `AO any-level ${tag}`, orgId: ao.id, isActive: true },
               {
                 name: `Closed AO any-level ${tag}`,
                 orgId: closedAo.id,
                 isActive: true,
               },
+              // 9: a retired AO-level position.
+              { name: `AO retired ${tag}`, orgType: "ao", isActive: false },
+              // 10: AO-level, owned by the AO itself.
+              {
+                name: `AO self-owned ${tag}`,
+                orgType: "ao",
+                orgId: ao.id,
+                isActive: true,
+              },
+              // 11, 12: any level, shared or owned by the region: /leadership's.
+              { name: `Any ${tag}`, isActive: true },
+              { name: `Region any ${tag}`, orgId: region.id, isActive: true },
             ])
             .returning()),
         );
@@ -638,11 +661,20 @@ describe("Org Chart Router", () => {
               orgType: null,
               orgId: ao.id,
             },
+            {
+              id: created[10]!.id,
+              name: `AO self-owned ${tag}`,
+              orgType: "ao",
+              orgId: ao.id,
+            },
           ]),
         );
+        // Not the retired one, nor /leadership's no-level ones.
         expect(aos.positions.filter((p) => p.name.endsWith(tag))).toHaveLength(
-          3,
+          4,
         );
+        // Not the inactive AO.
+        expect(aos.orgs.map((o) => o.id)).toEqual([ao.id]);
 
         // An inactive region named next to an active one adds nothing: not
         // even the AO-level positions it owns.
@@ -675,9 +707,21 @@ describe("Org Chart Router", () => {
               orgType: "region",
               orgId: region.id,
             },
+            {
+              id: created[11]!.id,
+              name: `Any ${tag}`,
+              orgType: null,
+              orgId: null,
+            },
+            {
+              id: created[12]!.id,
+              name: `Region any ${tag}`,
+              orgType: null,
+              orgId: region.id,
+            },
           ]),
         );
-        expect(mine).toHaveLength(2);
+        expect(mine).toHaveLength(4);
       } finally {
         await db.delete(schema.positions).where(
           inArray(

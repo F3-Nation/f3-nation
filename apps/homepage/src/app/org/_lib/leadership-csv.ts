@@ -3,7 +3,7 @@ import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 import type { TableRow } from "./leadership-table";
 import { isOpenRow } from "./leadership-table";
 
-/** Shown in place of a PAX for an open position. */
+/** Shown in place of a PAX for an open position or role. */
 export const NO_PAX_LISTED = "NO PAX LISTED";
 
 const HEADERS = [

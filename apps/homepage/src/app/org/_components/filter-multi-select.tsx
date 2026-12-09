@@ -110,8 +110,9 @@ function LabelHint({
         aria-describedby={id}
         aria-expanded={open}
         onClick={() => {
-          setDismissed(false);
-          setOpen((o) => !o);
+          // Closing it by a tap keeps a hover from showing it straight back.
+          setDismissed(open);
+          setOpen(!open);
         }}
         onFocus={(e) => {
           // Keyboard focus opens it; a tap's focus is left to the click.

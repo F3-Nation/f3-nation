@@ -259,6 +259,32 @@ describe("SearchBox", () => {
     expect(screen.queryByText("Charleston")).toBeNull();
   });
 
+  it("opens the next search after picking a name already typed in full", () => {
+    const boot: Org = {
+      id: 3,
+      parentId: null,
+      name: "Boot Hill",
+      orgType: "region",
+    };
+    const onSelect = vi.fn();
+    render(
+      <SearchBox
+        presentLayers={["region"]}
+        onSelect={onSelect}
+        getResults={(q) =>
+          "boot hill".startsWith(q.toLowerCase()) ? [boot] : []
+        }
+      />,
+    );
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "Boot Hill" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(boot);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.change(input, { target: { value: "Boot" } });
+    expect(screen.getByRole("listbox").textContent).toContain("Boot Hill");
+  });
+
   it("lists AO hits under their own heading, after the orgs", () => {
     const onSelectAo = vi.fn(() => true);
     const bootRegion: Org = {
