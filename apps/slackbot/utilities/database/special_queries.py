@@ -245,7 +245,7 @@ def get_event_region_id(event_instance_id: int) -> int | None:
     return row[0] if row[1] == Org_Type.region else row[2]
 
 
-def _open_to_other_regions():
+def open_to_other_regions():
     """The event, its org and its org's parent (when there is one) are active, it is not closed, and neither it nor
     its series is private."""
     org = aliased(Org)
@@ -268,11 +268,11 @@ def _open_to_other_regions():
 
 
 def is_event_open_to_other_regions(event_instance_id: int) -> bool:
-    """Whether members of other regions may act on an event: see `_open_to_other_regions`."""
+    """Whether members of other regions may act on an event: see `open_to_other_regions`."""
     with get_session() as session:
         return (
             session.scalar(
-                select(EventInstance.id).where(EventInstance.id == event_instance_id, _open_to_other_regions())
+                select(EventInstance.id).where(EventInstance.id == event_instance_id, open_to_other_regions())
             )
             is not None
         )
@@ -294,7 +294,7 @@ def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: 
             or_(
                 EventInstance.org_id == home_region_id,
                 EventInstance.org.has(Org.parent_id == home_region_id),
-                _open_to_other_regions(),
+                open_to_other_regions(),
             ),
         ],
     )

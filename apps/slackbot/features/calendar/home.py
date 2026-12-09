@@ -970,6 +970,8 @@ def build_calendar_image_form(
         title_text="Calendar Images",
         callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
         submit_button_text="None",
+        # A rejected update must reach the dispatcher, which tells the reader.
+        raise_on_error=True,
     )
 
 

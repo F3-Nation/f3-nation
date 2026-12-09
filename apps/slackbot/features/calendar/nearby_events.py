@@ -22,10 +22,11 @@ from sqlalchemy import or_
 
 from application.preblast import PREBLAST_POST_CHANNEL_META_KEY
 from utilities.database.orm import SlackSettings
-from utilities.database.special_queries import public_event, region_midpoints
+from utilities.database.special_queries import open_to_other_regions, region_midpoints
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
+    escape_mrkdwn,
     get_user,
     parse_stored_settings,
     safe_convert,
@@ -209,11 +210,12 @@ def get_nearby_special_events(
             EventInstance.start_date >= today,
             EventInstance.start_date <= end_date,
             or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
-            # Private events are listed only to their own region.
+            # The reader's own region sees all its events; another region's must be open to other regions (event, org
+            # and org's parent active; not closed; not private).
             or_(
-                public_event(),
                 EventInstance.org_id == org_id,
                 EventInstance.org.has(Org.parent_id == org_id),
+                open_to_other_regions(),
             ),
         ],
         joinedloads=[EventInstance.org, EventInstance.location],
@@ -340,12 +342,12 @@ def _build_nearby_events_blocks(
             blocks.append(orm.DividerBlock())
             blocks.append(orm.HeaderBlock(label=f":calendar: {active_date.strftime('%A, %B %d')}"))
 
-        region_name = row.region_org.name if row.region_org else "Unknown Region"
+        region_name = escape_mrkdwn(row.region_org.name) if row.region_org else "Unknown Region"
         # A region-level event's org is the region itself, so it names no AO.
         if row.region_org and row.ao_org and row.ao_org.id == row.region_org.id:
             where = region_name
         else:
-            where = f"{region_name} • {row.ao_org.name if row.ao_org else 'Unknown AO'}"
+            where = f"{region_name} • {escape_mrkdwn(row.ao_org.name) if row.ao_org else 'Unknown AO'}"
         dist_str = f"{row.distance_miles:.0f} mi"
         time_str = row.event.start_time or "TBD"
         hc_emoji = " :white_check_mark:" if row.user_attending else ""

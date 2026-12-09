@@ -114,6 +114,7 @@ def special_events(regions, isolated_postgres, monkeypatch):
         (8, "Brook AO Private Convergence", 20, 3, True, False, False),
         (9, "Brook AO Private Series Convergence", 20, 3, False, True, False),
         (10, "Home AO Closed Convergence", 10, 2, False, False, True),
+        (11, "Home Region Private Convergence", HOME, 1, True, False, False),
     ]
     with Session(isolated_postgres) as session:
         for event_id, name, org_id, location_id, highlight in events:
@@ -162,6 +163,7 @@ def test_nearby_special_events_include_the_regions_own_events(special_events):
         # A private event is listed only to its own region; other regions' private events and closed events are not.
         ("Home AO Private Convergence", HOME),
         ("Home Region Convergence", HOME),
+        ("Home Region Private Convergence", HOME),
         # An event above region level is labelled with the org that hosts it.
         ("Piedmont Area Convergence", 900),
     ]
@@ -194,3 +196,54 @@ def test_hc_on_an_ao_special_event_announces_in_its_parent_region(special_events
     section = blocks[-1].as_form_field()
     assert json.loads(section["accessory"]["value"])["region_org_id"] == 200
     assert ":house: Brook • Brook AO (14 mi)\n" in section["text"]["text"]
+
+
+def test_nearby_special_events_leave_out_other_regions_inactive_orgs(special_events, isolated_postgres):
+    tomorrow = datetime.date(2026, 6, 2)
+    with Session(isolated_postgres) as session:
+        session.add_all(
+            [
+                Org(id=21, parent_id=200, org_type=Org_Type.ao, name="Brook Closed AO", is_active=False),
+                Org(id=700, org_type=Org_Type.region, name="Shut", is_active=False),
+            ]
+        )
+        session.flush()
+        session.add(Location(id=11, org_id=700, name="Location 11", is_active=True, latitude=35.03, longitude=-80.0))
+        session.flush()
+        for event_id, name, org_id, location_id in [
+            (12, "Closed AO Convergence", 21, 3),
+            (13, "Shut Region Convergence", 700, 11),
+        ]:
+            session.add(
+                EventInstance(
+                    id=event_id,
+                    name=name,
+                    org_id=org_id,
+                    location_id=location_id,
+                    start_date=tomorrow,
+                    highlight=True,
+                    is_active=True,
+                )
+            )
+        session.commit()
+
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
+
+    names = {row.event.name for row in rows}
+    assert "Closed AO Convergence" not in names
+    assert "Shut Region Convergence" not in names
+    assert "Brook AO Convergence" in names
+
+
+def test_nearby_escapes_region_and_ao_names(special_events, isolated_postgres):
+    with Session(isolated_postgres) as session:
+        session.get(Org, 20).name = "<https://example.com|Brook> AO"
+        session.commit()
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
+    brook = [row for row in rows if row.event.name == "Brook AO Convergence"]
+
+    blocks = nearby_events._build_nearby_events_blocks(brook, max_miles=25, sort_by="distance", center_found=True)
+
+    assert (
+        ":house: Brook • &lt;https://example.com|Brook&gt; AO (14 mi)\n" in blocks[-1].as_form_field()["text"]["text"]
+    )

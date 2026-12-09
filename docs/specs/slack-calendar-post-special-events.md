@@ -68,8 +68,9 @@ job's refreshed image references and posting timestamp from being saved.
   reader's region WHEN Nearby Special Events is built THEN it lists events of
   the reader's own region as well as other regions', each labelled with the
   org it is listed under: an AO event's parent region, any other event's own
-  org (a region, or an area above it). Closed events are left out, and a
-  private event, or one in a private series, is listed only to its own region.
+  org (a region, or an area above it). Closed events are left out. A private
+  event, one in a private series, or one whose AO or region is inactive is
+  listed only to its own region.
 - **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
   HC is announced THEN it goes to the thread of that event's preblast, in the
   channel the preblast was posted in, using the settings of the region the
@@ -77,6 +78,12 @@ job's refreshed image references and posting timestamp from being saved.
 - **AC-11** — GIVEN the special-event lookup fails WHEN Calendar Images is
   built THEN the view still opens with its images and the Nearby Special
   Events button, and the failure is logged.
+- **AC-12** — GIVEN a calendar post or Calendar Images is built WHEN its
+  special-event list is written THEN event and org names show as typed, not as
+  Slack markup, and a name over 200 characters is cut short with an ellipsis;
+  an event with no start time shows `TBD` and is listed after that day's timed
+  events; a list longer than one Slack section allows is split between whole
+  lines; and a workspace with no region gets no Special Events header or list.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -94,14 +101,14 @@ oRPC procedure tier.
 The menu-access row describes the settings-menu UI gate; the General Calendar
 Settings submit callback does not check admin status itself. The calendar post
 and Calendar Images select events of the configured region and its immediate
-child organizations; Nearby Special Events selects highlighted events of any
-org within the chosen distance.
+child organizations; Nearby Special Events selects highlighted, not-closed
+events of any org within the chosen distance, leaving out other regions'
+private events and events of their inactive AOs or regions (AC-9).
 
 ## 6. Out of scope / non-goals
 
 - Changing calendar schedules, image storage, or transaction ordering.
-- Changing the calendar post's event query, access controls, preblast links,
-  or Slack text limits.
+- Changing the calendar post's access controls or preblast links.
 - Changing Calendar Home's own schedule or standalone special-event posts.
 
 ## 7. Critical-path test cases
@@ -119,6 +126,9 @@ org within the chosen distance.
   Special Events button, the list when an event qualifies, neither header nor
   list when none does, and the absence of Open Full Calendar (AC-7, AC-8); make the special-event lookup
   fail and assert the view still opens (AC-11).
+- Build the special-event list from escaped, untimed, empty-start-time,
+  overlong and many-event inputs and from a workspace with no region; assert
+  the text, order and section sizes (AC-12).
 - Against Postgres, place highlighted AO, region- and area-level events around the home
   region, its own and other regions', in and out of range; assert which are listed,
   the org each carries and the region its HC button names (AC-9, AC-10).
@@ -130,7 +140,9 @@ Slack delivery requires a separately configured test workspace.
 
 ## 8. Observability
 
-No dedicated events or metrics cover special-event selection. A per-region
+A failed special-event lookup while building Calendar Images logs
+`slack.calendar_images.view_special_events_failed` with the region id, and the
+view keeps its images. No metrics cover special-event selection. A per-region
 calendar job failure is printed and the job continues with the next region. A
 failed post raises before the job saves the refreshed image references and
 posting timestamp, and that region's transaction is rolled back. External image

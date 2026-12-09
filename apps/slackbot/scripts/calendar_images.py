@@ -856,6 +856,17 @@ def generate_calendar_images(force: bool = False):
     update_local_region_records()
 
 
+# Escaping can make a name five times longer, so two names at this length keep an event's line inside one section.
+LISTED_NAME_LIMIT = 200
+
+
+def _listed_name(name: str) -> str:
+    """A name escaped for mrkdwn, cut short with an ellipsis when it is longer than `LISTED_NAME_LIMIT`."""
+    if len(name) <= LISTED_NAME_LIMIT:
+        return escape_mrkdwn(name)
+    return escape_mrkdwn(name[:LISTED_NAME_LIMIT]) + "…"
+
+
 def create_special_events_text(events: List[EventInstance], slack_settings_dict: dict, max_events: int = 10) -> str:
     text = ""
     special_days_out = slack_settings_dict.get("calendar_config_special_days_out")
@@ -865,7 +876,7 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
         events = [e for e in events if (e.start_date - current_date_cst()).days <= special_days_out]
 
     for i, event in enumerate(events[:max_events]):
-        text += f"{i + 1}. *{escape_mrkdwn(event.name)}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time or 'TBD'} @ {escape_mrkdwn(event.org.name)}\n"  # noqa
+        text += f"{i + 1}. *{_listed_name(event.name)}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time or 'TBD'} @ {_listed_name(event.org.name)}\n"  # noqa
 
         if event.preblast_ts:
             # TODO: need to make this work for region-level events
@@ -902,7 +913,7 @@ def special_events_text(slack_settings_dict: dict, session=None) -> str:
         special_events = session.query(EventInstance).options(joinedload(EventInstance.org)).filter(*filters).all()
     # limit to 10 upcoming events
     # An event with no start time goes after that day's timed events.
-    special_events = sorted(special_events, key=lambda x: (x.start_date, x.start_time is None, x.start_time or ""))[:10]
+    special_events = sorted(special_events, key=lambda x: (x.start_date, not x.start_time, x.start_time or ""))[:10]
     return create_special_events_text(special_events, slack_settings_dict)
 
 
