@@ -99,6 +99,15 @@ afterEach(() => {
   vi.mocked(downloadCsv).mockReset();
 });
 
+/**
+ * Waits for checked regions' AO loads to finish, so the summary line no longer
+ * ends in "Loading AOs…" (slow CI runners can still be loading when the table
+ * first appears).
+ */
+async function aosSettled() {
+  await waitFor(() => expect(screen.queryByText(/Loading AOs…/)).toBeNull());
+}
+
 function bodyRows() {
   return within(screen.getByRole("table")).getAllByRole("row").slice(1);
 }
@@ -122,6 +131,7 @@ async function renderLoaded(initialOrgIds: number[] = []) {
     />,
   );
   await screen.findByRole("table");
+  await aosSettled();
 }
 
 const SOUTHEAST = 2;
@@ -135,6 +145,7 @@ const POSITIONS: PositionDef[] = [
 
 async function renderWithPositions(
   props: Partial<React.ComponentProps<typeof OrgTable>> = {},
+  { aosPending = false } = {},
 ) {
   vi.mocked(fetchLeadership).mockResolvedValue({
     orgs: ORGS,
@@ -143,9 +154,12 @@ async function renderWithPositions(
   });
   render(<OrgTable viewSwitcher={<span>switcher</span>} {...props} />);
   await screen.findByRole("table");
+  if (!aosPending) await aosSettled();
 }
 
-describe("OrgTable", () => {
+// jsdom role queries over the whole table run many times slower on CI runners
+// than locally, so the default 5s per test is too tight there.
+describe("OrgTable", { timeout: 20_000 }, () => {
   it("lists only Nation and sector positions, without children, when no filter is set", async () => {
     await renderLoaded();
     expect(screen.getByText("0 positions · 1 role")).toBeTruthy();
@@ -1199,7 +1213,7 @@ describe("OrgTable", () => {
           pending.set(regionIds[0]!, { resolve, reject }),
         ),
     );
-    await renderWithPositions({ initialOrgIds: [7] });
+    await renderWithPositions({ initialOrgIds: [7] }, { aosPending: true });
     fireEvent.click(within(openFilter("Territory")).getByLabelText("Florida"));
     fireEvent.click(document.body);
     fireEvent.click(
