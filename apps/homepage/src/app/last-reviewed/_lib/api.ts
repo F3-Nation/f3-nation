@@ -112,6 +112,8 @@ export async function fetchOrgOption(
     const { name, orgType } = data.org;
     return { id: data.org.id, name, orgType };
   } catch (err) {
+    // A 404 is the API saying no org has this id, the same answer as
+    // `org: null`; any other failure is an outage and is rethrown.
     if (err instanceof ApiError && err.status === 404) return null;
     throw err;
   }

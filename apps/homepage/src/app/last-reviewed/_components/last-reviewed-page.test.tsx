@@ -83,6 +83,17 @@ function lastDueQuery(): Record<string, string> {
   return Object.fromEntries(last.searchParams);
 }
 
+/**
+ * Let every pending promise callback and the React updates they cause run.
+ * A macrotask starts only once the microtask queue is empty, so this waits
+ * for whole promise chains, however long, with no timing involved.
+ */
+async function flush() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 function setUrl(search: string) {
   window.history.replaceState(null, "", `/last-reviewed${search}`);
 }
@@ -429,6 +440,7 @@ describe("LastReviewedPage filters", () => {
     mockApi({ orgById: () => 500 });
     render(<LastReviewedPage />);
     expect(await screen.findByText("Org 77 (name unavailable)")).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
   });
 
   it("only offers Include sub-orgs once an org is picked", async () => {
@@ -661,7 +673,7 @@ describe("LastReviewedPage overlapping requests", () => {
     pages
       .get("100")
       ?.resolve(dueResponse({ total: 250, rows: [row({ name: "Page two" })] }));
-    await new Promise((r) => setTimeout(r, 20));
+    await flush();
     expect(screen.queryByRole("row", { name: /Page two/ })).toBeNull();
     expect(screen.getByRole("row", { name: /Page three/ })).toBeTruthy();
   });
@@ -678,7 +690,7 @@ describe("LastReviewedPage overlapping requests", () => {
     fireEvent.click(screen.getByRole("button", { name: "Name" }));
     await screen.findByRole("row", { name: /Sorted/ });
     slow.resolve(500);
-    await new Promise((r) => setTimeout(r, 20));
+    await flush();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(captureException).not.toHaveBeenCalled();
     expect(screen.getByRole("row", { name: /Sorted/ })).toBeTruthy();
@@ -801,7 +813,7 @@ describe("LastReviewedPage org lookups", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
       await screen.findByText("Metrolina (Region)");
       answerFirst();
-      await new Promise((r) => setTimeout(r, 20));
+      await flush();
       expect(screen.getByText("Metrolina (Region)")).toBeTruthy();
     },
   );

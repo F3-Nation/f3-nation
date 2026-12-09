@@ -132,9 +132,10 @@ export function LastReviewedPage() {
             : { id: orgId, status: "missing" },
         );
       },
-      () => {
-        if (!controller.signal.aborted)
-          setLookup({ id: orgId, status: "failed" });
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        captureException(err);
+        setLookup({ id: orgId, status: "failed" });
       },
     );
     return () => controller.abort();
