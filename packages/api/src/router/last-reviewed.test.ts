@@ -20,7 +20,7 @@ import {
   deactivationDate,
   thresholdDate,
 } from "@acme/shared/app/annual-review";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   cleanup,
   createOrgTree,
@@ -60,9 +60,9 @@ describe("Last Reviewed Router", () => {
     await mockAuthWithSession(null);
   });
 
-  afterAll(async () => {
-    for (const id of createdEventIds) await cleanup.event(id);
-    for (const id of createdLocationIds) await cleanup.location(id);
+  afterEach(async () => {
+    for (const id of createdEventIds.splice(0)) await cleanup.event(id);
+    for (const id of createdLocationIds.splice(0)) await cleanup.location(id);
     await tree.cleanup();
   });
 
@@ -106,11 +106,12 @@ describe("Last Reviewed Router", () => {
   const addLocation = async (
     orgId: number,
     review: Review,
-    options: { isActive?: boolean; name?: string } = {},
+    options: { isActive?: boolean; name?: string; id?: number } = {},
   ) => {
     const [location] = await db
       .insert(schema.locations)
       .values({
+        id: options.id,
         orgId,
         name: options.name ?? `Location ${uniqueId()}`,
         isActive: options.isActive ?? true,
@@ -440,9 +441,17 @@ describe("Last Reviewed Router", () => {
 
     it("pages through tied review dates without repeating or skipping a row", async () => {
       const region = await addRegion();
+      // Explicit ids inserted in descending order, so insertion order alone
+      // can't produce the expected ascending-id order.
+      const base = 1_900_000_000 - Math.floor(Math.random() * 1_000_000);
       const tied = [];
-      for (let i = 0; i < 5; i++) {
-        tied.push(await addLocation(region.id, "2024-01-01", { name: "Same" }));
+      for (let i = 4; i >= 0; i--) {
+        tied.push(
+          await addLocation(region.id, "2024-01-01", {
+            name: "Same",
+            id: base + i,
+          }),
+        );
       }
 
       const pages = [];
@@ -451,7 +460,7 @@ describe("Last Reviewed Router", () => {
       }
 
       expect(pages.flatMap((page) => page.rows.map((row) => row.id))).toEqual(
-        tied.map((location) => location.id),
+        tied.map((location) => location.id).sort((a, b) => a - b),
       );
       expect(pages.map((page) => page.total)).toEqual([5, 5, 5]);
     });
@@ -460,6 +469,30 @@ describe("Last Reviewed Router", () => {
       await expect(list({ limit: 101 })).rejects.toMatchObject({
         code: "BAD_REQUEST",
       });
+    });
+
+    it.each([
+      ["a limit of 0", { limit: 0 }],
+      ["a fractional limit", { limit: 1.5 }],
+      ["a negative offset", { offset: -1 }],
+      ["a fractional offset", { offset: 0.5 }],
+      ["an org id of 0", { orgId: 0 }],
+      ["a fractional org id", { orgId: 1.5 }],
+    ])("rejects %s", async (_label, input) => {
+      await expect(list(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("accepts the lowest limit, offset and org id", async () => {
+      const region = await addRegion();
+      await addLocation(region.id, null);
+      await addLocation(region.id, null);
+
+      const page = await list({ orgId: region.id, limit: 1, offset: 0 });
+      const lowestOrg = await list({ orgId: 1, limit: 1 });
+
+      expect(page.rows).toHaveLength(1);
+      expect(page.total).toBe(2);
+      expect(lowestOrg.rows.length).toBeLessThanOrEqual(1);
     });
 
     it("rejects an org id outside the integer range", async () => {

@@ -200,7 +200,7 @@ export const lastReviewedRouter = {
     })
     .output(
       z.object({
-        rows: z.array(rowSchema),
+        rows: z.array(rowSchema).describe("Active rows due for annual review"),
         total: z
           .number()
           .describe("Rows matching the filters, across all pages"),
