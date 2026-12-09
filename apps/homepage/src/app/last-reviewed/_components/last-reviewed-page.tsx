@@ -319,7 +319,8 @@ export function LastReviewedPage() {
             Previous
           </button>
           <span>
-            Page {view.page} of {pageCount} · {pageData.total} rows
+            Page {view.page} of {pageCount} · {pageData.total}{" "}
+            {pageData.total === 1 ? "row" : "rows"}
           </span>
           <button
             type="button"

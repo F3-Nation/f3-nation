@@ -754,6 +754,12 @@ describe("LastReviewedPage hydration", () => {
 });
 
 describe("LastReviewedPage counts per filter", () => {
+  it("counts a single row in the singular", async () => {
+    mockApi({ dueRows: () => dueResponse({ total: 1, rows: [row({})] }) });
+    render(<LastReviewedPage />);
+    expect(await screen.findByText("Page 1 of 1 · 1 row")).toBeTruthy();
+  });
+
   it("moves a link past the end to the first page when nothing is due", async () => {
     setUrl("?page=5");
     mockApi({ dueRows: () => dueResponse({ total: 0, rows: [] }) });
