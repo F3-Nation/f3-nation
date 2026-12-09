@@ -69,11 +69,12 @@ job's refreshed image references and posting timestamp from being saved.
   the reader's own region as well as other regions', each labelled with the
   org it is listed under: an AO event's parent region, any other event's own
   org (a region, or an area above it). Closed events are left out. A private
-  event, one in a private series, or one whose AO or region is inactive is
-  listed only to its own region. Event, region, AO and location names are
-  escaped like the list's, and each is cut short after 100 characters. Nearby
-  opens as a loading view before its lookups run, stacked on the view it was
-  opened from, and fills in once they return.
+  event, one in a private series, or one whose org or that org's parent is
+  inactive is listed only to its own region. Event, region, AO and location
+  names are escaped like the list's, and each is cut short after 100
+  characters. Nearby opens as a loading view before its lookups run, stacked
+  on the view it was opened from (or as a new view when opened from a
+  calendar post), and fills in once they return.
 - **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
   HC is announced THEN it goes to the thread of that event's preblast, in the
   channel the preblast was posted in, using the settings of the region the
@@ -107,7 +108,7 @@ Settings submit callback does not check admin status itself. The calendar post
 and Calendar Images select events of the configured region and its immediate
 child organizations; Nearby Special Events selects highlighted, not-closed
 events of any org within the chosen distance, leaving out other regions'
-private events and events of their inactive AOs or regions (AC-9).
+private events and events whose org or its parent is inactive (AC-9).
 
 ## 6. Out of scope / non-goals
 

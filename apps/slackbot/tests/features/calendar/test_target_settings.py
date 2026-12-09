@@ -113,15 +113,24 @@ def test_a_nearby_hc_reply_in_the_readers_own_workspace_mentions_them(monkeypatc
 @pytest.mark.parametrize(("view", "opened_with"), [({"id": "V_IMAGES"}, "views_push"), (None, "views_open")])
 def test_nearby_opens_a_loading_view_before_its_lookups(monkeypatch, view, opened_with):
     client = MagicMock()
-    getattr(client, opened_with).return_value = {"view": {"id": "V_NEARBY"}}
+    calls = []
 
-    def lookup(*_args, **_kwargs):
-        # Slack's trigger is spent first, so slow lookups can't expire it.
-        getattr(client, opened_with).assert_called_once()
-        return None
+    def open_view(*_args, **_kwargs):
+        calls.append("opened")
+        return {"view": {"id": "V_NEARBY"}}
 
-    monkeypatch.setattr(nearby_events, "get_user", lookup)
-    monkeypatch.setattr(nearby_events, "get_region_midpoint", lookup)
+    getattr(client, opened_with).side_effect = open_view
+
+    # Each lookup only records itself: the view builder catches a midpoint lookup's errors, so an assertion raised
+    # inside it would be swallowed. Slack's trigger must be spent first, so slow lookups can't expire it.
+    def lookup(name):
+        def record(*_args, **_kwargs):
+            calls.append(name)
+
+        return record
+
+    monkeypatch.setattr(nearby_events, "get_user", lookup("user"))
+    monkeypatch.setattr(nearby_events, "get_region_midpoint", lookup("midpoint"))
     body = {
         "trigger_id": "TRIGGER",
         "user": {"id": "U1"},
@@ -132,10 +141,30 @@ def test_nearby_opens_a_loading_view_before_its_lookups(monkeypatch, view, opene
 
     nearby_events.build_nearby_events_modal(body, client, MagicMock(), {}, SlackSettings(team_id="T_1", org_id=1))
 
+    assert calls == ["opened", "user", "midpoint"]
     assert getattr(client, opened_with).call_args.kwargs["trigger_id"] == "TRIGGER"
     updated = client.views_update.call_args.kwargs
     assert updated["view_id"] == "V_NEARBY"
     assert updated["view"]["title"]["text"] == "Nearby Special Events"
+
+
+def test_a_nearby_filter_change_updates_the_open_view_in_place(monkeypatch):
+    monkeypatch.setattr(nearby_events, "get_user", lambda *_a, **_k: None)
+    monkeypatch.setattr(nearby_events, "get_region_midpoint", lambda *_a, **_k: None)
+    client = MagicMock()
+    body = {
+        "trigger_id": "TRIGGER",
+        "user": {"id": "U1"},
+        "view": {"id": "V_NEARBY", "state": {"values": {}}},
+        "actions": [{"action_id": nearby_events.actions.NEARBY_EVENTS_DISTANCE}],
+    }
+
+    nearby_events.build_nearby_events_modal(body, client, MagicMock(), {}, SlackSettings(team_id="T_1", org_id=1))
+
+    client.views_push.assert_not_called()
+    client.views_open.assert_not_called()
+    assert client.views_update.call_args.kwargs["view_id"] == "V_NEARBY"
+    assert nearby_events.actions.LOADING_ID not in body
 
 
 def _open_nearby(monkeypatch, client, body=None):

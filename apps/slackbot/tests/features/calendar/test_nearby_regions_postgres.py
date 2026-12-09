@@ -235,18 +235,22 @@ def test_nearby_special_events_leave_out_other_regions_inactive_orgs(special_eve
     assert "Brook AO Convergence" in names
 
 
-def test_nearby_escapes_region_and_ao_names(special_events, isolated_postgres):
+def test_nearby_escapes_every_name_on_a_row(special_events, isolated_postgres):
     with Session(isolated_postgres) as session:
+        session.get(Org, 200).name = "<!channel> Brook"
         session.get(Org, 20).name = "<https://example.com|Brook> AO"
+        session.get(EventInstance, 3).name = "<@U1> Convergence"
+        session.get(Location, 3).name = "<https://x|Loc>"
         session.commit()
     rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
-    brook = [row for row in rows if row.event.name == "Brook AO Convergence"]
+    brook = [row for row in rows if row.event.id == 3]
 
     blocks = nearby_events._build_nearby_events_blocks(brook, max_miles=25, sort_by="distance", center_found=True)
 
-    assert (
-        ":house: Brook • &lt;https://example.com|Brook&gt; AO (14 mi)\n" in blocks[-1].as_form_field()["text"]["text"]
-    )
+    text = blocks[-1].as_form_field()["text"]["text"]
+    assert ":house: &lt;!channel&gt; Brook • &lt;https://example.com|Brook&gt; AO (14 mi)\n" in text
+    assert "*&lt;@U1&gt; Convergence*" in text
+    assert "|&lt;https://x|Loc&gt;>" in text
 
 
 def test_a_nearby_row_with_long_names_fits_one_section(special_events, isolated_postgres):
