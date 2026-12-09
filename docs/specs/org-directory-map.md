@@ -338,10 +338,11 @@ unpopulated tier for one branch requires no per-level code.
   name, home region) on a light-blue tint (the open-position rows' tan, in
   blue), whose Position/Role reads the role ("admin" or "editor") with its
   Role tag followed by "via <ancestor> (<level>)" in muted text, e.g. "admin
-  ROLE via F3 Nation (Nation)". Its Org column shows the holder's own org
-  and level (e.g. "F3 Nation (Nation)") with the org in view on a second line
+  ROLE via F3 Nation (Nation)". Its Org column shows the org in view and
+  level (e.g. "Antartica (AO)") with the holder's own org on a second line
   after a ↖ arrow ("rolls up to the nearest <role>", also given as its
-  tooltip and screen-reader text), e.g. "↖ Antartica (AO)". No other row
+  tooltip and screen-reader text), e.g. "↖ F3 Nation (Nation)", so the name
+  read first is the one sorting by Org uses. No other row
   (positions, open positions, the org's own roles) gets the arrow. In the
   default order they lead the org in view's rows; otherwise they sort like
   other people rows (sorting by Org uses the org in view); and they add "·
@@ -706,8 +707,8 @@ caller.
     is disabled; the same for Show Roles in the Role filter (AC-42).
 14. Pick a region with an editor but no admin and check Show nearest roles:
     the nearest ancestor's admins are listed with "via <ancestor>" on the
-    light-blue tint, their Org cell showing the ancestor and "↖ <region>"
-    beneath it, and the region's own editor and positions have no arrow; its
+    light-blue tint, their Org cell showing the region and "↖ <ancestor>"
+    beneath it (sorting by Org keeps them with the region's rows), and the region's own editor and positions have no arrow; its
     AOs, with no roles, also borrow the region's editor; with Region Roles
     "Admin" checked only admins roll up; the CSV marks them "(via …)";
     unchecking removes them (AC-44).

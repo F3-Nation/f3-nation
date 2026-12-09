@@ -593,19 +593,19 @@ describe("OrgTable", () => {
     expect(screen.queryByText(/via Southeast/)).toBeNull();
     clickPinned("Role", "Show nearest roles");
     // Western NC and Boone have no admin: Southeast's, the nearest, is
-    // listed at the admin's own org, with the org in view beneath it. Other
+    // listed at the org in view, with the admin's own org beneath it. Other
     // rows (positions) get no arrow. Nobody above has an editor to borrow.
     const orgCells = bodyRows().map(
       (r) => within(r).getAllByRole("cell")[0]!.textContent,
     );
     const arrow = "↖Rolls up to the nearest admin: ";
     expect(orgCells).toEqual([
-      `Southeast (Sector)${arrow}Western NC (Area)`,
-      `Southeast (Sector)${arrow}Boone (Region)`,
+      `Western NC (Area)${arrow}Southeast (Sector)`,
+      `Boone (Region)${arrow}Southeast (Sector)`,
       "Boone (Region)",
     ]);
     expect(bodyRows()[1]!.textContent).toBe(
-      `Southeast (Sector)${arrow}Boone (Region)?Unknownadminrolevia Southeast (Sector)`,
+      `Boone (Region)${arrow}Southeast (Sector)?Unknownadminrolevia Southeast (Sector)`,
     );
     // Nearest-role rows are marked (light blue) apart from the rest.
     expect(bodyRows().map((r) => r.hasAttribute("data-nearest-role"))).toEqual([
@@ -1438,7 +1438,8 @@ describe("OrgTable", () => {
           .getAllByRole("button")
           .map((b) => `${b.textContent} ${b.getAttribute("aria-expanded")}`);
       // Only open positions: nothing starts open.
-      await waitFor(() => expect(headers()).toEqual(["▶Boone (Region) false"]));
+      await screen.findByRole("list", { name: "Positions and roles by org" });
+      expect(headers()).toEqual(["▶Boone (Region) false"]);
       resolve({
         orgs: [org(20, "Duck Pond", "ao", 7)],
         positions: [{ id: 5, name: "AO Q", orgType: "ao", orgId: null }],

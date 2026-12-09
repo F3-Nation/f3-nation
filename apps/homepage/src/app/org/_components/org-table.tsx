@@ -163,7 +163,7 @@ function OrgName({ org }: { org: Org }) {
   );
 }
 
-/** "↖": this org rolls up to the nearest `role` listed above it. */
+/** "↖": this org rolls up to the nearest `role` at the org after it. */
 function RollUpArrow({ role }: { role: string }) {
   const text = `Rolls up to the nearest ${role}`;
   return (
@@ -175,23 +175,24 @@ function RollUpArrow({ role }: { role: string }) {
 }
 
 /**
- * The Org cell. A nearest role holder's row shows the holder's own org, then
- * the org that borrows it (`rollsUpFrom`) on a second line.
+ * The Org cell. A nearest role holder's row shows the org in view (the one
+ * sorting by Org uses), then the holder's own org (`rollsUpTo`) on a second
+ * line.
  */
 function OrgCell({
   org,
-  rollsUpFrom,
+  rollsUpTo,
 }: {
   org: Org;
-  rollsUpFrom?: { org: Org; role: string };
+  rollsUpTo?: { org: Org; role: string };
 }) {
   return (
     <td className="px-4 py-2 whitespace-nowrap">
       <OrgName org={org} />
-      {rollsUpFrom && (
-        <span data-rolls-up-from="" className="mt-0.5 block text-sm">
-          <RollUpArrow role={rollsUpFrom.role} />
-          <OrgName org={rollsUpFrom.org} />
+      {rollsUpTo && (
+        <span data-rolls-up-to="" className="mt-0.5 block text-sm">
+          <RollUpArrow role={rollsUpTo.role} />
+          <OrgName org={rollsUpTo.org} />
         </span>
       )}
     </td>
@@ -871,8 +872,8 @@ export function OrgTable({
                           >
                             {row.via ? (
                               <OrgCell
-                                org={row.via}
-                                rollsUpFrom={{ org: row.org, role: row.title }}
+                                org={row.org}
+                                rollsUpTo={{ org: row.via, role: row.title }}
                               />
                             ) : (
                               <OrgCell org={row.org} />
