@@ -1199,6 +1199,7 @@ describe("WorkoutDetailsContent panel content", () => {
       highlight: false,
       created: "2026-01-01",
       meta: null,
+      lastAnnualReview: null,
       aos: [{ aoId: 5, aoName: "The Roost" }],
       regions: [{ regionId: 2, regionName: "Metro" }],
       eventTypes: [{ eventTypeId: 1, eventTypeName: "Bootcamp" }],
