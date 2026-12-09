@@ -152,7 +152,7 @@ run
 assert_eq "a block that would put a secret in state stops before any tofu call" "1 " "$status $calls"
 assert_contains "the summary names the failed check" "the secret check failed for me@1.2.3" "$summary"
 assert_contains "the summary points at the check's own error" "its ::error:: line in the job log names the cause" "$summary"
-assert_contains "the output names the block" "key.tf:1:resource \"google_service_account_key\"" "$out"
+assert_contains "the output names the block" "key.tf:1: resource google_service_account_key" "$out"
 rm "$tmp_dir/stack/key.tf"
 
 if [[ "$failures" -ne 0 ]]; then

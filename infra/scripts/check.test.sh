@@ -88,6 +88,16 @@ assert_eq "a block whose type isn't quoted fails too" "1 " "$status $calls"
 printf 'resource "random_string" "s" {}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "a generated string fails too" "1 " "$status $calls"
+printf 'resource "google_secret_manager_secret_version" "v" { secret_data = "inline-literal" }\n' >"$tmp_dir/secret/main.tf"
+run "$tmp_dir/secret"
+assert_eq "a one-line block with a value fails too" "1 " "$status $calls"
+assert_contains "a one-line block is reported by its kind" "main.tf:1: resource google_secret_manager_secret_version" "$out"
+if [[ "$out" == *"inline-literal"* ]]; then
+  echo "FAIL: a one-line block's value is printed"
+  failures=$((failures + 1))
+else
+  echo "PASS: a one-line block's value is never printed"
+fi
 printf 'data "google_kms_secret_asymmetric" "d" {}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "an asymmetric KMS decryption fails too" "1 " "$status $calls"

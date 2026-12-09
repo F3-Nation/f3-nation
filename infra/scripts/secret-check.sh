@@ -56,8 +56,11 @@ if [[ "${grep_status}" -gt 1 ]]; then
 fi
 if [[ -n "${found}" ]]; then
   echo "::error::these lines would put a secret value in state; add the value outside tofu (infra/README.md):"
-  # A block header names only its kind, but a root_password line can hold the
-  # password itself, so it prints as the attribute's name alone.
-  sed -E 's/^([^:]+:[0-9]+:)[[:space:]]*root_password[[:space:]]*=.*/\1 root_password/' <<<"${found}"
+  # Each line prints as its file, line number and matched kind or attribute
+  # name; the rest of a line can hold a value, so it is never printed.
+  sed -nE \
+    -e 's/^([^:]+:[0-9]+:)[[:space:]]*(resource|data)[[:space:]]+"?([A-Za-z0-9_]+).*/\1 \2 \3/p' \
+    -e 's/^([^:]+:[0-9]+:)[[:space:]]*root_password[[:space:]]*=.*/\1 root_password/p' \
+    <<<"${found}"
   exit 1
 fi
