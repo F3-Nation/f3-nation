@@ -155,7 +155,7 @@ def test_ao_lineup_heading_shows_the_ao_name_literally():
     )
 
 
-def test_lineup_shows_the_qs_name_literally(monkeypatch):
+def test_lineup_shows_the_qs_name_literally():
     item = _lineup_item("https://storage.googleapis.com/f3-public-images/user-avatars/42.png")
     item.q_name = "<!channel>"
 
