@@ -96,7 +96,12 @@ anything. An owner reviews that plan and applies it by hand from the release
 tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
 the failed deploy job; the stack then plans no deletes, so the re-run
 applies. Production's job needs staging's, so when staging stops here,
-production deploys only once that re-run passes.
+production deploys only once that re-run passes. A plan that deletes or
+replaces a secret or the service can't be applied even by hand, since both
+are deletion-protected: keep the resource declared and fix forward in a new
+release. Removing one on purpose is a reviewed change of its own that first
+turns off the module's `deletion_protection` for that resource while it is
+still declared.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,

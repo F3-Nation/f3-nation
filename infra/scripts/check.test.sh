@@ -25,12 +25,12 @@ exit 0
 STUB
 chmod +x "$tmp_dir/bin/tofu"
 
-# Runs check.sh from $tmp_dir with the given arguments; sets $status and
-# $calls (the logged tofu calls).
+# Runs check.sh from $tmp_dir with the given arguments; sets $status, $out
+# (stdout and stderr) and $calls (the logged tofu calls).
 run() {
   : >"$tmp_dir/bin/calls.log"
   status=0
-  (cd "$tmp_dir" && PATH="$tmp_dir/bin:$PATH" bash "$script_dir/check.sh" "$@" >/dev/null 2>&1) || status=$?
+  out="$(cd "$tmp_dir" && PATH="$tmp_dir/bin:$PATH" bash "$script_dir/check.sh" "$@" 2>&1)" || status=$?
   calls="$(tr '\n' ';' <"$tmp_dir/bin/calls.log")"
 }
 
@@ -39,6 +39,15 @@ assert_eq() {
     echo "FAIL: $1"
     echo "  expected: $2"
     echo "  actual:   $3"
+    failures=$((failures + 1))
+  else
+    echo "PASS: $1"
+  fi
+}
+
+assert_contains() {
+  if [[ "$3" != *"$2"* ]]; then
+    echo "FAIL: $1 (missing: $2)"
     failures=$((failures + 1))
   else
     echo "PASS: $1"
@@ -82,9 +91,16 @@ assert_eq "a generated string fails too" "1 " "$status $calls"
 printf 'data "google_kms_secret_asymmetric" "d" {}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "an asymmetric KMS decryption fails too" "1 " "$status $calls"
-printf 'resource "google_sql_database_instance" "db" {\n  root_password = var.pw\n}\n' >"$tmp_dir/secret/main.tf"
+printf 'resource "google_sql_database_instance" "db" {\n  root_password = "hunter2-literal"\n}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "a database instance's root password fails too" "1 " "$status $calls"
+assert_contains "a root password is reported by its line" "main.tf:2: root_password" "$out"
+if [[ "$out" == *"hunter2-literal"* ]]; then
+  echo "FAIL: a root password's value is printed"
+  failures=$((failures + 1))
+else
+  echo "PASS: a root password's value is never printed"
+fi
 printf 'resource "random_string_like" "s" {}\n' >"$tmp_dir/secret/main.tf"
 run "$tmp_dir/secret"
 assert_eq "a type that only starts with a secret kind passes" "0 $tmp_dir/secret init;$tmp_dir/secret validate;" "$status $calls"

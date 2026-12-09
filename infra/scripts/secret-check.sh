@@ -49,13 +49,15 @@ secret_kinds='google_secret_manager_secret_version|google_secret_manager_regiona
 # One grep over every file: it exits 1 when nothing matches and 2 when it
 # can't read a file.
 grep_status=0
-found="$(grep -nE "^[[:space:]]*((resource|data)[[:space:]]+\"?(${secret_kinds})\"?([[:space:]]|\$)|root_password[[:space:]]*=)" -- "${files[@]}")" || grep_status=$?
+found="$(grep -HnE "^[[:space:]]*((resource|data)[[:space:]]+\"?(${secret_kinds})\"?([[:space:]]|\$)|root_password[[:space:]]*=)" -- "${files[@]}")" || grep_status=$?
 if [[ "${grep_status}" -gt 1 ]]; then
   echo "::error::the secret check couldn't read every file under $*"
   exit 1
 fi
 if [[ -n "${found}" ]]; then
   echo "::error::these lines would put a secret value in state; add the value outside tofu (infra/README.md):"
-  echo "${found}"
+  # A block header names only its kind, but a root_password line can hold the
+  # password itself, so it prints as the attribute's name alone.
+  sed -E 's/^([^:]+:[0-9]+:)[[:space:]]*root_password[[:space:]]*=.*/\1 root_password/' <<<"${found}"
   exit 1
 fi
