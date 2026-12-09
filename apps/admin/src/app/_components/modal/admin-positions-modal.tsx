@@ -95,16 +95,17 @@ export default function AdminPositionsModal({
     // A different position starts a clean draft; a reload of the same one keeps edits.
     const isSameRecord = !!position && form.getValues("id") === position.id;
     if (!isSameRecord) clearedSelectionRef.current = null;
-    // Org Level and Organization are one choice: a reload keeps both or neither,
-    // as null rather than undefined, which the update would leave unchanged.
+    // Org Level and Organization are one choice: a reload keeps both or neither.
     const keepOrgPair =
       isSameRecord &&
       (form.getFieldState("orgType").isDirty ||
         form.getFieldState("orgId").isDirty);
     const draftOrgType = form.getValues("orgType");
     const draftOrgId = form.getValues("orgId");
+    // A loaded position's unset org fields are null: the update skips undefined
+    // columns, so an "All" level saved as undefined would keep the server's level.
     const defaultOrgId = position
-      ? (position.orgId ?? undefined)
+      ? (position.orgId ?? null)
       : data.defaultOrgId === null
         ? undefined
         : data.defaultOrgId;
@@ -115,14 +116,14 @@ export default function AdminPositionsModal({
         name: position?.name ?? "",
         description: position?.description ?? "",
         orgId: defaultOrgId,
-        orgType: position?.orgType ?? undefined,
+        orgType: position ? (position.orgType ?? null) : undefined,
         isActive: position?.isActive ?? true,
       },
       { keepDirtyValues: isSameRecord },
     );
     if (keepOrgPair) {
-      form.setValue("orgType", draftOrgType ?? null, { shouldDirty: true });
-      form.setValue("orgId", draftOrgId ?? null, { shouldDirty: true });
+      form.setValue("orgType", draftOrgType, { shouldDirty: true });
+      form.setValue("orgId", draftOrgId, { shouldDirty: true });
     }
   }, [form, position, data.defaultOrgId]);
 

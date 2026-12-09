@@ -373,6 +373,72 @@ describe("Background reloads", () => {
     );
   });
 
+  it("takes a server move once an All-level edit is undone", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      orgType: null,
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [
+        { id: 42, name: "Example Region", orgType: "region" },
+        { id: 43, name: "Other Region", orgType: "region" },
+      ],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Other Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "43" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: { ...position, name: "Renamed" },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "42" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Moved",
+        orgType: "area",
+        orgId: 99,
+        orgName: "Other Area",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Moved",
+      ),
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+      "area",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: "area", orgId: 99 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it("drops the draft when switching to another position", async () => {
     mocks.byId.mockImplementation((input) =>
       Promise.resolve({
@@ -641,7 +707,7 @@ describe("All org levels", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 7, orgType: null, orgId: undefined }),
+        expect.objectContaining({ id: 7, orgType: null, orgId: null }),
         expect.anything(),
       ),
     );
