@@ -236,10 +236,18 @@ def test_hourly_runner_reports_failed_refreshes_after_running_every_job(monkeypa
     calls = []
     silence_other_jobs(monkeypatch, completion_callback=lambda *args, **kwargs: calls.append("completion"))
     monkeypatch.setattr(hourly_runner.refresh_slack_tokens, "refresh_expiring_tokens", _sweep_returning(calls, 1))
+    monkeypatch.setattr(
+        hourly_runner.calendar_images, "generate_calendar_images", lambda *a, **k: calls.append("calendar")
+    )
+    monkeypatch.setattr(
+        hourly_runner.f3versary_announcements,
+        "send_f3versary_announcements",
+        lambda *a, **k: calls.append("f3versary"),
+    )
 
     assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is False
 
-    assert calls == ["sweep", "completion"]
+    assert calls == ["sweep", "calendar", "f3versary", "completion"]
 
 
 def test_hourly_runner_continues_when_sweep_fails(monkeypatch):
