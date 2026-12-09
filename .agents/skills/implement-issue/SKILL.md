@@ -324,8 +324,8 @@ shared quota and nobody else sees it.
    only what they saw then. _Unattended:_ say in the transcript what was fixed and why, then
    push and edit the PR.
 
-   If the push is rejected as not a fast-forward, someone updated the branch on GitHub (often
-   with its **Update branch** button). Never force-push: it would drop their commits. Fetch
+   If the push is rejected as not a fast-forward, someone updated the branch on GitHub (for
+   example with its **Update branch** button). Never force-push: it would drop their commits. Fetch
    the branch from the repository you push to, and list what it brings in:
 
    ```bash

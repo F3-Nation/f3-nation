@@ -115,6 +115,12 @@ def test_home_region_nudge_serves_next_workspace_then_reports_failure(monkeypatc
         ],
     )
     monkeypatch.setattr(db, "find_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        home_region_nudge,
+        "get_f3_api_client",
+        lambda: MagicMock(get=MagicMock(return_value={"orgs": [{"id": 200, "name": "Region"}]})),
+    )
+    monkeypatch.setattr(home_region_nudge, "fetch_all_pages", lambda *args, **kwargs: [{"id": 200, "name": "Region"}])
     monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(meta={}, f3_name="PAX"))
     monkeypatch.setattr(
         db,

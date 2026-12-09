@@ -6,7 +6,7 @@ compatibility: Any agent with a shell (bash or zsh) on macOS, Linux, or WSL 2. N
 
 # Address PR Comments
 
-Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. This skill never resolves threads; the user does that.
+Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. The skill resolves only the inline threads it fully addresses ([Step 5d](#5d--resolve-fully-addressed-threads)); every other thread is left for a person.
 
 Each wait that only asks for a go-ahead or a judgment call is marked **Pause**, with an
 _Unattended_ line saying what to do instead. [`deliver-issue`](../deliver-issue/SKILL.md) runs
@@ -29,10 +29,10 @@ check in Check 1 or Step 2.
 
 Check these before Step 1 and report everything missing in one message.
 
-| Need                                 | If missing                                                                                 |
-| ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `git` 2.31+, `gh` (`gh auth status`) | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
-| `pnpm` on `PATH`                     | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
+| Need                                       | If missing                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `git` 2.31+, `gh` (`gh auth status`), `jq` | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
+| `pnpm` on `PATH`                           | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
 
 ## Step 1 — Pre-flight Checks
 
@@ -43,8 +43,8 @@ Leave out the write check here: it checks the current checkout's repository, whi
 read-only clone of a repository other than the one Step 5b pushes to. Check 1 runs the write check
 against the push target.
 
-Follow those rules — the `_written by <model_name>_` signature, draft PRs, never resolving
-threads — for the rest of this skill.
+Follow those rules — the `_written by <model_name>_` signature, draft PRs, resolving only the
+threads Step 5d allows — for the rest of this skill.
 
 **Check 1: Which PR?** Use the PR number or URL the user gave. If none was given, use the
 current branch's PR (`gh pr view` with no argument); if that finds nothing, ask for a number.
@@ -195,7 +195,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
           id
           comments(first: 100) {
             pageInfo { hasNextPage endCursor }
-            nodes { id author { login } createdAt body }
+            nodes { id author { login } createdAt lastEditedAt body }
           }
         }
       }
@@ -207,11 +207,11 @@ query($owner: String!, $name: String!, $pr: Int!) {
            threads: [.nodes[] | select(.isResolved | not)
              | {nodeId: .id, path, line: (.line // .originalLine), isOutdated,
                 moreComments: .comments.pageInfo.hasNextPage, commentsCursor: .comments.pageInfo.endCursor,
-                comments: [.comments.nodes[] | {id, author: .author.login, createdAt, body}]}]}'
+                comments: [.comments.nodes[] | {id, author: .author.login, createdAt, lastEditedAt, body}]}]}'
 # If hasNextPage is true, re-run with `reviewThreads(first: 100, after: "<endCursor>")` using the
 # printed endCursor, until hasNextPage is false.
 # If a thread shows moreComments: true, fetch the rest before choosing its latest comment:
-#   node(id: "<nodeId>") { ... on PullRequestReviewThread { comments(first: 100, after: "<commentsCursor>") { nodes { ... } } } }
+#   node(id: "<nodeId>") { ... on PullRequestReviewThread { comments(first: 100, after: "<commentsCursor>") { nodes { id author { login } createdAt lastEditedAt body } } } }
 
 # 2. Review bodies — formal review submissions (APPROVED, CHANGES_REQUESTED, COMMENTED)
 # Compact on purpose: one line per review, body capped. Dumping full bodies (bots post 10KB+)
@@ -234,7 +234,11 @@ preview.
 Resolved threads are already excluded by #1 — on long-running PRs that is most of them. Within an
 unresolved thread, plan against the **latest** comment from someone other than us, not just the
 first; if the last comment in a thread is our own reply, the thread is awaiting the reviewer and
-needs no new action. `isOutdated: true` means the commented line has since changed — check whether
+needs no new action only when every request in it from someone other than us, wherever it sits
+and including one edited after our reply, is answered by one of our replies, withdrawn, or
+superseded by a later comment. A reviewer can write while a run is replying, and Step 5d leaves
+the thread open for that case, so read every reply against the comments before it. A reviewer who disagrees with a thread this skill resolved reopens it and
+replies with what is still missing; the reply is what brings it back as work. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
 Review bodies and conversation comments (#2, #3) cannot be resolved. Treat one as already
@@ -280,13 +284,18 @@ Within each bucket, group inline comments by file. Each entry:
 **Comment:** "<the reviewer's exact words>"
 **Action:** <what code change to make, or "no code change needed">
 **Reply:** "<exact text of the reply to post on GitHub> Fixed in <sha>."
-**Ready to resolve:** yes / no / n/a — informational only; conversation comments cannot be
-resolved, and this skill never resolves threads itself
+**Resolve:** yes / no / n/a — whether Step 5d resolves the thread; n/a for review bodies and
+conversation comments, which cannot be resolved
 ```
 
 `Fixed in <sha>` is the reply's last sentence, just above the signature, and only when the
 comment gets a code change. The commit doesn't exist until the fixes are committed, so the plan keeps the
 placeholder.
+
+**Resolve** is yes when the planned action carries out every request in the thread, from a
+trusted author: the decision to resolve once the work is done, not a claim that it is. Approving
+the plan approves resolving those threads, and only those; Step 5d still checks each one after the
+push and leaves it open if a check fails. Every other entry is no.
 
 A comment that proposes specific code gets one of the terse replies in
 [Writing to GitHub](../../../AGENTS.md#writing-to-github), which says up front whether the code
@@ -508,6 +517,87 @@ mutation($pr: ID!, $b: String!) {
 Issue these as plain sequential commands, not inside a shell function. Each prints the posted
 reply's URL; if one prints nothing or an error, stop and tell the user which replies did not post.
 
+### 5d — Resolve fully addressed threads
+
+The PR author owns its threads, but clicking **Resolve** on a thread the skill already fixed and
+explained tells nobody anything. So the skill resolves an inline thread itself when all of these
+hold:
+
+- The approved plan marks it **Resolve: yes** (unattended: the plan written to the transcript).
+  A thread the plan marks no stays open, whatever happened after.
+- Its reply posted in 5c and printed a URL.
+- The comment is from a trusted author, as Step 4's unattended trust lookup defines one. In an
+  attended run, look up the items the plan marks **Resolve: yes** the same way.
+- The reply says the whole request was done: `Accepted as is`, or a code change that does
+  everything the comment asked, pushed in 5b.
+- Every request in the thread is settled, not just the latest: an earlier comment's request that
+  a later one didn't withdraw counts too.
+- You are sure of that. If the change might not cover everything the comment meant, leave the
+  thread open.
+- Nobody else has written in the thread since Step 3 read it (see the check below).
+
+Leave the thread open for every other reply: `Accepted in part`, `Not changed`, a question, a
+conflict between comments, a reply to an untrusted author, or an out-of-scope request with a
+tracking issue, where a person decides whether deferring it is acceptable. When a thread stays
+open because you aren't sure the fix is complete, its reply says what may be missing and
+@-mentions the person who raised it (never a bot), and the PR author too when the signed-in `gh`
+account is someone else's. GitHub doesn't notify anyone of their own mentions, so a PR author
+running this skill learns of these threads from the report in 6b.
+
+A reviewer can add or edit a comment while the plan is approved, the code changes and the
+replies post. Once a thread is resolved, the next run and `deliver-issue`'s watcher skip it, so
+that comment would go unread. Right before resolving, re-read the thread:
+
+```bash
+gh api graphql -f query='
+query($thread: ID!) {
+  node(id: $thread) { ... on PullRequestReviewThread {
+    isResolved
+    comments(first: 100) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id url author { login } createdAt lastEditedAt }
+    }
+  } }
+}' -F thread=<nodeId> --jq '.data.node'
+```
+
+If `hasNextPage` is true, fetch the rest with `comments(first: 100, after: "<endCursor>")` until
+it is false: an edit to any comment counts. Call a comment **unchecked** when it is neither one
+Step 3 fetched nor this run's own reply, or when its `lastEditedAt` differs from the value Step 3
+fetched for it. Compare GitHub's own values, never the local clock. The re-read must also still
+contain this run's reply, matched by the URL 5c printed: that reply is what tells a reader what
+changed. Leave a thread open when it has an unchecked comment, and list it in 6b with the
+comment's `url`, since its last comment may now be this run's reply; when this run's reply is
+missing, leave it open and list it in 6b as missing its reply. If the re-read or any page of it
+fails, or returns no thread, leave the thread open too, and list it in 6b as unchecked.
+
+Then resolve it with its `nodeId` from Step 3 #1:
+
+```bash
+gh api graphql -f query='
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}' -F thread=<nodeId> --jq '.data.resolveReviewThread.thread.isResolved'
+```
+
+It prints `true`. If it prints anything else or fails, keep going: the reply is already posted.
+List the thread in 6b as one the user must resolve by hand.
+
+A comment can still land between the re-read and the mutation. After it prints `true`, run the
+re-read once more. If it finds an unchecked comment, or this run's reply is gone, reopen the
+thread and list it in 6b as reopened, with the comment's link or a note that the reply is
+missing:
+
+```bash
+gh api graphql -f query='
+mutation($thread: ID!) {
+  unresolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}' -F thread=<nodeId> --jq '.data.unresolveReviewThread.thread.isResolved'
+```
+
+It prints `false`. If the second re-read or the reopen fails, list the thread in 6b for the user
+to check by hand.
+
 ## Step 6 — Clean Up and Report
 
 ### 6a — Clean up
@@ -558,6 +648,5 @@ user asked to keep it for another round; then give them the path and the command
 ### 6b — Report
 
 Summarize what changed and link the pushed commit. Say what cleanup removed, or which worktree was
-kept and why. List every thread the plan marked "Ready to
-resolve: yes" so the user can resolve them by hand after reviewing the push. Never run
-`resolveReviewThread`.
+kept and why. List the threads 5d resolved, so the user can reopen any they disagree with, and the
+threads left open, each with why: those wait on the user or a reviewer.

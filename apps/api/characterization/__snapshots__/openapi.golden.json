@@ -5105,15 +5105,8 @@
                     "type": "boolean"
                   },
                   "lastAnnualReview": {
-                    "anyOf": [
-                      {
-                        "format": "date",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "format": "date",
+                    "type": "string"
                   },
                   "locationId": {
                     "anyOf": [
@@ -6287,7 +6280,7 @@
     },
     "/v1/event-instance/calendar-home-schedule": {
       "get": {
-        "description": "Get events for calendar home view with Q info and user attendance status",
+        "description": "Get events for calendar home view with Q info and user attendance status. Needs no credential. A caller with no session (no credential, or an API key holding no role) gets only active, non-private instances under active orgs, series and locations, and only their active event types under active orgs; `meta` is null and `userId` is ignored.",
         "operationId": "eventInstance.calendarHomeSchedule",
         "parameters": [
           {
@@ -6298,9 +6291,12 @@
             "allowReserved": true,
             "in": "query",
             "name": "userId",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "number"
+              "description": "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers with no session (no credential, or an API key holding no role).",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -6310,7 +6306,10 @@
             "name": "regionOrgId",
             "required": true,
             "schema": {
-              "type": "number"
+              "description": "Region whose AOs' events are listed when aoOrgIds is not given",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -6321,9 +6320,13 @@
             "name": "aoOrgIds",
             "required": false,
             "schema": {
+              "description": "AO org IDs to list events for, in place of the region's AOs (at most 1000)",
               "items": {
-                "type": "number"
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
               },
+              "maxItems": 1000,
               "type": "array"
             },
             "style": "deepObject"
@@ -6335,6 +6338,8 @@
             "name": "startDate",
             "required": false,
             "schema": {
+              "description": "First date to list events from (YYYY-MM-DD); defaults to today (UTC)",
+              "format": "date",
               "type": "string"
             }
           },
@@ -6346,9 +6351,13 @@
             "name": "eventTypeIds",
             "required": false,
             "schema": {
+              "description": "Only events having at least one of these event types (at most 1000)",
               "items": {
-                "type": "number"
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
               },
+              "maxItems": 1000,
               "type": "array"
             },
             "style": "deepObject"
@@ -6368,7 +6377,8 @@
                   "type": "string"
                 }
               ],
-              "default": false
+              "default": false,
+              "description": "Only events with no planned Q or Co-Q"
             }
           },
           {
@@ -6386,7 +6396,8 @@
                   "type": "string"
                 }
               ],
-              "default": false
+              "default": false,
+              "description": "Only events the user has planned attendance at. Needs userId from a caller with a session; lists nothing for callers with no session."
             }
           },
           {
@@ -6397,7 +6408,10 @@
             "required": false,
             "schema": {
               "default": 45,
-              "type": "number"
+              "description": "Most events to return (at most 200)",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -6441,7 +6455,13 @@
                             "type": "number"
                           },
                           "meta": {
-                            "description": "Free-form event instance metadata (JSON), or null"
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers with no session."
                           },
                           "name": {
                             "description": "Event instance name",
@@ -6471,7 +6491,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "F3 names of the planned Q and Co-Qs that have one, comma-separated; null if no planned Q or Co-Q has an F3 name"
+                            "description": "F3 names of the planned Q and Co-Qs, comma-separated, with \"Unnamed\" for one whose F3 name is missing or empty; null only when the event has no planned Q or Co-Q"
                           },
                           "seriesException": {
                             "anyOf": [
@@ -6527,11 +6547,11 @@
                             "description": "Start time (HHMM)"
                           },
                           "userAttending": {
-                            "description": "Whether the user has planned attendance",
+                            "description": "Whether the user has planned attendance. False for callers with no session.",
                             "type": "boolean"
                           },
                           "userIsQ": {
-                            "description": "Whether the user is a planned Q or Co-Q",
+                            "description": "Whether the user is a planned Q or Co-Q. False for callers with no session.",
                             "type": "boolean"
                           }
                         },
@@ -6566,6 +6586,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get calendar home schedule",
         "tags": [
           "event-instance"
@@ -8962,6 +8988,17 @@
                               "description": "Whether the event is private",
                               "type": "boolean"
                             },
+                            "lastAnnualReview": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Last annual review date"
+                            },
                             "location": {
                               "anyOf": [
                                 {
@@ -9064,6 +9101,7 @@
                             "created",
                             "meta",
                             "isPrivate",
+                            "lastAnnualReview",
                             "aos",
                             "regions",
                             "eventTypes",
@@ -9543,15 +9581,8 @@
                     "type": "boolean"
                   },
                   "lastAnnualReview": {
-                    "anyOf": [
-                      {
-                        "format": "date",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "format": "date",
+                    "type": "string"
                   },
                   "latitude": {
                     "anyOf": [
@@ -10016,6 +10047,17 @@
                               "description": "Whether the location is active",
                               "type": "boolean"
                             },
+                            "lastAnnualReview": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Last annual review date"
+                            },
                             "latitude": {
                               "anyOf": [
                                 {
@@ -10102,7 +10144,8 @@
                             "addressState",
                             "addressZip",
                             "addressCountry",
-                            "meta"
+                            "meta",
+                            "lastAnnualReview"
                           ],
                           "type": "object"
                         },
