@@ -186,6 +186,10 @@ A regional admin can create keys with roles on the organizations they administer
         tags: ["Org Chart"],
       },
       {
+        name: "Last Reviewed",
+        tags: ["Last Reviewed"],
+      },
+      {
         name: "Me",
         tags: ["Me"],
       },
@@ -230,6 +234,10 @@ A regional admin can create keys with roles on the organizations they administer
       {
         name: "Org Chart",
         description: "Organization chart data and leadership",
+      },
+      {
+        name: "Last Reviewed",
+        description: "Orgs, locations and events due for annual review",
       },
       { name: "ping", description: "Health check endpoints" },
       {
@@ -295,12 +303,13 @@ A regional admin can create keys with roles on the organizations they administer
   // Add the Client header parameter reference to all operations except public ones.
   // /v1/status is unauthenticated — it overrides global bearer security with security: [].
   const PUBLIC_PATHS = new Set(["/v1/status"]);
-  // Operations served without a credential, where a key or session widens
-  // the results. The empty requirement `{}` marks the bearer token optional;
-  // other methods on the same path keep the global requirement.
+  // Operations served without a credential. The empty requirement `{}` marks
+  // the bearer token optional; other methods on the same path keep the global
+  // requirement.
   const OPTIONAL_AUTH_OPERATIONS: Record<string, readonly string[]> = {
     "/v1/event-instance": ["get"],
     "/v1/event-instance/calendar-home-schedule": ["get"],
+    "/v1/last-reviewed": ["get"],
   };
   const httpMethods = [
     "get",
