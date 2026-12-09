@@ -211,8 +211,11 @@ describe("fetchOrgOption", () => {
   it("returns null when the API has no such public org", async () => {
     mockFetch(200, { org: null });
     await expect(fetchOrgOption(9)).resolves.toBeNull();
+  });
+
+  it("rejects on a 404, which means no route matched", async () => {
     mockFetch(404, {});
-    await expect(fetchOrgOption(9)).resolves.toBeNull();
+    await expect(fetchOrgOption(9)).rejects.toThrow("API 404");
   });
 
   it("rejects on a server error", async () => {

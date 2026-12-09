@@ -32,7 +32,8 @@ const COLUMNS: { key: SortKey; label: string }[] = [
 /** A finished request, tagged with the view it was for. */
 type Loaded =
   | { query: string; status: "ok"; data: DueRowsResponse }
-  // `rejected`: the API turned the request down (4xx), so retrying won't help.
+  // `rejected`: the API refused the request (a 4xx other than a rate limit),
+  // so retrying won't help.
   | { query: string; status: "error"; rejected: boolean };
 
 /** An org-name lookup for a shared `?org=` link. */
@@ -94,9 +95,11 @@ export function LastReviewedPage() {
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
-        captureException(err);
+        const status = err instanceof ApiError ? err.status : null;
+        // A 429 asks the caller to wait, so it isn't reported or "rejected".
+        if (status !== 429) captureException(err);
         const rejected =
-          err instanceof ApiError && err.status >= 400 && err.status < 500;
+          status != null && status >= 400 && status < 500 && status !== 429;
         setLoaded({ query, status: "error", rejected });
       },
     );

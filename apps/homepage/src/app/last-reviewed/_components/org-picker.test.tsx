@@ -82,7 +82,7 @@ describe("OrgPicker", () => {
     expect(searchMock).toHaveBeenCalledWith("Boo", expect.any(AbortSignal));
 
     const option = screen.getByRole("option", { name: "Boone Creek (AO)" });
-    fireEvent.mouseDown(option);
+    expect(fireEvent.mouseDown(option)).toBe(false);
     expect(onPick).not.toHaveBeenCalled();
     fireEvent.click(option);
     expect(onPick).toHaveBeenCalledWith(booneAo);
@@ -97,6 +97,7 @@ describe("OrgPicker", () => {
     type("Boo");
     await settle();
     expect(input().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText(/^First \d+ of/)).toBeNull();
 
     press("Enter");
     expect(onPick).not.toHaveBeenCalled();
@@ -206,6 +207,9 @@ describe("OrgPicker", () => {
     type("Boon");
     await settle();
     expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
+    type("Boo");
+    await settle();
+    expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
   });
 
   it("says how many matches it left out", async () => {
@@ -271,10 +275,24 @@ describe("OrgPicker", () => {
     expect(captureException).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(document.activeElement).toBe(input());
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     await settle();
     expect(searchMock).toHaveBeenCalledTimes(2);
     expect(searchMock.mock.calls[1]?.[0]).toBe("Boo");
     expect(screen.getByRole("option", { name: "Boone (Region)" })).toBeTruthy();
+  });
+
+  it("offers Retry again when a retry fails too", async () => {
+    searchMock.mockRejectedValue(new Error("API 500"));
+    render(<OrgPicker selectedLabel={null} onPick={vi.fn()} />);
+    type("Boo");
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(searchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Searching…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("shows the picked org and clears back to the whole nation", () => {

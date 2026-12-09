@@ -259,6 +259,15 @@ describe("LastReviewedPage table", () => {
     expect(captureException).toHaveBeenCalledTimes(1);
   });
 
+  it("suggests waiting, and reports nothing, when the API rate-limits", async () => {
+    mockApi({ dueRows: () => 429 });
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByText("Couldn't load the list. Try again later."),
+    ).toBeTruthy();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("shows the error when the API doesn't answer within ten seconds", async () => {
     vi.useFakeTimers();
     vi.stubGlobal(

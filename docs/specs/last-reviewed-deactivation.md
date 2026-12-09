@@ -163,7 +163,8 @@ applies only when an org is picked, and goes back on when the org is cleared;
 page are kept in the URL as `org`, `subs`, `hideInactive`, `sort`, `dir` and
 `page`, each left out at its default. A link to an org id the API returns no
 public org for says so, in place of "nothing due". A failed load is reported
-to PostHog, and a request the API rejects (4xx) doesn't suggest trying again.
+to PostHog, and a request the API rejects (a 4xx other than 429) doesn't
+suggest trying again; a rate-limited one does, and isn't reported.
 
 - **AC-19** — GIVEN the API's `thresholdDate` and `deactivationDate` WHEN the
   page loads THEN its heading reads "Not reviewed since <threshold>: due for

@@ -96,25 +96,18 @@ export async function searchOrgs(
 
 /**
  * The org a shared link names, or null when the API returns no public org
- * for that id.
+ * for that id: it answers an unknown or hidden id with `org: null`.
  */
 export async function fetchOrgOption(
   id: number,
   signal?: AbortSignal,
 ): Promise<OrgOption | null> {
-  try {
-    const data = await apiGet<{ org: OrgOption | null }>(
-      `/org/id/${id}`,
-      new URLSearchParams(),
-      signal,
-    );
-    if (!data.org) return null;
-    const { name, orgType } = data.org;
-    return { id: data.org.id, name, orgType };
-  } catch (err) {
-    // A 404 is the API saying no org has this id, the same answer as
-    // `org: null`; any other failure is an outage and is rethrown.
-    if (err instanceof ApiError && err.status === 404) return null;
-    throw err;
-  }
+  const data = await apiGet<{ org: OrgOption | null }>(
+    `/org/id/${id}`,
+    new URLSearchParams(),
+    signal,
+  );
+  if (!data.org) return null;
+  const { name, orgType } = data.org;
+  return { id: data.org.id, name, orgType };
 }

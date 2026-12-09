@@ -33,4 +33,10 @@ describe("HomePage", () => {
     const card = screen.getByRole("link", { name: /Last Reviewed/ });
     expect(card.getAttribute("href")).toBe("/last-reviewed/");
   });
+
+  it("passes its development check for duplicate card keys", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.resetModules();
+    await expect(import("./page")).resolves.toHaveProperty("default");
+  });
 });

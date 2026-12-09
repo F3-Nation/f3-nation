@@ -14,7 +14,8 @@ const MIN_SEARCH_LENGTH = 2;
 /** A finished search, tagged with the text it was for. */
 type SearchResult =
   | { term: string; status: "ok"; orgs: OrgOption[]; total: number }
-  | { term: string; status: "error" };
+  // `attempt`: the Retry count the failed search ran under.
+  | { term: string; status: "error"; attempt: number };
 
 interface OrgPickerProps {
   /** The picked org's label; null for the whole nation, undefined while it loads. */
@@ -56,7 +57,7 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
         (err: unknown) => {
           if (controller.signal.aborted) return;
           captureException(err);
-          setResult({ term, status: "error" });
+          setResult({ term, status: "error", attempt });
         },
       );
     }, DEBOUNCE_MS);
@@ -155,17 +156,21 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
           {current.status === "error" ? (
             <p className="flex items-center justify-between px-3 py-2 text-destructive">
               Search failed.
-              <button
-                type="button"
-                className="underline"
-                onClick={() => {
-                  setAttempt((n) => n + 1);
-                  // The button goes away when the results arrive.
-                  inputRef.current?.focus();
-                }}
-              >
-                Retry
-              </button>
+              {current.attempt === attempt ? (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    setAttempt((n) => n + 1);
+                    // The button goes away while the retry runs.
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Retry
+                </button>
+              ) : (
+                <span className="text-muted-foreground">Searching…</span>
+              )}
             </p>
           ) : current.orgs.length === 0 ? (
             <p className="px-3 py-2 text-muted-foreground">
