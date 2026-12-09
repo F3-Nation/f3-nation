@@ -247,3 +247,20 @@ def test_nearby_escapes_region_and_ao_names(special_events, isolated_postgres):
     assert (
         ":house: Brook • &lt;https://example.com|Brook&gt; AO (14 mi)\n" in blocks[-1].as_form_field()["text"]["text"]
     )
+
+
+def test_a_nearby_row_with_long_names_fits_one_section(special_events, isolated_postgres):
+    with Session(isolated_postgres) as session:
+        # Escaping turns each `&` into five characters.
+        session.get(Org, 200).name = "&" * 700
+        session.get(Org, 20).name = "&" * 700
+        session.get(EventInstance, 3).name = "&" * 700
+        session.commit()
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
+    brook = [row for row in rows if row.region_org.id == 200]
+
+    blocks = nearby_events._build_nearby_events_blocks(brook, max_miles=25, sort_by="distance", center_found=True)
+
+    text = blocks[-1].as_form_field()["text"]["text"]
+    assert len(text) <= 3000
+    assert "&amp;…" in text

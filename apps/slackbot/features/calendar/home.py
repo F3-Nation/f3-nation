@@ -20,6 +20,7 @@ from f3_data_models.models import (
     Series_Exception,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
 
@@ -964,15 +965,20 @@ def build_calendar_image_form(
     form.add_block(orm.HeaderBlock(label=":tada: Special Events:"))
     for section in mrkdwn_sections(special_events):
         form.add_block(orm.SectionBlock(label=section))
-    form.update_modal(
-        client=client,
-        view_id=view_id,
-        title_text="Calendar Images",
-        callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
-        submit_button_text="None",
-        # A rejected update must reach the dispatcher, which tells the reader.
-        raise_on_error=True,
-    )
+    try:
+        form.update_modal(
+            client=client,
+            view_id=view_id,
+            title_text="Calendar Images",
+            callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
+            submit_button_text="None",
+            # A rejected update must reach the dispatcher, which tells the reader.
+            raise_on_error=True,
+        )
+    except SlackApiError as e:
+        # The reader closed the view before the special events were added: nothing went wrong.
+        if safe_get(e.response, "error") != "not_found":
+            raise
 
 
 ASSIGN_Q_FORM = orm.BlockView(

@@ -2519,8 +2519,8 @@ def test_calendar_images_still_open_when_the_special_events_lookup_fails(monkeyp
     )
 
 
-def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch):
-    error = SlackApiError("update failed", {"ok": False, "error": "invalid_blocks"})
+def _images_then_failed_update(monkeypatch, slack_error):
+    """Open Calendar Images and have Slack reject the update that adds the special events with `slack_error`."""
     monkeypatch.setattr(home.requests, "head", lambda *_a, **_k: SimpleNamespace(status_code=200))
     monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
     monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
@@ -2528,7 +2528,15 @@ def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_image_current="1.png")
     client = MagicMock()
     client.views_push.return_value = {"view": {"id": "V_IMAGES"}}
-    client.views_update.side_effect = error
+    client.views_update.side_effect = SlackApiError("update failed", {"ok": False, "error": slack_error})
+    home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, MagicMock(), {}, region_record)
 
+
+def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch):
     with pytest.raises(SlackApiError):
-        home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, MagicMock(), {}, region_record)
+        _images_then_failed_update(monkeypatch, "invalid_blocks")
+
+
+def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(monkeypatch):
+    # The reader closed the view before the update reached it.
+    _images_then_failed_update(monkeypatch, "not_found")

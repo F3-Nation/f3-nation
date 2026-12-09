@@ -59,7 +59,7 @@ job's refreshed image references and posting timestamp from being saved.
   (AC-1 through AC-5), and no Open Full Calendar button. The view opens with
   its images before the special events are read and gains the list once they
   are; a list longer than one Slack section allows is split between whole
-  lines, and event and org names show as typed, not as Slack markup.
+  lines, and links and mentions in event and org names show as text.
 - **AC-8** — GIVEN no week image is available yet WHEN Calendar Images is built
   THEN it still shows the Nearby Special Events button and applies the same
   Special Events rules as when images are available: the header and list
@@ -70,7 +70,8 @@ job's refreshed image references and posting timestamp from being saved.
   org it is listed under: an AO event's parent region, any other event's own
   org (a region, or an area above it). Closed events are left out. A private
   event, one in a private series, or one whose AO or region is inactive is
-  listed only to its own region.
+  listed only to its own region. Event, region, AO and location names are
+  escaped like the list's, and each is cut short after 100 characters.
 - **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
   HC is announced THEN it goes to the thread of that event's preblast, in the
   channel the preblast was posted in, using the settings of the region the
@@ -79,8 +80,9 @@ job's refreshed image references and posting timestamp from being saved.
   built THEN the view still opens with its images and the Nearby Special
   Events button, and the failure is logged.
 - **AC-12** — GIVEN a calendar post or Calendar Images is built WHEN its
-  special-event list is written THEN event and org names show as typed, not as
-  Slack markup, and a name over 200 characters is cut short with an ellipsis;
+  special-event list is written THEN links and mentions in event and org names
+  show as text (Slack may still apply bold or italic marks), and a name over
+  200 characters is cut short with an ellipsis;
   an event with no start time shows `TBD` and is listed after that day's timed
   events; a list longer than one Slack section allows is split between whole
   lines; and a workspace with no region gets no Special Events header or list.

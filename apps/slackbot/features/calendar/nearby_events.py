@@ -26,8 +26,8 @@ from utilities.database.special_queries import open_to_other_regions, region_mid
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
-    escape_mrkdwn,
     get_user,
+    listed_name,
     parse_stored_settings,
     safe_convert,
     safe_get,
@@ -47,6 +47,8 @@ DEFAULT_DISTANCE = "50"
 DEFAULT_SORT = "distance"
 DEFAULT_DAYS_AHEAD = 60
 MAX_EVENTS_DISPLAYED = 20
+# Longest event, region, AO or location name shown in full on an event's row.
+ROW_NAME_LIMIT = 100
 # How far from a region's centre another region's centre may be to be offered as a nearby region on Calendar Home.
 NEARBY_REGION_MILES = 25
 
@@ -210,8 +212,7 @@ def get_nearby_special_events(
             EventInstance.start_date >= today,
             EventInstance.start_date <= end_date,
             or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
-            # The reader's own region sees all its events; another region's must be open to other regions (event, org
-            # and org's parent active; not closed; not private).
+            # Only another region's events must be open to other regions, so the reader's own private events appear.
             or_(
                 EventInstance.org_id == org_id,
                 EventInstance.org.has(Org.parent_id == org_id),
@@ -342,20 +343,21 @@ def _build_nearby_events_blocks(
             blocks.append(orm.DividerBlock())
             blocks.append(orm.HeaderBlock(label=f":calendar: {active_date.strftime('%A, %B %d')}"))
 
-        region_name = escape_mrkdwn(row.region_org.name) if row.region_org else "Unknown Region"
+        # A row holds four names, each capped so the row fits a Slack section once they are escaped.
+        region_name = listed_name(row.region_org.name, ROW_NAME_LIMIT) if row.region_org else "Unknown Region"
         # A region-level event's org is the region itself, so it names no AO.
         if row.region_org and row.ao_org and row.ao_org.id == row.region_org.id:
             where = region_name
         else:
-            where = f"{region_name} • {escape_mrkdwn(row.ao_org.name) if row.ao_org else 'Unknown AO'}"
+            where = f"{region_name} • {listed_name(row.ao_org.name, ROW_NAME_LIMIT) if row.ao_org else 'Unknown AO'}"
         dist_str = f"{row.distance_miles:.0f} mi"
         time_str = row.event.start_time or "TBD"
         hc_emoji = " :white_check_mark:" if row.user_attending else ""
-        location_name = row.event.location.name if row.event.location else "Maps Link"
+        location_name = listed_name(row.event.location.name, ROW_NAME_LIMIT) if row.event.location else "Maps Link"
         location_link = f"<https://www.google.com/maps/search/?api=1&query={row.event.location.latitude},{row.event.location.longitude}|{location_name}>"
 
         label = (
-            f":star: *{row.event.name}*\n"
+            f":star: *{listed_name(row.event.name, ROW_NAME_LIMIT)}*\n"
             f":house: {where} ({dist_str})\n"
             f":round_pushpin: {location_link}\n"
             f":clock1: {time_str}   :muscle: {row.hc_count} HC(s){hc_emoji}"
