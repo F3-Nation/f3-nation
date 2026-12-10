@@ -7,7 +7,7 @@
  */
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RouterOutputs } from "~/orpc/types";
 import * as modal from "~/utils/store/modal";
@@ -850,10 +850,53 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
 });
 
 describe("WorkoutDetailsContent panel content", () => {
+  const urlCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+  const urlRevoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+
+  const restoreUrlAndClipboard = () => {
+    if (urlCreate) Object.defineProperty(URL, "createObjectURL", urlCreate);
+    else Reflect.deleteProperty(URL, "createObjectURL");
+    if (urlRevoke) Object.defineProperty(URL, "revokeObjectURL", urlRevoke);
+    else Reflect.deleteProperty(URL, "revokeObjectURL");
+    if (clipboardDescriptor) {
+      Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    } else {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  };
+
+  /** Replaces URL.createObjectURL without mutating the real URL. */
+  const stubDownloadUrl = (
+    createObjectURL: (blob: Blob) => string,
+    revokeObjectURL: (url: string) => void,
+  ) => {
+    const RealURL = globalThis.URL;
+    class DownloadURL extends RealURL {
+      static override createObjectURL(blob: Blob) {
+        return createObjectURL(blob);
+      }
+
+      static override revokeObjectURL(url: string) {
+        revokeObjectURL(url);
+      }
+    }
+    vi.stubGlobal("URL", DownloadURL);
+  };
+
   beforeEach(() => {
     queryStates.clear();
     enabledCalls.length = 0;
     queryStates.set("upcomingInstances", { data: [] });
+  });
+
+  afterEach(() => {
+    restoreUrlAndClipboard();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   const roost = (id: number, dayOfWeek: "tuesday" | "thursday" | "saturday") =>
@@ -1059,10 +1102,7 @@ describe("WorkoutDetailsContent panel content", () => {
       return "blob:ics";
     });
     const revokeObjectURL = vi.fn();
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, { createObjectURL, revokeObjectURL }),
-    );
+    stubDownloadUrl(createObjectURL, revokeObjectURL);
     const attachedOnClick: boolean[] = [];
     const click = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
@@ -1094,16 +1134,10 @@ describe("WorkoutDetailsContent panel content", () => {
   /** Clicks Add to calendar on 2026-11-18 and returns the file's lines. */
   const downloadedIcs = async () => {
     const blobs: Blob[] = [];
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: (blob: Blob) => {
-          blobs.push(blob);
-          return "blob:ics";
-        },
-        revokeObjectURL: vi.fn(),
-      }),
-    );
+    stubDownloadUrl((blob) => {
+      blobs.push(blob);
+      return "blob:ics";
+    }, vi.fn());
     const click = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => undefined);
@@ -1304,6 +1338,94 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(screen.queryByText("MON · 5:15–6:00 AM")).toBeNull();
     expect(screen.queryByText("WED · 5:15–6:00 AM")).toBeNull();
     expect(screen.queryByText("FRI · 5:15–6:00 AM")).toBeNull();
+  });
+
+  it("hides Add to calendar while schedule changes are still loading", () => {
+    queryStates.set("upcomingInstances", {});
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday")]),
+    });
+    renderPanel(1);
+
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
+    expect(screen.getByText("Copy Link to Event")).toBeTruthy();
+  });
+
+  it("hides Add to calendar for a monthly series with no start date", () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        locationEvent({
+          id: 1,
+          name: "The Roost",
+          dayOfWeek: "saturday",
+          startTime: "0630",
+          endTime: "0730",
+          aoName: "The Roost",
+          startDate: null,
+          recurrencePattern: "monthly",
+          indexWithinInterval: 1,
+        }),
+      ]),
+    });
+    renderPanel(1);
+
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
+  });
+
+  it("starts a first-Saturday download on the next first Saturday", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        locationEvent({
+          id: 1,
+          name: "The Roost",
+          dayOfWeek: "saturday",
+          startTime: "0630",
+          endTime: "0730",
+          aoName: "The Roost",
+          startDate: "2026-11-07",
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        }),
+      ]),
+    });
+    renderPanel(1);
+
+    const ics = await downloadedIcs();
+
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;BYDAY=1SA");
+    expect(ics).toContain("DTSTART:20261205T063000");
+    expect(ics.some((line) => line.startsWith("DTSTART:20261121"))).toBe(false);
+  });
+
+  it("starts a biweekly download on the series' own Tuesday", async () => {
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        locationEvent({
+          id: 1,
+          name: "The Roost",
+          dayOfWeek: "tuesday",
+          startTime: "0515",
+          endTime: "0600",
+          aoName: "The Roost",
+          startDate: "2026-11-03",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 2,
+        }),
+      ]),
+    });
+    renderPanel(1);
+
+    const ics = await downloadedIcs();
+
+    // downloadedIcs pins today to 2026-11-18. Nov 24 is the skipped week.
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU");
+    expect(ics).toContain("DTSTART:20261201T051500");
+    expect(ics.some((line) => line.startsWith("DTSTART:20261124"))).toBe(false);
   });
 
   it("offers no calendar file for a selected date that is closed", () => {

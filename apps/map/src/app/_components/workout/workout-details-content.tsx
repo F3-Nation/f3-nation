@@ -29,6 +29,7 @@ import { formatTagDate, statusTagText } from "~/utils/status-tag";
 import type { IcsWorkout } from "~/utils/workout-schedule";
 import {
   buildWorkoutIcs,
+  canScheduleCalendar,
   durationMinutes,
   formatDays,
   formatScheduleBanner,
@@ -515,6 +516,17 @@ export const WorkoutDetailsContent = ({
               recurrencePattern: first.recurrencePattern,
               recurrenceInterval: first.recurrenceInterval,
               indexWithinInterval: first.indexWithinInterval,
+              dayStarts: group.events.flatMap((item) =>
+                item.dayOfWeek && item.startDate
+                  ? [
+                      {
+                        day: item.dayOfWeek,
+                        startDate: item.startDate,
+                        endDate: item.endDate,
+                      },
+                    ]
+                  : [],
+              ),
               // Every change the map knows of: the next 30 days, the span
               // the upcoming-instance list covers.
               exceptions: changes.map((i) => ({
@@ -696,10 +708,16 @@ export const WorkoutDetailsContent = ({
             <Navigation aria-hidden className="size-4 shrink-0" />
             Get directions
           </Link>
-          {/* A closed date has nothing to put on a calendar. */}
+          {/* A closed date has nothing to put on a calendar. Hide the
+              button while the change list is still loading: a file saved
+              then would omit every EXDATE. A monthly or every-nth series
+              with no start date is hidden too; the next weekday is the
+              wrong beat and the file would repeat it. */}
           {event?.startTime &&
+          upcomingInstancesData != null &&
           !isUpcomingInstancesError &&
-          selectedInstance?.seriesException !== "closed" ? (
+          selectedInstance?.seriesException !== "closed" &&
+          (selectedInstance != null || canScheduleCalendar(bannerEvents)) ? (
             <IconButton label="Add to calendar" onClick={onAddToCalendar}>
               <CalendarPlus aria-hidden className="size-4" />
             </IconButton>

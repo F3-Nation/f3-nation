@@ -144,6 +144,47 @@ describe("groupLocationWorkouts", () => {
     expect(groups).toHaveLength(1);
   });
 
+  it("folds every-other-week days on the same beat and keeps the off week apart", () => {
+    const sameBeat = groupLocationWorkouts(
+      [
+        event({
+          id: 1,
+          dayOfWeek: "tuesday",
+          startDate: "2026-11-03",
+          recurrenceInterval: 2,
+        }),
+        event({
+          id: 2,
+          dayOfWeek: "thursday",
+          startDate: "2026-11-05",
+          recurrenceInterval: 2,
+        }),
+      ],
+      "2026-12-02",
+    );
+    expect(sameBeat).toHaveLength(1);
+
+    // Nov 10 is the Tuesday between the Nov 3 series' meetings.
+    const offBeat = groupLocationWorkouts(
+      [
+        event({
+          id: 1,
+          dayOfWeek: "tuesday",
+          startDate: "2026-11-03",
+          recurrenceInterval: 2,
+        }),
+        event({
+          id: 2,
+          dayOfWeek: "tuesday",
+          startDate: "2026-11-10",
+          recurrenceInterval: 2,
+        }),
+      ],
+      "2026-12-02",
+    );
+    expect(offBeat).toHaveLength(2);
+  });
+
   it("keeps a weekly series apart from a monthly one at the same time", () => {
     const groups = groupLocationWorkouts([
       event({ id: 1, recurrencePattern: "weekly" }),
@@ -417,6 +458,69 @@ describe("buildWorkoutIcs", () => {
     );
     expect(out).toContain("DTSTART:20261119T233000");
     expect(out).toContain("DTEND:20261120T003000");
+  });
+
+  it("starts a first-Saturday series on the next first Saturday, not the next Saturday", () => {
+    // 2026-11-18 is a Wednesday. The next Saturday, Nov 21, is the third of
+    // the month. The series meets on the first, which is Dec 5.
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          days: ["saturday"],
+          startTime: "0630",
+          endTime: "0730",
+          startDate: "2026-11-07",
+          recurrencePattern: "monthly",
+          indexWithinInterval: 1,
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out).toContain("RRULE:FREQ=MONTHLY;BYDAY=1SA");
+    expect(out).toContain("DTSTART:20261205T063000");
+    expect(out.some((line) => line.startsWith("DTSTART:20261121"))).toBe(false);
+  });
+
+  it("keeps a biweekly Tuesday on its own weeks when opened mid-gap", () => {
+    // Started Tuesday Nov 3, opened Wednesday Dec 2. The next real meeting
+    // is Dec 15; Dec 8 is the week it skips.
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          days: ["tuesday"],
+          startDate: "2026-11-03",
+          recurrenceInterval: 2,
+        },
+        "2026-12-02",
+      ),
+    );
+    expect(out).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU");
+    expect(out).toContain("DTSTART:20261215T051500");
+    expect(out.some((line) => line.startsWith("DTSTART:20261208"))).toBe(false);
+  });
+
+  it("excludes a closure on a biweekly series' own week only", () => {
+    const out = lines(
+      buildWorkoutIcs(
+        {
+          ...workout,
+          days: ["tuesday"],
+          startDate: "2026-11-03",
+          recurrenceInterval: 2,
+          exceptions: [
+            change("2026-12-15", { closed: true }),
+            change("2026-12-08", { closed: true }),
+          ],
+        },
+        "2026-11-18",
+      ),
+    );
+    expect(out).toContain("DTSTART:20261201T051500");
+    expect(out.filter((line) => line.startsWith("EXDATE"))).toEqual([
+      "EXDATE:20261215T051500",
+    ]);
   });
 
   it("repeats every other week and on the first Saturday of the month", () => {

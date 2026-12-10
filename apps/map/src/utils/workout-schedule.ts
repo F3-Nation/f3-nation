@@ -1,4 +1,8 @@
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
+import {
+  seriesRhythm,
+  seriesScheduleDates,
+} from "@acme/shared/app/series-schedule";
 
 import { formatStartTime, STRIP_DAYS } from "~/utils/ao-schedule-summary";
 
@@ -77,7 +81,9 @@ export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
  * Thursday · 5:15–6:00 AM"). Series that end on different dates, start on
  * different dates after `today`, or repeat on a different cadence stay apart,
  * so one calendar rule never carries another day's bounds or a monthly
- * series' dates. A start on or before `today` is ignored: every series has
+ * series' dates. Every-nth-week and every-nth-month series also stay apart
+ * when they fall on different beats: one rule cannot carry both. A start on
+ * or before `today` is ignored: every series has
  * one (its creation date), and past ones don't change what happens next.
  * Without `today` start dates are ignored. One-off instances (negative ids)
  * always stand alone.
@@ -93,6 +99,21 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
         ? event.startDate
         : null;
     const pattern = event.recurrencePattern ?? "weekly";
+    const interval = event.recurrenceInterval ?? 1;
+    // Past start dates still decide which week or month an every-nth series
+    // lands on. Without that beat, two biweekly Tuesdays a week apart would
+    // share one rule and one of them would be wrong every week.
+    const rhythm =
+      interval > 1
+        ? (seriesRhythm({
+            startDate: event.startDate ?? "",
+            endDate: event.endDate ?? null,
+            dayOfWeek: event.dayOfWeek,
+            recurrencePattern: event.recurrencePattern ?? null,
+            recurrenceInterval: event.recurrenceInterval ?? null,
+            indexWithinInterval: event.indexWithinInterval ?? null,
+          }) ?? `unanchored:${event.id}`)
+        : null;
     const key =
       event.id < 0
         ? `instance:${event.id}`
@@ -105,8 +126,9 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
             startDate,
             event.endDate ?? null,
             pattern,
-            event.recurrenceInterval ?? 1,
+            interval,
             pattern === "monthly" ? (event.indexWithinInterval ?? 1) : null,
+            rhythm,
           ]);
     const existing = groups.get(key);
     if (existing) {
@@ -254,6 +276,49 @@ export interface IcsWorkout {
   recurrenceInterval?: number | null;
   /** Monthly only: 1 is the first weekday of the month, 0 is the last. */
   indexWithinInterval?: number | null;
+  /**
+   * Each day's own series start. A folded group uses these so the file's
+   * first date is a day that series really meets. Without them, `startDate`
+   * anchors every day.
+   */
+  dayStarts?: readonly {
+    day: DayOfWeek;
+    startDate: string;
+    endDate?: string | null;
+  }[];
+}
+
+/**
+ * A monthly series, or one that skips weeks or months, cannot use "the next
+ * weekday" as its first date: RFC 5545 counts DTSTART as an occurrence, so
+ * the wrong weekday shifts every later date. Those series need a real start.
+ */
+function seriesNeedsScheduleAnchor(event: {
+  id: number;
+  recurrencePattern?: EventCadence | null;
+  recurrenceInterval?: number | null;
+}): boolean {
+  if (event.id < 0) return false;
+  const interval = event.recurrenceInterval ?? 1;
+  const pattern = event.recurrencePattern ?? "weekly";
+  return pattern === "monthly" || interval > 1;
+}
+
+/** False when a repeating series in the file has no start date to anchor to. */
+export function canScheduleCalendar(
+  events: readonly {
+    id: number;
+    dayOfWeek: DayOfWeek | null;
+    startDate?: string | null;
+    recurrencePattern?: EventCadence | null;
+    recurrenceInterval?: number | null;
+  }[],
+): boolean {
+  return events.every(
+    (event) =>
+      !seriesNeedsScheduleAnchor(event) ||
+      (event.dayOfWeek != null && !!event.startDate),
+  );
 }
 
 /**
@@ -324,17 +389,62 @@ const rrule = (workout: IcsWorkout) => {
   return `RRULE:FREQ=WEEKLY${interval};BYDAY=${byday}${until}`;
 };
 
+/**
+ * Dates the series really meets, on or after `today`. Null for a weekly
+ * series (the next weekday is already a real date) and when a monthly or
+ * every-nth series has no start to count from.
+ */
+function anchoredScheduleDates(
+  workout: IcsWorkout,
+  today: string,
+): string[] | null {
+  if (!seriesNeedsScheduleAnchor(workout) || workout.oneOff) return null;
+  const pattern = workout.recurrencePattern ?? "weekly";
+  const dates: string[] = [];
+  for (const day of workout.days) {
+    const start =
+      workout.dayStarts?.find((entry) => entry.day === day)?.startDate ??
+      workout.startDate;
+    if (!start) return null;
+    const end =
+      workout.dayStarts?.find((entry) => entry.day === day)?.endDate ??
+      workout.endDate;
+    dates.push(
+      ...seriesScheduleDates(
+        {
+          startDate: start,
+          endDate: end ?? null,
+          dayOfWeek: day,
+          recurrencePattern: pattern,
+          recurrenceInterval: workout.recurrenceInterval ?? null,
+          indexWithinInterval: workout.indexWithinInterval ?? null,
+        },
+        4,
+        today,
+      ),
+    );
+  }
+  dates.sort();
+  return dates;
+}
+
 /** A workout's VEVENT lines: its schedule, then one per changed date. */
 function workoutEvents(workout: IcsWorkout, today: string): string[] {
   const startMinutes = minutes(workout.startTime);
   const endMinutes = endMinutesOf(startMinutes, workout.endTime, 60);
+  const anchored = anchoredScheduleDates(workout, today);
 
   // First date on or after the later of today and the series start that falls
-  // on one of the workout's days.
+  // on one of the workout's days. A monthly or every-nth series uses its
+  // first real occurrence instead: the next matching weekday is a different
+  // beat, and calendars count DTSTART as an occurrence.
   let first = parseDate(
     workout.startDate && workout.startDate > today ? workout.startDate : today,
   );
-  if (workout.oneOff && workout.startDate) {
+  const earliest = anchored?.[0];
+  if (earliest) {
+    first = parseDate(earliest);
+  } else if (workout.oneOff && workout.startDate) {
     first = parseDate(workout.startDate);
   } else if (workout.days.length) {
     const wanted = new Set(workout.days.map(dayIndex));
@@ -368,13 +478,17 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     `DTEND:${stamp(first, endMinutes)}`,
   ];
   const repeats = !workout.oneOff && workout.days.length > 0;
+  const anchoredDates = anchored?.length ? new Set(anchored) : null;
   // Only dates the rule produces can be excluded or moved; anything else
-  // would add a stray date or be ignored.
+  // would add a stray date or be ignored. For a monthly or every-nth series
+  // that is the schedule itself, not every matching weekday.
   const onRule = (date: string) =>
-    repeats &&
-    date >= isoDate(first) &&
-    (!workout.endDate || date <= workout.endDate) &&
-    workout.days.some((d) => dayIndex(d) === parseDate(date).getUTCDay());
+    anchoredDates
+      ? anchoredDates.has(date)
+      : repeats &&
+        date >= isoDate(first) &&
+        (!workout.endDate || date <= workout.endDate) &&
+        workout.days.some((d) => dayIndex(d) === parseDate(date).getUTCDay());
   if (repeats) {
     lines.push(rrule(workout));
   }
