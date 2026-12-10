@@ -139,8 +139,10 @@ def test_backblast_picker_lists_past_events_the_user_led(db, region_record, user
     assert (f"{actions.BACKBLAST_FILL_BUTTON}_100" in _sent(client)) is listed
 
 
-def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record):
-    seed_event(db, start_date=date.today() - timedelta(days=1))
+@pytest.mark.parametrize("series_exception", [None, Series_Exception.different_time])
+def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record, series_exception):
+    """Only a closed event skips the reminder: an event moved to a different time still has a backblast to chase."""
+    seed_event(db, start_date=date.today() - timedelta(days=1), series_exception=series_exception)
     client = MagicMock()
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
