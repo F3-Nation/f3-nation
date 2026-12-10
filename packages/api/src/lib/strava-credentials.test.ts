@@ -44,6 +44,28 @@ const rowFor = (userId: number) =>
     .where(eq(schema.userStravaCredentials.userId, userId))
     .limit(1);
 
+/** A fake `db.select()` chain that resolves to `rows`. */
+const selectResolving = (rows: unknown[]) => ({
+  from: () => ({ where: () => ({ limit: () => Promise.resolve(rows) }) }),
+});
+
+/**
+ * A fake `db.select()` chain whose query fails with `reason`, which need not
+ * be an Error: drizzle passes on whatever the driver rejects with. Like a
+ * drizzle query, the chain's end is a thenable rather than a Promise.
+ */
+const selectRejecting = (reason: unknown) => ({
+  from: () => ({
+    where: () => ({
+      limit: () => ({
+        then: (_onFulfilled: unknown, onRejected: (why: unknown) => void) => {
+          onRejected(reason);
+        },
+      }),
+    }),
+  }),
+});
+
 describe("Strava credential storage", () => {
   const userIds: number[] = [];
 
@@ -535,6 +557,7 @@ describe("Strava credential storage", () => {
       constraint_name: "some_other_key",
     });
     const failingDb = {
+      select: () => selectResolving([{ id: 12 }]),
       insert: () => ({
         values: () => ({
           onConflictDoUpdate: () => Promise.reject(pg),
@@ -560,12 +583,41 @@ describe("Strava credential storage", () => {
     expect(logged).not.toContain("auth-code");
   });
 
+  it("reports a failed user lookup without spending the code", async () => {
+    const errorLog = vi.spyOn(logger, "logError");
+    const pg = Object.assign(new Error("synthetic-secret-lookup"), {
+      code: "57P01",
+    });
+    const exchange = vi.fn(exchangeOf(bundle("saved", 35, 400)));
+    const failingDb = {
+      select: () => selectRejecting(pg),
+    } as unknown as AppDb;
+
+    await expect(
+      saveStravaConnectionFromCode({
+        db: failingDb,
+        userId: 12,
+        code: "auth-code",
+        exchange,
+      }),
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Strava credential storage failed",
+    });
+    expect(exchange).not.toHaveBeenCalled();
+    const logged = JSON.stringify(errorLog.mock.calls);
+    expect(logged).toContain("api.strava.storage_failed");
+    expect(logged).toContain("57P01");
+    expect(logged).toContain("find_user");
+    expect(logged).not.toContain("synthetic-secret-lookup");
+    expect(logged).not.toContain("auth-code");
+  });
+
   it("reports a read failure without a token", async () => {
     const errorLog = vi.spyOn(logger, "logError");
     const failingDb = {
       // A non-Error rejection is the case the log must still refuse to record.
-      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-      transaction: () => Promise.reject("synthetic-secret-read"),
+      select: () => selectRejecting("synthetic-secret-read"),
     } as unknown as AppDb;
 
     await expect(

@@ -322,6 +322,99 @@ describe("Strava connection endpoints", () => {
       await cleanup.user(owner.id);
     }
   });
+
+  /**
+   * A real key with `grants` on F3 Nation or the test region, plus the Strava
+   * grant on F3 Nation made through the endpoint, and a client that sends it
+   * as a bearer token. Runs `use`, then removes the key and its owner.
+   */
+  const withStravaBearerKey = async (
+    grants: { roleName: "admin" | "editor"; orgId: number }[],
+    use: (client: ReturnType<typeof bearerClient>) => Promise<void>,
+  ) => {
+    const [owner] = await db
+      .insert(schema.users)
+      .values({ email: `strava-bearer-${uniqueId()}@example.com` })
+      .returning({ id: schema.users.id });
+    if (!owner) throw new Error("owner insert failed");
+    const rawKey = `strava-bearer-${uniqueId()}`;
+    const [key] = await db
+      .insert(schema.apiKeys)
+      .values({ name: "strava bearer", ownerId: owner.id, key: rawKey })
+      .returning({ id: schema.apiKeys.id });
+    if (!key) throw new Error("key insert failed");
+    try {
+      for (const grant of grants) {
+        const [role] = await db
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, grant.roleName))
+          .limit(1);
+        if (!role) throw new Error(`${grant.roleName} role missing`);
+        await db.insert(schema.rolesXApiKeysXOrg).values({
+          apiKeyId: key.id,
+          roleId: role.id,
+          orgId: grant.orgId,
+        });
+      }
+      await mockAuthWithSession(await createNationAdminSession());
+      await createTestClient().apiKey.grantStravaCredentials({
+        id: key.id,
+        orgId: F3_NATION_ORG_ID,
+      });
+      await mockAuthWithSession(null);
+      await use(bearerClient(rawKey));
+    } finally {
+      await cleanup.apiKey(key.id);
+      await cleanup.user(owner.id);
+    }
+  };
+
+  const bearerClient = (rawKey: string) =>
+    createRouterClient(router, {
+      context: () => ({
+        reqHeaders: new Headers({
+          [Header.Client]: Client.ORPC,
+          [Header.Authorization]: `Bearer ${rawKey}`,
+        }),
+      }),
+    });
+
+  it("lets a key with only the Strava role reach Strava and nothing else", async () => {
+    await withStravaBearerKey([], async (client) => {
+      await expect(
+        client.strava.saveConnection({ userId: 12, code: "c" }),
+      ).resolves.toEqual({ userId: 12 });
+      await expect(client.strava.accessToken({ userId: 12 })).resolves.toEqual({
+        accessToken: "synthetic-access",
+      });
+      // protectedProcedure: the key's session has no `user`.
+      await expect(client.eventTag.byId({ id: 1 })).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+      // editorProcedure: strava_credentials is not editor or admin.
+      await expect(client.user.byId({ id: 1 })).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+    });
+  });
+
+  it("keeps a region editor key with the Strava role inside its region", async () => {
+    await withStravaBearerKey(
+      [{ roleName: "editor", orgId: regionId }],
+      async (client) => {
+        await expect(
+          client.strava.accessToken({ userId: 12 }),
+        ).resolves.toEqual({ accessToken: "synthetic-access" });
+
+        const mine = await client.org.mine();
+        expect(mine.orgs.map((org) => org.id)).toEqual([regionId]);
+
+        const accessible = await client.org.accessible();
+        expect(accessible.orgs.map((org) => org.id)).toEqual([regionId]);
+      },
+    );
+  });
 });
 
 describe("granting the Strava role", () => {

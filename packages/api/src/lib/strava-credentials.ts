@@ -191,11 +191,16 @@ export const saveStravaConnectionFromCode = async ({
   code: string;
   exchange: StravaExchange;
 }): Promise<void> => {
-  const [user] = await db
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
+  let user: { id: number } | undefined;
+  try {
+    [user] = await db
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId))
+      .limit(1);
+  } catch (error) {
+    storageFailed(userId, "find_user", error);
+  }
   if (!user) {
     throw new ORPCError("NOT_FOUND", { message: "F3 user was not found" });
   }

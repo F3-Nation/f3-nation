@@ -100,7 +100,7 @@ export const stravaRouter = {
       tags: ["strava"],
       summary: "Get a usable Strava access token",
       description:
-        "Return a Strava access token for one F3 user, refreshing the stored connection first when it has expired. The refresh is serialized with a reconnect so an older refresh cannot overwrite a newer bundle. No connection is strava_not_connected. The response's accessToken is the only token this endpoint returns. Calls are the app's own.",
+        "Return a Strava access token for one F3 user, refreshing the stored connection first when it has expired. The refresh is saved only if the stored refresh token is still the one it read (a compare-and-swap), so an older refresh cannot overwrite a newer bundle or a reconnect. No connection is strava_not_connected. The response's accessToken is the only token this endpoint returns. Calls are the app's own.",
     })
     .output(
       z.object({
