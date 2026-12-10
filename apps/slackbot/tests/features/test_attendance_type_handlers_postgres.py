@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from f3_data_models import utils as data_model_utils
-from f3_data_models.models import Attendance_Type
+from f3_data_models.models import Attendance_Type, Series_Exception
 
 from application.attendance.service import AttendanceService
 from features import backblast
@@ -139,8 +139,10 @@ def test_backblast_picker_lists_past_events_the_user_led(db, region_record, user
     assert (f"{actions.BACKBLAST_FILL_BUTTON}_100" in _sent(client)) is listed
 
 
-def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record):
-    seed_event(db, start_date=date.today() - timedelta(days=1))
+@pytest.mark.parametrize("series_exception", [None, Series_Exception.different_time])
+def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record, series_exception):
+    """Only a closed event skips the reminder: an event moved to a different time still has a backblast to chase."""
+    seed_event(db, start_date=date.today() - timedelta(days=1), series_exception=series_exception)
     client = MagicMock()
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
@@ -158,6 +160,53 @@ def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record)
 
     channels = sorted(call.kwargs["channel"] for call in client.chat_postMessage.call_args_list)
     assert channels == [SLACK_IDS[Q_USER], SLACK_IDS[CO_Q_USER]]
+
+
+def test_missing_backblasts_modal_leaves_out_a_closed_event(db, region_record):
+    """A closed event has no backblast, so the list offers no row (and no Notify Q) for it."""
+    seed_event(db, start_date=date.today() - timedelta(days=1))
+    seed_event(db, start_date=date.today() - timedelta(days=2), event_id=101, series_exception=Series_Exception.closed)
+    client = MagicMock()
+    body = {"user": {"id": SLACK_IDS[PAX_USER]}, "view": {"id": "V1", "state": {"values": {}}, "blocks": []}}
+    admin = SimpleNamespace(id=PAX_USER)
+
+    with (
+        patch.object(backblast, "get_admin_users", return_value=[(admin,)]),
+        patch.object(backblast, "get_aoq_users", return_value=[]),
+    ):
+        backblast.build_missing_backblasts_form(body, client, MagicMock(), {}, region_record)
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    rows = [b["accessory"]["action_id"] for b in blocks if b.get("accessory", {}).get("type") == "overflow"]
+    assert rows == [f"{actions.MISSING_BACKBLASTS_EVENT}_100"]
+
+
+def test_missing_backblast_notify_q_does_not_message_the_q_of_an_event_closed_since(db, region_record):
+    """A list drawn before the event was closed still has its row. Notify Q tells the admin and redraws."""
+    seed_event(db, start_date=date.today() - timedelta(days=1), series_exception=Series_Exception.closed)
+    client = MagicMock()
+    logger = MagicMock()
+    body = {
+        "user": {"id": SLACK_IDS[PAX_USER]},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Notify Q"},
+            }
+        ],
+    }
+
+    with patch.object(backblast, "build_missing_backblasts_form") as redraw:
+        backblast.handle_missing_backblasts_overflow(body, client, logger, {}, region_record)
+
+    client.chat_postMessage.assert_called_once()
+    assert client.chat_postMessage.call_args.kwargs["channel"] == SLACK_IDS[PAX_USER]
+    assert "closed" in client.chat_postMessage.call_args.kwargs["text"].lower()
+    logged = logger.warning.call_args.args[0]
+    assert "slack.missing_backblasts.notify_skipped_closed" in logged
+    assert "event_id=100" in logged
+    redraw.assert_called_once()
 
 
 @pytest.mark.parametrize(("user_id", "listed"), [(Q_USER, True), (CO_Q_USER, True), (PAX_USER, False)])

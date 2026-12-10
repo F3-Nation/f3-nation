@@ -19,6 +19,7 @@ from f3_data_models.models import (
     Org,
     Org_Type,
     Org_x_SlackSpace,
+    Series_Exception,
     SlackSpace,
     SlackUser,
     User,
@@ -48,6 +49,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     get_pax,
     get_user,
+    log_error_event,
     parse_rich_block,
     remove_keys_from_dict,
     replace_rich_text_user_channel,
@@ -305,6 +307,7 @@ def build_missing_backblasts_form(
     context: dict,
     region_record: SlackSettings,
     update_view_id: str = None,
+    notice: str = None,
 ):
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
@@ -355,11 +358,10 @@ def build_missing_backblasts_form(
         org_ids=selected_ao_ids or None,
     )
 
-    blocks = [
-        slack_orm.HeaderBlock(label=":mag: Missing Backblasts (Last 60 Days)"),
-        filter_block,
-        slack_orm.DividerBlock(),
-    ]
+    blocks = [slack_orm.HeaderBlock(label=":mag: Missing Backblasts (Last 60 Days)")]
+    if notice:
+        blocks.append(slack_orm.SectionBlock(label=f":warning: {notice}"))
+    blocks += [filter_block, slack_orm.DividerBlock()]
 
     if missing:
         for item in missing:
@@ -438,6 +440,41 @@ def handle_missing_backblasts_overflow(
         event_record = DbManager.get(
             EventInstance, event_instance_id, joinedloads=[EventInstance.org, EventInstance.event_types]
         )
+        if event_record.series_exception == Series_Exception.closed:
+            # Closed after this list was drawn: there's no backblast to chase.
+            # Tell the admin and redraw without the row. A silent redraw looks like Notify Q did nothing.
+            logger.warning(
+                f"slack.missing_backblasts.notify_skipped_closed event_id={event_instance_id} "
+                f"team_id={region_record.team_id} org_id={event_record.org_id}",
+                extra={
+                    "json_fields": {
+                        "event": "slack.missing_backblasts.notify_skipped_closed",
+                        "event_id": event_instance_id,
+                        "team_id": region_record.team_id,
+                        "org_id": event_record.org_id,
+                    }
+                },
+            )
+            closed_notice = "That event was closed, so no reminder was sent."
+            # Shown in the modal only when the DM can't carry it.
+            modal_notice = closed_notice
+            if slack_user_id:
+                try:
+                    client.chat_postMessage(channel=slack_user_id, text=closed_notice)
+                    modal_notice = None
+                except Exception as notice_error:
+                    log_error_event(
+                        logger,
+                        "slack.missing_backblasts.notify_skip_notice_failed",
+                        notice_error,
+                        event_id=event_instance_id,
+                        team_id=region_record.team_id,
+                        org_id=event_record.org_id,
+                    )
+            build_missing_backblasts_form(
+                body, client, logger, context, region_record, update_view_id=view_id, notice=modal_notice
+            )
+            return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"
         event_type_str = " / ".join(t.name for t in event_record.event_types)
 

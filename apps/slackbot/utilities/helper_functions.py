@@ -1040,6 +1040,19 @@ def escape_mrkdwn(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.
+LISTED_NAME_LIMIT = 200
+
+
+def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
+    """A name escaped for mrkdwn, cut short with an ellipsis when it is longer than `limit` characters.
+
+    The cut is made before escaping, so it never splits an escape sequence."""
+    if len(name) <= limit:
+        return escape_mrkdwn(name)
+    return escape_mrkdwn(name[:limit]) + "…"
+
+
 def upload_files_to_storage(
     files: List[Dict[str, str]],
     client: WebClient,
