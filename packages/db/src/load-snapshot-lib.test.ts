@@ -18,9 +18,11 @@ import {
   NATION_CHECK_SQL,
   parseArgs,
   parseManifest,
+  pinnedSnapshotSha256,
   redactStderr,
   restoreArgs,
   runLoad,
+  sha256File,
   SNAPSHOT_URL,
   truncateSql,
   validateSourceUrl,
@@ -455,6 +457,9 @@ function harness(over: Partial<LoadDeps> = {}) {
     rmTmp: vi.fn(rec("rmTmp", () => Promise.resolve())),
     fetchToFile: vi.fn(rec("fetch", () => Promise.resolve())),
     copyFile: vi.fn(rec("copy", () => Promise.resolve())),
+    sha256File: vi.fn(
+      rec("sha256", () => Promise.resolve(pinnedSnapshotSha256())),
+    ),
     readText: rec("readText", () =>
       Promise.resolve(JSON.stringify(manifest())),
     ),
@@ -519,6 +524,7 @@ describe("runLoad", () => {
       "docker:psql",
       "mkTmp",
       "fetch",
+      "sha256",
       "tar:list",
       "tar:extract",
       "readText",
@@ -554,6 +560,31 @@ describe("runLoad", () => {
     expect(script).not.toMatch(/pg_restore[^\n]*\|\s*psql/);
   });
 
+  it("does not unpack a download whose sha256 is not the pin", async () => {
+    const { deps } = harness();
+    deps.sha256File = vi.fn(() => Promise.resolve("0".repeat(64)));
+    await expect(runLoad({ ...ARGS, yes: true }, deps)).rejects.toThrow(
+      /does not match the pinned/,
+    );
+    expect(deps.tar).not.toHaveBeenCalled();
+    expect(deps.docker).not.toHaveBeenCalledWith(
+      expect.arrayContaining(["bash"]),
+    );
+  });
+
+  it("pins a 64-character sha256", () => {
+    expect(pinnedSnapshotSha256()).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("hashes a file as sha256", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "snapshot-sha-"));
+    const file = path.join(dir, "payload");
+    writeFileSync(file, "abc");
+    await expect(sha256File(file)).resolves.toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+  });
+
   it("copies a local --file instead of downloading", async () => {
     const { deps } = harness();
     await runLoad({ ...ARGS, file: "/tmp/mine.tar", yes: true }, deps);
@@ -562,6 +593,7 @@ describe("runLoad", () => {
       "/tmp/x/snapshot.tar",
     );
     expect(deps.fetchToFile).not.toHaveBeenCalled();
+    expect(deps.sha256File).not.toHaveBeenCalled();
     expect(deps.confirm).not.toHaveBeenCalled();
   });
 

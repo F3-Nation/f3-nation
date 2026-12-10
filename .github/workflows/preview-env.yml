@@ -72,6 +72,14 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      # No GCP credentials. Runs before auth so a downloaded snapshot is
+      # not processed while workload-identity credentials exist in the job.
+      # The database is the throwaway seed-postgres container only.
+      - name: Build seeded database dump
+        env:
+          USE_SNAPSHOT: ${{ contains(github.event.pull_request.labels.*.name, 'preview-snapshot') }}
+        run: bash .github/preview/build-preview-db.sh
+
       # Preview infra runs in the Mountain-Dev-owned f3-nation-dev sandbox, so it
       # uses its OWN WIF vars (PREVIEW_WIF_*) — deliberately separate from the
       # repo/org WIF_PROVIDER used by the production deploy workflows, so the two
@@ -110,11 +118,6 @@ jobs:
             echo "url_api=https://pr-${PR}-api-${PROJECT_NUMBER}.${REGION}.run.app"
             echo "url_auth=https://pr-${PR}-auth-${PROJECT_NUMBER}.${REGION}.run.app"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Build seeded database dump
-        env:
-          USE_SNAPSHOT: ${{ contains(github.event.pull_request.labels.*.name, 'preview-snapshot') }}
-        run: bash .github/preview/build-preview-db.sh
 
       - name: Build and push images
         run: |

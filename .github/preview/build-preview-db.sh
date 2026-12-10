@@ -54,6 +54,43 @@ mark_disposable() {
     -c "COMMENT ON DATABASE f3nation IS 'f3-disposable-local-v1'"
 }
 
+catalog_dir=""
+
+dump_catalog() {
+  docker exec seed-postgres psql -U f3local -d f3nation -v ON_ERROR_STOP=1 -At <<'SQL' | sort >"$1"
+SELECT 'schema ' || nspname FROM pg_namespace
+ WHERE nspname NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg_%'
+UNION ALL
+SELECT 'function ' || n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_%'
+UNION ALL
+SELECT 'trigger ' || n.nspname || '.' || c.relname || '.' || t.tgname
+  FROM pg_trigger t
+  JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE NOT t.tgisinternal
+   AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_%';
+SQL
+}
+
+record_catalog() {
+  # What migrate created. check_catalog fails if the snapshot adds a
+  # schema, function or trigger that a migrate-only database lacks.
+  catalog_dir="$(mktemp -d)"
+  dump_catalog "$catalog_dir/before"
+}
+
+check_catalog() {
+  dump_catalog "$catalog_dir/after"
+  if ! diff -u "$catalog_dir/before" "$catalog_dir/after"; then
+    echo "snapshot added schemas, functions or triggers that migrations do not create" >&2
+    exit 1
+  fi
+  rm -rf "$catalog_dir"
+}
+
 load_snapshot() {
   # The loader also checks the container itself, named
   # <F3_CONTAINER_PREFIX>-postgres.
@@ -114,9 +151,11 @@ run_step wait_postgres
 run_step write_env
 run_step migrate
 if [[ "${USE_SNAPSHOT:-}" == "true" ]]; then
+  run_step record_catalog
   run_step mark_disposable
   run_step load_snapshot
   run_step trim_snapshot
+  run_step check_catalog
 fi
 run_step seed
 run_step fixtures

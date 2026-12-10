@@ -49,7 +49,7 @@ run_build() {
       bash "$build" 2>&1
   )"
   code=$?
-  set -e
+  set +e
   local steps
   steps="$(paste -sd, "$log")"
   printf '%s: %s\n' "$code" "$steps"
@@ -59,7 +59,7 @@ run_build() {
 }
 
 seed_steps="start_postgres,wait_postgres,write_env,migrate,seed,fixtures,dump,remove_postgres,count_dump"
-snapshot_steps="start_postgres,wait_postgres,write_env,migrate,mark_disposable,load_snapshot,trim_snapshot,seed,fixtures,dump,remove_postgres,count_dump"
+snapshot_steps="start_postgres,wait_postgres,write_env,migrate,record_catalog,mark_disposable,load_snapshot,trim_snapshot,check_catalog,seed,fixtures,dump,remove_postgres,count_dump"
 
 assert_eq "seed path migrates then seeds, and does not load or trim" \
   "0: ${seed_steps}" \
@@ -70,11 +70,15 @@ assert_eq "snapshot path loads, then trims, then seeds" \
   "$(run_build true)"
 
 assert_eq "a failed snapshot load does not trim or seed" \
-  "1: start_postgres,wait_postgres,write_env,migrate,mark_disposable,load_snapshot" \
+  "1: start_postgres,wait_postgres,write_env,migrate,record_catalog,mark_disposable,load_snapshot" \
   "$(run_build true load_snapshot)"
 
+assert_eq "a failed catalog check does not seed" \
+  "1: start_postgres,wait_postgres,write_env,migrate,record_catalog,mark_disposable,load_snapshot,trim_snapshot,check_catalog" \
+  "$(run_build true check_catalog)"
+
 assert_eq "a failed trim does not seed" \
-  "1: start_postgres,wait_postgres,write_env,migrate,mark_disposable,load_snapshot,trim_snapshot" \
+  "1: start_postgres,wait_postgres,write_env,migrate,record_catalog,mark_disposable,load_snapshot,trim_snapshot" \
   "$(run_build true trim_snapshot)"
 
 assert_eq "a failed migrate stops before either dataset" \

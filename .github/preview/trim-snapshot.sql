@@ -29,19 +29,94 @@ BEGIN
     EXECUTE format('TRUNCATE public_history.%I', t);
   END LOOP;
 END $$;
+-- Tables that may keep rows, as schema.table. drizzle.* may keep its
+-- migration rows. Every other table in a non-system schema is emptied
+-- and then the check fails if any row remains, so a new person table
+-- cannot ride along in the public preview.
+-- trim-keep: start
+CREATE TEMP TABLE trim_keep (name text PRIMARY KEY) ON COMMIT DROP;
+INSERT INTO trim_keep (name) VALUES
+  ('public.orgs'),
+  ('public.locations'),
+  ('public.events'),
+  ('public.event_types'),
+  ('public.event_tags'),
+  ('public.positions'),
+  ('public.achievements'),
+  ('public.roles'),
+  ('public.permissions'),
+  ('public.roles_x_permissions'),
+  ('public.events_x_event_types'),
+  ('public.event_tags_x_events'),
+  ('public.event_instances'),
+  ('public.event_instances_x_event_types'),
+  ('public.event_tags_x_event_instances'),
+  ('public.users'),
+  ('public.roles_x_users_x_org'),
+  ('public.api_keys'),
+  ('public.roles_x_api_keys_x_org'),
+  ('auth.oauth_clients');
+-- trim-keep: end
+-- Replica skips FK and audit triggers so the delete order does not matter
+-- and deleted people are not copied into public_history. The connection
+-- ends with this script.
+SET session_replication_role = replica;
 DO $$
-DECLARE n bigint; t text;
+DECLARE r record;
 BEGIN
-  SELECT count(*) INTO n FROM users WHERE email NOT LIKE 'dev-%@f3local.dev';
-  IF n > 0 THEN RAISE EXCEPTION 'trim-snapshot: % non-dev users left', n; END IF;
-  SELECT count(*) INTO n FROM (
-    SELECT 1 FROM positions_x_orgs_x_users UNION ALL SELECT 1 FROM attendance
-    UNION ALL SELECT 1 FROM achievements_x_users UNION ALL SELECT 1 FROM expansions_x_users
-    UNION ALL SELECT 1 FROM slack_users UNION ALL SELECT 1 FROM auth_accounts) s;
-  IF n > 0 THEN RAISE EXCEPTION 'trim-snapshot: % person-linked rows left', n; END IF;
-  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public_history' LOOP
-    EXECUTE format('SELECT count(*) FROM public_history.%I', t) INTO n;
-    IF n > 0 THEN RAISE EXCEPTION 'trim-snapshot: public_history.% not empty', t; END IF;
+  FOR r IN
+    SELECT n.nspname AS s, c.relname AS t
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'r'
+      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg_%'
+      AND n.nspname <> 'drizzle'
+      AND NOT EXISTS (
+        SELECT 1 FROM trim_keep k
+        WHERE k.name = n.nspname || '.' || c.relname
+      )
+  LOOP
+    EXECUTE format('DELETE FROM %I.%I', r.s, r.t);
   END LOOP;
 END $$;
+SET session_replication_role = DEFAULT;
+-- trim-check: start
+DO $$
+DECLARE
+  schemas text[] := ARRAY[
+    'public', 'auth', 'slackbot', 'audit', 'public_history', 'drizzle'
+  ];
+  n bigint;
+  r record;
+  sch text;
+BEGIN
+  FOR sch IN
+    SELECT nspname FROM pg_namespace
+    WHERE nspname NOT IN ('pg_catalog', 'information_schema')
+      AND nspname NOT LIKE 'pg_%'
+      AND nspname <> ALL (schemas)
+  LOOP
+    RAISE EXCEPTION 'trim-snapshot: schema % is not created by migrations', sch;
+  END LOOP;
+  FOR r IN
+    SELECT n.nspname AS s, c.relname AS t
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'r'
+      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg_%'
+      AND n.nspname <> 'drizzle'
+      AND NOT EXISTS (
+        SELECT 1 FROM trim_keep k
+        WHERE k.name = n.nspname || '.' || c.relname
+      )
+  LOOP
+    EXECUTE format('SELECT count(*) FROM %I.%I', r.s, r.t) INTO n;
+    IF n > 0 THEN
+      RAISE EXCEPTION 'trim-snapshot: %.% has % rows and is not on the allowlist', r.s, r.t, n;
+    END IF;
+  END LOOP;
+END $$;
+-- trim-check: end
 COMMIT;
