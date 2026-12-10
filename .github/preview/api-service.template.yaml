@@ -1,5 +1,6 @@
 # Cloud Run service template for per-PR api previews (F3-57).
-# Two containers: the api app + a seeded Postgres sidecar sharing localhost.
+# Three containers: the api app, a seeded Postgres sidecar, and a Mailpit
+# SMTP sink, sharing localhost.
 # Rendered with envsubst by preview-env.yml; applied via
 # `gcloud run services replace`.
 apiVersion: serving.knative.dev/v1
@@ -33,8 +34,8 @@ spec:
               value: preview-auth-secret-placeholder-32c
             # Mailpit sidecar below (same as local dev's docker-compose), so
             # request / region-in-a-box emails send successfully instead of
-            # failing and reporting an exception to PostHog on every E2E run
-            # (#1718). Nothing is delivered anywhere; Mailpit just keeps them.
+            # failing and reporting an exception to PostHog on every E2E run.
+            # Nothing is delivered anywhere; Mailpit just keeps them.
             - name: EMAIL_SERVER
               value: smtp://localhost:1025
             - name: EMAIL_FROM

@@ -9,7 +9,7 @@ Each `preview`-labeled PR now deploys three Cloud Run services:
 | Service       | App         | Notes                                                               |
 | ------------- | ----------- | ------------------------------------------------------------------- |
 | `pr-<n>-map`  | `apps/map`  | Own NextAuth (`packages/auth`) on its own host                      |
-| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar                                  |
+| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar + Mailpit sidecar                |
 | `pr-<n>-auth` | `apps/auth` | SSO / OIDC server + its **own copy** of the seeded Postgres sidecar |
 
 ## The cookie question, answered
@@ -248,7 +248,7 @@ tmpfs sidecar, never real data. That's the one load-bearing assumption:
   any flow that _sends_ an email there (new-user MFA send, magic links for
   arbitrary addresses) fails. Use the fixture code `424242` with the seeded
   dev users. The api preview instead sends to a Mailpit sidecar on
-  `localhost:1025` (#1718), so its request and region-in-a-box emails succeed
+  `localhost:1025`, so its request and region-in-a-box emails succeed
   but go nowhere; Mailpit's UI is not exposed.
 - **`NODE_ENV=production` semantics** in the auth image: session cookie is
   `__session` (Secure, SameSite=Lax), and the `/api/verify-email` rate limit

@@ -81,9 +81,9 @@ describe("getAdminRequestsUrl", () => {
     },
   );
 
-  // Local dev, CI and PR previews have no admin deployment to link to, so a
-  // missing URL there is expected and must not reach the error tracker
-  // (logError is bridged to PostHog; see #1718).
+  // Local dev runs apps/admin but may have no admin URL configured. CI and
+  // PR previews have no admin deployment. A missing URL must not reach the
+  // error tracker (logError is bridged to PostHog).
   it.each(["local", "ci", "branch"])(
     "warns (not errors) and returns the bare path when the %s channel has no URL",
     (channel) => {

@@ -3,7 +3,7 @@ name: Preview Environment
 # Per-PR Cloud Run preview environments (AI-SDLC sandbox pilot, F3-56 + F3-57).
 # - Opt-in: PRs only get an environment while they carry the `preview` label.
 # - Stack per PR: pr-<n>-api (api app + seeded Postgres sidecar on localhost,
-#   F3-57, plus a Mailpit SMTP sink so its emails don't fail, #1718),
+#   F3-57, plus a Mailpit SMTP sink so its emails don't fail),
 #   pr-<n>-auth (SSO/OIDC server + its own copy of the seeded Postgres
 #   sidecar) and pr-<n>-map pointed at them. Scale-to-zero, max 1
 #   instance. Sessions cross run.app hosts via bearer JWTs / server-side
@@ -148,41 +148,47 @@ jobs:
           wc -l .github/preview/seed.sql
 
       - name: Build and push images
+        env:
+          IMAGE_DB: ${{ steps.meta.outputs.image_db }}
+          IMAGE_API: ${{ steps.meta.outputs.image_api }}
+          IMAGE_AUTH: ${{ steps.meta.outputs.image_auth }}
+          IMAGE_MAP: ${{ steps.meta.outputs.image_map }}
+          IMAGE_MAILPIT: ${{ steps.meta.outputs.image_mailpit }}
         run: |
           docker build --platform=linux/amd64 \
             --file .github/preview/preview-db.Dockerfile \
-            --tag "${{ steps.meta.outputs.image_db }}" \
+            --tag "${IMAGE_DB}" \
             .github/preview
           docker build --platform=linux/amd64 \
             --file apps/api/Dockerfile \
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${{ secrets.PREVIEW_POSTHOG_KEY }}" \
-            --tag "${{ steps.meta.outputs.image_api }}" \
+            --tag "${IMAGE_API}" \
             .
           docker build --platform=linux/amd64 \
             --file apps/Dockerfile.nextjs \
             --build-arg APP=auth \
-            --tag "${{ steps.meta.outputs.image_auth }}" \
+            --tag "${IMAGE_AUTH}" \
             .
           docker build --platform=linux/amd64 \
             --file apps/Dockerfile.nextjs \
             --build-arg APP=map \
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${{ secrets.PREVIEW_POSTHOG_KEY }}" \
-            --tag "${{ steps.meta.outputs.image_map }}" \
+            --tag "${IMAGE_MAP}" \
             .
-          # Mailpit SMTP sink for the api preview (#1718). Mirrored into
-          # Artifact Registry like every other preview image rather than
-          # pulled by Cloud Run from Docker Hub (rate limits). The pinned
-          # image is read from docker-compose.yml's mailpit service (yq ships
-          # on ubuntu-latest), so Renovate's docker-compose bumps reach the
+          # Mailpit SMTP sink for the api preview. Mirrored into Artifact
+          # Registry like every other preview image rather than pulled by
+          # Cloud Run from Docker Hub (rate limits). The pinned image is
+          # read from docker-compose.yml's mailpit service (yq ships on
+          # ubuntu-latest), so Renovate's docker-compose bumps reach the
           # preview too. `-e` fails the step if the service or image is gone.
           MAILPIT_SOURCE="$(yq -e '.services.mailpit.image' docker-compose.yml)"
           docker pull --platform=linux/amd64 "${MAILPIT_SOURCE}"
-          docker tag "${MAILPIT_SOURCE}" "${{ steps.meta.outputs.image_mailpit }}"
-          docker push "${{ steps.meta.outputs.image_db }}"
-          docker push "${{ steps.meta.outputs.image_mailpit }}"
-          docker push "${{ steps.meta.outputs.image_api }}"
-          docker push "${{ steps.meta.outputs.image_auth }}"
-          docker push "${{ steps.meta.outputs.image_map }}"
+          docker tag "${MAILPIT_SOURCE}" "${IMAGE_MAILPIT}"
+          docker push "${IMAGE_DB}"
+          docker push "${IMAGE_MAILPIT}"
+          docker push "${IMAGE_API}"
+          docker push "${IMAGE_AUTH}"
+          docker push "${IMAGE_MAP}"
 
       - name: Deploy api + DB and Mailpit sidecars
         env:
