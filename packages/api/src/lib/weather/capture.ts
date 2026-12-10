@@ -1,11 +1,11 @@
 /**
- * Weather at a workout, captured once when its backblast is saved.
+ * Weather at a workout, looked up once per event when its reading is captured.
  *
  * Looks up the conditions at the event's location and start time from the
  * National Weather Service, falling back to Open-Meteo outside NWS coverage or
  * when NWS has no usable observation. Lookups are best effort: a source failure
- * leaves the weather unset for a later save, while a confirmed lack of readings
- * is stored as unavailable. Neither stops the backblast from saving.
+ * leaves the weather unset so a later capture tries again, while a confirmed lack
+ * of readings is stored as unavailable. Neither is an error to the caller.
  *
  * The record's keys are snake_case because it is stored as JSON in
  * `event_instances.meta.weather`, which the Slack app and analytics read too.
@@ -28,7 +28,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 const REQUEST_TIMEOUT_MS = 3000;
-// The longest a save waits for weather, however a weather service misbehaves.
+// The longest a capture waits for weather, however a weather service misbehaves.
 // At this budget the lookup is aborted, so no request starts and no response is
 // read further after it. NWS stops one request timeout early, so the Open-Meteo
 // fallback gets its turn unless a stalled NWS read uses up that time.
@@ -100,6 +100,9 @@ interface WeatherErrorData {
   kind: "unavailable" | "request" | "unexpected";
   errorType: string;
   status?: number;
+  // Node's fetch rejects with "fetch failed" and keeps the reason (ENOTFOUND,
+  // ECONNREFUSED, a TLS error) in its cause's code.
+  causeCode?: string;
 }
 
 const weatherError = (message: string, data: WeatherErrorData) =>
@@ -109,8 +112,12 @@ const unavailable = (reason: string) =>
     kind: "unavailable",
     errorType: "WeatherUnavailable",
   });
-const requestFailed = (errorType: string, message: string, status?: number) =>
-  weatherError(message, { kind: "request", errorType, status });
+const requestFailed = (
+  errorType: string,
+  message: string,
+  status?: number,
+  causeCode?: string,
+) => weatherError(message, { kind: "request", errorType, status, causeCode });
 const unexpected = (message: string) =>
   weatherError(message, {
     kind: "unexpected",
@@ -158,7 +165,7 @@ function dateOf(wallClockMs: number): string {
 /**
  * The event's local date and `HHMM` start as a wall-clock time held in UTC
  * fields, or null when either is invalid. The time accepts one-digit hours and
- * minutes ("530" is 05:30), as the Slack app's parser does.
+ * minutes ("530" is 05:30), so a stored start time without zero-padding still parses.
  */
 function parseLocalStart(startDate: string, startTime: string): number | null {
   const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDate);
@@ -365,9 +372,13 @@ class Budget {
       ) {
         throw requestFailed("Timeout", "the weather source timed out");
       }
+      const causeCode = (error as { cause?: { code?: unknown } } | null)?.cause
+        ?.code;
       throw requestFailed(
         "ConnectionError",
         error instanceof Error ? error.message : String(error),
+        undefined,
+        typeof causeCode === "string" ? causeCode : undefined,
       );
     } finally {
       clearTimeout(handle);
@@ -697,11 +708,12 @@ async function trySources(
         });
       } else if (data?.kind === "request") {
         answeredWithoutReading = false;
-        const { status } = data;
+        const { status, causeCode } = data;
         const ctx = {
           ...context,
           source,
           error_type: data.errorType,
+          ...(causeCode !== undefined ? { cause_code: causeCode } : {}),
           ...(status !== undefined ? { status } : {}),
           ...(status === 400 ? { reason: (error as Error).message } : {}),
         };
@@ -714,7 +726,7 @@ async function trySources(
         }
       } else if (data) {
         // A malformed or changed response from an outside service must never
-        // stop a save. It is logged with the error because it points at an API
+        // fail the capture. It is logged with the error because it points at an API
         // change rather than a passing outage.
         answeredWithoutReading = false;
         logWarn("api.backblast.weather_source_failed", {
@@ -725,7 +737,7 @@ async function trySources(
         });
       } else {
         // Anything else is a bug in this module: reported as an error so it
-        // is noticed, while the save goes on without this source.
+        // is noticed, while the capture goes on without this source.
         answeredWithoutReading = false;
         logError(
           "api.backblast.weather_source_failed",
@@ -755,7 +767,7 @@ async function trySources(
  * `startDate` is the event's local `YYYY-MM-DD` and `startTime` its local
  * `HHMM`. Resolves to a `status: "captured"` record from NWS or Open-Meteo, or
  * `{ status: "unavailable" }` when both sources answered without a reading.
- * Resolves to null, so a later save tries again, when the workout hasn't
+ * Resolves to null, so a later capture tries again, when the workout hasn't
  * started, the start isn't a valid date and `HHMM`, or a source failed without
  * answering (timeout, HTTP error, an unexpected response). Never rejects.
  * `logContext` (ids, never PII) is added to every log line, so a lookup can be
@@ -815,7 +827,7 @@ export async function captureWeather(input: {
       clearTimeout(handle);
     }
   } catch (error) {
-    // Only a bug in this module gets here; report it rather than fail the save.
+    // Only a bug in this module gets here; report it rather than fail the capture.
     logError(
       "api.backblast.weather_source_failed",
       {

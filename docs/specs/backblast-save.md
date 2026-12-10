@@ -34,8 +34,9 @@ rules.
   `meta`, and `is_active = true`. The location changes only when the save
   sends one: a post or edit sends it, and "Save and send later" sends it only
   for a new (unscheduled) event.
-- The event type link is replaced by the one sent; with none sent it is left
-  alone.
+- The event type links are replaced by the one sent, unless the event already
+  has that type and stays in its org: then all of its types are kept. With
+  none sent they are left alone.
 - Actual (not planned) attendance is replaced as a whole. Each attendee gets
   one type, by precedence: the Q is `q`, Co-Qs are `co_q`, everyone else is
   `pax`, so someone listed both as PAX and as Co-Q is saved as Co-Q. Planned
@@ -90,6 +91,10 @@ rules.
   WHEN a new backblast was just posted, THEN the post is deleted and the Q is
   told it wasn't saved, with the API's reason; WHEN it was an edit, THEN the
   message keeps the edited text and the Q is told the changes weren't saved.
+- **AC-8a — Slack, inactive attendee:** GIVEN an attendee whose F3 account is
+  inactive, WHEN a backblast is submitted, THEN nothing is posted or saved and
+  the Q is told that attendee's name, to remove them or have them reactivate.
+  The downrange PAX picker offers only active users.
 - **AC-9 — Slack, unknown outcome:** GIVEN the API doesn't answer or answers
   with a server error, WHEN the save may still have committed, THEN the post
   stays and the Q is told to check the event before trying again, so it isn't
@@ -130,10 +135,11 @@ edit a backblast stays in the Slack app, as
 ## 8. Observability
 
 - `api.event_instance.save_backblast_failed` (error): an unexpected database
-  failure during the save, with the event and org ids and the Postgres error
-  code and constraint (never the error's message, which holds the saved text).
+  failure during the save, with the event and org ids, the Postgres error
+  code and constraint, and the error itself, whose bound parameters and
+  Postgres detail values the logger redacts.
 - `slack.backblast.save_refused` (warning): the API refused the save, with the
-  event id and HTTP status.
+  event and org ids, the HTTP status and the API's reason.
 - `slack.backblast.save_outcome_unknown` (error): the API didn't answer or
   answered with a server error, with the event id, HTTP status (0 for no
   answer) and the cause's type.

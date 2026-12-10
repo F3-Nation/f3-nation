@@ -22,6 +22,7 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
@@ -903,16 +904,33 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
             "We couldn't confirm that your backblast was saved. "
             "Check the event before trying again, so it isn't saved twice."
         )
-    try:
-        reason = str(json.loads(error.detail).get("message") or "").rstrip(".")
-    except (ValueError, AttributeError):
-        reason = ""
+    reason = _refusal_reason(error)
     message = f"Your backblast could not be saved: {reason}." if reason else "Your backblast could not be saved."
     if outcome == "removed":
         message += " It has been removed from Slack."
     elif outcome == "edited":
         message += " The posted message shows your changes, but they were not saved."
     return message + " Please try again."
+
+
+def _inactive_attendee_names(attendees: List[SlackUser]) -> List[str]:
+    """The names of the attendees whose F3 accounts are inactive, which the API refuses."""
+    names = {user.user_id: user.user_name for user in attendees if user.user_id}
+    if not names:
+        return []
+    inactive = DbManager.find_records(
+        User,
+        [User.id.in_(list(names)), User.status != User_Status.active],
+    )
+    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
+
+
+def _refusal_reason(error: F3ApiError) -> str:
+    """The message the API gave for refusing a save, or an empty string."""
+    try:
+        return str(json.loads(error.detail).get("message") or "").rstrip(".")
+    except (ValueError, AttributeError):
+        return ""
 
 
 def _save_or_report(
@@ -935,8 +953,11 @@ def _save_or_report(
             extra={
                 "json_fields": {
                     "event_instance_id": fields.get("eventInstanceId"),
+                    "org_id": fields.get("orgId"),
                     "status": error.status_code,
                     "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                    # The API's refusal messages carry ids, never personal data.
+                    **({"reason": _refusal_reason(error)[:200]} if refused else {}),
                 }
             },
         )
@@ -1125,6 +1146,20 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     q_name = q_user.user_name
     q_url = q_user.avatar_url
     count = count or auto_count
+
+    # Checked before anything is posted, so the Q learns by name who to remove.
+    inactive_names = _inactive_attendee_names([q_user, *the_coqs_users, *db_users])
+    if inactive_names:
+        send_error_response(
+            body=body,
+            client=client,
+            error=(
+                "Your backblast was not posted: these attendees' F3 accounts are inactive: "
+                f"{', '.join(inactive_names)}. Remove them from the backblast, or have them "
+                "reactivate their account, then try again."
+            ),
+        )
+        return
 
     weather = capture_backblast_weather(event_instance_id, location_id, logger) if event_instance_id else None
     pax_count = safe_convert(count, int) or 0
@@ -1380,11 +1415,13 @@ FNGs: {fngs_formatted}
 COUNT: {count}
 {weather_plain}{moleskin_text_w_names}
 """
-    # Stored without the trailing actions block (the Edit button), which only
-    # works in the posted message.
-    rich_blocks: list = res["message"]["blocks"] if res else copy.deepcopy(blocks)
-    if event_instance_id:
-        rich_blocks.pop(-1)
+    # Stored without the actions block (the Edit and New backblast buttons),
+    # which only works in the posted message.
+    rich_blocks: list = [
+        block
+        for block in (res["message"]["blocks"] if res else copy.deepcopy(blocks))
+        if block.get("type") != "actions"
+    ]
 
     saved = _save_or_report(
         {

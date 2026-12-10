@@ -390,6 +390,50 @@ describe("Event Instance backblast procedures", () => {
       expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
     });
 
+    it("keeps every event type when the one sent is already linked", async () => {
+      const s = await scheduledSetup();
+      await db.insert(schema.eventInstancesXEventTypes).values({
+        eventInstanceId: s.event.id,
+        eventTypeId: s.newType.id,
+      });
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, { eventTypeId: s.oldType.id }),
+      );
+
+      expect((await eventTypeIdsOf(s.event.id)).sort((a, b) => a - b)).toEqual(
+        [s.oldType.id, s.newType.id].sort((a, b) => a - b),
+      );
+    });
+
+    it("replaces the event types with the one sent when the save moves the event", async () => {
+      const s = await scheduledSetup();
+      const otherAO = await createAO(s.region.id);
+      await db.insert(schema.eventInstancesXEventTypes).values({
+        eventInstanceId: s.event.id,
+        eventTypeId: s.newType.id,
+      });
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, { orgId: otherAO.id, eventTypeId: s.oldType.id }),
+      );
+
+      expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+    });
+
+    it("clears the location when null is sent", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, { locationId: null }),
+      );
+
+      expect((await eventInstanceRow(s.event.id)).locationId).toBeNull();
+    });
+
     it("can be saved again, replacing the actual attendance", async () => {
       const s = await scheduledSetup();
       await editorOf(s.region);
@@ -570,6 +614,17 @@ describe("Event Instance backblast procedures", () => {
         await expectRefused(
           (s) => backblastInput(s, { orgId: other.ao.id }),
           "UNAUTHORIZED",
+        );
+      });
+
+      it("refuses moving another region's event into an AO the caller edits", async () => {
+        const other = await createRegionWithAO();
+        await expectRefused(
+          (s) => backblastInput(s, { orgId: other.ao.id }),
+          "UNAUTHORIZED",
+          async () => {
+            await editorOf(other.region);
+          },
         );
       });
 
@@ -773,7 +828,7 @@ describe("Event Instance backblast procedures", () => {
       }
     });
 
-    it("logs only ids and the Postgres code when the save fails unexpectedly", async () => {
+    it("logs the ids, the Postgres code and the error when the save fails unexpectedly", async () => {
       const s = await scheduledSetup();
       await editorOf(s.region);
 
@@ -785,8 +840,6 @@ describe("Event Instance backblast procedures", () => {
         ),
       ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
 
-      // Exactly these fields and no error object: the error's message would
-      // carry the bound backblast text.
       expect(vi.mocked(logError).mock.calls).toEqual([
         [
           "api.event_instance.save_backblast_failed",
@@ -796,6 +849,7 @@ describe("Event Instance backblast procedures", () => {
             pgCode: "22P05",
             constraint: null,
           },
+          expect.any(Error),
         ],
       ]);
       expect((await eventInstanceRow(s.event.id)).backblast).toBeNull();
@@ -1107,6 +1161,38 @@ describe("Event Instance backblast procedures", () => {
       },
     );
 
+    it("refuses an editor of another region before returning a stored reading", async () => {
+      const s = await scheduledSetup();
+      await db
+        .update(schema.eventInstances)
+        .set({ meta: { weather: CAPTURED } })
+        .where(eq(schema.eventInstances.id, s.event.id));
+      await editorOf((await createRegionWithAO()).region);
+
+      await expect(
+        createTestClient().eventInstance.captureWeather({ id: s.event.id }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(mockCaptureWeather).not.toHaveBeenCalled();
+    });
+
+    it("replaces a weather value that isn't a reading", async () => {
+      const s = await scheduledSetup();
+      await db
+        .update(schema.eventInstances)
+        .set({ meta: { weather: "Rainy" } })
+        .where(eq(schema.eventInstances.id, s.event.id));
+      mockCaptureWeather.mockResolvedValue(CAPTURED);
+      await editorOf(s.region);
+
+      const result = await createTestClient().eventInstance.captureWeather({
+        id: s.event.id,
+      });
+
+      expect(mockCaptureWeather).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ weather: CAPTURED });
+      expect(await weatherOf(s.event.id)).toEqual(CAPTURED);
+    });
+
     it("never replaces a reading stored while it was looking one up", async () => {
       const s = await scheduledSetup();
       const storedMeanwhile = { status: "unavailable" };
@@ -1127,8 +1213,11 @@ describe("Event Instance backblast procedures", () => {
       expect(await weatherOf(s.event.id)).toEqual(storedMeanwhile);
     });
 
-    it.each<[string, "org" | "startTime" | "location" | "deleted"]>([
+    it.each<
+      [string, "org" | "startDate" | "startTime" | "location" | "deleted"]
+    >([
       ["moved to another org", "org"],
+      ["given another date", "startDate"],
       ["given another start time", "startTime"],
       ["given another location", "location"],
       ["deleted", "deleted"],
@@ -1144,6 +1233,7 @@ describe("Event Instance backblast procedures", () => {
             .set(
               {
                 org: { orgId: otherAO.id },
+                startDate: { startDate: "2026-12-03" },
                 startTime: { startTime: "0700" },
                 location: { locationId: otherLocation.id },
                 deleted: { isActive: false },

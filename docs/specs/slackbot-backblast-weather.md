@@ -156,7 +156,7 @@ backblast or the region's settings.
 | Change the "Add weather" setting | Users who can open Backblast & Preblast Settings                                                                  | Users without access to the region's settings                                                                  |
 | Overwrite a stored reading       | Nobody through a backblast save or a weather capture: a stored reading is never replaced                          | Everyone, including admins, on those two paths                                                                 |
 
-`eventInstance.crupdate`, the general event update, still writes `meta` as a
+`eventInstance.crupdate`, the general event update, writes `meta` as a
 whole, so a caller that sends `meta` there can replace or drop the reading.
 
 ## 6. Out of scope / non-goals

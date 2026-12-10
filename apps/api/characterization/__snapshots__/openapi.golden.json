@@ -6341,7 +6341,7 @@
                     "type": "integer"
                   },
                   "eventTypeId": {
-                    "description": "The event's event type, replacing any it has. Omit to leave it unchanged.",
+                    "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"

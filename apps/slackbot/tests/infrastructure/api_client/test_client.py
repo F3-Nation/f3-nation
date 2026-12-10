@@ -69,6 +69,21 @@ class F3ApiClientTest(unittest.TestCase):
             [12.0, 8.0],
         )
 
+    def test_post_timeout_never_shortens_a_longer_configured_timeout(self):
+        with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
+            mock_session = MagicMock()
+            mock_session_cls.return_value = mock_session
+            mock_session.post.return_value = self._make_response(json_payload={"ok": True})
+
+            with patch.dict(
+                os.environ,
+                {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local", "F3_API_TIMEOUT_SECONDS": "30"},
+                clear=True,
+            ):
+                F3ApiClient().post("/v1/slow", json={"a": 1}, timeout_seconds=12.0)
+
+        self.assertEqual(mock_session.post.call_args.kwargs["timeout"], 30.0)
+
     def test_invalid_timeout_falls_back_to_default(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
             mock_session = MagicMock()

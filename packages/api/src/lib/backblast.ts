@@ -286,6 +286,7 @@ export async function saveBackblast(
   try {
     return await ctx.db.transaction(async (tx) => {
       let storedMeta: unknown = null;
+      let lockedEventTypeIds: number[] = [];
       if (input.eventInstanceId != null) {
         // Locked so a weather capture can't land between this read and the
         // write that keeps it.
@@ -309,7 +310,7 @@ export async function saveBackblast(
         // The checks above authorized against the org, and validated the
         // location and event types, read before the lock. An event changed
         // since then must be saved again against what it is now.
-        const lockedEventTypeIds = (
+        lockedEventTypeIds = (
           await tx
             .select({ id: schema.eventInstancesXEventTypes.eventTypeId })
             .from(schema.eventInstancesXEventTypes)
@@ -374,7 +375,13 @@ export async function saveBackblast(
         });
       }
 
-      if (input.eventTypeId != null) {
+      // An event can have several types (a series gives each instance all of
+      // its own). Sending one it already has keeps them all, unless the event
+      // moves to another org, where only the sent type was checked as usable.
+      if (
+        input.eventTypeId != null &&
+        (moving || !lockedEventTypeIds.includes(input.eventTypeId))
+      ) {
         await tx
           .delete(schema.eventInstancesXEventTypes)
           .where(
@@ -416,15 +423,19 @@ export async function saveBackblast(
           "A record the backblast refers to was removed while it was being saved",
       });
     }
-    // The driver's error embeds the bound parameters (backblast text, names),
-    // so only the Postgres code and constraint are logged.
+    // The logger's err serializer redacts Drizzle's bound parameters and
+    // Postgres detail values, so the error itself is safe to log.
     const pgError = getPgError(error);
-    logError("api.event_instance.save_backblast_failed", {
-      eventInstanceId: input.eventInstanceId ?? null,
-      orgId: input.orgId,
-      pgCode: pgError?.code ?? null,
-      constraint: pgError?.constraint_name ?? null,
-    });
+    logError(
+      "api.event_instance.save_backblast_failed",
+      {
+        eventInstanceId: input.eventInstanceId ?? null,
+        orgId: input.orgId,
+        pgCode: pgError?.code ?? null,
+        constraint: pgError?.constraint_name ?? null,
+      },
+      error,
+    );
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
       message: "Failed to save the backblast",
     });

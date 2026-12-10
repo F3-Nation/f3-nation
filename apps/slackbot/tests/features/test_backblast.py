@@ -15,6 +15,7 @@ from f3_data_models.models import (
     EventInstance,
     Org,
     Series_Exception,
+    User,
 )
 
 from features import backblast
@@ -591,7 +592,10 @@ def _post_downrange_backblast(
         return spaces[record_id]
 
     def find_records(model, *args, **kwargs):
-        if getattr(model, "__name__", "") == "User":
+        # The attendee status check finds no inactive user; the home region lookup
+        # finds both PAX.
+        filters = args[0] if args else kwargs.get("filters", [])
+        if getattr(model, "__name__", "") == "User" and not any("users.status" in str(f) for f in filters):
             return [
                 SimpleNamespace(id=1, home_region_id=100, f3_name="One"),
                 SimpleNamespace(id=2, home_region_id=200, f3_name="Two"),
@@ -850,8 +854,12 @@ def _post_scheduled_backblast(
     edit=False,
     send="Send now",
     logger=None,
+    saves=True,
 ):
-    """Submit a backblast for a scheduled event with one Slack PAX, and return the fields saved."""
+    """Submit a backblast for a scheduled event with one Slack PAX, and return the fields saved.
+
+    With `saves` false the submission is expected to stop before saving, and None is returned.
+    """
     event_record = SimpleNamespace(
         id=42,
         start_date=datetime.date(2026, 10, 5),
@@ -886,6 +894,9 @@ def _post_scheduled_backblast(
     handle_backblast_post(submission_body, posting_context.client, logger or MagicMock(), {}, region_record)
 
     _assert_no_direct_writes(posting_context.db_manager)
+    if not saves:
+        posting_context.save.assert_not_called()
+        return None
     return _saved_fields(posting_context)
 
 
@@ -991,8 +1002,22 @@ def test_posted_backblast_saves_its_slack_message(submission_body, posting_conte
 
 def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission_body, posting_context, region_record):
     posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Every attendee must be an active user"}))
+    logger = MagicMock()
 
-    _post_scheduled_backblast(submission_body, posting_context, region_record)
+    _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
+
+    logger.warning.assert_any_call(
+        "slack.backblast.save_refused",
+        extra={
+            "json_fields": {
+                "event_instance_id": 42,
+                "org_id": 20,
+                "status": 400,
+                "cause": None,
+                "reason": "Every attendee must be an active user",
+            }
+        },
+    )
 
     posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
     error = posting_context.client.chat_postMessage.call_args.kwargs
@@ -1000,6 +1025,30 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
     assert error["text"] == (
         "Your backblast could not be saved: Every attendee must be an active user. "
         "It has been removed from Slack. Please try again."
+    )
+
+
+def test_an_inactive_attendee_is_named_and_nothing_is_posted(submission_body, posting_context, region_record):
+    def find_records(model, filters=None, **kwargs):
+        return [SimpleNamespace(id=1, f3_name="Old Name")] if model is User else []
+
+    posting_context.db_manager.find_records.side_effect = find_records
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, saves=False)
+
+    posting_context.capture_weather.assert_not_called()
+    posting_context.client.chat_update.assert_not_called()
+    [error] = [
+        call.kwargs
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs["channel"] == "U_TEST"
+    ]
+    assert error["text"] == (
+        "Your backblast was not posted: these attendees' F3 accounts are inactive: Test PAX. "
+        "Remove them from the backblast, or have them reactivate their account, then try again."
+    )
+    assert all(
+        call.kwargs.get("channel") != "C_TEST" for call in posting_context.client.chat_postMessage.call_args_list
     )
 
 
@@ -1154,10 +1203,13 @@ def test_new_unscheduled_post_gets_its_saved_event_id_on_the_edit_button(
     posting_context.client.chat_postMessage.return_value = {
         "channel": "C_TEST",
         "ts": "999.000",
-        "message": {"blocks": [{}, {}]},
+        "message": {"blocks": [{"type": "section"}, {"type": "actions", "elements": []}]},
     }
 
     handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    # The buttons work only in the posted message, so they aren't stored.
+    assert _saved_fields(posting_context)["backblastRich"] == [{"type": "section"}]
 
     def edit_buttons(blocks):
         return [

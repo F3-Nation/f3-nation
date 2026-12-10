@@ -83,7 +83,8 @@ class F3ApiClient:
         """``acting_user_id`` is the F3 id the bot links to the Slack user Slack
         authenticated on the request being handled; never an id a user typed
         or one read back from view metadata. ``timeout_seconds`` replaces the
-        client's timeout for an endpoint known to take longer."""
+        client's timeout for an endpoint known to take longer, when it is the longer
+        of the two."""
         return self._request("post", path, acting_user_id=acting_user_id, timeout_seconds=timeout_seconds, json=json)
 
     def put(self, path: str, json: dict[str, Any] | None = None) -> Any:
@@ -115,7 +116,7 @@ class F3ApiClient:
             kwargs["headers"] = {_ACTING_USER_HEADER: str(acting_user_id)}
         url = f"{self._base_url}{path}"
         try:
-            response = request_fn(url, timeout=timeout_seconds or self._timeout_seconds, **kwargs)
+            response = request_fn(url, timeout=max(timeout_seconds or 0, self._timeout_seconds), **kwargs)
         except requests.RequestException as exc:
             raise F3ApiError(0, f"Network error calling F3 API {method.upper()} {path}: {exc}") from exc
         return self._handle_response(response)

@@ -786,6 +786,25 @@ describe("captureWeather fallback and retry rules", () => {
     });
   });
 
+  it("logs the network error's cause code when a source can't be reached", async () => {
+    const http = fakeHttp({
+      [POINTS_URL]: Object.assign(new TypeError("fetch failed"), {
+        cause: { code: "ENOTFOUND" },
+      }),
+      [OPEN_METEO_URL]: reply(404, {}),
+    });
+
+    await expect(capture(http)).resolves.toBeNull();
+    expect(lineFor("nws")).toEqual({
+      level: "info",
+      ctx: {
+        source: "nws",
+        error_type: "ConnectionError",
+        cause_code: "ENOTFOUND",
+      },
+    });
+  });
+
   it("never rejects on an unexpected response shape and logs the error", async () => {
     const http = fakeHttp({
       [POINTS_URL]: points(),

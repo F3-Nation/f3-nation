@@ -1098,7 +1098,7 @@ export const eventInstanceRouter = {
         eventTypeId: dbIdSchema
           .optional()
           .describe(
-            "The event's event type, replacing any it has. Omit to leave it unchanged.",
+            "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
           ),
         backblast: z.string().describe("The backblast as plain text"),
         backblastRich: z
