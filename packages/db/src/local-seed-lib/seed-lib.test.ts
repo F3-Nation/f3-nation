@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LOCAL_API_KEYS, LOCAL_OAUTH_CLIENTS } from "./data";
 import { resetAllSequences, resetSequences } from "./sequences";
+import { POSITIONS } from "./data";
+import { seedPositions } from "./positions";
 import { seedApiKeys, seedDevUsers, seedOAuthClients } from "./users";
 
 describe("resetAllSequences", () => {
@@ -258,5 +260,78 @@ describe("resetSequences", () => {
     );
     await resetSequences(db);
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("seedPositions", () => {
+  // A db that holds only an org's own row with a nation position's name.
+  const fakeDb = () => {
+    const where: SQL[] = [];
+    const inserted: unknown[] = [];
+    const deletes: unknown[] = [];
+    const updates: unknown[] = [];
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: (query: SQL) => {
+            where.push(query);
+            return Promise.resolve([]);
+          },
+        }),
+      }),
+      insert: () => ({
+        values: (row: unknown) => {
+          inserted.push(row);
+          return Promise.resolve();
+        },
+      }),
+      delete: () => ({
+        where: (row: unknown) => {
+          deletes.push(row);
+          return Promise.resolve();
+        },
+      }),
+      update: () => ({
+        set: () => ({
+          where: (row: unknown) => {
+            updates.push(row);
+            return Promise.resolve();
+          },
+        }),
+      }),
+    };
+    return { db, where, inserted, deletes, updates };
+  };
+
+  it("inserts the global rows and never touches an org's own row", async () => {
+    const { db, where, inserted, deletes, updates } = fakeDb();
+    await seedPositions(db as never);
+
+    expect(inserted).toHaveLength(POSITIONS.length);
+    expect(deletes).toHaveLength(0);
+    expect(updates).toHaveLength(0);
+    const sql = where.map((query) => new PgDialect().sqlToQuery(query).sql);
+    expect(sql[0]).toMatch(/"positions"\."org_id" is null/);
+    expect(sql[0]).toMatch(/"positions"\."name" = \$1/);
+  });
+
+  it("skips a name whose global row already exists", async () => {
+    const inserted: unknown[] = [];
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: () =>
+            Promise.resolve([{ id: 1, name: POSITIONS[0]!.name, orgId: null }]),
+        }),
+      }),
+      insert: () => ({
+        values: (row: unknown) => {
+          inserted.push(row);
+          return Promise.resolve();
+        },
+      }),
+    };
+    await seedPositions(db as never);
+    expect(inserted).toHaveLength(0);
   });
 });
