@@ -415,14 +415,27 @@ classify='
       | ($lastLocalBody | test("Needs changes before approval|Don.t approve yet")) as $localFailed
       # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
       | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
-      # The Result column of the report'"'"'s results table, one cell per check row. An escaped
-      # pipe is cell text, not a column break.
-      | ([$lastLocalBody | split("\n")[] | select(startswith("|"))
-          | split("\\|") | join("\u0001") | split("|") | .[1:-1] | map(gsub("^\\s+|\\s+$"; ""))] as $rows
-         | ([$rows[] | index("Result") | select(. != null)] | first) as $col
-         | if $col == null then []
-           else [$rows[] | select(length > $col) | .[$col]
-             | select(. != "Result" and (test("^:?-+:?$") | not))] end) as $results
+      # The report'"'"'s tables, read as Markdown renders them: a delimiter row, the header row
+      # just above it, then each following line with a pipe. Rows may be indented and outer
+      # pipes are optional. An escaped pipe is cell text, not a column break.
+      | ([$lastLocalBody | split("\n")[] | gsub("^\\s+|\\s+$"; "") | split("\\|") | join("\u0001")])
+        as $reportLines
+      | (def cells: (if startswith("|") then .[1:] else . end)
+           | (if endswith("|") then .[:-1] else . end)
+           | split("|") | map(gsub("^\\s+|\\s+$"; ""));
+         [range(1; $reportLines | length) as $d
+          | select(($reportLines[$d] | contains("|"))
+              and ($reportLines[$d] | cells | all(.[]; test("^:?-+:?$")))
+              and ($reportLines[$d - 1] | contains("|")))
+          | $reportLines[$d + 1:] as $after
+          | (first(range($after | length) as $k | select($after[$k] | contains("|") | not) | $k)
+              // ($after | length)) as $n
+          | {header: ($reportLines[$d - 1] | cells), from: ($d - 1), to: ($d + 1 + $n),
+             rows: [$after[:$n][] | cells]}]) as $tables
+      # The Result column of each results table, one cell per check row. A row too short to reach
+      # that column can'"'"'t be read, so it counts as a check that didn'"'"'t pass.
+      | [$tables[] | (.header | index("Result")) as $col | select($col != null)
+          | .rows[] | if length > $col then .[$col] else "unreadable" end] as $results
       # A ❌ asks only for a description edit when pr-local-test says so in its verdict line (free
       # text there can name a code problem), and the report agrees: it lists a mismatch, every
       # check it ran passed or was covered by automated tests (a ⚠️ can be the blocking error),
@@ -432,7 +445,8 @@ classify='
           and ($lastLocalBody | test("(^|\\n)❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\.[ \\t]*(\\n|$)"))
           and $mismatchReported and ($results | length) > 0
           and all($results[]; test("^(✅|➖)"))
-          and ([$lastLocalBody | split("\n")[] | select(startswith("|") | not)
+          and ([range($reportLines | length) as $i
+               | select(any($tables[]; $i >= .from and $i < .to) | not) | $reportLines[$i]
                | select(test("^[#>*\\s-]*(🔴|🟠)|Problems caused by this PR"))] | length == 0))
         as $descriptionOnly
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
@@ -463,7 +477,11 @@ classify='
       # push, whatever its verdict. A person'"'"'s edit after the report, or a later report
       # without one, clears it.
       | ($pr.descriptionEdits.nodes // []) as $edits
-      | ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts] | max // 0) as $describedAt
+      # Only an edit GitHub credits to a named user is a person'"'"'s: one with no editor proves
+      # nothing about who made it.
+      | [$edits[] | select(.editor.__typename == "User" and ((.editor.login // "") != ""))]
+        as $personEdits
+      | ([$personEdits[] | .editedAt | ts] | max // 0) as $describedAt
       # Edits come newest first. When every edit read postdates the report and older ones were
       # cut off, a person'"'"'s edit may be among those, so the PR isn'"'"'t held.
       | (($pr.descriptionEdits.pageInfo.hasNextPage // false) and ($edits | length) > 0
@@ -596,7 +614,7 @@ classify='
         + [$ownerCommentTimes[] as $c
             | [($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt])[] | select(. > $c)]
             | min // empty]
-        + ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts | select(. > $lastLocalAt)]
+        + ([$personEdits[] | .editedAt | ts | select(. > $lastLocalAt)]
             | if $mismatchReported and ($editsCutOff | not) and length > 0 then [min] else [] end)
         | max) as $turnSince
       | {

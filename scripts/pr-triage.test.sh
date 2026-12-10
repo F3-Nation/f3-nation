@@ -391,7 +391,35 @@ jq -n '
       | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
       | .descriptionEdits = {pageInfo: {hasNextPage: true},
           nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
-            edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]})
+            edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]}),
+    (pr(111; "failed only on the description, then an edit with no editor"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits.nodes = [{editedAt: "2026-10-22T04:00:00Z", editor: null}]),
+    (pr(112; "failed on the description and an indented failed row, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n   | 2 | Sign-out | ❌ Failed | |\n")]
+      | edited_after_report),
+    (pr(113; "failed on the description and a failed row without outer pipes, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "# | Check | Result | Notes\n--- | --- | --- | ---\n1 | Sign-in | ✅ Passed |\n2 | Sign-out | ❌ Failed |\n")]
+      | edited_after_report),
+    (pr(114; "failed only on the description, indented passing rows, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "  | # | Check | Result | Notes |\n  | --- | --- | --- | --- |\n  | 1 | Sign-in | ✅ Passed | |\n  | 2 | Sign-out | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(115; "failed only on the description, rows without outer pipes pass, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "# | Check | Result | Notes\n--- | --- | --- | ---\n1 | Sign-in | ✅ Passed |\n2 | Sign-out | ➖ Covered by automated tests |\n")]
+      | edited_after_report),
+    (pr(116; "failed with a skipped row and the description, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("⏭️ Skipped")] | edited_after_report),
+    (pr(117; "description-only verdict, the mismatch only in a Notes cell, then edited"; "someone")
+      | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
+          "❌ **Needs changes before approval:** only the description, listed below.\n"
+          + "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n"
+          + "| 1 | Sign-in | ✅ Passed | **Description mismatch:** the body is stale. |\n"
+          + "\n✅ Passed · ❌ Failed · ⚠️ Passed with warnings\n<!-- pr-local-test -->\n_written by Model_"; [])]
+      | edited_after_report)
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -578,6 +606,19 @@ assert_eq "text after the description-only verdict still waits on a push after a
   "local test asked for changes; waiting on a push" "$(note_of 110)"
 assert_eq "cut-off edit history doesn't answer a description-only failure" "LOCAL" "$(bucket_of 106)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 106 authorOwes)"
+assert_eq "an edit with no editor doesn't answer a description-only failure" \
+  "local test asked for description fixes" "$(note_of 111)"
+assert_eq "an indented failed row still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 112)"
+assert_eq "a failed row without outer pipes still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 113)"
+assert_eq "indented passing rows let a description edit answer the failure" "MANUAL" "$(bucket_of 114)"
+assert_eq "passing rows without outer pipes let a description edit answer the failure" "MANUAL" \
+  "$(bucket_of 115)"
+assert_eq "a skipped row still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 116)"
+assert_eq "a mismatch named only in a Notes cell still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 117)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
