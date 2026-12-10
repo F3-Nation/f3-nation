@@ -893,6 +893,7 @@ def special_events_text(slack_settings_dict: dict, session=None) -> str:
         EventInstance.start_date >= current_date_cst(),
         EventInstance.is_active,
         EventInstance.highlight,
+        or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
     ]
     if session is None:
         special_events: List[EventInstance] = DbManager.find_records(

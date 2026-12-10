@@ -1881,6 +1881,23 @@ def test_a_workspace_without_a_region_lists_no_special_events(monkeypatch):
     lookup.assert_not_called()
 
 
+def test_special_events_query_leaves_out_closed_events(monkeypatch):
+    """The list's query drops closed instances and leaves other series exceptions eligible."""
+    lookup = MagicMock(return_value=[])
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lookup)
+
+    assert calendar_images.special_events_text({"org_id": 1}) == ""
+
+    conditions = [
+        str(clause.compile(compile_kwargs={"literal_binds": True})) for clause in lookup.call_args.kwargs["filters"]
+    ]
+    # The != arm keeps a different-time instance eligible, and the NULL arm keeps an unset exception eligible.
+    closed_filter = "event_instances.series_exception IS NULL OR event_instances.series_exception != 'closed'"
+    exception_filters = [condition for condition in conditions if "series_exception" in condition]
+    # A separate NULL-only filter would exclude different-time events.
+    assert exception_filters == [closed_filter]
+
+
 def test_an_untimed_special_event_is_listed_after_the_timed_ones_that_day(monkeypatch):
     today = date(2026, 9, 30)
     monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)

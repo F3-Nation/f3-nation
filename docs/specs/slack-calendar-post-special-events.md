@@ -9,7 +9,8 @@ Special Days Out setting permits them. The Calendar Images view opened from
 Calendar Home shows the same images, special events and Nearby Special Events
 button as the post, without its Open Full Calendar button. Nearby Special
 Events lists highlighted events within the chosen distance from every region,
-the reader's own included. An empty special-event list must not
+the reader's own included. Neither list shows a closed event, which a region
+marks when a special event is called off. An empty special-event list must not
 produce an invalid Slack section or prevent the regular calendar post and the
 job's refreshed image references and posting timestamp from being saved.
 
@@ -88,6 +89,10 @@ job's refreshed image references and posting timestamp from being saved.
   an event with no start time shows `TBD` and is listed after that day's timed
   events; a list longer than one Slack section allows is split between whole
   lines; and a workspace with no region gets no Special Events header or list.
+- **AC-13** - GIVEN an upcoming highlighted event WHEN a calendar post or
+  Calendar Images selects its Special Events THEN a closed series exception
+  excludes the event. Other series exceptions and an unset exception leave it
+  eligible, subject to the usual list rules.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -104,10 +109,11 @@ oRPC procedure tier.
 
 The menu-access row describes the settings-menu UI gate; the General Calendar
 Settings submit callback does not check admin status itself. The calendar post
-and Calendar Images select events of the configured region and its immediate
-child organizations; Nearby Special Events selects highlighted, not-closed
-events of any org within the chosen distance, leaving out other regions'
-private events and events of their inactive AOs or regions (AC-9).
+and Calendar Images select highlighted, not-closed events of the configured
+region and its immediate child organizations; Nearby Special Events selects
+highlighted, not-closed events of any org within the chosen distance, leaving
+out other regions' private events and events of their inactive AOs or regions
+(AC-9, AC-13).
 
 ## 6. Out of scope / non-goals
 
@@ -133,6 +139,8 @@ private events and events of their inactive AOs or regions (AC-9).
 - Build the special-event list from escaped, untimed, empty-start-time,
   overlong and many-event inputs and from a workspace with no region; assert
   the text, order and section sizes (AC-12).
+- Inspect the query the special-event list is built from; assert it leaves out
+  closed events and keeps events with other series exceptions (AC-13).
 - Against Postgres, place highlighted AO, region- and area-level events around the home
   region, its own and other regions', in and out of range; assert which are listed,
   the org each carries and the region its HC button names (AC-9, AC-10).
