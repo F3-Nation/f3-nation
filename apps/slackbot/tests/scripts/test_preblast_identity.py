@@ -651,17 +651,19 @@ def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
 
 
 @pytest.mark.parametrize(
-    "preblast",
+    "preblast,expected_hours",
     [
-        {"preblast": "The Q's own preblast"},
-        {"preblast_rich": {"type": "rich_text", "elements": []}},
-        {"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}},
+        ({}, [12]),
+        ({"preblast": "The Q's own preblast"}, [18]),
+        ({"preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
+        ({"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
     ],
-    ids=["plain-text", "rich-text-only", "both"],
+    ids=["unwritten", "plain-text", "rich-text-only", "both"],
 )
-def test_automatic_preblast_posts_written_preblast_at_scheduled_hour(query_data, monkeypatch, preblast):
+def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data, monkeypatch, preblast, expected_hours):
     add_identities(query_data, {}, {"id": 11})
-    query_data.session.query(query_data.models.EventInstance).update(preblast)
+    if preblast:
+        query_data.session.query(query_data.models.EventInstance).update(preblast)
     query_data.session.query(query_data.models.SlackSpace).update(
         {
             "settings": {
@@ -693,4 +695,4 @@ def test_automatic_preblast_posts_written_preblast_at_scheduled_hour(query_data,
         if send.called:
             sent_at.append(hour)
 
-    assert sent_at == [18]
+    assert sent_at == expected_hours
