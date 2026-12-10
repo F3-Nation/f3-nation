@@ -97,9 +97,10 @@ the config.
 [`.github/workflows/posthog-alerts.yml`](../.github/workflows/posthog-alerts.yml)
 runs `plan`, then `apply`, on that push. A re-run skips `apply` only when
 `main` has a newer `alerts.config.json` or `alerts.mjs` than that commit, and
-the log carries a warning saying which file changed. If `main` moved for
-another reason, the run still applies, so an unrelated merge cannot leave the
-config unapplied. A change to the workflow file itself does not match the path
+the log carries a warning saying which file changed. The same check runs
+again immediately before `apply` writes, so a newer alert file that lands
+during `plan` is not overwritten. If `main` moved for another reason, the run
+still applies, so an unrelated merge cannot leave the config unapplied. A change to the workflow file itself does not match the path
 filter; after one of those merges, run the workflow once with `workflow_dispatch`
 on `main`. Once a day the same workflow runs
 `plan --check` on its own concurrency group. When PostHog no longer matches

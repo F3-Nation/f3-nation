@@ -23,11 +23,13 @@ on:
 permissions:
   contents: read
 
-# An apply must finish. A second apply waits; it is never cancelled mid-write.
-# The daily drift check only reads. It has its own group so it cannot take
-# the apply group's slot or replace a pending apply.
+# An apply on main must finish. A second main apply waits; it is never
+# cancelled mid-write. cancel-in-progress false still lets GitHub replace a
+# pending run in the same group, so the daily drift check and any run whose
+# ref is not main get their own groups and cannot take a pending apply's slot.
+# Same shape as infra.yml: the group name depends on the ref.
 concurrency:
-  group: ${{ github.event_name == 'schedule' && 'posthog-alerts-drift' || 'posthog-alerts-apply' }}
+  group: posthog-alerts-${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' && 'drift' || 'apply') || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -67,10 +69,25 @@ jobs:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: |
           set -o pipefail
-          node scripts/posthog/alerts.mjs plan | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          status=0
+          node scripts/posthog/alerts.mjs plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # Plan is read-only and can outlast a newer merge. Check again
+      # immediately before the first write. A failed check does not write.
+      - name: Recheck alert config before writing
+        id: writegate
+        if: steps.gate.outputs.apply == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: node scripts/posthog/apply-gate.mjs
 
       - name: Apply
-        if: steps.gate.outputs.apply == 'true'
+        if: steps.gate.outputs.apply == 'true' && steps.writegate.outputs.apply == 'true'
         env:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: node scripts/posthog/alerts.mjs apply
@@ -104,8 +121,10 @@ jobs:
         run: |
           set +e
           set -o pipefail
-          node scripts/posthog/alerts.mjs plan --check | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          node scripts/posthog/alerts.mjs plan --check 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           code="${PIPESTATUS[0]}"
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
           echo "code=${code}" >>"$GITHUB_OUTPUT"
           exit 0
 

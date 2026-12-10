@@ -2,9 +2,14 @@
 // simulation that backtests thresholds, and the plan that decides what
 // `apply` writes to PostHog. Run: node --test scripts/posthog/alerts.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   createApi,
@@ -417,7 +422,7 @@ test("a managed alert without a known tag stops the plan", () => {
 });
 
 test("a PostHog response that stalls mid-body times out", async () => {
-  const server = createServer((_req, res) => {
+  const server = createHttpServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.write("{");
   });
@@ -562,6 +567,16 @@ test("plan --check exits 2 when PostHog differs from the config", async () => {
   assert.match(lines.join("\n"), /Would apply:/);
 });
 
+test("plan without --check exits 0 even when PostHog differs", async () => {
+  const { api } = fakePostHog();
+  let code = 1;
+  const lines = await quietly(async () => {
+    code = await run(["plan"], { api });
+  });
+  assert.equal(code, 0);
+  assert.match(lines.join("\n"), /Would apply:/);
+});
+
 test("plan --check exits 0 when PostHog matches the config", async () => {
   const { api } = fakePostHog();
   await quietly(() =>
@@ -593,4 +608,78 @@ test("plan --check still throws when reading PostHog fails", async () => {
     () => run(["plan", "--check"], { api }),
     /PostHog said no/,
   );
+});
+
+const cli = fileURLToPath(new URL("./alerts.mjs", import.meta.url));
+
+test("the CLI process exits 1 when the API key is missing", () => {
+  const result = spawnSync(process.execPath, [cli, "plan", "--check"], {
+    env: { ...process.env, POSTHOG_CLI_API_KEY: "" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /POSTHOG_CLI_API_KEY is not set/);
+});
+
+test("the CLI process exits 2 when plan --check finds a difference", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "posthog-cli-"));
+  const key = join(dir, "key.pem");
+  const cert = join(dir, "cert.pem");
+  const made = spawnSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-nodes",
+      "-subj",
+      "/CN=localhost",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(made.status, 0, made.stderr);
+  const server = createHttpsServer(
+    { key: readFileSync(key), cert: readFileSync(cert) },
+    (_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end("{}");
+    },
+  );
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const child = spawn(
+    process.execPath,
+    [cli, "plan", "--check", "--settings-only"],
+    {
+      env: {
+        PATH: process.env.PATH,
+        POSTHOG_CLI_API_KEY: "test-key",
+        POSTHOG_CLI_HOST: `https://127.0.0.1:${port}`,
+        NODE_TLS_REJECT_UNAUTHORIZED: "0",
+      },
+    },
+  );
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const status = await new Promise((resolve) => {
+    child.on("close", resolve);
+  });
+  server.close();
+  assert.equal(status, 2, `${stdout}\n${stderr}`);
 });
