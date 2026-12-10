@@ -1,6 +1,6 @@
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -40,6 +40,7 @@ def query_data(monkeypatch):
             Column("parent_id", Integer),
             Column("name", String),
             Column("meta", JSON),
+            Column("is_active", Boolean),
         ),
         "EventInstance": Table(
             "event_instances",
@@ -137,7 +138,7 @@ def query_data(monkeypatch):
     session.add_all(
         [
             models["Org"](id=100, name="Synthetic Region"),
-            models["Org"](id=10, parent_id=100, name="Synthetic AO", meta={"slack_channel_id": "C_AO"}),
+            models["Org"](id=10, parent_id=100, name="Synthetic AO", meta={"slack_channel_id": "C_AO"}, is_active=True),
             models["EventInstance"](
                 id=1,
                 org_id=10,
@@ -313,10 +314,21 @@ def test_queries_preserve_two_event_types_after_identity_selection(query_data, m
     ]
 
 
+def _serve_lineup_records(query_data, monkeypatch):
+    """Answer the lineup job's Slack space and AO lookups from the test database."""
+    models = query_data.models
+    spaces = query_data.session.query(models.SlackSpace).all()
+    aos = query_data.session.query(models.Org).filter(models.Org.parent_id.isnot(None)).all()
+    monkeypatch.setattr(
+        q_lineups.DbManager,
+        "find_records",
+        lambda cls, *args, **kwargs: spaces if cls is q_lineups.SlackSpace else aos,
+    )
+
+
 def test_lineup_sends_one_entry_with_selected_name_and_avatar(query_data, monkeypatch):
     add_identities(query_data, {}, {"id": 11, "slack_id": "U_OLDER", "slack_updated": 100})
-    spaces = query_data.session.query(query_data.models.SlackSpace).all()
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: spaces)
+    _serve_lineup_records(query_data, monkeypatch)
     send = Mock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
 
@@ -481,14 +493,42 @@ def test_queries_keep_first_q_attendance_selection(query_data, module):
     assert items[0].q_name == ("Selected Slack Q" if module is preblast_reminders else "Synthetic F3 Q")
 
 
+def test_two_week_lineup_queries_events_in_both_weeks(query_data, monkeypatch):
+    add_identities(query_data, {}, {"id": 11})
+    models = query_data.models
+    query_data.session.query(models.SlackSpace).update({"settings": {**query_data.settings, "send_q_lineups_weeks": 2}})
+    query_data.session.add_all(
+        [
+            models.EventInstance(
+                id=2,
+                org_id=10,
+                start_date=EVENT_DATE + timedelta(days=7),
+                start_time="0530",
+                is_active=True,
+                meta={},
+            ),
+            models.EventType_x_EventInstance(event_instance_id=2, event_type_id=1),
+        ]
+    )
+    query_data.session.commit()
+    _serve_lineup_records(query_data, monkeypatch)
+    send = Mock()
+    monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
+
+    q_lineups.send_lineups(force=True)
+
+    _org, blocks, _settings, start, end = send.call_args.args
+    assert (start, end) == (EVENT_DATE, date(2026, 11, 22))
+    assert sum("Bootcamp" in block.get("text", {}).get("text", "") for block in blocks) == 2
+
+
 def test_lineup_disabled_region_sends_nothing(query_data, monkeypatch):
     add_identities(query_data, {}, {"id": 11})
     query_data.session.query(query_data.models.SlackSpace).update(
         {"settings": {**query_data.settings, "send_q_lineups": False}}
     )
     query_data.session.commit()
-    spaces = query_data.session.query(query_data.models.SlackSpace).all()
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: spaces)
+    _serve_lineup_records(query_data, monkeypatch)
     send = Mock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
 

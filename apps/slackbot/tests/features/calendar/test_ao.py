@@ -112,6 +112,7 @@ class AoServiceTest(unittest.TestCase):
             default_location_id=3,
             logo_url="http://x.com/logo.png",
             clear_description=False,
+            meta_updates=None,
         )
 
     def test_delete_ao(self):
