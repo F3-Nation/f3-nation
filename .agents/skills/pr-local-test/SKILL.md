@@ -392,9 +392,12 @@ them than a short error message.
   `⏸️ **Can't recommend yet:** <what wasn't tested, or "<OPEN_THREADS> review conversations are still open">.`
   Write exactly
   `❌ **Needs changes before approval:** only the description, listed below.` only when the
-  description mismatch is the sole blocker and the full results table has at least one check
-  row, with every result marked ✅ or ➖. Otherwise use the ordinary ❌ line and say what
-  remains: a ⚠️ or ⏭️ row keeps the PR waiting on a push even when it doesn't block. pr-triage
+  description mismatch is the sole blocker, no ⏸️ row below ❌ in the verdict table would
+  apply without it (open review conversations, unknown conflict status), and the full results
+  table has at least one check row, with every result marked ✅ or ➖. When a ⏸️ row below
+  would apply, use that ⏸️ line and keep the `**Description mismatch:**` line: a description
+  edit then answers the mismatch but not the hold. Otherwise use the ordinary ❌ line and say
+  what remains: a ⚠️ or ⏭️ row keeps the PR waiting on a push even when it doesn't block. pr-triage
   reads that wording, and only that wording, to let a person's description edit answer the ❌
   without a push; any other ❌ waits on a push.
   If the user authored the PR, leave this line out.
