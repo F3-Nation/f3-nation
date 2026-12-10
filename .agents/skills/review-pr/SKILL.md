@@ -216,7 +216,7 @@ on the bots, so only the PR's state, its feedback and `--head-not` hold the test
 | `closed`       | Go to [Finish](#finish).                                                                                                                                                   |
 | `idle`         | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command; when `answered_threads` is `open_threads`, say the author still has to resolve them. |
 | `timeout`      | Only with `--timeout`: wait again.                                                                                                                                         |
-| `reply_needed` | The author answered every open thread; one reply asks the reviewer. [Stop for the reviewer](#stop-for-the-reviewer).                                                       |
+| `reply_needed` | The author replied in every open thread, but at least one reply isn't recognized as settled. [Stop for the reviewer](#stop-for-the-reviewer).                              |
 | `ready`        | Go to [Step 5](#step-5-decide-the-next-check).                                                                                                                             |
 | exit 1         | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.                                                           |
 
@@ -302,10 +302,12 @@ Then act on the verdict:
 
 Stop, say why in plain language, and wait for the reviewer, when:
 
-- the author is waiting on a reviewer's answer (`reply_needed`): link each open thread whose last
-  comment is the author's and isn't a closing reply, and mention the merge conflict when
-  `mergeable` is `CONFLICTING`. The reviewer answers them, leaving resolving to the author, then
-  says to go on, and the run waits again;
+- the author replied in every open thread but not every reply is recognized as settled
+  (`reply_needed`): link each open thread whose last comment is the author's and isn't a closing
+  reply, and mention the merge conflict when `mergeable` is `CONFLICTING`. The reply may be a
+  question, or a plain answer such as "Thanks, I added the null check": the reviewer checks
+  whether the author needs an answer or should resolve the thread, answers or says so, leaving
+  resolving to the author, then says to go on, and the run waits again;
 - a Renovate PR has open review threads: link them. Renovate can't resolve its own threads, so
   the reviewer resolves them in its place, as its stand-in author;
 - the local test is about to run a gated PR's code (a fork or an outside contributor): give the

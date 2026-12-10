@@ -286,7 +286,7 @@ classify() {
 # Callers run this inside `if`, where `set -e` is off, so every step returns on
 # its own failure.
 read_state() {
-  local response threads last as_of
+  local response pages last as_of
   as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   response="$(gh api graphql -f query="$QUERY" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
   [ "$(jq -r '((.errors // []) | length == 0) and .data.repository.pullRequest != null' <<<"$response")" = true ] || return 1
@@ -295,15 +295,18 @@ read_state() {
     echo "review-watch: ${repo}#${pr} has more reviewers than one read returns" >&2
     return 1
   }
+  # The raw pages go through the same jq the tests run: gh's built-in --jq uses
+  # Go's regexp, whose syntax differs from jq's.
+  pages="$(gh api graphql --paginate -f query="$THREADS" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
   # shellcheck disable=SC2016 # $b is jq's, not the shell's.
-  threads="$(gh api graphql --paginate -f query="$THREADS" -f owner="$owner" -f name="$name" -F pr="$pr" \
-    --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
+  last="$(jq -sc '
+    if all(.[]; .data.repository.pullRequest.reviewThreads.nodes | type == "array") then . else error("thread page unreadable") end
+    | [.[].data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
       | .comments.nodes[0] | (.body // "") as $b | {login: (.author.login // "ghost"),
         closing: (($b | test("\\?") | not)
-          and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9/-])") | not)
+          and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
           and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
-            or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}')" || return 1
-  last="$(jq -sc '.' <<<"$threads")" || return 1
+            or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}]' <<<"$pages")" || return 1
   classify "$as_of" "$last" <<<"$response" || return 1
   printf '  as_of: %s\n' "$as_of"
 }

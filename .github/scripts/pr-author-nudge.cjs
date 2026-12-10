@@ -209,11 +209,25 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     }
     return start;
   };
-  // A thread whose last comment is the author's closing reply is still theirs
-  // to resolve, from that reply on.
+  // The thread's last comment from the author or a counted commenter; a
+  // drive-by comment can't change whose turn it is.
+  const lastRelevant = (thread) =>
+    (thread.comments?.nodes ?? [])
+      .filter((c) => c.author?.login === author || commentCounts(c))
+      .at(-1);
+  // Only a thread a counted commenter took part in, as far as its comments
+  // can be read, can put resolving it on the author.
+  const qualifies = (thread) =>
+    (thread.comments?.nodes ?? []).some(
+      (c) => c.author?.login !== author && commentCounts(c),
+    );
+  // A qualifying thread whose last relevant comment is the author's closing
+  // reply is still theirs to resolve, from that reply on.
   const answeredSince = (thread) => {
-    const last = (thread.comments?.nodes ?? []).at(-1);
-    return last?.author?.login === author && closesThread(last.body)
+    const last = lastRelevant(thread);
+    return qualifies(thread) &&
+      last?.author?.login === author &&
+      closesThread(last.body)
       ? ts(last.createdAt)
       : null;
   };
@@ -321,17 +335,27 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     (thread) => !thread.isResolved && answeredSince(thread) != null,
   );
   // The same handoff as pr-triage.sh and review-watch.sh: when every open
-  // thread ends with the author's reply and one of those replies asks
-  // something, a reviewer owes an answer, so resolving isn't the author's turn.
-  const openThreads = threads.filter((thread) => !thread.isResolved);
+  // qualifying thread ends with the author's reply and one of those replies
+  // asks something, a reviewer owes an answer, so resolving isn't the
+  // author's turn.
+  const openThreads = threads.filter(
+    (thread) => !thread.isResolved && qualifies(thread),
+  );
   const reviewerOwesReply =
     openThreads.length > 0 &&
     answeredThreads.length < openThreads.length &&
     openThreads.every(
-      (thread) =>
-        (thread.comments?.nodes ?? []).at(-1)?.author?.login === author,
+      (thread) => lastRelevant(thread)?.author?.login === author,
     );
-  if (!pr.isDraft && answeredThreads.length && !reviewerOwesReply) {
+  // Past the first 100 threads a reviewer may still owe an answer, so
+  // resolving can't be put on the author.
+  const threadsComplete = pr.reviewThreads?.pageInfo?.hasNextPage !== true;
+  if (
+    !pr.isDraft &&
+    answeredThreads.length &&
+    !reviewerOwesReply &&
+    threadsComplete
+  ) {
     reasons.push({
       kind: "resolve",
       since: maxTs(
@@ -477,7 +501,7 @@ function decide(facts, now) {
 function closesThread(body) {
   const text = body ?? "";
   if (text.includes("?")) return false;
-  if (/(^|[\s(])@[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9/-])/.test(text))
+  if (/(^|[\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])/.test(text))
     return false;
   return (
     /^\s*(\*\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\b/i.test(
@@ -592,6 +616,7 @@ const PR_FIELDS = `
     }
   }
   reviewThreads(first: 100) {
+    pageInfo { hasNextPage }
     nodes { isResolved comments(last: 20) { pageInfo { hasPreviousPage } nodes {
       createdAt authorAssociation author { login __typename } body
     } } }

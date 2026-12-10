@@ -228,6 +228,39 @@ test("💬 falls back to the claiming codeowner when a bot opened the threads", 
   assert.match(lineFor(reply, 1), /· 1 thread · <@U0DAN> ·/);
 });
 
+test("💬 mentions only who opened the threads awaiting a reply", () => {
+  const reply = list(
+    report([
+      pr(1, {
+        bucket: "REPLY",
+        unresolvedThreads: 2,
+        threadOpeners: ["Andy", "dan"],
+        replyThreads: 1,
+        replyOpeners: ["dan"],
+      }),
+    ]),
+    "💬",
+  );
+  assert.match(lineFor(reply, 1), /· 1 thread · <@U0DAN> ·/);
+});
+
+test("💬 falls back to the claiming codeowner when the thread awaiting a reply is a bot's", () => {
+  const reply = list(
+    report([
+      pr(1, {
+        bucket: "REPLY",
+        unresolvedThreads: 2,
+        threadOpeners: ["Andy", "coderabbitai"],
+        replyThreads: 1,
+        replyOpeners: ["coderabbitai"],
+        codeownerAssignees: ["dan"],
+      }),
+    ]),
+    "💬",
+  );
+  assert.match(lineFor(reply, 1), /· 1 thread · <@U0DAN> ·/);
+});
+
 test("an unclaimed REPLY with bot-opened threads still goes to 💬", () => {
   const result = report([
     pr(1, {

@@ -370,7 +370,7 @@ classify='
   def has_marker($m): (. // "") | contains("<!-- \($m) -->");
   def lower_login: (. // "") | ascii_downcase;
   def closing: (. // "") as $b | ($b | test("\\?") | not)
-    and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9/-])") | not)
+    and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
     and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
       or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i")));
   ($codeowners | map({key: ., value: true}) | from_entries) as $owners
@@ -508,6 +508,11 @@ classify='
       | [$openThreads[] | .lastComment.nodes[0] | select((.author.login // "") == $author)]
         as $authorLast
       | ([$authorLast[] | select(.body | closing)] | length) as $answered
+      # The threads a reviewer needs to answer: the author replied last, without closing them.
+      # The REPLY note and recipients come from these, not from threads already settled.
+      | [$openThreads[] | select(.lastComment.nodes[0] | (.author.login // "") == $author
+          and (.body | closing | not)) | (.comments.nodes[0].author.login // "ghost")] as $replyOpen
+      | ($replyOpen | group_by(.) | map("\(.[0]) \(length)") | join(", ")) as $replyBy
       | (($open | length) > 0 and ($moreThreads | not)
           and ($authorLast | length) == ($open | length) and $answered < ($open | length))
         as $allReplied
@@ -530,7 +535,9 @@ classify='
            or ($pr.author.__typename == "Bot" and ($author | test("renovate|release-please")))
            then ["SKIP", ""]
          elif ($inlineReviewed | not) then ["INLINE", ""]
-         elif $allReplied and ($authorOwes | not) then ["REPLY", "\($open | length) unresolved, author replied (\($openBy))"]
+         elif $allReplied and ($authorOwes | not) then ["REPLY",
+           "\($replyOpen | length) unresolved, author replied (\($replyBy))"
+           + (if $answered > 0 then "; \($answered) answered, not resolved" else "" end)]
          elif ($open | length) > 0 or $moreThreads then ["THREADS",
            (if ($open | length) > 0 then "\($open | length) unresolved (\($openBy))" else "" end)
            + (if $answered > 0 then "; \($answered) answered, not resolved" else "" end)
@@ -560,10 +567,10 @@ classify='
       # A thread a non-codeowner (a review bot) opened falls to the assigned codeowners, since no
       # other codeowner will answer it.
       | (if ($author | lower_login) == $viewer then true
-         elif $verdict[0] == "REPLY" and any($open[]; lower_login == $viewer) then true
+         elif $verdict[0] == "REPLY" and any($replyOpen[]; lower_login == $viewer) then true
          elif $claimedByOther and ($viewerAssigned | not) then false
          elif $verdict[0] == "THREADS" then false
-         elif $verdict[0] == "REPLY" then $viewerAssigned and any($open[]; codeowner | not)
+         elif $verdict[0] == "REPLY" then $viewerAssigned and any($replyOpen[]; codeowner | not)
          else true end) as $viewersTurn
       | [$pr.reviewThreads.nodes[] | select((.comments.nodes[0].author.login // "") != $author)]
         as $othersThreads
@@ -605,6 +612,9 @@ classify='
           codeownerAssignees: [$assignees[] | select(codeowner and (lower_login != ($author | lower_login)))],
           unresolvedThreads: ($open | length),
           threadOpeners: ($open | unique),
+          # The unresolved threads a reviewer needs to answer, and who opened them.
+          replyThreads: ($replyOpen | length),
+          replyOpeners: ($replyOpen | unique),
           # Unresolved threads that are the author'"'"'s turn, whatever the bucket: the last comment
           # isn'"'"'t theirs, or is their closing reply and only resolving is left. INLINE outranks
           # THREADS, so the bucket alone hides a review bot'"'"'s unanswered threads.
@@ -833,7 +843,7 @@ HTML
     ["THREADS", "Waiting on unresolved threads",
       "The author needs to address, reply to or resolve open review threads, answer a codeowner's comment, or make the fixes a local test asked for.", "--c-threads"],
     ["REPLY", "Waiting on a reviewer's reply",
-      "The author replied in every open thread and asked a reviewer something. The reviewer answers; the author resolves.", "--c-reply"],
+      "The author replied in every open thread, and at least one reply isn't recognized as settled. The reviewer answers or says it is settled; the author resolves.", "--c-reply"],
     ["LOCAL", "Needs /pr-local-test", "Threads are resolved. Run the pr-local-test skill on these.", "--c-local"],
     ["MANUAL", "Needs codeowner approval", "Both skills are done. Review and approve.", "--c-manual"],
     ["MERGE", "Approved, waiting to merge", "Approved and ready to merge.", "--c-merge"],

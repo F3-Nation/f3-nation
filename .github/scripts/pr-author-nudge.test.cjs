@@ -215,6 +215,62 @@ test("a thread with comments cut off counts its first reviewer comment as an ans
   assert.deepEqual(sinceFor(false), [["resolve", Date.parse(at(1))]]);
 });
 
+test("a thread list past the first page never puts resolving on the author", () => {
+  const nodes = [answered("Fixed in abc1234.", 1)];
+  const partial = basePr({
+    reviewThreads: { pageInfo: { hasNextPage: true }, nodes },
+  });
+  const complete = basePr({
+    reviewThreads: { pageInfo: { hasNextPage: false }, nodes },
+  });
+  assert.deepEqual(summarize(partial, ["ci"], null).reasons, []);
+  assert.equal(run(partial, 30).why, "not author's turn");
+  assert.equal(run(complete, 30).action, "nudge");
+});
+
+test("a thread only outsiders commented in never puts resolving on the author", () => {
+  const outsideOnly = {
+    isResolved: false,
+    comments: {
+      nodes: [
+        comment("drive-by", 0, "NONE", "Nit: rename this."),
+        comment("pax", 1, undefined, "Fixed in abc1234."),
+      ],
+    },
+  };
+  const pr = basePr({ reviewThreads: { nodes: [outsideOnly] } });
+  assert.deepEqual(summarize(pr, ["ci"], null).reasons, []);
+});
+
+test("a drive-by comment doesn't change whose turn a thread is", () => {
+  const withDriveBy = (body) => ({
+    isResolved: false,
+    comments: {
+      nodes: [
+        comment("coderabbitai", 0),
+        comment("pax", 1, undefined, body),
+        comment("drive-by", 2, "NONE", "+1"),
+      ],
+    },
+  });
+  const closed = basePr({
+    reviewThreads: { nodes: [withDriveBy("Fixed in abc1234.")] },
+  });
+  assert.deepEqual(
+    summarize(closed, ["ci"], null).reasons.map((r) => [r.kind, r.since]),
+    [["resolve", Date.parse(at(1))]],
+  );
+  const asked = basePr({
+    reviewThreads: {
+      nodes: [
+        withDriveBy("Fixed in abc1234."),
+        withDriveBy("Should AOs get it too?"),
+      ],
+    },
+  });
+  assert.deepEqual(summarize(asked, ["ci"], null).reasons, []);
+});
+
 test("a drive-by comment after the author's question doesn't count as an answer", () => {
   const asked = {
     isResolved: true,

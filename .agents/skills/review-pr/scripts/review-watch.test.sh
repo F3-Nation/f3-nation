@@ -291,6 +291,17 @@ assert_eq "a change request on an older commit is answered by the push since" \
   "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|  answered_threads: 0|  mergeable: MERGEABLE|exit=0" "$(run)"
 set_prs "$(pr reviewers=150)"
 assert_eq "a reviewer list too long to read in full is a failed read, not ready" "|exit=1" "$(run)"
+set_prs "$(pr)"
+: >"$CALL_LOG"
+threads '[[false, "author", "Fixed in abc1234."]]' >"$FX/threads"
+run >/dev/null
+# gh's own --jq runs Go's regexp, which rejects syntax jq accepts, so the
+# thread filter must run in jq, the engine these tests use.
+assert_eq "the thread pages are read raw and filtered by jq, not gh's --jq" "" \
+  "$(grep reviewThreads "$CALL_LOG" | grep -e '--jq' || true)"
+echo '{"errors": [{"message": "Something went wrong"}]}' >"$FX/threads"
+assert_eq "an unreadable thread page is a failed read, not an empty thread list" "|exit=1" "$(run)"
+threads '[]' >"$FX/threads"
 
 # Waiting.
 set_prs "$(pr reviews='[]')" "$(pr reviews='[]')" "$(pr)"

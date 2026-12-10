@@ -187,14 +187,16 @@ function place(pr, facts, codeowners, slackIds) {
 
   if (bucket === "REPLY") {
     const owners = new Set(codeowners.map(lower));
-    const openers = (pr.threadOpeners ?? []).filter(
+    // Only the threads awaiting a reply: a codeowner whose thread the author
+    // already settled has nothing to answer.
+    const openers = (pr.replyOpeners ?? pr.threadOpeners ?? []).filter(
       (l) => owners.has(lower(l)) && lower(l) !== lower(pr.author),
     );
     const who = openers.length ? openers : claimers;
     return {
       list: "reply",
       details: [
-        plural(pr.unresolvedThreads ?? 0, "thread"),
+        plural(pr.replyThreads ?? pr.unresolvedThreads ?? 0, "thread"),
         who.length ? mentions(who) : "no codeowner assigned",
       ],
     };
