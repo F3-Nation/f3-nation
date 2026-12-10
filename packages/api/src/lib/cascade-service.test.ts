@@ -398,6 +398,15 @@ describe("Cascade Service", () => {
         "eventTypeIds",
         "eventTagIds",
       ]);
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          locationId: 21,
+          name: "Bootcamp 2",
+          orgId: 11,
+          highlight: true,
+        }),
+      ).toEqual(["locationId", "name", "orgId", "highlight"]);
     });
 
     it("lists start and end time together when only one of them changed", () => {

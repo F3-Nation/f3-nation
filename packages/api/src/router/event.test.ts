@@ -5150,7 +5150,7 @@ describe("Event Router", () => {
         });
       });
 
-      // An in-place series edit (#1754): a series with event type A and tag 1,
+      // An in-place series edit: a series with event type A and tag 1,
       // and four upcoming dates: one that follows the series, one an admin
       // gave its own type B (no series exception), a closed one with its own
       // type B and tag 2, and one whose time drifted from the series without
