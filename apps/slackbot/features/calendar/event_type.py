@@ -141,6 +141,21 @@ def manage_event_types(body: dict, client: WebClient, logger: Logger, context: d
         )
 
 
+def _acronym_conflict(
+    all_org_types: list[EventTypeData], acronym: str, edit_event_type_id: int | None
+) -> EventTypeData | None:
+    """Return another event type that already shows ``acronym``, ignoring case, if any."""
+    wanted = acronym.casefold()
+    if edit_event_type_id:
+        current = next((t for t in all_org_types if t.id == edit_event_type_id), None)
+        if current and (current.acronym or "").casefold() == wanted:
+            return None
+    return next(
+        (t for t in all_org_types if t.id != edit_event_type_id and (t.acronym or "").casefold() == wanted),
+        None,
+    )
+
+
 def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = EVENT_TYPE_FORM.get_selected_values(body)
     event_type_name = (form_data.get(CALENDAR_ADD_EVENT_TYPE_NEW) or "").strip()
@@ -164,6 +179,21 @@ def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context
     # the same default the form's hint describes, on create and on edit.
     display_acronym = event_type_acronym or event_type_name[:2]
     service = _build_event_type_service()
+
+    # The form says acronyms must be unique, and calendar images tell types apart by them.
+    # Nothing downstream checks, so refuse an acronym another event type in this region
+    # already shows. On edit, keeping the type's own current acronym is always allowed, so
+    # an older duplicate never blocks an unrelated change.
+    conflict = _acronym_conflict(
+        service.get_all_event_types_for_org(region_record.org_id), display_acronym, edit_event_type_id
+    )
+    if conflict:
+        error = (
+            f"The event type wasn't saved: the acronym {display_acronym} is already used by "
+            f"{conflict.name}. Enter a different acronym."
+        )
+        send_error_response(body=body, client=client, error=error)
+        return
 
     if edit_event_type_id:
         service.update_org_specific_type(edit_event_type_id, event_type_name, display_acronym, event_category)

@@ -475,6 +475,90 @@ class EventTypeOptionalFieldsTest(unittest.TestCase):
         mock_bot_log.assert_not_called()
 
 
+class EventTypeAcronymUniqueTest(unittest.TestCase):
+    """The form says acronyms must be unique; the save path refuses one another type already shows."""
+
+    def _service(self, mock_build_service, types):
+        mock_build_service.return_value.get_all_event_types_for_org.return_value = types
+        return mock_build_service.return_value
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_edit_with_cleared_acronym_refuses_a_default_another_type_uses(
+        self, mock_build_service, mock_bot_log, mock_send_error
+    ):
+        service = self._service(
+            mock_build_service,
+            [_make_type(id=42, name="Ruck", acronym="RK"), _make_type(id=9, name="Run", acronym="Ru")],
+        )
+        body = _submission_body(name="Ruck", category="second_f", acronym=None, metadata='{"edit_event_type_id": 42}')
+
+        handle_event_type_add(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+        service.update_org_specific_type.assert_not_called()
+        mock_bot_log.assert_not_called()
+        self.assertEqual(
+            mock_send_error.call_args.kwargs["error"],
+            "The event type wasn't saved: the acronym Ru is already used by Run. Enter a different acronym.",
+        )
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_refuses_a_typed_acronym_in_use_ignoring_case(
+        self, mock_build_service, mock_bot_log, mock_send_error
+    ):
+        service = self._service(mock_build_service, [_make_type(id=1, name="Bootcamp", acronym="BC", org_id=None)])
+
+        handle_event_type_add(
+            _submission_body(name="Beach Club", category="first_f", acronym="bc"),
+            MagicMock(),
+            MagicMock(),
+            {},
+            MagicMock(),
+        )
+
+        service.create_org_specific_type.assert_not_called()
+        mock_send_error.assert_called_once()
+        self.assertIn("Bootcamp", mock_send_error.call_args.kwargs["error"])
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_with_unique_acronym_saves(self, mock_build_service, mock_bot_log, mock_send_error):
+        service = self._service(mock_build_service, [_make_type(id=1, name="Bootcamp", acronym="BC")])
+        region_record = MagicMock()
+        region_record.org_id = 7
+
+        handle_event_type_add(
+            _submission_body(name="Ruck", category="second_f"), MagicMock(), MagicMock(), {}, region_record
+        )
+
+        service.get_all_event_types_for_org.assert_called_once_with(7)
+        service.create_org_specific_type.assert_called_once_with("Ruck", "Ru", "second_f", 7)
+        mock_send_error.assert_not_called()
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_edit_keeping_its_own_acronym_saves_even_with_an_older_duplicate(
+        self, mock_build_service, mock_bot_log, mock_send_error
+    ):
+        service = self._service(
+            mock_build_service,
+            [_make_type(id=42, name="Ruck", acronym="Ru"), _make_type(id=9, name="Run", acronym="Ru")],
+        )
+        body = _submission_body(
+            name="Ruck Club", category="second_f", acronym="Ru", metadata='{"edit_event_type_id": 42}'
+        )
+
+        handle_event_type_add(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+        service.update_org_specific_type.assert_called_once_with(42, "Ruck Club", "Ru", "second_f")
+        mock_send_error.assert_not_called()
+
+
 class BuildEventTypeServiceTest(unittest.TestCase):
     @patch("features.calendar.event_type.get_api_event_type_repository")
     @patch("features.calendar.event_type.EventTypeService")
