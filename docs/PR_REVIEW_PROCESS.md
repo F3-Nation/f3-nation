@@ -157,7 +157,7 @@ A daily workflow ([`pr-author-nudge.yml`](../.github/workflows/pr-author-nudge.y
 - A required check is failing.
 - It has a merge conflict with its base branch.
 - A review thread is unresolved, and a repo member, anyone with write access, or a bot has commented in it since the author's last reply. A comment from anyone else doesn't count.
-- A review thread is unresolved, and its last comment is the author's reply saying the item is handled, so only resolving it is left. A reply that asks nothing and starts with `Accepted`, `Suggested change not used`, `Not changed`, `Not changing` or `Fixed in`, or ends with `Fixed in <commit>`, counts. A reply that asks something leaves the thread waiting on the reviewer's answer.
+- A review thread is unresolved, and its last comment is the author's reply saying the item is handled, so only resolving it is left. A reply that asks nothing, @-mentions no one, and starts with `Accepted`, `Suggested change not used`, `Not changed`, `Not changing` or `Fixed in`, or ends with `Fixed in <commit>`, counts. A reply that asks something, or @-mentions someone (how address-pr-comments hands back a fix it isn't sure of), leaves the thread waiting on the reviewer's answer.
 - A repo member, anyone with write access, or a bot requested changes and nothing has been pushed since.
 
 A draft's clock starts when the PR is opened as a draft or moved back to Draft, so a reminder sent before the move no longer counts toward a close.

@@ -63,7 +63,8 @@
 #
 # Resolving review threads is the author's job, so a thread whose last comment is the author's
 # closing reply is still theirs to resolve. A reply closes its thread when it asks nothing (no
-# `?`) and either opens with `Accepted`, `Suggested change not used`, `Not changed`, `Not
+# `?`, and no @-mention, which is how address-pr-comments hands a fix it isn't sure of back to a
+# reviewer) and either opens with `Accepted`, `Suggested change not used`, `Not changed`, `Not
 # changing` or `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_` signature
 # aside): the shapes address-pr-comments' replies take, and the ones review-pr's
 # review-watch.sh counts.
@@ -369,6 +370,7 @@ classify='
   def has_marker($m): (. // "") | contains("<!-- \($m) -->");
   def lower_login: (. // "") | ascii_downcase;
   def closing: (. // "") as $b | ($b | test("\\?") | not)
+    and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9/-])") | not)
     and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
       or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i")));
   ($codeowners | map({key: ., value: true}) | from_entries) as $owners

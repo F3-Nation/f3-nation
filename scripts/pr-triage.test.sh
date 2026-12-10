@@ -180,6 +180,8 @@ jq -n '
     (pr(100; "author closed one thread and asked in another"; "pax") | .reviews.nodes = [inline_review]
       | .reviewThreads.nodes = [said_in("andy"; "pax"; "Moved the check. Fixed in `abc1234`."),
           said_in("andy"; "pax"; "Fixed in abc1234. Should AOs get it too?")]),
+    (pr(102; "a closing reply that mentions the reviewer"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Accepted in part: @andy, this may miss AOs. Fixed in abc1234.")]),
     (pr(101; "a reviewer'"'"'s closing-shaped reply"; "pax") | .reviews.nodes = [inline_review]
       | .reviewThreads.nodes = [said_in("pax"; "andy"; "Fixed in abc1234.")]),
     (pr(45; "author replied in only one thread"; "pax") | .reviews.nodes = [inline_review]
@@ -449,6 +451,7 @@ assert_eq "...noted as answered, not resolved" "2 unresolved (andy 1, coderabbit
 assert_eq "...and counted as awaiting the author" "2 2" "$(field_of 99 threadsAwaitingAuthor) $(field_of 99 answeredThreads)"
 assert_eq "one author reply that asks something still waits on a reviewer" "REPLY" "$(bucket_of 100)"
 assert_eq "...while its closed thread counts as the author's" "1" "$(field_of 100 threadsAwaitingAuthor)"
+assert_eq "a closing reply that @-mentions someone waits on a reviewer" "REPLY" "$(bucket_of 102)"
 assert_eq "only the author's closing replies count as answered" "THREADS 0" \
   "$(bucket_of 101) $(field_of 101 answeredThreads)"
 assert_eq "another codeowner's run counts on a codeowner's own PR" "LOCAL" "$(bucket_of 46)"

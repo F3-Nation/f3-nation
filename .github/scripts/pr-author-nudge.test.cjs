@@ -104,6 +104,7 @@ test("replies shaped like address-pr-comments' close their thread", () => {
     "**Not changed:** out of scope.",
     "  Suggested change not used; I moved the check.",
     "Moved it. Fixed in `abc1234`.",
+    "Fixed in abc1234: @acme/api and foo@example.com now agree.",
   ])
     assert.equal(closesThread(body), true, body);
   for (const body of [
@@ -111,6 +112,7 @@ test("replies shaped like address-pr-comments' close their thread", () => {
     "I fixed in a different way.",
     "Fixed index handling in the loop.",
     "Could you look again?",
+    "Accepted in part: @andy, this may miss AOs. Fixed in abc1234.",
     undefined,
   ])
     assert.equal(closesThread(body), false, String(body));

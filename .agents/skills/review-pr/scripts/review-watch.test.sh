@@ -258,6 +258,10 @@ threads '[[false, "author", "Fixed index handling in the loop."]]' >"$FX/threads
 assert_eq "a word that only starts like a reply form doesn't close the thread" "reply_needed" "$(state)"
 threads '[[false, "author", "Accepted, but which name do you prefer?"], [false, "author", "Fixed in abc1234. Should AOs get it too?"]]' >"$FX/threads"
 assert_eq "a reply form that goes on to ask something doesn't close the thread" "reply_needed" "$(state)"
+threads '[[false, "author", "Accepted in part: kept the old name. @me, this may not cover AOs. Fixed in abc1234."]]' >"$FX/threads"
+assert_eq "a closing reply that @-mentions someone hands the thread to them" "reply_needed" "$(state)"
+threads '[[false, "author", "Fixed in abc1234: @acme/api and foo@example.com now agree."]]' >"$FX/threads"
+assert_eq "package scopes and email addresses aren't mentions" "resolve_needed" "$(state)"
 threads '[[false, "me", "Fixed in abc1234."], [false, "author", "Fixed in abc1234."]]' >"$FX/threads"
 assert_eq "only the author's closing replies count as answered" \
   "waiting|$ALL_DONE|  open_threads: 2|  changes_requested: none|  answered_threads: 1|  mergeable: MERGEABLE|exit=0" "$(run)"

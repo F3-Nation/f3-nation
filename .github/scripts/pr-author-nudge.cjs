@@ -439,15 +439,19 @@ function decide(facts, now) {
 
 /**
  * Whether a review-thread reply closes its thread, leaving only resolving it:
- * it asks nothing (no `?`) and either opens with `Accepted`, `Suggested
- * change not used`, `Not changed`, `Not changing` or `Fixed in`, or ends with
- * `Fixed in <sha>` (a closing `_written by …_` signature aside). These are the
+ * it asks nothing (no `?`, and no @-mention, which is how address-pr-comments
+ * hands a fix it isn't sure of back to a reviewer) and either opens with
+ * `Accepted`, `Suggested change not used`, `Not changed`, `Not changing` or
+ * `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_`
+ * signature aside). These are the
  * shapes address-pr-comments' replies take, and the ones scripts/pr-triage.sh
  * and review-pr's review-watch.sh count.
  */
 function closesThread(body) {
   const text = body ?? "";
   if (text.includes("?")) return false;
+  if (/(^|[\s(])@[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9/-])/.test(text))
+    return false;
   return (
     /^\s*(\*\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\b/i.test(
       text,

@@ -34,10 +34,12 @@
 #   idle          --wait gave up: nothing changed on the PR for --idle seconds
 #   timeout       --wait reached --timeout before anything else
 #
-# A comment closes its thread when it asks nothing (has no `?`) and either opens
-# with `Accepted`, `Suggested change not used`, `Not changed`, `Not changing` or
-# `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_`
-# signature aside), the shapes address-pr-comments' replies take.
+# A comment closes its thread when it asks nothing (has no `?`, and @-mentions
+# nobody, which is how address-pr-comments hands a fix it isn't sure of back to
+# a reviewer) and either opens with `Accepted`, `Suggested change not used`,
+# `Not changed`, `Not changing` or `Fixed in`, or ends with `Fixed in <sha>` (a
+# closing `_written by …_` signature aside), the shapes address-pr-comments'
+# replies take.
 #
 # Details: `head:` the head commit, `updated_at:` the PR's last update,
 # `ready_at:` when the PR was last marked ready (its creation time if it never
@@ -298,6 +300,7 @@ read_state() {
     --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
       | .comments.nodes[0] | (.body // "") as $b | {login: (.author.login // "ghost"),
         closing: (($b | test("\\?") | not)
+          and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9/-])") | not)
           and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
             or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}')" || return 1
   last="$(jq -sc '.' <<<"$threads")" || return 1
