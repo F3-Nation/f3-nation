@@ -394,7 +394,7 @@ class EventTypeOptionalFieldsTest(unittest.TestCase):
         region_record.org_id = 7
 
         handle_event_type_add(
-            _submission_body(name="  Bootcamp", category="first_f"), MagicMock(), MagicMock(), {}, region_record
+            _submission_body(name="  Bootcamp  ", category="first_f"), MagicMock(), MagicMock(), {}, region_record
         )
 
         mock_build_service.return_value.create_org_specific_type.assert_called_once_with("Bootcamp", "Bo", "first_f", 7)

@@ -150,9 +150,9 @@ def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context
     edit_event_type_id = safe_convert(metadata.get("edit_event_type_id"), int)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
-    # The form marks name and category required, so Slack blocks an empty submit; this
-    # catches anything that gets past it (an older open modal, a cleared field) and says
-    # what's missing instead of dropping the submission without a word.
+    # The form marks name and category required, but a name of only spaces is empty once
+    # trimmed above. Re-check before any API call and say what's missing rather than
+    # sending a blank name or saving nothing without a word.
     missing = [label for label, value in (("name", event_type_name), ("category", event_category)) if not value]
     if missing:
         verb = "is" if len(missing) == 1 else "are"
