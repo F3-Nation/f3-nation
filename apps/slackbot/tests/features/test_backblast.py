@@ -447,7 +447,6 @@ def test_new_unscheduled_backblast_saves_eligible_event_type(
     assert "eventInstanceId" not in fields
     assert (fields["eventTypeId"], fields["orgId"], fields["startDate"]) == (12, 20, "2026-10-05")
     assert fields["backblastTs"] is None
-    assert "locationId" not in fields
     _assert_no_direct_writes(db_manager)
     posting_context.capture_weather.assert_not_called()
     posting_context.client.chat_postMessage.assert_called_once()
@@ -1003,26 +1002,102 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
     )
 
 
-def test_a_failed_edit_save_reports_an_error_and_leaves_the_message(submission_body, posting_context, region_record):
-    posting_context.save.side_effect = F3ApiError(500, "boom")
+def test_a_refused_edit_says_the_message_shows_unsaved_changes(submission_body, posting_context, region_record):
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Location is not active"}))
 
     _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
 
     posting_context.client.chat_delete.assert_not_called()
     assert posting_context.client.chat_postMessage.call_args.kwargs["text"] == (
-        "Your backblast could not be saved. Please try again."
+        "Your backblast could not be saved: Location is not active. "
+        "The posted message shows your changes, but they were not saved. Please try again."
+    )
+
+
+@pytest.mark.parametrize("status", [0, 500, 502], ids=["no_answer", "server_error", "bad_gateway"])
+@pytest.mark.parametrize("edit", [False, True], ids=["new_post", "edit"])
+def test_an_unknown_save_outcome_keeps_the_post_and_warns_against_saving_twice(
+    submission_body, posting_context, region_record, status, edit
+):
+    posting_context.save.side_effect = F3ApiError(status, "timed out")
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
+
+    posting_context.client.chat_delete.assert_not_called()
+    assert posting_context.client.chat_postMessage.call_args.kwargs["text"] == (
+        "We couldn't confirm that your backblast was saved. "
+        "Check the event before trying again, so it isn't saved twice."
     )
 
 
 def test_a_failed_save_later_reports_an_error_and_sends_no_confirmation(
     submission_body, posting_context, region_record
 ):
-    posting_context.save.side_effect = F3ApiError(0, "Network error")
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Event instance not found"}))
 
     _post_scheduled_backblast(submission_body, posting_context, region_record, send="Save and send later")
 
     [message] = posting_context.client.chat_postMessage.call_args_list
-    assert message.kwargs["text"] == "Your backblast could not be saved. Please try again."
+    assert message.kwargs["text"] == "Your backblast could not be saved: Event instance not found. Please try again."
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["saved", "save_failed"])
+def test_email_goes_out_only_after_a_successful_save(submission_body, posting_context, region_record, saved):
+    region_record.email_enabled = 1
+    if not saved:
+        posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+
+    with (
+        patch("features.backblast.sendmail") as sendmail,
+        patch.dict(os.environ, {"PASSWORD_ENCRYPT_KEY": "unused"}),
+        patch("features.backblast.Fernet"),
+    ):
+        region_record.email_password = "secret"
+        region_record.postie_format = False
+        region_record.email_server = region_record.email_user = region_record.email_to = "unused"
+        region_record.email_server_port = 587
+        _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert sendmail.send.call_count == (1 if saved else 0)
+
+
+def test_an_edit_button_that_cannot_get_the_new_id_is_reported_and_the_post_is_logged(
+    region_record, submission_body, posting_context
+):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_SEND_OPTIONS][actions.BACKBLAST_SEND_OPTIONS]["selected_option"] = {"value": "Send now"}
+    posting_context.client.chat_postMessage.return_value = {
+        "channel": "C_TEST",
+        "ts": "999.000",
+        "message": {"blocks": [{}, {}]},
+    }
+    posting_context.client.chat_update.side_effect = RuntimeError("Slack is down")
+
+    with patch("features.backblast.post_bot_log") as bot_log:
+        handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    posting_context.save.assert_called_once()
+    posting_context.client.chat_delete.assert_not_called()
+    assert "its Edit button could not be set up" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
+    bot_log.assert_called_once()
+
+
+def test_unscheduled_save_later_keeps_the_chosen_location(region_record, submission_body, posting_context):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_LOCATION] = {
+        actions.BACKBLAST_LOCATION: {"type": "static_select", "selected_option": {"value": "8"}}
+    }
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    fields = _saved_fields(posting_context)
+    assert "eventInstanceId" not in fields
+    assert fields["locationId"] == 8
 
 
 def test_new_unscheduled_post_gets_its_saved_event_id_on_the_edit_button(
@@ -1085,7 +1160,8 @@ def test_a_failed_weather_call_posts_without_weather(monkeypatch):
 
     assert backblast.capture_backblast_weather(42, 7, logger) is None
     logger.warning.assert_called_once_with(
-        "slack.backblast.weather_capture_failed", extra={"json_fields": {"event_instance_id": 42, "status": 0}}
+        "slack.backblast.weather_capture_failed",
+        extra={"json_fields": {"event_instance_id": 42, "status": 0, "cause": None}},
     )
 
 
@@ -1095,7 +1171,7 @@ def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):
     monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
 
     assert backblast.save_backblast({"orgId": 20}) == {"eventInstanceId": 42, "meta": {}}
-    api.post.assert_called_once_with("/v1/event-instance/backblast", json={"orgId": 20})
+    api.post.assert_called_once_with("/v1/event-instance/backblast", json={"orgId": 20}, timeout_seconds=20.0)
 
 
 def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(region_record):

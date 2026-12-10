@@ -30,7 +30,8 @@ save, so the Slack app and any later app apply the same rules.
 - On the event instance: date, org, name, backblast text, its Slack blocks,
   the posted message's timestamp (null until posted), PAX and FNG counts,
   `meta`, and `is_active = true`. The location changes only when the save
-  sends one; "Save and send later" leaves it alone.
+  sends one: a post or edit sends it, and "Save and send later" sends it only
+  for a new (unscheduled) event.
 - The event type link is replaced by the one sent; with none sent it is left
   alone.
 - Actual (not planned) attendance is replaced as a whole. Each attendee gets
@@ -71,18 +72,23 @@ save, so the Slack app and any later app apply the same rules.
   inactive, THEN it is refused as not found; WHEN an attendee isn't an active
   user, or a location or event type the save adds is inactive or outside the
   event's region, or the event moves to an inactive org, THEN it is refused as
-  a bad request. A location or event type the event already has is not
-  re-checked.
+  a bad request. A location or event type the event already has, or the org
+  it is already under, is not re-checked unless the save moves the event to
+  another org.
 - **AC-6 — Weather keys:** GIVEN a save that sends `weather` or
   `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
   the API's, not the caller's.
 - **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
   channel, WHEN it saves, THEN the posted message's Edit button carries the new
   event's id.
-- **AC-8 — Slack, failure:** GIVEN the save fails after a new backblast was
-  posted, WHEN the API answers with an error, THEN the post is deleted and the
-  Q is told it wasn't saved (with the API's reason for a refusal); an edit that
-  fails leaves the message and tells the Q.
+- **AC-8 — Slack, refusal:** GIVEN the API refuses a save (a 4xx answer),
+  WHEN a new backblast was just posted, THEN the post is deleted and the Q is
+  told it wasn't saved, with the API's reason; WHEN it was an edit, THEN the
+  message keeps the edited text and the Q is told the changes weren't saved.
+- **AC-9 — Slack, unknown outcome:** GIVEN the API doesn't answer or answers
+  with a server error, WHEN the save may still have committed, THEN the post
+  stays and the Q is told to check the event before trying again, so it isn't
+  saved twice.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -113,14 +119,19 @@ edit a backblast stays in the Slack app, as
   attendance.
 - AC-4 with AC-7: an unscheduled backblast creates its event and the posted
   message can be edited.
-- AC-8: a failed save takes the new post down.
+- AC-8 and AC-9: a refused save takes the new post down, and a save with an
+  unknown outcome keeps it.
 
 ## 8. Observability
 
 - `api.event_instance.save_backblast_failed` (error): an unexpected database
-  failure during the save, with the event and org ids.
-- `slack.backblast.save_failed` (error): the API refused or failed the save,
-  with the event id and HTTP status.
+  failure during the save, with the event and org ids and the Postgres error
+  code and constraint (never the error's message, which holds the saved text).
+- `slack.backblast.save_refused` (warning): the API refused the save, with the
+  event id and HTTP status.
+- `slack.backblast.save_outcome_unknown` (error): the API didn't answer or
+  answered with a server error, with the event id, HTTP status (0 for no
+  answer) and the cause's type.
 - `slack.backblast.unsaved_post_delete_failed` (warning): the post of a failed
   save couldn't be deleted.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled

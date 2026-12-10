@@ -20,7 +20,9 @@ vi.mock("../lib/weather/capture", () => ({
   captureWeather: mockCaptureWeather,
 }));
 
-import { and, eq, schema } from "@acme/db";
+vi.mock("../logger", { spy: true });
+
+import { and, eq, schema, sql } from "@acme/db";
 import type { AttendanceType } from "@acme/shared/app/enums";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -32,6 +34,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
+import { logError } from "../logger";
 
 const CAPTURED = {
   status: "captured",
@@ -655,6 +658,116 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
+    it("saves an event whose own location, event type and org have since been closed", async () => {
+      const s = await scheduledSetup();
+      await db
+        .update(schema.locations)
+        .set({ isActive: false })
+        .where(eq(schema.locations.id, s.location.id));
+      await db
+        .update(schema.eventTypes)
+        .set({ isActive: false })
+        .where(eq(schema.eventTypes.id, s.oldType.id));
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, s.ao.id));
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, {
+          locationId: s.location.id,
+          eventTypeId: s.oldType.id,
+        }),
+      );
+
+      const row = await eventInstanceRow(s.event.id);
+      expect(row).toMatchObject({
+        backblast: "Backblast! Cold one",
+        locationId: s.location.id,
+        orgId: s.ao.id,
+      });
+      expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+    });
+
+    it("refuses creating an event under an AO of another region and creates nothing", async () => {
+      const s = await scheduledSetup();
+      const other = await createRegionWithAO();
+      await editorOf(other.region);
+
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, {
+            eventInstanceId: undefined,
+            eventTypeId: s.newType.id,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+      const events = await db
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.orgId, s.ao.id));
+      expect(events.map(({ id }) => id)).toEqual([s.event.id]);
+    });
+
+    it("answers CONFLICT when a referenced row disappears during the save", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+      // Stands in for a user deleted between the checks and the write: the
+      // attendance insert fails as a foreign-key violation would.
+      await db.execute(sql`
+        create or replace function test_backblast_fk_violation() returns trigger
+        language plpgsql as $$
+        begin
+          raise exception 'user is gone' using errcode = '23503';
+        end $$`);
+      await db.execute(
+        sql.raw(`create trigger test_backblast_fk_violation before insert on attendance
+          for each row when (new.event_instance_id = ${s.event.id})
+          execute function test_backblast_fk_violation()`),
+      );
+
+      try {
+        await expect(
+          createTestClient().eventInstance.saveBackblast(backblastInput(s)),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect((await eventInstanceRow(s.event.id)).backblast).toBeNull();
+      } finally {
+        await db.execute(
+          sql`drop trigger if exists test_backblast_fk_violation on attendance`,
+        );
+        await db.execute(
+          sql`drop function if exists test_backblast_fk_violation()`,
+        );
+      }
+    });
+
+    it("logs only ids and the Postgres code when the save fails unexpectedly", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+
+      // Postgres can't store a NUL character in jsonb, so the write fails
+      // inside the transaction.
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, { meta: { Notes: "bad\u0000value" } }),
+        ),
+      ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+
+      expect(logError).toHaveBeenCalledWith(
+        "api.event_instance.save_backblast_failed",
+        expect.objectContaining({
+          eventInstanceId: s.event.id,
+          orgId: s.ao.id,
+          pgCode: "22P05",
+        }),
+      );
+      // No error object: its message would carry the bound backblast text.
+      expect(vi.mocked(logError).mock.calls[0]?.length).toBe(2);
+      expect((await eventInstanceRow(s.event.id)).backblast).toBeNull();
+    });
+
     it("refuses an unscheduled backblast without an event type and creates nothing", async () => {
       const s = await scheduledSetup();
       await editorOf(s.region);
@@ -718,6 +831,38 @@ describe("Event Instance backblast procedures", () => {
         "Custom Field": "value",
         weather: { status: "unavailable" },
       });
+    });
+
+    it("stores the reading on an event whose meta is JSON null", async () => {
+      const s = await scheduledSetup();
+      await db.execute(
+        sql`update event_instances set meta = 'null'::jsonb where id = ${s.event.id}`,
+      );
+      mockCaptureWeather.mockResolvedValue(CAPTURED);
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.captureWeather({ id: s.event.id });
+
+      expect((await eventInstanceRow(s.event.id)).meta).toEqual({
+        weather: CAPTURED,
+      });
+    });
+
+    it("returns a stored reading even when the location sent can't be used", async () => {
+      const s = await scheduledSetup();
+      await db
+        .update(schema.eventInstances)
+        .set({ meta: { weather: CAPTURED } })
+        .where(eq(schema.eventInstances.id, s.event.id));
+      const closed = await createLocation(s.ao.id, { isActive: false });
+      await editorOf(s.region);
+
+      const result = await createTestClient().eventInstance.captureWeather({
+        id: s.event.id,
+        locationId: closed.id,
+      });
+
+      expect(result).toEqual({ weather: CAPTURED });
     });
 
     it("uses the location sent in place of the event's", async () => {

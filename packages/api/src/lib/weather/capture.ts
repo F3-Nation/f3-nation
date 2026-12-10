@@ -12,7 +12,7 @@
  */
 import { ORPCError } from "@orpc/server";
 
-import { logInfo, logWarn } from "../../logger";
+import { logError, logInfo, logWarn } from "../../logger";
 import { roundHalfUp } from "./gmi";
 
 const NWS_BASE_URL = "https://api.weather.gov";
@@ -253,7 +253,11 @@ interface Reply {
 }
 
 function parseJson(reply: Reply): unknown {
-  return JSON.parse(reply.body) as unknown;
+  try {
+    return JSON.parse(reply.body) as unknown;
+  } catch {
+    throw unexpected("the weather source's reply is not JSON");
+  }
 }
 
 function raiseForStatus(reply: Reply): void {
@@ -700,19 +704,30 @@ async function trySources(
         } else {
           logInfo("api.backblast.weather_source_failed", ctx);
         }
-      } else {
+      } else if (data) {
         // A malformed or changed response from an outside service must never
-        // stop a save. It is logged with the error because it points at a bug
-        // or an API change rather than a passing outage.
+        // stop a save. It is logged with the error because it points at an API
+        // change rather than a passing outage.
         answeredWithoutReading = false;
         logWarn("api.backblast.weather_source_failed", {
           ...context,
           source,
-          error_type:
-            data?.errorType ??
-            (error instanceof Error ? error.name : typeof error),
+          error_type: data.errorType,
           err: error,
         });
+      } else {
+        // Anything else is a bug in this module: reported as an error so it
+        // is noticed, while the save goes on without this source.
+        answeredWithoutReading = false;
+        logError(
+          "api.backblast.weather_source_failed",
+          {
+            ...context,
+            source,
+            error_type: error instanceof Error ? error.name : typeof error,
+          },
+          error,
+        );
       }
     }
   }
@@ -792,13 +807,16 @@ export async function captureWeather(input: {
       clearTimeout(handle);
     }
   } catch (error) {
-    // Only a bug in this module gets here; log it rather than fail the save.
-    logWarn("api.backblast.weather_source_failed", {
-      ...context,
-      source: "all",
-      error_type: error instanceof Error ? error.name : typeof error,
-      err: error,
-    });
+    // Only a bug in this module gets here; report it rather than fail the save.
+    logError(
+      "api.backblast.weather_source_failed",
+      {
+        ...context,
+        source: "all",
+        error_type: error instanceof Error ? error.name : typeof error,
+      },
+      error,
+    );
     return null;
   }
 }

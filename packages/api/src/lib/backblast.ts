@@ -7,7 +7,7 @@ import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { logError } from "../logger";
 import { requireEditorOnRescope } from "../require-editor-on-rescope";
 import type { Context } from "../shared";
-import { isForeignKeyViolationError } from "./user";
+import { getPgError, isForeignKeyViolationError } from "./user";
 import { captureWeather } from "./weather/capture";
 import { feelsLikeF, gloomMiseryIndex } from "./weather/gmi";
 
@@ -241,7 +241,8 @@ export async function saveBackblast(
   }
 
   // Only references the save adds are checked, so a location or event type
-  // closed after the event was scheduled doesn't block its backblast.
+  // closed after the event was scheduled doesn't block its backblast. A save
+  // that moves the event to another org checks both again.
   const checkLocation =
     input.locationId != null &&
     (existing?.orgId !== input.orgId ||
@@ -283,11 +284,21 @@ export async function saveBackblast(
         // Locked so a weather capture can't land between this read and the
         // write that keeps it.
         const [locked] = await tx
-          .select({ meta: schema.eventInstances.meta })
+          .select({
+            meta: schema.eventInstances.meta,
+            isActive: schema.eventInstances.isActive,
+          })
           .from(schema.eventInstances)
           .where(eq(schema.eventInstances.id, input.eventInstanceId))
           .for("update");
-        storedMeta = locked?.meta;
+        // Re-checked under the lock, so a delete that landed after the first
+        // check isn't undone by this save's `isActive: true`.
+        if (!locked?.isActive) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Event instance not found",
+          });
+        }
+        storedMeta = locked.meta;
       }
 
       const meta: Meta = { ...input.meta };
@@ -370,11 +381,15 @@ export async function saveBackblast(
           "A record the backblast refers to was removed while it was being saved",
       });
     }
-    logError(
-      "api.event_instance.save_backblast_failed",
-      { eventInstanceId: input.eventInstanceId ?? null, orgId: input.orgId },
-      error,
-    );
+    // The driver's error embeds the bound parameters (backblast text, names),
+    // so only the Postgres code and constraint are logged.
+    const pgError = getPgError(error);
+    logError("api.event_instance.save_backblast_failed", {
+      eventInstanceId: input.eventInstanceId ?? null,
+      orgId: input.orgId,
+      pgCode: pgError?.code ?? null,
+      constraint: pgError?.constraint_name ?? null,
+    });
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
       message: "Failed to save the backblast",
     });
@@ -417,6 +432,10 @@ export async function captureEventWeather(
     });
   }
 
+  if (hasFinalWeather(event.meta)) {
+    return (event.meta as Meta)[META_WEATHER] as Meta;
+  }
+
   const locationId = input.locationId ?? event.locationId;
   let location: { latitude: number | null; longitude: number | null } | null =
     null;
@@ -438,9 +457,6 @@ export async function captureEventWeather(
     }
   }
 
-  if (hasFinalWeather(event.meta)) {
-    return (event.meta as Meta)[META_WEATHER] as Meta;
-  }
   if (
     !event.startTime ||
     location?.latitude == null ||
@@ -463,7 +479,9 @@ export async function captureEventWeather(
   const [stored] = await ctx.db
     .update(schema.eventInstances)
     .set({
-      meta: sql`coalesce(${schema.eventInstances.meta}, '{}'::jsonb) || jsonb_build_object(${META_WEATHER}::text, ${JSON.stringify(weather)}::jsonb)`,
+      // A `meta` that isn't an object (SQL or JSON null) starts as an empty
+      // object, so the reading isn't appended to an array.
+      meta: sql`(case when jsonb_typeof(${schema.eventInstances.meta}) = 'object' then ${schema.eventInstances.meta} else '{}'::jsonb end) || jsonb_build_object(${META_WEATHER}::text, ${JSON.stringify(weather)}::jsonb)`,
     })
     .where(
       and(

@@ -72,6 +72,8 @@ RESERVED_META_KEYS = (META_WEATHER, META_GLOOM_MISERY_INDEX)
 SAVE_BACKBLAST_PATH = "/v1/event-instance/backblast"
 # The API waits up to 8 seconds for the weather sources; this leaves room for the rest of the call.
 WEATHER_TIMEOUT_SECONDS = 12.0
+# Longer than the client's default: a save that times out leaves its outcome unknown.
+SAVE_TIMEOUT_SECONDS = 20.0
 # Slack's maximum length for a section block's text.
 SLACK_SECTION_TEXT_LIMIT = 3000
 
@@ -844,7 +846,13 @@ def capture_backblast_weather(event_instance_id: int, location_id: int | None, l
     except F3ApiError as error:
         logger.warning(
             "slack.backblast.weather_capture_failed",
-            extra={"json_fields": {"event_instance_id": event_instance_id, "status": error.status_code}},
+            extra={
+                "json_fields": {
+                    "event_instance_id": event_instance_id,
+                    "status": error.status_code,
+                    "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                }
+            },
         )
         return None
     return safe_get(response, "weather")
@@ -855,49 +863,78 @@ def save_backblast(fields: dict) -> dict:
 
     Returns the API's `eventInstanceId` (created when `fields` has none) and the saved `meta`.
     """
-    return get_f3_api_client().post(SAVE_BACKBLAST_PATH, json=fields)
+    return get_f3_api_client().post(SAVE_BACKBLAST_PATH, json=fields, timeout_seconds=SAVE_TIMEOUT_SECONDS)
 
 
-def _save_failed_message(error: F3ApiError, post_removed: bool) -> str:
-    """What the user is told when the API refused or failed the save."""
-    reason = ""
-    if 400 <= error.status_code < 500:
-        try:
-            reason = str(json.loads(error.detail).get("message") or "")
-        except (ValueError, AttributeError):
-            reason = ""
-    reason = reason.rstrip(".")
+def _is_refusal(error: F3ApiError) -> bool:
+    """The API answered and refused the save, so nothing was written.
+
+    No answer (status 0) or a server error leaves the outcome unknown: the save may
+    have committed.
+    """
+    return 400 <= error.status_code < 500
+
+
+def _save_failed_message(error: F3ApiError, outcome: str) -> str:
+    """What the user is told when a save didn't go through.
+
+    `outcome` is `removed` (a new post was taken down), `edited` (the message was
+    already updated) or `unposted` (nothing was posted).
+    """
+    if not _is_refusal(error):
+        return (
+            "We couldn't confirm that your backblast was saved. "
+            "Check the event before trying again, so it isn't saved twice."
+        )
+    try:
+        reason = str(json.loads(error.detail).get("message") or "").rstrip(".")
+    except (ValueError, AttributeError):
+        reason = ""
     message = f"Your backblast could not be saved: {reason}." if reason else "Your backblast could not be saved."
-    if post_removed:
+    if outcome == "removed":
         message += " It has been removed from Slack."
+    elif outcome == "edited":
+        message += " The posted message shows your changes, but they were not saved."
     return message + " Please try again."
 
 
-def _save_or_report(fields: dict, body: dict, client: WebClient, logger: Logger, posted: dict | None) -> dict | None:
+def _save_or_report(
+    fields: dict, body: dict, client: WebClient, logger: Logger, posted: dict | None, edited: bool = False
+) -> dict | None:
     """Save the backblast, or tell the user it wasn't saved and return None.
 
-    `posted` is a message this submission just posted. A failed save deletes it, so
-    Slack never shows a backblast that isn't stored.
+    `posted` is a message this submission just posted. When the API refuses the save,
+    that post is deleted, so Slack doesn't show a new backblast that isn't stored. When
+    the outcome is unknown (no answer, or a server error) the post stays, since the
+    save may have committed. `edited` says an existing message was already updated.
     """
     try:
         return save_backblast(fields)
     except F3ApiError as error:
-        logger.error(
-            "slack.backblast.save_failed",
-            extra={"json_fields": {"event_instance_id": fields.get("eventInstanceId"), "status": error.status_code}},
+        refused = _is_refusal(error)
+        log = logger.warning if refused else logger.error
+        log(
+            "slack.backblast.save_refused" if refused else "slack.backblast.save_outcome_unknown",
+            extra={
+                "json_fields": {
+                    "event_instance_id": fields.get("eventInstanceId"),
+                    "status": error.status_code,
+                    "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                }
+            },
         )
-        post_removed = False
-        if posted and posted.get("channel") and posted.get("ts"):
+        outcome = "edited" if edited else "unposted"
+        if refused and posted and posted.get("channel") and posted.get("ts"):
             try:
                 client.chat_delete(channel=posted["channel"], ts=posted["ts"])
-                post_removed = True
+                outcome = "removed"
             except Exception:
                 logger.warning(
                     "slack.backblast.unsaved_post_delete_failed",
                     extra={"json_fields": {"event_instance_id": fields.get("eventInstanceId")}},
                     exc_info=True,
                 )
-        send_error_response(body=body, client=client, error=_save_failed_message(error, post_removed))
+        send_error_response(body=body, client=client, error=_save_failed_message(error, outcome))
         return None
 
 
@@ -1206,6 +1243,8 @@ COUNT: {count}
                 "backblast": backblast_parsed,
                 "backblastRich": [msg_block.as_form_field(), moleskin],
                 "backblastTs": None,  # Not posted yet
+                # A new event gets the chosen location; an existing one keeps its own.
+                **({} if event_instance_id else {"locationId": location_id}),
             },
             body,
             client,
@@ -1326,6 +1365,7 @@ COUNT: {count}
         client,
         logger,
         posted=res if create_or_edit == "create" else None,
+        edited=create_or_edit == "edit",
     )
     if saved is None:
         return

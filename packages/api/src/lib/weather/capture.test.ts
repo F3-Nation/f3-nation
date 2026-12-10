@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { logInfo, logWarn } = vi.hoisted(() => ({
+const { logError, logInfo, logWarn } = vi.hoisted(() => ({
+  logError: vi.fn(),
   logInfo: vi.fn(),
   logWarn: vi.fn(),
 }));
 
-vi.mock("../../logger", () => ({ logInfo, logWarn }));
+vi.mock("../../logger", () => ({ logError, logInfo, logWarn }));
 
 import { captureWeather } from "./capture";
 
@@ -818,7 +819,7 @@ describe("captureWeather fallback and retry rules", () => {
     });
     expect(lineFor("nws")).toMatchObject({
       level: "warn",
-      ctx: { error_type: "SyntaxError" },
+      ctx: { error_type: "UnexpectedResponse" },
     });
   });
 

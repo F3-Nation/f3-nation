@@ -1167,7 +1167,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Capture an event's weather",
       description:
-        "Returns the event's stored weather reading, or looks one up once (National Weather Service, falling back to Open-Meteo) at its location and start time and stores it in `meta.weather`. A stored reading is never replaced. Returns null, storing nothing, when the event has no start time, the location has no coordinates, the workout hasn't started, or no weather source answered; a later call tries again. Waits at most 8 seconds for the weather sources.",
+        "Returns the event's stored weather reading, or looks one up once (National Weather Service, falling back to Open-Meteo) at its location and start time and stores it in `meta.weather`. A stored reading is never replaced. Returns null, storing nothing, when there is nothing to store yet: the event has no location or start time (or an invalid one), the location has no coordinates, the workout hasn't started, or a weather source failed without answering and no other source had a reading. A later call tries again. Waits at most 8 seconds for the weather sources.",
     })
     .output(
       z.object({

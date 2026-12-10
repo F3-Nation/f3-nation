@@ -146,11 +146,14 @@ event's org, like the backblast save; the Slack app calls it with its own API
 key. Which Slack users may trigger it follows whoever may already save the
 backblast or the region's settings.
 
-| Action                           | Allowed                                                                               | Explicitly denied                                 |
-| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Trigger a weather capture        | Anyone allowed to post or edit the backblast (as editing locks and roles allow today) | Anyone the backblast's existing edit rules reject |
-| Change the "Add weather" setting | Users who can open Backblast & Preblast Settings                                      | Users without access to the region's settings     |
-| Overwrite a stored reading       | Nobody: a stored reading is never replaced                                            | Everyone, including admins and API callers        |
+| Action                           | Allowed                                                                                  | Explicitly denied                                 |
+| -------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Trigger a weather capture        | Anyone allowed to post or edit the backblast (as editing locks and roles allow today)    | Anyone the backblast's existing edit rules reject |
+| Change the "Add weather" setting | Users who can open Backblast & Preblast Settings                                         | Users without access to the region's settings     |
+| Overwrite a stored reading       | Nobody through a backblast save or a weather capture: a stored reading is never replaced | Everyone, including admins, on those two paths    |
+
+`eventInstance.crupdate`, the general event update, still writes `meta` as a
+whole, so a caller that sends `meta` there can replace or drop the reading.
 
 ## 6. Out of scope / non-goals
 

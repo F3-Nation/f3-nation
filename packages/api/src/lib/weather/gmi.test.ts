@@ -40,10 +40,12 @@ describe("feelsLikeF", () => {
     expect(feelsLikeF(captured)).toBe(28);
   });
 
-  it.each([[null], [{ status: "unavailable" }], [{ status: "pending" }]])(
-    "is null without a captured reading (%j)",
-    (record) => {
-      expect(feelsLikeF(record)).toBeNull();
-    },
-  );
+  it.each([
+    [null],
+    [{ status: "unavailable" }],
+    [{ status: "pending" }],
+    [{ status: "captured", temperature_f: "28" }],
+  ])("is null without a captured reading (%j)", (record) => {
+    expect(feelsLikeF(record)).toBeNull();
+  });
 });
