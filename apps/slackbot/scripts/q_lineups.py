@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+from http.client import IncompleteRead
 from logging import Logger
 from urllib.error import URLError
 
@@ -274,8 +275,15 @@ HEADER_BLOCKS: List[BaseBlock] = [
 
 
 def _is_transport_error(error: BaseException) -> bool:
-    """A timeout or a dropped connection. A second send can still deliver the lineup."""
-    return isinstance(error, (TimeoutError, ConnectionError, URLError, requests.Timeout, requests.ConnectionError))
+    """A timeout, a dropped connection, or a reply that arrived cut off.
+
+    An update can be tried again, because it targets a message that already exists. A new post
+    cannot: the first try may already be in the channel.
+    """
+    return isinstance(
+        error,
+        (TimeoutError, ConnectionError, URLError, IncompleteRead, requests.Timeout, requests.ConnectionError),
+    )
 
 
 def send_q_lineup_message(
@@ -288,14 +296,15 @@ def send_q_lineup_message(
     update_ts: str = None,
 ) -> bool:
     """
-    Post the lineup, or update the existing message. Returns False when Slack still refuses, or a timeout
-    or dropped connection still fails, after one retry. Those failures are logged with the team and org ids.
-    Returns True when the message was sent, when the workspace has no installation, or when it has no lineup
-    channel.
+    Post the lineup, or update the existing message. Returns False when Slack still refuses after one
+    retry, when a new post's reply is lost, or when an update's reply is still lost after one retry.
+    Those failures are logged with the team and org ids. Returns True when the message was sent, when
+    the workspace has no installation, or when it has no lineup channel.
 
-    A Slack refusal is retried after joining the channel. A timeout or connection error is retried without
-    joining. Any other error raises, so a database error cannot post the lineup twice. A failed write of the
-    new message's ts is logged and does not post again.
+    A Slack refusal is retried after joining the channel. A timeout, dropped connection, or cut-off reply
+    is retried only when updating a message that already exists. A new post is not sent again: the first
+    try may already be in the channel. Any other error raises, so a database error cannot post the lineup
+    twice. A failed write of the new message's ts is logged and does not post again.
     """
     calendar_button_block = ActionsBlock(
         elements=[
@@ -314,7 +323,9 @@ def send_q_lineup_message(
         metadata.event_payload["week_start"] = week_start.strftime("%y-%m-%d")
         metadata.event_payload["week_end"] = week_end.strftime("%y-%m-%d")
     try:
-        slack_client = slack_client_for_team(slack_settings.team_id)
+        # The SDK retries a lost connection by sending the request again. For a new lineup that
+        # second send is a second message, so this client does not retry on its own.
+        slack_client = slack_client_for_team(slack_settings.team_id, retry_handlers=[])
     except Exception as e:
         # Re-raised so the scheduled run records the workspace as failed; a missing installation
         # (None) is not an error and is skipped below.
@@ -336,10 +347,11 @@ def send_q_lineup_message(
         else:
             channel_id = None
         posted_ts = None
+        updating = bool(update_channel_id and update_ts)
         for attempt in range(2):
             try:
                 if channel_id:
-                    if update_channel_id and update_ts:
+                    if updating:
                         # Update the existing message
                         slack_client.chat_update(
                             channel=channel_id,
@@ -358,12 +370,23 @@ def send_q_lineup_message(
                         posted_ts = resp["ts"]
                 break  # successfully sent, break out of retry loop
             except Exception as e:
-                # Slack refusals and transport errors are retried once. Anything else raises: a resend
-                # after a database error can post the lineup twice.
+                # Slack refusals are retried once. A lost reply is retried only for an update.
+                # Anything else raises: a resend after a database error can post the lineup twice.
                 context = {"team_id": slack_settings.team_id, "org_id": org.id}
                 slack_refusal = isinstance(e, SlackApiError)
-                if not slack_refusal and not _is_transport_error(e):
+                transport = _is_transport_error(e)
+                if not slack_refusal and not transport:
                     raise
+                # A lost reply does not prove a new post was rejected. Sending it again can leave
+                # two lineups in the channel, and only the second timestamp would be saved.
+                if transport and not updating:
+                    log_error_event(
+                        logging.getLogger(__name__),
+                        "slack.q_lineups.send_failed",
+                        e,
+                        **context,
+                    )
+                    return False
                 if channel_id and attempt == 0:
                     log_error_event(
                         logging.getLogger(__name__),
@@ -376,8 +399,9 @@ def send_q_lineup_message(
                         try:
                             slack_client.conversations_join(channel=channel_id)
                         except SlackApiError as join_error:
-                            # The bot can't join (a private or archived channel), so a resend would fail
-                            # the same way. Slack's error code and the channel tell the admin to invite it.
+                            # The bot can't join (e.g. a private or archived channel), so a resend would fail the
+                            # same way. The log keeps Slack's error code and the channel so an operator can tell
+                            # which channel needs the bot invited or a different lineup channel.
                             log_error_event(
                                 logging.getLogger(__name__),
                                 "slack.q_lineups.send_failed",

@@ -43,7 +43,7 @@ def test_posting_a_lineup_keeps_meta_changes_made_after_the_job_read_the_org(iso
         )
     slack = MagicMock()
     slack.chat_postMessage.return_value = {"ts": "1700000000.000100"}
-    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id: slack)
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id, **_kwargs: slack)
 
     q_lineups.send_q_lineup_message(stale_org, [], SlackSettings(team_id=TEAM_ID, send_q_lineups_method="yes_per_ao"))
 
