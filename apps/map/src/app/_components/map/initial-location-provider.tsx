@@ -16,6 +16,7 @@ import {
   DEFAULT_ZOOM,
   USER_LOCATION_ZOOM,
 } from "@acme/shared/app/constants";
+import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 
 import { getQueryData, orpc, useQuery } from "~/orpc/react";
@@ -180,16 +181,22 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
       return;
     }
 
-    // A retryable error is not a miss. Jumping to GPS would mark the map
-    // moved, and the recovered location could not take the camera back.
-    // Still loading is the same: leave the shared link in control.
-    if (lookupFailed || lookedUpLocation === undefined) return;
+    // Still waiting on the request. An outage is retried by the banner, so
+    // the link keeps the camera until a location comes back. Jumping to GPS
+    // would mark the map moved and that recovery could not take it back.
+    // A rate limit is not retried; holding the camera would leave the map
+    // on the remembered city.
+    if (!lookupFailed && lookedUpLocation === undefined) return;
+    if (lookupFailed && isApiUnavailableError(lookupError)) return;
 
-    // Confirmed miss: the request succeeded and the location is gone, so it
-    // will not start returning one. Hand the camera to the GPS first jump.
-    // If GPS resolved while the lookup was in flight, it already stood down,
-    // so make that jump here.
-    hasCenteredOnLookedUpLocation.current = true;
+    // Confirmed miss, or an exhausted error nothing retries. Hand the camera
+    // to the GPS first jump. A miss will not start returning a location, so
+    // it is final. A rate limit is not: a later success can still center if
+    // the visitor has not moved. If GPS resolved while the lookup was in
+    // flight, it already stood down, so make that jump here.
+    if (!lookupFailed) {
+      hasCenteredOnLookedUpLocation.current = true;
+    }
     mapStore.setState({ didSetQueryParamLocation: false });
     const gps = mapStore.get("userGpsLocation");
     if (gps) {
@@ -200,7 +207,7 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
         options: { onlyIfNotMovedMap: true },
       });
     }
-  }, [initialLocation, lookedUpLocation, lookupFailed, map]);
+  }, [initialLocation, lookedUpLocation, lookupError, lookupFailed, map]);
 
   return (
     <InitialLocationContext.Provider

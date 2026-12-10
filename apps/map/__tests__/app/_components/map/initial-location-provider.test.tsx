@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +26,7 @@ const h = vi.hoisted(() => ({
   locationWorkout: undefined as
     { location: { lat: number; lon: number } | null } | undefined,
   lookupFailed: false,
+  lookupError: undefined as Error | undefined,
   queryOptions: [] as {
     input: { locationId: number };
     enabled: boolean;
@@ -67,6 +69,7 @@ vi.mock("~/orpc/react", () => ({
   useQuery: () => ({
     data: h.locationWorkout,
     isError: h.lookupFailed,
+    error: h.lookupError,
   }),
 }));
 
@@ -87,6 +90,7 @@ describe("InitialLocationProvider initial zoom", () => {
     h.eventsAndLocations = undefined;
     h.locationWorkout = undefined;
     h.lookupFailed = false;
+    h.lookupError = undefined;
     mapStore.setState({ zoom: 7 });
   });
 
@@ -157,6 +161,7 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
     h.lookupFailed = false;
+    h.lookupError = undefined;
     h.useRealSetView = false;
     mapStore.setState({
       center: WICHITA,
@@ -256,6 +261,9 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     // GPS denied: nothing else moves the map during the outage. The link
     // stays in control so a later success can still center.
     h.lookupFailed = true;
+    h.lookupError = Object.assign(new Error("timed out"), {
+      name: "TimeoutError",
+    });
     const view = renderProvider(SHARED_STANDALONE_LINK);
     mapReady();
 
@@ -373,6 +381,7 @@ describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
     h.lookupFailed = false;
+    h.lookupError = undefined;
     mapStore.setState({
       center: WICHITA,
       zoom: 7,
@@ -423,6 +432,9 @@ describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
 
   it("does not let a failed lookup jump to GPS before the location recovers", () => {
     h.lookupFailed = true;
+    h.lookupError = Object.assign(new Error("timed out"), {
+      name: "TimeoutError",
+    });
     mapStore.setState({
       userGpsLocation: { latitude: 36.2, longitude: -81.66 },
     });
@@ -445,6 +457,40 @@ describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
       lat: CHARLESTON.lat,
       lng: CHARLESTON.lon,
     });
+  });
+
+  it("hands an exhausted rate limit to a GPS fix already in hand", () => {
+    h.lookupFailed = true;
+    h.lookupError = new ORPCError("TOO_MANY_REQUESTS", { status: 429 });
+    mapStore.setState({
+      userGpsLocation: { latitude: 36.2, longitude: -81.66 },
+    });
+    const map = fakeMap();
+    renderProvider(SHARED_STANDALONE_LINK);
+    act(() => {
+      mapStore.setState({ map: map as unknown as google.maps.Map });
+    });
+
+    expect(map.setCenter).toHaveBeenCalledTimes(1);
+    expect(map.setCenter).toHaveBeenCalledWith({ lat: 36.2, lng: -81.66 });
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
+  });
+
+  it("does not let a rate limit override a map the visitor already moved", () => {
+    h.lookupFailed = true;
+    h.lookupError = new ORPCError("TOO_MANY_REQUESTS", { status: 429 });
+    mapStore.setState({
+      userGpsLocation: { latitude: 36.2, longitude: -81.66 },
+      hasMovedMap: true,
+    });
+    const map = fakeMap();
+    renderProvider(SHARED_STANDALONE_LINK);
+    act(() => {
+      mapStore.setState({ map: map as unknown as google.maps.Map });
+    });
+
+    expect(map.setCenter).not.toHaveBeenCalled();
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
   });
 
   it("doesn't pull the map back once the visitor has moved it", () => {
