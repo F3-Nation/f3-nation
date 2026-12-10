@@ -16,8 +16,9 @@ the PR's current head, or the PR is merged or closed, or it stops for the review
 
 A Renovate dependency bump gets the local test only. A code review has little to say about it;
 whether the app still builds and works is the question, so the run skips the bots and the inline
-review (see [Renovate PRs](#renovate-prs)). A Release Please PR isn't reviewed at all: its
-changes were reviewed in their own PRs.
+review (see [Renovate PRs](#renovate-prs)). A Release Please PR isn't reviewed at all: it holds
+generated release changes (changelogs, version bumps and a refreshed `uv.lock`) for work
+reviewed in its own PRs.
 
 The reviewer decides by starting the run: everything the two skills post on the PR is approved
 by that. The run asks the reviewer only for what an agent can't do in their place (see
@@ -90,8 +91,9 @@ costs tokens, and report every failure in one message, then stop.
    - the PR isn't `OPEN`;
    - `author.login` is `ME`: this skill reviews other people's PRs. For your own, use
      [`deliver-issue`](../deliver-issue/SKILL.md) `--pr`;
-   - `author.login` is `app/f3-nation-release-please`: a Release Please PR holds only changelog
-     entries and version bumps for changes already reviewed in their own PRs, and its head moves
+   - `author.login` is `app/f3-nation-release-please`: a Release Please PR holds only generated
+     release changes (changelog entries, version bumps and a refreshed `uv.lock`) for work
+     already reviewed in its own PRs, and its head moves
      with every merge to `main`, so the run would never settle. Once it merges, the
      [`release`](../release/SKILL.md) skill writes its Staging test plan and release plan;
    - the PR is a draft: the bots and the review wait until its author marks it ready. Run again
