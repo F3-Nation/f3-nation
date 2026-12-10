@@ -368,6 +368,57 @@ def test_lineup_send_does_not_let_the_sdk_retry_a_lost_reply(monkeypatch):
     assert seen["kwargs"]["retry_handlers"] == []
 
 
+def _lineup_against_the_real_slack_client(monkeypatch, bodies):
+    """`send_q_lineup_message` with the pinned SDK, whose HTTP call returns `bodies` in order."""
+    from slack_sdk import WebClient
+
+    calls = []
+    remaining = iter(bodies)
+
+    def fake_http(self, url, req):
+        calls.append(url)
+        return {"status": 200, "headers": {}, "body": next(remaining)}
+
+    monkeypatch.setattr(WebClient, "_perform_urllib_http_request_internal", fake_http)
+
+    def client_for_team(team_id, **kwargs):
+        return WebClient(token="xoxb-synthetic-token", **kwargs)
+
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", client_for_team)
+    monkeypatch.setattr(q_lineups, "_record_lineup_ts", MagicMock())
+    org = SimpleNamespace(id=21, name="Region", meta={})
+    settings = SlackSettings(team_id="T123", send_q_lineups_method="yes_for_all", send_q_lineups_channel="C123")
+    return calls, org, settings
+
+
+@pytest.mark.parametrize("body", ['{"ok":true,"ts":', "<html>not json"])
+def test_malformed_http_200_does_not_post_a_second_lineup(monkeypatch, caplog, capsys, body):
+    """Reading a garbled HTTP 200 as a refusal, then joining and posting again, leaves this red."""
+    calls, org, settings = _lineup_against_the_real_slack_client(monkeypatch, [body, '{"ok":true,"ts":"1.2"}'])
+
+    assert q_lineups.send_q_lineup_message(org, [], settings) is False
+
+    log_privacy.assert_private(caplog, capsys)
+    assert calls == ["https://slack.com/api/chat.postMessage"]
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert failed.json_fields["slack_error"] == "unclassified"
+    assert (failed.json_fields["team_id"], failed.json_fields["org_id"]) == ("T123", 21)
+    assert not log_privacy.error_events(caplog, "slack.q_lineups.send_failed_retrying")
+
+
+def test_malformed_http_200_on_an_update_is_retried_once(monkeypatch, caplog, capsys):
+    """An update still targets the same message, so one retry after a garbled reply can finish it."""
+    calls, org, settings = _lineup_against_the_real_slack_client(monkeypatch, ['{"ok":true,"ts":', '{"ok":true}'])
+
+    assert (
+        q_lineups.send_q_lineup_message(org, [], settings, update_channel_id="C123", update_ts="1700000000.000100")
+        is True
+    )
+
+    log_privacy.assert_private(caplog, capsys)
+    assert calls == ["https://slack.com/api/chat.update", "https://slack.com/api/chat.update"]
+
+
 @pytest.fixture
 def unjoinable_lineup_signup(monkeypatch):
     """A lineup signup whose refresh hits a channel the bot can't join; returns (client, create_record, click)."""

@@ -286,6 +286,25 @@ def _is_transport_error(error: BaseException) -> bool:
     )
 
 
+# The SDK builds this when an HTTP 200 body is not JSON. It is not one of Slack's short error codes.
+_NON_JSON_SLACK_REPLY = "Received a response in a non-JSON format:"
+
+
+def _is_non_json_slack_reply(error: BaseException) -> bool:
+    """A SlackApiError for a body the SDK could not read.
+
+    Slack may already have stored the message. Joining the channel and posting again can leave
+    two lineups, so this is an unknown delivery, not a confirmed refusal.
+    """
+    if not isinstance(error, SlackApiError):
+        return False
+    try:
+        code = error.response.get("error")
+    except Exception:
+        return False
+    return isinstance(code, str) and code.startswith(_NON_JSON_SLACK_REPLY)
+
+
 def send_q_lineup_message(
     org: Org,
     blocks: List[dict],
@@ -301,10 +320,11 @@ def send_q_lineup_message(
     Those failures are logged with the team and org ids. Returns True when the message was sent, when
     the workspace has no installation, or when it has no lineup channel.
 
-    A Slack refusal is retried after joining the channel. A timeout, dropped connection, or cut-off reply
-    is retried only when updating a message that already exists. A new post is not sent again: the first
-    try may already be in the channel. Any other error raises, so a database error cannot post the lineup
-    twice. A failed write of the new message's ts is logged and does not post again.
+    A Slack refusal is retried after joining the channel. A timeout, dropped connection, cut-off reply,
+    or a reply that is not JSON is retried only when updating a message that already exists. A new post
+    is not sent again: the first try may already be in the channel. Any other error raises, so a database
+    error cannot post the lineup twice. A failed write of the new message's ts is logged and does not
+    post again.
     """
     calendar_button_block = ActionsBlock(
         elements=[
@@ -370,16 +390,16 @@ def send_q_lineup_message(
                         posted_ts = resp["ts"]
                 break  # successfully sent, break out of retry loop
             except Exception as e:
-                # Slack refusals are retried once. A lost reply is retried only for an update.
-                # Anything else raises: a resend after a database error can post the lineup twice.
+                # Slack refusals are retried once. A lost or unreadable reply is retried only for an
+                # update. Anything else raises: a resend after a database error can post the lineup twice.
                 context = {"team_id": slack_settings.team_id, "org_id": org.id}
-                slack_refusal = isinstance(e, SlackApiError)
-                transport = _is_transport_error(e)
-                if not slack_refusal and not transport:
+                ambiguous = _is_transport_error(e) or _is_non_json_slack_reply(e)
+                slack_refusal = isinstance(e, SlackApiError) and not ambiguous
+                if not slack_refusal and not ambiguous:
                     raise
-                # A lost reply does not prove a new post was rejected. Sending it again can leave
-                # two lineups in the channel, and only the second timestamp would be saved.
-                if transport and not updating:
+                # A lost or unreadable reply does not prove a new post was rejected. Sending it again
+                # can leave two lineups in the channel, and only the second timestamp would be saved.
+                if ambiguous and not updating:
                     log_error_event(
                         logging.getLogger(__name__),
                         "slack.q_lineups.send_failed",
