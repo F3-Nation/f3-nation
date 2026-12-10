@@ -444,6 +444,20 @@ type OverridableInstanceField = (typeof OVERRIDABLE_INSTANCE_FIELDS)[number];
 const isOverridableField = (field: string): field is OverridableInstanceField =>
   (OVERRIDABLE_INSTANCE_FIELDS as readonly string[]).includes(field);
 
+/** The series fields a non-structural edit can carry to its future dates. */
+export type InstanceSyncField =
+  | "locationId"
+  | "startTime"
+  | "endTime"
+  | "isPrivate"
+  | "meta"
+  | "description"
+  | "highlight"
+  | "name"
+  | "orgId"
+  | "eventTypeIds"
+  | "eventTagIds";
+
 /**
  * Update future event instances with non-structural changes from series
  */
@@ -458,19 +472,12 @@ export async function updateFutureInstances(
      * from these.
      */
     previous?: Pick<SeriesData, OverridableInstanceField>;
-    fields?: (
-      | "locationId"
-      | "startTime"
-      | "endTime"
-      | "isPrivate"
-      | "meta"
-      | "description"
-      | "highlight"
-      | "name"
-      | "orgId"
-      | "eventTypeIds"
-      | "eventTagIds"
-    )[];
+    /**
+     * Write only these fields (see changedInstanceFields). Given a list, a
+     * closed date keeps its event types and tags. Omitted, every field is
+     * written and every date gets the series' types and tags.
+     */
+    fields?: InstanceSyncField[];
   },
 ): Promise<number> {
   return db.transaction((tx) =>
@@ -516,8 +523,8 @@ async function updateFutureInstancesInTransaction(
         .map(({ id }) => id)
     : instanceIds;
 
-  // Status-transition detail synchronization only writes fields that actually
-  // changed on the series, preserving per-instance overrides for everything else.
+  // With a field list, only the fields that changed on the series are
+  // written, so a date keeps its own value for everything else.
   const fields = options?.fields;
   const shouldUpdate = (field: NonNullable<typeof fields>[number]) =>
     fields === undefined || fields.includes(field);
@@ -710,16 +717,61 @@ export async function loadSeriesSnapshot(
   };
 }
 
-const sameIds = (a: number[], b: number[]) =>
-  a.length === b.length && a.every((id, i) => id === b[i]);
+const sortedIds = (ids: number[]) => [...ids].sort((a, b) => a - b);
+const sameIds = (a: number[], b: number[]) => {
+  const left = sortedIds(a);
+  const right = sortedIds(b);
+  return left.length === right.length && left.every((id, i) => id === right[i]);
+};
+
+/**
+ * The fields of a series that differ between two snapshots of it, in the form
+ * updateFutureInstances takes, so a series edit writes only what it changed
+ * to the series' future dates. Event type and tag ids are compared as sets.
+ * A change to either start or end time lists both, so a date never gets half
+ * of the series' new time.
+ */
+export function changedInstanceFields(
+  before: SeriesSnapshot,
+  after: SeriesSnapshot,
+): InstanceSyncField[] {
+  const fields: InstanceSyncField[] = [];
+  // Start and end time travel as a pair: writing one alone onto a date whose
+  // time drifted could leave it ending before it starts.
+  if (
+    before.startTime !== after.startTime ||
+    before.endTime !== after.endTime
+  ) {
+    fields.push("startTime", "endTime");
+  }
+  fields.push(
+    ...(
+      [
+        "locationId",
+        "description",
+        "name",
+        "orgId",
+        "isPrivate",
+        "highlight",
+      ] as const
+    ).filter((field) => before[field] !== after[field]),
+  );
+  if (!isDeepStrictEqual(before.meta, after.meta)) fields.push("meta");
+  if (!sameIds(before.eventTypeIds, after.eventTypeIds)) {
+    fields.push("eventTypeIds");
+  }
+  if (!sameIds(before.eventTagIds, after.eventTagIds)) {
+    fields.push("eventTagIds");
+  }
+  return fields;
+}
 
 /**
  * Bring a series' current and future instances in line with an edit written
  * outside event.crupdate, given the series as it was before the edit. A
  * schedule change regenerates the dates, as crupdate does. Any other change
- * writes only the fields that changed (unlike crupdate, which rewrites every
- * detail field), so a date with a series exception keeps its own value for
- * the overridable ones. A one-off that becomes a series gets dates from today
+ * writes only the fields that changed, as crupdate does, so a date with a
+ * series exception keeps its own value for the overridable ones. A one-off that becomes a series gets dates from today
  * or its start, whichever is later. An inactive series or a one-off event has
  * no schedule to follow and is left alone.
  */
@@ -740,28 +792,7 @@ export async function syncFutureInstancesAfterSeriesEdit(
     return;
   }
 
-  type Field = NonNullable<
-    NonNullable<Parameters<typeof updateFutureInstances>[3]>["fields"]
-  >[number];
-  const fields: Field[] = (
-    [
-      "locationId",
-      "startTime",
-      "endTime",
-      "description",
-      "name",
-      "orgId",
-      "isPrivate",
-      "highlight",
-    ] as const
-  ).filter((field) => before[field] !== after[field]);
-  if (!isDeepStrictEqual(before.meta, after.meta)) fields.push("meta");
-  if (!sameIds(before.eventTypeIds, after.eventTypeIds)) {
-    fields.push("eventTypeIds");
-  }
-  if (!sameIds(before.eventTagIds, after.eventTagIds)) {
-    fields.push("eventTagIds");
-  }
+  const fields = changedInstanceFields(before, after);
   if (fields.length === 0) return;
 
   await updateFutureInstances(db, after, undefined, {

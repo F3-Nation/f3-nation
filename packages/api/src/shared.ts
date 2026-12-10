@@ -50,9 +50,16 @@ type BaseContext = RequestHeadersPluginContext;
  * procedure in to delegated calls (an API key naming the acting F3 user,
  * ADR 0006); without it a request carrying the acting-user header is
  * refused. Never set it on API-key management or nation-admin procedures.
+ *
+ * `tier` is set by the two tiers that need no credential and never by a
+ * route: `"public"` on `publicProcedure`, `"publicRead"` on
+ * `publicReadProcedure`. Every other tier leaves it unset. Nothing reads it at
+ * runtime; apps/api's OpenAPI test uses it to check each endpoint's documented
+ * auth against the tier it was built on.
  */
 interface ProcedureMeta {
   actsForUser?: boolean;
+  tier?: "public" | "publicRead";
 }
 
 export interface Context extends BaseContext {
@@ -244,7 +251,25 @@ const withSessionAndDb = base.use(async ({ context, next, path }) => {
   );
 });
 
-export const publicProcedure = base;
+/**
+ * A middleware that does nothing at runtime and only sets the OpenAPI
+ * `security` of every operation built on the tier that uses it, so the API
+ * docs follow the tier: a procedure moved between tiers documents its auth
+ * correctly without a hand-kept path list in apps/api/src/docs.ts. Tiers that
+ * don't use it inherit the document-level requirement (a bearer token).
+ * `bearerAuth` is the security scheme name docs.ts declares. A route that
+ * sets its own `security` (through `.route({ spec })`) keeps it.
+ */
+const documentedSecurity = (security: Record<string, string[]>[]) =>
+  oo.spec(
+    os.$context<BaseContext>().middleware(({ next }) => next()),
+    (operation) => ({ ...operation, security: operation.security ?? security }),
+  );
+
+/** No credential is read: the docs show the operation needs no token. */
+export const publicProcedure = base
+  .use(documentedSecurity([]))
+  .meta({ tier: "public" });
 
 /**
  * No credential required — session is resolved if present (so a signed-in
@@ -256,8 +281,14 @@ export const publicProcedure = base;
  * caller; see the procedure-tier table in docs/AI_DEVELOPMENT_GUIDE.md before
  * adding an endpoint here. `protectedProcedure` remains the default for anything that
  * requires a real credential.
+ *
+ * The docs mark the bearer token optional (`[{}, { bearerAuth: [] }]`): the
+ * empty requirement means a call without one is accepted, and a key or
+ * session may widen what comes back.
  */
-export const publicReadProcedure = withSessionAndDb;
+export const publicReadProcedure = withSessionAndDb
+  .use(documentedSecurity([{}, { bearerAuth: [] }]))
+  .meta({ tier: "publicRead" });
 
 const hasBearerToken = (headers?: Headers | null): boolean => {
   const authHeader =

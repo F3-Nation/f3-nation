@@ -13,7 +13,6 @@ from google.cloud.logging_v2.handlers import StructuredLogHandler, setup_logging
 # from features import canvas
 from scripts import (
     auto_preblast_send,
-    award_achievements,
     backblast_reminders,
     calendar_images,
     f3versary_announcements,
@@ -160,12 +159,6 @@ def run_all_hourly_scripts(
             kotter_reports.send_kotter_reports(force=force, run_org_id=reporting_org_id)
         except Exception as e:
             log_job_failure("kotter_reports.send_kotter_reports", e)
-
-    print("Running achievements update")
-    try:
-        award_achievements.run()
-    except Exception as e:
-        log_job_failure("award_achievements.run", e)
 
     print("Notifying completion endpoint to update settings cache")
     try:
