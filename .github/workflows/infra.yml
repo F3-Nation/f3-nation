@@ -1,7 +1,9 @@
 name: Infra (OpenTofu)
 
-# Checks every OpenTofu root and module under infra/ on each PR, and runs a
-# daily drift plan of every root against live state.
+# Checks every OpenTofu root and module, under infra/ and each app's infra/
+# directory, on each PR, and runs a daily drift plan of every root against
+# live state. App stacks are applied by their release's deploy jobs
+# (_deploy-cloudrun.yml), not here.
 #
 # PR jobs get no cloud credentials: a tofu config can run commands (external
 # data sources, provisioners), so a credentialed plan of PR-branch code would
@@ -12,11 +14,13 @@ on:
   pull_request:
     paths:
       - "infra/**"
+      - "apps/*/infra/**"
       - ".github/workflows/infra.yml"
   push:
     branches: [main]
     paths:
       - "infra/**"
+      - "apps/*/infra/**"
       - ".github/workflows/infra.yml"
   schedule:
     # Daily, off the hour to dodge the scheduler's peak.
@@ -54,12 +58,13 @@ jobs:
           tofu_wrapper: false
 
       - name: Check formatting
-        run: tofu fmt -check -recursive -diff infra
+        shell: bash
+        run: tofu fmt -check -recursive -diff infra apps/*/infra
 
       # Validates every root and module, and runs each module's tests, with
       # -backend=false and no credentials.
       - name: Validate and test
-        run: bash infra/scripts/check.sh infra
+        run: bash infra/scripts/check.sh
 
   drift:
     # Forks inherit the schedule but have no credentials for F3's projects.
@@ -78,10 +83,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        root: [bootstrap]
+        # key names the root in the outputs and the drift issue. A released
+        # root is applied by its app's release, so drift-plan.sh plans it at
+        # the release its state records.
+        include:
+          - { key: bootstrap, dir: infra/bootstrap, released: false }
+          - { key: me_staging, dir: apps/me/infra/staging, released: true }
+          - {
+              key: me_production,
+              dir: apps/me/infra/production,
+              released: true,
+            }
     outputs:
       # One output per root: matrix jobs share outputs, so each writes its own key.
       bootstrap: ${{ steps.plan.outputs.bootstrap }}
+      me_staging: ${{ steps.plan.outputs.me_staging }}
+      me_production: ${{ steps.plan.outputs.me_production }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,32 +121,24 @@ jobs:
       # The untracked-API check lists APIs through gcloud.
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
-      # infra/scripts/drift-result.sh classifies the plan and writes the run
-      # summary. The repository is public, and so are run logs: tofu's own
-      # output goes to /dev/null, since plan text prints IAM members and
-      # attribute values.
+      # infra/scripts/drift-plan.sh plans the root, classifies the plan and
+      # writes the run summary. The repository is public, and so are run
+      # logs: it sends tofu's own output to /dev/null, since plan text prints
+      # IAM members and attribute values.
       - name: Plan
         id: plan
         shell: bash
         env:
-          ROOT: ${{ matrix.root }}
+          KEY: ${{ matrix.key }}
+          DIR: ${{ matrix.dir }}
+          RELEASED: ${{ matrix.released }}
         run: |
           set -uo pipefail
-          dir="infra/${ROOT}"
-          # The step's shell runs with errexit, so each exit code is captured
+          # The step's shell runs with errexit, so the exit code is captured
           # on the same line or bash would stop before recording a result.
-          log="${RUNNER_TEMP}/plan.json"
-          code=0
-          if tofu -chdir="${dir}" init -input=false -lockfile=readonly >/dev/null 2>&1; then
-            tofu -chdir="${dir}" plan -lock=false -input=false -no-color -detailed-exitcode -json -out=tfplan >"${log}" 2>/dev/null || code=$?
-          else
-            # init has no -json output, so its failure gets a fixed line.
-            code=1
-            echo '{"@level":"error","diagnostic":{"summary":"tofu init failed"}}' >"${log}"
-          fi
           status=0
-          result="$(bash infra/scripts/drift-result.sh "${dir}" "${code}" tfplan "${GITHUB_STEP_SUMMARY}" "${log}")" || status=$?
-          echo "${ROOT}=${result:-error}" >>"$GITHUB_OUTPUT"
+          result="$(bash infra/scripts/drift-plan.sh "${DIR}" "${RELEASED}" "${GITHUB_STEP_SUMMARY}")" || status=$?
+          echo "${KEY}=${result:-error}" >>"$GITHUB_OUTPUT"
           exit "${status}"
 
   drift-issue:
@@ -152,7 +161,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           # Every root in the drift job's matrix, so one that died before
           # reporting a result still shows in the issue.
-          ROOTS: '["bootstrap"]'
+          ROOTS: '["bootstrap", "me_staging", "me_production"]'
           RESULTS: ${{ toJSON(needs.drift.outputs) }}
           JOB_RESULT: ${{ needs.drift.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

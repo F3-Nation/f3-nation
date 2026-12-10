@@ -38,8 +38,8 @@
     },
     {
       "path": "infra/AGENTS.md",
-      "description": "Conventions for infra/ (OpenTofu stacks and modules).",
-      "scope": ["infra/**"]
+      "description": "Conventions for OpenTofu stacks and modules: infra/ and each app's apps/<app>/infra/.",
+      "scope": ["infra/**", "apps/*/infra/**"]
     },
     {
       "path": "apps/AGENTS.md",
@@ -202,6 +202,18 @@
       ]
     },
     {
+      "path": "docs/specs/last-reviewed-deactivation.md",
+      "description": "Feature spec: Annual review dates and rows due for review. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "apps/admin/**",
+        "packages/api/**",
+        "packages/db/**",
+        "packages/db-python/**",
+        "packages/shared/**",
+        "packages/validators/**"
+      ]
+    },
+    {
       "path": "docs/specs/map-browse-and-search.md",
       "description": "Feature spec: Map browse, search & location detail. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/map/**", "packages/api/**"]
@@ -267,6 +279,11 @@
     {
       "path": "docs/specs/slack-calendar-home-saved-view.md",
       "description": "Feature spec: Slack Calendar Home saved view (a member's default filters). Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-q-lineups.md",
+      "description": "Feature spec: weekly Q lineups, per-AO lineup settings and the AO monthly summary opt-out. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
     },
     {

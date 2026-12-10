@@ -400,6 +400,9 @@ them than a short error message.
 - **Hidden marker:** the line just above the signature in `summary.md` is
   `<!-- pr-local-test -->`, so the signature stays the last line. GitHub doesn't render it; triage tooling uses it to tell this
   skill's review apart from pr-review-inline's comments, which share the signature.
+  When the verdict is ❌ and a description mismatch is its only blocking problem, the line above
+  that marker is `<!-- pr-local-test:description-only -->`: `review-pr` reads it to wait for a
+  description edit instead of a push. Leave it out on every other verdict.
 
 **Older bugs become issues (drafted now, filed in Phase 6):** for each older bug in `notes.md`.
 An older bug that could be a security vulnerability (anything in the threat model in

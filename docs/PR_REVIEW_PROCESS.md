@@ -101,6 +101,12 @@ For Codex, add the Playwright MCP server with `codex mcp add playwright -- npx @
 
 Run `pr-local-test` once every review thread is resolved, since it won't recommend approval while any is still open. Each skill file explains its options and verdicts: [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md), [`pr-local-test`](../.agents/skills/pr-local-test/SKILL.md).
 
+### Run the whole review in one go
+
+`/review-pr 1234` takes someone else's PR from bot review through local testing. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits and runs `pr-local-test`, which posts its results. After a ❌ result it waits for the author's fixes and tests again. It ends when the local test recommends approval, ready for your hand review. On a Renovate PR that changes nothing under `.github/` it skips the bots and the inline review and runs only the local test, since a dependency bump is checked by running it.
+
+Starting it approves everything the two skills post. It stops and asks you only for what an agent can't do in your place: checks only a person can run, answers to threads where the author is waiting on you, and anything that blocks a skill, such as Docker not running. It never resolves threads, approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
+
 ### See what your reviews cost
 
 `pnpm review:usage` estimates how many tokens the Claude Code sessions that ran `pr-review-inline` or `pr-local-test` used, for the sessions you started over the last 30 days: a median per skill and model, then one line per session. `--days N` changes the window. Sessions run in other assistants aren't counted.
@@ -138,11 +144,11 @@ When `pr-local-test` recommends approval, the PR goes to a codeowner's final rev
 **The PR's author is responsible for resolving its review threads.** For every thread — from a bot, the inline review, the local test, or a codeowner:
 
 1. **Reply first.** Say what you changed, or why you're not changing it. When you changed code, link the commit that has the fix. The reply is the only record a reviewer has of how the comment was handled.
-2. **Then resolve it.** Click **Resolve conversation** on GitHub once you believe the item is handled. AI assistants post replies but never resolve threads, so each resolution made from your account means you've read the reply and agree it's done. The one exception is a review bot resolving a thread it opened, from its own bot account, once a reply or a later commit settles it; a thread that's already resolved needs nothing more.
+2. **Then resolve it.** Click **Resolve conversation** on GitHub once you believe the item is handled. A thread that's already resolved needs nothing more. Two kinds of thread get resolved without you: a review bot resolves a thread it opened, from its own bot account, once a reply or a later commit settles it, and the `address-pr-comments` skill resolves, from your account, a thread whose request it carried out in full. Any other resolution from your account means you've read the reply and agree it's done.
 3. **Out-of-scope suggestions** become a new Issue. Put the Issue number in your reply, then resolve the thread.
 4. **Still have a question?** Leave the thread open and make the question clear in a reply. @-mention the person who raised the comment, including when their AI assistant posted it for them, so GitHub notifies them; a review bot doesn't need it. Reviewers are volunteers with a lot of PRs, so an answer can take a while; it's perfectly fine to point someone at the waiting question in the F3 developers Slack.
 
-The [`address-pr-comments`](../.agents/skills/address-pr-comments/SKILL.md) skill walks your AI assistant through the open threads and plans the fixes and replies; once you approve the plan, it pushes the fixes and posts the replies. You still resolve the threads yourself.
+The [`address-pr-comments`](../.agents/skills/address-pr-comments/SKILL.md) skill walks your AI assistant through the open threads and plans the fixes and replies; once you approve the plan, it pushes the fixes, posts the replies and resolves the threads it fully addressed. It leaves open every thread it pushed back on, only partly fixed or wasn't sure about, and lists them for you. If you're the reviewer and disagree with a thread it resolved, reopen the thread and reply there with what's still missing: a reply inside a resolved thread is easy to miss, the skill only reads open threads, and a reopened thread whose last comment is the skill's own reply looks answered.
 
 ## PRs waiting on their author
 
