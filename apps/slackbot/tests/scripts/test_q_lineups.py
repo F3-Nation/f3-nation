@@ -119,7 +119,7 @@ def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_l
     database.find_records.return_value = []
     monkeypatch.setattr(q_lineups, "DbManager", database)
     slack = MagicMock()
-    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id: slack)
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id, **_kwargs: slack)
     body = {
         "actions": [{"value": "1"}],
         "user": {"id": "U42"},
