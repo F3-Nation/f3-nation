@@ -14,6 +14,8 @@ mirror_postgres_image_status=0
 pr_triage_status=0
 my_work_status=0
 github_scripts_status=0
+posthog_alerts_status=0
+review_usage_status=0
 prt_status=0
 issue_fields_status=0
 release_facts_status=0
@@ -29,6 +31,9 @@ dockerfile_installs_status=0
 wait_check_runs_status=0
 release_gc_deploy_status=0
 release_steps_section_status=0
+pr_watch_status=0
+review_watch_status=0
+infra_scripts_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
@@ -44,11 +49,15 @@ bash scripts/mirror-postgres-image.test.sh || mirror_postgres_image_status=$?
 bash scripts/pr-triage.test.sh || pr_triage_status=$?
 bash scripts/my-work.test.sh || my_work_status=$?
 node --test .github/scripts/ || github_scripts_status=$?
+node --test scripts/posthog/alerts.test.mjs || posthog_alerts_status=$?
+node --test scripts/review-usage.test.mjs || review_usage_status=$?
 bash .agents/skills/pr-local-test/scripts/prt.test.sh || prt_status=$?
 bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_status=$?
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
 bash .agents/skills/release/scripts/check-filed-plans.test.sh || filed_plans_status=$?
 bash .agents/skills/release/scripts/find-release-pr.test.sh || find_release_pr_status=$?
+bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
+bash .agents/skills/review-pr/scripts/review-watch.test.sh || review_watch_status=$?
 bash scripts/lint-fix.test.sh || lint_fix_status=$?
 bash scripts/local-ports.test.sh || local_ports_status=$?
 node scripts/check-review-links.mjs || review_links_status=$?
@@ -62,6 +71,13 @@ bash scripts/check-dockerfile-global-installs.test.sh || dockerfile_installs_sta
 bash scripts/wait-for-check-runs.test.sh || wait_check_runs_status=$?
 bash scripts/deploy-analytics-release-gc.test.sh || release_gc_deploy_status=$?
 bash scripts/release-steps-section.test.sh || release_steps_section_status=$?
+bash infra/scripts/check.test.sh || infra_scripts_status=$?
+bash infra/scripts/release-apply.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-plan.test.sh || infra_scripts_status=$?
+bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
+bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -123,6 +139,14 @@ if [ "$find_release_pr_status" -ne 0 ]; then
   exit "$find_release_pr_status"
 fi
 
+if [ "$pr_watch_status" -ne 0 ]; then
+  exit "$pr_watch_status"
+fi
+
+if [ "$review_watch_status" -ne 0 ]; then
+  exit "$review_watch_status"
+fi
+
 if [ "$lint_fix_status" -ne 0 ]; then
   exit "$lint_fix_status"
 fi
@@ -163,8 +187,20 @@ if [ "$release_steps_section_status" -ne 0 ]; then
   exit "$release_steps_section_status"
 fi
 
+if [ "$infra_scripts_status" -ne 0 ]; then
+  exit "$infra_scripts_status"
+fi
+
 if [ "$github_scripts_status" -ne 0 ]; then
   exit "$github_scripts_status"
+fi
+
+if [ "$posthog_alerts_status" -ne 0 ]; then
+  exit "$posthog_alerts_status"
+fi
+
+if [ "$review_usage_status" -ne 0 ]; then
+  exit "$review_usage_status"
 fi
 
 if [ "$my_work_status" -ne 0 ]; then

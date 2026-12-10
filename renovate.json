@@ -12,6 +12,7 @@
     "docker-compose",
     "dockerfile",
     "pep621",
+    "terraform",
     "custom.regex"
   ],
   "timezone": "America/New_York",
@@ -33,21 +34,34 @@
       "matchStrings": ["ARG COREPACK_VERSION=(?<currentValue>\\S+)"],
       "depNameTemplate": "corepack",
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the OpenTofu version CI and the stacks run with",
+      "managerFilePatterns": ["/^infra/\\.opentofu-version$/"],
+      "matchStrings": ["^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"],
+      "depNameTemplate": "opentofu/opentofu",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "packageRules": [
     {
-      "description": "Group first-party GitHub Actions (actions/*); auto-merge minor and patch — low supply-chain risk",
+      "description": "Group first-party GitHub Actions (actions/*) minor, patch and digest updates; require manual review — they also run in the release and deploy workflows",
       "groupName": "GitHub Actions (first-party)",
-      "matchDatasources": ["github-actions"],
+      "groupSlug": "github-actions-first-party",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
       "matchPackageNames": ["actions/*"],
-      "automerge": true,
-      "matchUpdateTypes": ["minor", "patch"]
+      "automerge": false,
+      "matchUpdateTypes": ["minor", "patch", "digest"]
     },
     {
       "description": "Group third-party GitHub Actions; require manual review — these run with deploy secrets",
       "groupName": "GitHub Actions (third-party)",
-      "matchDatasources": ["github-actions"],
+      "groupSlug": "github-actions-third-party",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
       "matchPackageNames": ["!actions/*"]
     },
     {
@@ -98,16 +112,17 @@
       "allowedVersions": "<1.9.0"
     },
     {
-      "description": "Hold the brace-expansion@<1.1.16 override at <3.0.0: minimatch@3.1.5 (pulled in by eslint-plugin-react, eslint-plugin-jsx-a11y, and commitizen's glob@7.2.3) does `require('brace-expansion')` and calls the result directly. 1.x/2.x still export a callable default (`module.exports = expandTop`); 3.0.0 switched to ESM-only, and 4.x/5.x ship a dual build whose CJS side exports only a named `expand` — either way minimatch@3.1.5 throws `TypeError: expand is not a function` the first time a brace-containing glob reaches it. See pnpm-workspace.yaml's matching override comment. Does not affect the separate `brace-expansion@>=3.0.0 <5.0.9` override, which feeds modern minimatch@10.x and is fine at 5.x. Remove this rule only once minimatch@3.1.5 is gone from the dependency tree (i.e. those three packages upgrade past it).",
-      "matchDatasources": ["npm"],
-      "matchDepNames": ["brace-expansion@<1.1.16"],
-      "allowedVersions": "<3.0.0"
+      "description": "OpenTofu providers: look versions up in the OpenTofu registry, which every .terraform.lock.hcl names as their source, and update every stack's lock file in one PR",
+      "matchManagers": ["terraform"],
+      "registryUrls": ["https://registry.opentofu.org"],
+      "groupName": "OpenTofu providers",
+      "groupSlug": "opentofu-providers"
     },
     {
-      "description": "Hold the fast-uri@<3.1.5 override at <4.0.0: its sole consumer, ajv@8.20.0, declares `fast-uri: ^3.0.1` and has never adopted fast-uri 4.x. Forcing the override past ajv's own declared range risks the same class of break as the brace-expansion@<1.1.16 rule above (an unverified major-version jump on a transitive dep the direct dependent never opted into). See pnpm-workspace.yaml's matching override comment. Remove this rule only once ajv (or whatever supersedes it here) adopts fast-uri 4.x.",
-      "matchDatasources": ["npm"],
-      "matchDepNames": ["fast-uri@<3.1.5"],
-      "allowedVersions": "<4.0.0"
+      "description": "Leave each stack's required_version floor alone: the terraform manager reads it as a Terraform version, but these stacks run OpenTofu, whose version lives in infra/.opentofu-version",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["required_version"],
+      "enabled": false
     }
   ]
 }

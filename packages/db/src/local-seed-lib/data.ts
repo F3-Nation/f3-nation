@@ -1,4 +1,3 @@
-import { ATTENDANCE_TYPE_IDS } from "@acme/shared/app/constants";
 import { EventTypes } from "@acme/shared/app/enums";
 
 import { localAppOrigin } from "../local-docker";
@@ -363,15 +362,6 @@ export const LOCAL_OAUTH_CLIENTS = [
     scopes: "openid profile email",
     isActive: true,
   },
-];
-
-// ---------------------------------------------------------------------------
-// Attendance types
-// ---------------------------------------------------------------------------
-export const ATTENDANCE_TYPES = [
-  { id: ATTENDANCE_TYPE_IDS.PAX, type: "PAX" },
-  { id: ATTENDANCE_TYPE_IDS.Q, type: "Q" },
-  { id: ATTENDANCE_TYPE_IDS.COQ, type: "Co-Q" },
 ];
 
 // ---------------------------------------------------------------------------

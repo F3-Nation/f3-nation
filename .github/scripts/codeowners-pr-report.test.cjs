@@ -281,6 +281,118 @@ test("buckets that aren't the codeowners' turn are left out", () => {
   assert.equal(result.counts.listed, 0);
 });
 
+test("a PR only triage says the author owes goes to ✍️, aged from the request", () => {
+  const result = report([
+    pr(1, {
+      bucket: "THREADS",
+      authorOwes: true,
+      owedNote: "a codeowner commented; waiting on the author",
+      owedSince: ago(6),
+      turnSince: ago(1),
+    }),
+    pr(2, {
+      bucket: "THREADS",
+      authorOwes: true,
+      owedNote: "local test asked for description fixes",
+      codeownerAssignees: ["dan"],
+    }),
+  ]);
+  const author = list(result, "✍️");
+  assert.match(
+    author,
+    /^\*✍️ Waiting on the author: a reply, push or description edit\* · 2/,
+  );
+  assert.match(
+    lineFor(author, 1),
+    /^• 🟡 .* · by @amy · a codeowner commented; waiting on the author · 6d$/,
+  );
+  assert.match(
+    lineFor(author, 2),
+    /· by @amy · local test asked for description fixes · <@U0DAN> · 1d$/,
+  );
+});
+
+test("a PR the author owes is left to the nudge when it has a reason to remind them", () => {
+  const owes = { bucket: "THREADS", authorOwes: true, owedNote: "x" };
+  assert.equal(
+    isListed(pr(1, owes), { tier: "team", reasons: [{ kind: "threads" }] }),
+    false,
+  );
+  assert.equal(isListed(pr(1, owes), teamFacts), true);
+  assert.equal(
+    isListed(pr(1, owes), {
+      tier: "team",
+      reasons: [{ kind: "checks" }],
+      exempt: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isListed(pr(1, { ...owes, authorOwes: false }), teamFacts),
+    false,
+  );
+});
+
+test("a PR the author owes in another bucket stays in that bucket's list", () => {
+  const result = report([
+    pr(1, {
+      authorOwes: true,
+      owedNote: "a codeowner commented; waiting on the author",
+      owedSince: ago(15),
+    }),
+  ]);
+  assert.equal(list(result, "✍️"), undefined);
+  assert.match(lineFor(list(result, "🙋"), 1), /· by @amy · .*1d$/);
+});
+
+test("an exempt PR waiting only on its threads is aged from the oldest unanswered thread comment", () => {
+  const exempt = {
+    tier: "team",
+    reasons: [{ kind: "threads", since: Date.parse(ago(9)), count: 1 }],
+    exempt: true,
+  };
+  const result = report(
+    [
+      pr(1, {
+        bucket: "THREADS",
+        note: "1 unresolved (dan 1)",
+        turnSince: ago(1),
+      }),
+    ],
+    { facts: { 1: exempt } },
+  );
+  assert.match(lineFor(list(result, "✍️"), 1), /· 9d$/);
+});
+
+test("an exempt PR waiting only on its threads goes to ✍️, aged from turnSince", () => {
+  const exempt = { tier: "team", reasons: [{ kind: "threads" }], exempt: true };
+  const threads = {
+    bucket: "THREADS",
+    note: "1 unresolved (dan 1)",
+    owedSince: ago(9),
+  };
+  assert.equal(isListed(pr(1, threads), exempt), true);
+  assert.equal(isListed(pr(1, threads), teamFacts), false);
+  const result = report(
+    [
+      pr(1, threads),
+      pr(2, {
+        bucket: "THREADS",
+        authorOwes: true,
+        owedNote: "a codeowner commented; waiting on the author",
+        note: "1 unresolved (dan 1); a codeowner commented; waiting on the author",
+      }),
+    ],
+    { facts: { 1: exempt, 2: exempt } },
+  );
+  const author = list(result, "✍️");
+  assert.match(lineFor(author, 1), /· by @amy · 1 unresolved \(dan 1\) · 1d$/);
+  assert.match(
+    lineFor(author, 2),
+    /· by @amy · 1 unresolved \(dan 1\); a codeowner commented; waiting on the author · 1d$/,
+  );
+});
+
 test("the light follows the author nudge's DAYS for the author's tier", () => {
   assert.deepEqual(DAYS, {
     team: { nudge: 5, close: 10 },

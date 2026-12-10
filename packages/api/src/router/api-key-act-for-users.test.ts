@@ -9,7 +9,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, eq, schema, sql } from "@acme/db";
+import { and, eq, inArray, schema, sql } from "@acme/db";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -101,6 +101,67 @@ afterAll(async () => {
 });
 
 describe("apiKey.grantActForUsers and apiKey.revokeActForUsers", () => {
+  it("creates the act-for-users role when it does not exist", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const apiKeyId = await createKey();
+    const existingKeyId = await createKey();
+    await createTestClient().apiKey.grantActForUsers({
+      id: existingKeyId,
+      orgId: regionId,
+    });
+    const rollback = new Error("Restore role fixtures");
+
+    await expect(
+      db.transaction(async (tx) => {
+        const roleIds = (
+          await tx
+            .select({ id: schema.roles.id })
+            .from(schema.roles)
+            .where(eq(schema.roles.name, "act_for_users"))
+        ).map((role) => role.id);
+        for (const table of [
+          schema.rolesXApiKeysXOrg,
+          schema.rolesXUsersXOrg,
+          schema.rolesXPermissions,
+        ]) {
+          await tx.delete(table).where(inArray(table.roleId, roleIds));
+        }
+        await tx
+          .delete(schema.roles)
+          .where(eq(schema.roles.name, "act_for_users"));
+        if (!globalThis.db)
+          throw new Error("Database fixture was not initialized");
+        const select = vi
+          .spyOn(globalThis.db, "select")
+          .mockImplementation(tx.select.bind(tx));
+        const transaction = vi
+          .spyOn(globalThis.db, "transaction")
+          .mockImplementation(tx.transaction.bind(tx));
+        try {
+          expect(
+            await createTestClient().apiKey.grantActForUsers({
+              id: apiKeyId,
+              orgId: regionId,
+            }),
+          ).toEqual({ apiKeyId, orgId: regionId });
+          expect(await actForGrants(apiKeyId)).toEqual([{ orgId: regionId }]);
+          expect(
+            await tx
+              .select({ name: schema.roles.name })
+              .from(schema.roles)
+              .where(eq(schema.roles.name, "act_for_users")),
+          ).toEqual([{ name: "act_for_users" }]);
+        } finally {
+          transaction.mockRestore();
+          select.mockRestore();
+        }
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(await actForGrants(apiKeyId)).toEqual([]);
+    expect(await actForGrants(existingKeyId)).toEqual([{ orgId: regionId }]);
+  });
+
   it("lets a nation admin grant the role on an org and remove it again", async () => {
     await mockAuthWithSession(await createNationAdminSession());
     const client = createTestClient();

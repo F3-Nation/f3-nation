@@ -39,8 +39,13 @@ class AoRepository(Protocol):
         slack_channel_id: str | None,
         default_location_id: int | None,
         logo_url: str | None = None,
+        clear_description: bool = False,
+        meta_updates: dict | None = None,
     ) -> None:
-        """Update an existing AO (crupdate POST)."""
+        """Update an AO; None preserves description unless clear_description is set.
+
+        ``meta_updates`` sets those ``meta`` keys and keeps the others; a key set to None is removed.
+        """
         ...
 
     def delete(self, ao_id: int) -> None:

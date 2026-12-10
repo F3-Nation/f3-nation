@@ -86,6 +86,27 @@ pnpm test:e2e # Playwright e2e (blocking tier)
 pnpm build --filter f3-map
 ```
 
+### Source maps
+
+`next build` uploads client and server source maps to PostHog error tracking
+when both of these build-time variables are set, then deletes the `.map` files
+so they are never served:
+
+- `POSTHOG_PERSONAL_API_KEY`: a PostHog personal API key scoped to
+  error-tracking writes.
+- `POSTHOG_PROJECT_ID`: the PostHog project that receives them.
+
+`RELEASE_VERSION` (optional) tags the upload; the deploy sets it to the
+release version. Leave both credentials unset for local and preview builds:
+the build then skips source maps. Setting only one fails the build, and so
+does a failed upload, so a keyed release never ships without its maps.
+
+These are build-time only. Set up their GitHub variable and secret as
+described in
+[the release process](../../docs/RELEASE_PROCESS.md#5-deploy-workflow-fires).
+The key reaches `docker build` as a BuildKit secret. Never set them in the
+Cloud Run runtime env.
+
 ### Linting
 
 ```bash

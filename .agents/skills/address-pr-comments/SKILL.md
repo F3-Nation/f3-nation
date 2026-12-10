@@ -6,7 +6,13 @@ compatibility: Any agent with a shell (bash or zsh) on macOS, Linux, or WSL 2. N
 
 # Address PR Comments
 
-Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. This skill never resolves threads; the user does that.
+Read all three GitHub feedback surfaces (inline threads, review bodies, conversation) together before planning — fixing one comment in isolation can conflict with another. Nothing changes until the user approves the plan. The skill resolves only the inline threads it fully addresses ([Step 5d](#5d--resolve-fully-addressed-threads)); every other thread is left for a person.
+
+Each wait that only asks for a go-ahead or a judgment call is marked **Pause**, with an
+_Unattended_ line saying what to do instead. [`deliver-issue`](../deliver-issue/SKILL.md) runs
+this skill unattended: it skips every Pause and does what its _Unattended_ line says. Every
+other stop still stops. A new step that waits for the user is either a stop, where going on
+without them isn't safe, or a Pause with its own _Unattended_ line.
 
 The user may pass a PR number or URL; with neither, the current branch's PR is used.
 
@@ -23,10 +29,10 @@ check in Check 1 or Step 2.
 
 Check these before Step 1 and report everything missing in one message.
 
-| Need                                 | If missing                                                                                 |
-| ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `git` 2.31+, `gh` (`gh auth status`) | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
-| `pnpm` on `PATH`                     | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
+| Need                                       | If missing                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `git` 2.31+, `gh` (`gh auth status`), `jq` | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
+| `pnpm` on `PATH`                           | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
 
 ## Step 1 — Pre-flight Checks
 
@@ -37,8 +43,8 @@ Leave out the write check here: it checks the current checkout's repository, whi
 read-only clone of a repository other than the one Step 5b pushes to. Check 1 runs the write check
 against the push target.
 
-Follow those rules — the `_written by <model_name>_` signature, draft PRs, never resolving
-threads — for the rest of this skill.
+Follow those rules — the `_written by <model_name>_` signature, draft PRs, resolving only the
+threads Step 5d allows — for the rest of this skill.
 
 **Check 1: Which PR?** Use the PR number or URL the user gave. If none was given, use the
 current branch's PR (`gh pr view` with no argument); if that finds nothing, ask for a number.
@@ -56,12 +62,13 @@ Stop if `state` is not `OPEN`. Use `number` from the JSON from here on, and deri
 - `HEAD_REPO` from `headRepositoryOwner` and `headRepository`: where the PR branch lives and where
   Step 5b pushes.
 
-Check that the branch name is safe to write into shell commands. This tests it inside `--jq`, as
-data, so the name itself never reaches the shell. Stop unless it prints `true`, and tell the user
-the PR's branch name has characters this skill will not write into a command:
+Check that the PR's branch and its base branch are safe to write into shell commands. This tests
+them inside `--jq`, as data, so the names themselves never reach the shell. Stop unless it prints
+`true`, and tell the user the PR's branch names have characters this skill will not write into a
+command:
 
 ```bash
-gh pr view <number> --repo <BASE_REPO> --json headRefName --jq '.headRefName | test("^[A-Za-z0-9._/-]+$")'
+gh pr view <number> --repo <BASE_REPO> --json headRefName,baseRefName --jq '[.headRefName, .baseRefName] | all(test("^[A-Za-z0-9._/-]+$"))'
 ```
 
 Then run the write pre-flight against the push target, with `GH_REPO=<HEAD_REPO>`.
@@ -153,7 +160,11 @@ earlier work: stop and ask before going on, since Step 5b's push would publish t
 If the `status` command prints anything: tell the user "Uncommitted or untracked changes detected — commit, stash, or remove them before proceeding." List the affected files. Stop here. (`--porcelain` reports staged, unstaged, and untracked files alike, and Step 5b commits everything modified, so the tree must be fully clean. Gitignored files such as `.env` and `node_modules` don't show.)
 
 Only once both checks pass, and only in the worktree you are now in (never `MAIN_ROOT`), bring a
-worktree that is strictly behind up to the PR head:
+worktree that is strictly behind up to the PR head. _Unattended:_ first run
+[Check commits from others](#check-commits-from-others) from `HEAD` to `headRefOid`, and stop if
+it fails: the PR may have moved since the caller last checked it. Under
+[`deliver-issue`'s `--pr` resume](../deliver-issue/SKILL.md#phase-3-mark-ready), skip this
+fast-forward: that resume asks the user about unchecked commits first, then fast-forwards itself.
 
 ```bash
 git merge --ff-only <headRefOid>
@@ -184,7 +195,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
           id
           comments(first: 100) {
             pageInfo { hasNextPage endCursor }
-            nodes { author { login } createdAt body }
+            nodes { id author { login } createdAt lastEditedAt body }
           }
         }
       }
@@ -196,11 +207,11 @@ query($owner: String!, $name: String!, $pr: Int!) {
            threads: [.nodes[] | select(.isResolved | not)
              | {nodeId: .id, path, line: (.line // .originalLine), isOutdated,
                 moreComments: .comments.pageInfo.hasNextPage, commentsCursor: .comments.pageInfo.endCursor,
-                comments: [.comments.nodes[] | {author: .author.login, createdAt, body}]}]}'
+                comments: [.comments.nodes[] | {id, author: .author.login, createdAt, lastEditedAt, body}]}]}'
 # If hasNextPage is true, re-run with `reviewThreads(first: 100, after: "<endCursor>")` using the
 # printed endCursor, until hasNextPage is false.
 # If a thread shows moreComments: true, fetch the rest before choosing its latest comment:
-#   node(id: "<nodeId>") { ... on PullRequestReviewThread { comments(first: 100, after: "<commentsCursor>") { nodes { ... } } } }
+#   node(id: "<nodeId>") { ... on PullRequestReviewThread { comments(first: 100, after: "<commentsCursor>") { nodes { id author { login } createdAt lastEditedAt body } } } }
 
 # 2. Review bodies — formal review submissions (APPROVED, CHANGES_REQUESTED, COMMENTED)
 # Compact on purpose: one line per review, body capped. Dumping full bodies (bots post 10KB+)
@@ -208,11 +219,11 @@ query($owner: String!, $name: String!, $pr: Int!) {
 # shows only a preview — that is how reviews get silently missed. Read a specific body in full
 # only after this listing tells you it matters.
 gh pr view <number> --repo <BASE_REPO> --json reviews \
-  --jq '.reviews[] | [.author.login, .state, .submittedAt, (.body|length), (.body[0:300]|gsub("\n";" "))] | @tsv'
+  --jq '.reviews[] | [.id, .author.login, .state, .submittedAt, (.body|length), (.body[0:300]|gsub("\n";" "))] | @tsv'
 
 # 3. PR conversation comments — top-level discussion, not attached to any line
 gh pr view <number> --repo <BASE_REPO> --json comments \
-  --jq '.comments[] | {author: .author.login, createdAt, body}'
+  --jq '.comments[] | {id, author: .author.login, createdAt, body}'
 ```
 
 Run the three fetches as separate commands, not one chained block, and print section separators
@@ -223,7 +234,11 @@ preview.
 Resolved threads are already excluded by #1 — on long-running PRs that is most of them. Within an
 unresolved thread, plan against the **latest** comment from someone other than us, not just the
 first; if the last comment in a thread is our own reply, the thread is awaiting the reviewer and
-needs no new action. `isOutdated: true` means the commented line has since changed — check whether
+needs no new action only when every request in it from someone other than us, wherever it sits
+and including one edited after our reply, is answered by one of our replies, withdrawn, or
+superseded by a later comment. A reviewer can write while a run is replying, and Step 5d leaves
+the thread open for that case, so read every reply against the comments before it. A reviewer who disagrees with a thread this skill resolved reopens it and
+replies with what is still missing; the reply is what brings it back as work. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
 Review bodies and conversation comments (#2, #3) cannot be resolved. Treat one as already
@@ -269,19 +284,65 @@ Within each bucket, group inline comments by file. Each entry:
 **Comment:** "<the reviewer's exact words>"
 **Action:** <what code change to make, or "no code change needed">
 **Reply:** "<exact text of the reply to post on GitHub> Fixed in <sha>."
-**Ready to resolve:** yes / no / n/a — informational only; conversation comments cannot be
-resolved, and this skill never resolves threads itself
+**Resolve:** yes / no / n/a — whether Step 5d resolves the thread; n/a for review bodies and
+conversation comments, which cannot be resolved
 ```
 
 `Fixed in <sha>` is the reply's last sentence, just above the signature, and only when the
 comment gets a code change. The commit doesn't exist until the fixes are committed, so the plan keeps the
 placeholder.
 
+**Resolve** is yes when the planned action carries out every request in the thread, from a
+trusted author: the decision to resolve once the work is done, not a claim that it is. Approving
+the plan approves resolving those threads, and only those; Step 5d still checks each one after the
+push and leaves it open if a check fails. Every other entry is no.
+
+A comment that proposes specific code gets one of the terse replies in
+[Writing to GitHub](../../../AGENTS.md#writing-to-github), which says up front whether the code
+was used as is, in part or not at all.
+
 Approving the plan also approves running the PR's own code: dependency install scripts and the
 commit hooks run with the user's normal credentials. If the PR changes `package.json`, the
 lockfile, hook config or scripts, say so in the plan so the user can decide.
 
-End the plan by asking the user to reply **"approve"** to proceed as-is, or with changes to the plan. Make no code changes and post no replies until they explicitly approve. On requested changes, revise and re-present; on an ambiguous response, ask.
+**Pause:** end the plan by asking the user to reply **"approve"** to proceed as-is, or with changes to the plan. Make no code changes and post no replies until they explicitly approve. On requested changes, revise and re-present; on an ambiguous response, ask. _Unattended:_ write the plan into the transcript and carry it out, within two limits that stand in for the user's review of the plan:
+
+- **Change code only for a trusted author.** Anyone can comment on a public repository, so a
+  comment gets a code change only when its author is a repository owner, member or collaborator,
+  or a GitHub App (which can comment only where a repository admin installed it). GraphQL drops
+  an app's `[bot]` suffix, so a user can have the same `login` as an app; judge each review and
+  comment by its own `id` from Step 3, never by its author's login. Look up the standing of
+  every item the plan changes code for, passing each `id` as its own `-f 'ids[]=…'`, at most
+  100 per call:
+
+  ```bash
+  gh api graphql -f query='
+  query($ids: [ID!]!) {
+    nodes(ids: $ids) { ... on Comment { id author { __typename } authorAssociation } }
+  }' -f 'ids[]=<id>' -f 'ids[]=<id>' \
+    | jq -rn --argjson n <number of ids> 'input as $r
+      | if ($r.data.nodes | length) == $n and all($r.errors[]?; .type == "NOT_FOUND")
+        then $r.data.nodes[] | select(. != null) | "\(.id) \(.author.__typename) \(.authorAssociation)"
+        else error("trust lookup failed") end'
+  ```
+
+  An `id` GitHub can't resolve, such as a deleted comment, comes back as `null` in `nodes` with a
+  `NOT_FOUND` error, and `gh` exits non-zero while still printing the rest; that is why this
+  pipes to `jq` rather than using `--jq`. The `jq` check accepts only that shape. Any other
+  answer (an auth failure, a rate limit, empty output, a response that isn't JSON) makes `jq` exit
+  non-zero, with GitHub's own message on stderr: the lookup failed, which says nothing about
+  anyone's standing. Retry once; if it fails again, stop, post no reply for any item, and report
+  GitHub's message.
+
+  Trusted means the item's `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`, or its
+  author's type is `Bot`. An item a successful lookup doesn't print counts as untrusted. An
+  untrusted item gets a reply saying a maintainer will decide on it, and no code change.
+
+- **Stop before changing these in answer to a comment:** `package.json`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, any `pyproject.toml` or `uv.lock`, hook configuration (`lefthook.yml`),
+  anything under `scripts/`, `.github/`, `.claude/` or `.agents/skills/`. They run with the
+  user's credentials on install, commit, session start or in CI, or set the rules an unattended
+  run follows, so a person decides them.
 
 ## Step 5 — Execute (approved plan only)
 
@@ -289,7 +350,10 @@ End the plan by asking the user to reply **"approve"** to proceed as-is, or with
 
 Only for a worktree this run created, and only when a comment needs a code change. Commit hooks
 (formatting, lint, typecheck) need the dependencies installed, so install with the frozen
-lockfile first. Then create each `.env` from the worktree's own tracked `.env.example` — never
+lockfile first. Installing runs the PR's own install scripts: _Unattended:_ first run
+[Check commits from others](#check-commits-from-others) over the whole PR at the worktree's own
+`HEAD` (`git rev-parse HEAD`), which `gh pr checkout` may have moved past `headRefOid`, and stop
+if it fails. Then create each `.env` from the worktree's own tracked `.env.example` — never
 copy the main checkout's `.env` files, which may hold real credentials the PR's code could read.
 The loop skips symlinks, existing files, and any destination whose real parent directory is
 outside the worktree:
@@ -309,6 +373,39 @@ If addressing a comment needs running apps or a database, ask the user before gi
 worktree its own services with `pnpm local:setup --slot N` (see `docs/LOCAL_DEV_DOCKER.md`).
 Note that this run started them: Step 6 stops them.
 
+### Check commits from others
+
+An unattended run never installs, builds on or merges commits nobody has looked at. Before it
+does, it checks every commit that neither it nor the base branch made. Who made a commit can't
+be read from GitHub: the author login it shows comes from the commit's author email, which
+whoever creates the commit sets. So the run keeps its own list: right after each commit or
+merge it makes, it notes `git rev-parse HEAD`. Under `deliver-issue`, that list covers the
+whole delivery run, Phase 1 included.
+
+Each `git fetch` overwrites `FETCH_HEAD`, so note the SHA after each one:
+
+```bash
+gh pr view <number> --repo <BASE_REPO> --json baseRefName --jq .baseRefName
+git fetch "https://github.com/<BASE_REPO>.git" "<baseRefName>"
+git rev-parse FETCH_HEAD
+git rev-list --parents <FROM>..<PR_SHA> ^<BASE_SHA>
+```
+
+The third command prints the base branch's SHA (`BASE_SHA`). `PR_SHA` is the PR commit being
+checked. `FROM` is the last commit already checked (`HEAD`, for a branch that moved since this
+run pushed); to check the whole PR, leave out `<FROM>..`. Each line of the last command is a
+commit followed by its parents. Every one must pass one of these, or stop:
+
+- **This run made it:** its SHA is on the run's list.
+- **A clean merge** (two parents, such as GitHub's **Update branch** button makes), carrying no
+  edits of its own: `git merge-tree --write-tree <parent 1> <parent 2>` exits 0 and its first
+  line is the same tree as `git rev-parse <commit>^{tree}`. A non-zero exit means the parents
+  conflict, so the merge's author resolved something by hand: stop. This needs git 2.38 or
+  later; with an older git, stop. Its parents that aren't on the base branch are on the
+  `rev-list` output too, and are checked on their own lines.
+- **The user approved it:** its SHA is one the user approved when this run resumed, as
+  [`deliver-issue`'s resume](../deliver-issue/SKILL.md#phase-3-mark-ready) describes.
+
 ### 5a — Code changes
 
 In plan order, for each comment with a code action: read the code first and verify the reviewer's premise against it, then make one comment's change at a time.
@@ -319,7 +416,13 @@ Weigh each comment by these rules:
   claim against the PR head, and push back with evidence when it doesn't hold.
 - No performative agreement ("Great catch!"). State what changed, or why nothing did.
 - YAGNI: decline a suggestion that adds unused generality, and say why in the reply.
-- If two comments conflict, or one is unclear, ask the user before changing code.
+- Every comment or markdown line a fix adds or edits follows
+  [`durable-docs`](../durable-docs/SKILL.md). The review conversation stays in its thread: a
+  fix never writes the reviewer's name, "per review", the PR number or what the code used to
+  do into the file.
+- **Pause:** if two comments conflict, or one is unclear, ask the user before changing code.
+  _Unattended:_ change no code for it; reply in its thread with the question, @-mentioning the
+  person who raised it (never a bot).
 
 ### 5b — Commit and push
 
@@ -339,8 +442,22 @@ git push "https://github.com/<HEAD_REPO>.git" "HEAD:refs/heads/<headRefName>"
 ```
 
 Never use a bare `git push`: where it goes depends on `push.default`, the branch's upstream and
-`branch.<name>.pushRemote`, none of which this skill controls. If the push is rejected as
-non-fast-forward, the PR moved since you planned: stop and ask. If HTTPS authentication fails
+`branch.<name>.pushRemote`, none of which this skill controls.
+
+**Pause:** if the push is rejected as non-fast-forward, the PR moved since you planned: stop
+and ask. _Unattended:_ fetch the PR branch and note its SHA right away (`PR_SHA`):
+
+```bash
+git fetch "https://github.com/<HEAD_REPO>.git" "<headRefName>"
+git rev-parse FETCH_HEAD
+```
+
+Run [Check commits from others](#check-commits-from-others) from `HEAD` to `PR_SHA`, and stop if
+it fails. Otherwise merge it (`git merge --no-edit <PR_SHA>`), resolve any conflict as
+[`deliver-issue`'s merge-conflict rules](../deliver-issue/SKILL.md#merge-conflicts) say, re-run
+the checks the merge touches and push again.
+
+If HTTPS authentication fails
 (`gh auth setup-git` configures it), ask the user.
 
 **Push before posting any replies.** Review bots re-fetch the diff the moment a reply lands; a
@@ -400,6 +517,87 @@ mutation($pr: ID!, $b: String!) {
 Issue these as plain sequential commands, not inside a shell function. Each prints the posted
 reply's URL; if one prints nothing or an error, stop and tell the user which replies did not post.
 
+### 5d — Resolve fully addressed threads
+
+The PR author owns its threads, but clicking **Resolve** on a thread the skill already fixed and
+explained tells nobody anything. So the skill resolves an inline thread itself when all of these
+hold:
+
+- The approved plan marks it **Resolve: yes** (unattended: the plan written to the transcript).
+  A thread the plan marks no stays open, whatever happened after.
+- Its reply posted in 5c and printed a URL.
+- The comment is from a trusted author, as Step 4's unattended trust lookup defines one. In an
+  attended run, look up the items the plan marks **Resolve: yes** the same way.
+- The reply says the whole request was done: `Accepted as is`, or a code change that does
+  everything the comment asked, pushed in 5b.
+- Every request in the thread is settled, not just the latest: an earlier comment's request that
+  a later one didn't withdraw counts too.
+- You are sure of that. If the change might not cover everything the comment meant, leave the
+  thread open.
+- Nobody else has written in the thread since Step 3 read it (see the check below).
+
+Leave the thread open for every other reply: `Accepted in part`, `Not changed`, a question, a
+conflict between comments, a reply to an untrusted author, or an out-of-scope request with a
+tracking issue, where a person decides whether deferring it is acceptable. When a thread stays
+open because you aren't sure the fix is complete, its reply says what may be missing and
+@-mentions the person who raised it (never a bot), and the PR author too when the signed-in `gh`
+account is someone else's. GitHub doesn't notify anyone of their own mentions, so a PR author
+running this skill learns of these threads from the report in 6b.
+
+A reviewer can add or edit a comment while the plan is approved, the code changes and the
+replies post. Once a thread is resolved, the next run and `deliver-issue`'s watcher skip it, so
+that comment would go unread. Right before resolving, re-read the thread:
+
+```bash
+gh api graphql -f query='
+query($thread: ID!) {
+  node(id: $thread) { ... on PullRequestReviewThread {
+    isResolved
+    comments(first: 100) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id url author { login } createdAt lastEditedAt }
+    }
+  } }
+}' -F thread=<nodeId> --jq '.data.node'
+```
+
+If `hasNextPage` is true, fetch the rest with `comments(first: 100, after: "<endCursor>")` until
+it is false: an edit to any comment counts. Call a comment **unchecked** when it is neither one
+Step 3 fetched nor this run's own reply, or when its `lastEditedAt` differs from the value Step 3
+fetched for it. Compare GitHub's own values, never the local clock. The re-read must also still
+contain this run's reply, matched by the URL 5c printed: that reply is what tells a reader what
+changed. Leave a thread open when it has an unchecked comment, and list it in 6b with the
+comment's `url`, since its last comment may now be this run's reply; when this run's reply is
+missing, leave it open and list it in 6b as missing its reply. If the re-read or any page of it
+fails, or returns no thread, leave the thread open too, and list it in 6b as unchecked.
+
+Then resolve it with its `nodeId` from Step 3 #1:
+
+```bash
+gh api graphql -f query='
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}' -F thread=<nodeId> --jq '.data.resolveReviewThread.thread.isResolved'
+```
+
+It prints `true`. If it prints anything else or fails, keep going: the reply is already posted.
+List the thread in 6b as one the user must resolve by hand.
+
+A comment can still land between the re-read and the mutation. After it prints `true`, run the
+re-read once more. If it finds an unchecked comment, or this run's reply is gone, reopen the
+thread and list it in 6b as reopened, with the comment's link or a note that the reply is
+missing:
+
+```bash
+gh api graphql -f query='
+mutation($thread: ID!) {
+  unresolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}' -F thread=<nodeId> --jq '.data.unresolveReviewThread.thread.isResolved'
+```
+
+It prints `false`. If the second re-read or the reopen fails, list the thread in 6b for the user
+to check by hand.
+
 ## Step 6 — Clean Up and Report
 
 ### 6a — Clean up
@@ -450,6 +648,5 @@ user asked to keep it for another round; then give them the path and the command
 ### 6b — Report
 
 Summarize what changed and link the pushed commit. Say what cleanup removed, or which worktree was
-kept and why. List every thread the plan marked "Ready to
-resolve: yes" so the user can resolve them by hand after reviewing the push. Never run
-`resolveReviewThread`.
+kept and why. List the threads 5d resolved, so the user can reopen any they disagree with, and the
+threads left open, each with why: those wait on the user or a reviewer.

@@ -85,7 +85,6 @@ export const SNAPSHOT_TABLES = [
   "event_types",
   "event_tags",
   "positions",
-  "attendance_types",
   "achievements",
   "users",
   "events_x_event_types",
@@ -99,7 +98,6 @@ export const SNAPSHOT_TABLES = [
   "event_instances_x_event_types",
   "event_tags_x_event_instances",
   "attendance",
-  "attendance_x_attendance_types",
   "achievements_x_users",
 ].map((t) => `public.${t}`);
 
