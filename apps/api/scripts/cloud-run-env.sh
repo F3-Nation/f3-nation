@@ -228,10 +228,16 @@ done
 # env file that drops it removes the value only when the service already has it.
 # Removing a name the service has never had makes gcloud reject the update.
 REMOVE_ENV_VARS=()
-service_env="$(gcloud run services describe "$SERVICE_NAME" \
+# A failed describe is not an empty environment. Treating it as empty would
+# skip removing an unset Strava setting and then print Done while it stays.
+if ! service_env="$(gcloud run services describe "$SERVICE_NAME" \
   --project "$PROJECT" \
   --region "$REGION" \
-  --format='json(spec.template.spec.containers[0].env)' 2>/dev/null || true)"
+  --format='json(spec.template.spec.containers[0].env)')"; then
+  echo "ERROR: Could not read env vars on $SERVICE_NAME." >&2
+  echo "Not updating, so an unset Strava setting is not treated as one the service lacks." >&2
+  exit 1
+fi
 service_has_env() {
   [[ "$service_env" == *"\"name\": \"$1\""* || "$service_env" == *"\"name\":\"$1\""* ]]
 }

@@ -49,6 +49,29 @@ const selectResolving = (rows: unknown[]) => ({
   from: () => ({ where: () => ({ limit: () => Promise.resolve(rows) }) }),
 });
 
+/** Each `db.select()` returns the next row list, then an empty one. */
+const selectSequence = (reads: unknown[][]) => {
+  let n = 0;
+  return () => {
+    const rows = reads[n] ?? [];
+    n += 1;
+    return selectResolving(rows);
+  };
+};
+
+const storedBundle = (
+  suffix: string,
+  expiresAt: number,
+): {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+} => ({
+  accessToken: `synthetic-access-${suffix}`,
+  refreshToken: `synthetic-refresh-${suffix}`,
+  expiresAt,
+});
+
 /**
  * A fake `db.select()` chain whose query fails with `reason`, which need not
  * be an Error: drizzle passes on whatever the driver rejects with. Like a
@@ -634,5 +657,77 @@ describe("Strava credential storage", () => {
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(
       "synthetic-secret-read",
     );
+  });
+
+  it("uses a newer bundle when this refresh is refused", async () => {
+    const info = vi.spyOn(logger, "logInfo");
+    const fakeDb = {
+      select: selectSequence([
+        [storedBundle("old", 50)],
+        [storedBundle("winner", 500)],
+      ]),
+    } as unknown as AppDb;
+
+    await expect(
+      getStravaAccessToken({
+        db: fakeDb,
+        userId: 12,
+        now: 100,
+        refresh: () =>
+          Promise.reject(
+            new ORPCError("BAD_GATEWAY", { message: "strava_provider_failed" }),
+          ),
+      }),
+    ).resolves.toBe("synthetic-access-winner");
+    const logged = JSON.stringify(info.mock.calls);
+    expect(logged).toContain("api.strava.refresh_recovered");
+    expect(logged).not.toContain("synthetic-access");
+    expect(logged).not.toContain("synthetic-refresh");
+  });
+
+  it("keeps the provider error when a refused refresh has no newer bundle", async () => {
+    const expired = storedBundle("old", 50);
+    const fakeDb = {
+      select: selectSequence([[expired], [expired]]),
+    } as unknown as AppDb;
+
+    await expect(
+      getStravaAccessToken({
+        db: fakeDb,
+        userId: 12,
+        now: 100,
+        refresh: () =>
+          Promise.reject(
+            new ORPCError("BAD_GATEWAY", { message: "strava_provider_failed" }),
+          ),
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+      message: "strava_provider_failed",
+    });
+  });
+
+  it("keeps the provider error when the newer bundle is already expired", async () => {
+    const fakeDb = {
+      select: selectSequence([
+        [storedBundle("old", 50)],
+        [storedBundle("other", 80)],
+      ]),
+    } as unknown as AppDb;
+
+    await expect(
+      getStravaAccessToken({
+        db: fakeDb,
+        userId: 12,
+        now: 100,
+        refresh: () =>
+          Promise.reject(
+            new ORPCError("BAD_GATEWAY", { message: "strava_provider_failed" }),
+          ),
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+      message: "strava_provider_failed",
+    });
   });
 });

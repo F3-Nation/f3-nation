@@ -273,7 +273,23 @@ export const getStravaAccessToken = async ({
       throw new ORPCError("NOT_FOUND", { message: "strava_not_connected" });
     }
     if (row.expiresAt > now) return row.accessToken;
-    const bundle = await refresh(row.refreshToken);
+    // Strava invalidates a refresh token as soon as it rotates it. If this
+    // call loses the race, the winner's newer bundle is already stored.
+    let bundle: RefreshBundle;
+    try {
+      bundle = await refresh(row.refreshToken);
+    } catch (error) {
+      const current = await readRow();
+      if (
+        current &&
+        current.refreshToken !== row.refreshToken &&
+        current.expiresAt > now
+      ) {
+        logger.logInfo("api.strava.refresh_recovered", { userId });
+        return current.accessToken;
+      }
+      throw error;
+    }
     // Match the refresh token this call read. A reconnect, or a refresh that
     // finished first, stored a different one and must not be overwritten.
     const [written] = await db
