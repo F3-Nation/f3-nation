@@ -125,7 +125,13 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
     const location = lookedUpLocation?.location;
     // Wait for the map too: setView retries only once if it isn't ready.
     if ((!location && !isStale) || !map) return;
-    hasCenteredOnLookedUpLocation.current = true;
+    // Latch only once the lookup has a final answer. An outage sets
+    // `lookupFailed` and then succeeds on refetch; latching the failure
+    // would leave the map on the remembered city (GPS denied, nothing else
+    // moves it). A confirmed miss will not start returning a location.
+    if (location || !lookupFailed) {
+      hasCenteredOnLookedUpLocation.current = true;
+    }
 
     if (location) {
       setView({
@@ -138,9 +144,10 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
       return;
     }
 
-    // Stale link: nothing to center on, so the GPS first jump gets its turn.
-    // If GPS resolved while the lookup was in flight, it already stood down,
-    // so make that jump here.
+    // Stale link, or a lookup that failed: nothing to center on yet, so the
+    // GPS first jump gets its turn. If GPS resolved while the lookup was in
+    // flight, it already stood down, so make that jump here. A failure does
+    // not latch, so a later success can still center.
     mapStore.setState({ didSetQueryParamLocation: false });
     const gps = mapStore.get("userGpsLocation");
     if (gps) {

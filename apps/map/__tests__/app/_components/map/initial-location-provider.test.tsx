@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   eventsAndLocations: undefined as unknown[] | undefined,
   locationWorkout: undefined as
     { location: { lat: number; lon: number } | null } | undefined,
+  lookupFailed: false,
   queryOptions: [] as { input: { locationId: number }; enabled: boolean }[],
   setView: vi.fn(),
   // Route setView to the real implementation (the map store + a fake map).
@@ -56,8 +57,11 @@ vi.mock("~/orpc/react", () => ({
       },
     },
   },
-  useQuery: (options: LocationWorkoutOptions) => ({
-    data: options.enabled ? h.locationWorkout : undefined,
+  // React Query keeps cached data when a query is disabled, and reports
+  // isError. Hiding either one lets a guard be deleted without a failing test.
+  useQuery: () => ({
+    data: h.locationWorkout,
+    isError: h.lookupFailed,
   }),
 }));
 
@@ -77,6 +81,7 @@ describe("InitialLocationProvider initial zoom", () => {
   beforeEach(() => {
     h.eventsAndLocations = undefined;
     h.locationWorkout = undefined;
+    h.lookupFailed = false;
     mapStore.setState({ zoom: 7 });
   });
 
@@ -146,6 +151,7 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     h.queryOptions = [];
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
+    h.lookupFailed = false;
     h.useRealSetView = false;
     mapStore.setState({
       center: WICHITA,
@@ -240,6 +246,28 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     expect(mapStore.get("didSetQueryParamLocation")).toBe(true);
   });
 
+  it("centers a link after a failed lookup once the location arrives", () => {
+    // GPS denied: nothing else moves the map during the outage.
+    h.lookupFailed = true;
+    const view = renderProvider(SHARED_STANDALONE_LINK);
+    mapReady();
+
+    expect(h.setView).not.toHaveBeenCalled();
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
+
+    h.lookupFailed = false;
+    h.locationWorkout = { location: CHARLESTON };
+    view.rerender(providerTree());
+
+    expect(h.setView).toHaveBeenCalledTimes(1);
+    expect(h.setView).toHaveBeenCalledWith({
+      lat: CHARLESTON.lat,
+      lng: CHARLESTON.lon,
+      zoom: CLOSE_ZOOM,
+      options: { onlyIfNotMovedMap: true },
+    });
+  });
+
   it("hands a stale link back to the GPS first jump", () => {
     h.locationWorkout = { location: null };
     renderProvider(SHARED_STANDALONE_LINK);
@@ -298,6 +326,7 @@ describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
     h.queryOptions = [];
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
+    h.lookupFailed = false;
     mapStore.setState({
       center: WICHITA,
       zoom: 7,
