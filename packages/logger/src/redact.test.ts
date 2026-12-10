@@ -154,6 +154,11 @@ describe("redactDatabaseError", () => {
       `Key (home_region_id)=(${PII}) is not present in table "orgs".`,
       'Key (home_region_id)=[redacted] is not present in table "orgs".',
     ],
+    [
+      "23503",
+      `Key (org_id)=(${PII}) already exists. ${PII}) is not present in table "orgs".`,
+      'Key (org_id)=[redacted] is not present in table "orgs".',
+    ],
     ["23505", `Key (email)=(${PII}`, "Key (email)=[redacted]"],
     ["XX000", `${PII} )=(x) already exists.`, "[redacted]"],
     ["XX000", `Something about ${PII}`, "[redacted]"],

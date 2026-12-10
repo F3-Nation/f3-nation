@@ -51,12 +51,14 @@ export function redactDetail(detail: string): string {
   const values = detail.indexOf(KEY_VALUES);
   if (!detail.startsWith(KEY_PREFIX) || values < 0) return REDACTED_VALUE;
   const head = detail.slice(0, values + 2);
-  // The suffix is the last thing Postgres writes, so its last occurrence is
-  // the real one even when a value happens to contain the same text.
+  // Postgres writes one suffix, at the end. A value can contain the other
+  // suffix's text, so the match furthest to the right is the real one.
+  let end = -1;
   for (const suffix of KEY_SUFFIXES) {
     const at = detail.lastIndexOf(suffix);
-    if (at > values) return `${head}${REDACTED_VALUE}${detail.slice(at + 1)}`;
+    if (at > end) end = at;
   }
+  if (end > values) return `${head}${REDACTED_VALUE}${detail.slice(end + 1)}`;
   return `${head}${REDACTED_VALUE}`;
 }
 

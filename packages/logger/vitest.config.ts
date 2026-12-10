@@ -10,10 +10,10 @@ export default mergeConfig(
         exclude: ["src/__tests__/fixtures/**"],
         thresholds: {
           autoUpdate: true,
-          statements: 96.62,
-          branches: 93.43,
+          statements: 96.68,
+          branches: 93.52,
           functions: 85.71,
-          lines: 96.2,
+          lines: 96.25,
         },
       },
     },
