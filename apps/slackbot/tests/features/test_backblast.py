@@ -23,6 +23,7 @@ from f3_data_models.models import (
 from features.backblast import (
     backblast_middleware,
     build_backblast_form,
+    build_missing_backblasts_form,
     handle_backblast_post,
     handle_missing_backblasts_overflow,
 )
@@ -719,6 +720,7 @@ def test_notify_q_on_an_event_closed_since_the_list_tells_the_admin_and_logs_the
         text="That event was closed, so no reminder was sent.",
     )
     redraw.assert_called_once()
+    assert redraw.call_args.kwargs["notice"] is None
     (record,) = [r for r in caplog.records if "notify_skipped_closed" in r.getMessage()]
     assert record.json_fields["event"] == "slack.missing_backblasts.notify_skipped_closed"
     assert (record.json_fields["event_id"], record.json_fields["team_id"], record.json_fields["org_id"]) == (
@@ -726,6 +728,71 @@ def test_notify_q_on_an_event_closed_since_the_list_tells_the_admin_and_logs_the
         "T123",
         11,
     )
+
+
+def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fails():
+    """A failed DM must not bring back the silent redraw. Dropping the modal notice fails this."""
+    event = SimpleNamespace(
+        id=100,
+        org_id=11,
+        series_exception=Series_Exception.closed,
+        org=SimpleNamespace(name="AO"),
+        start_date=datetime.date(2026, 12, 1),
+        event_types=[],
+    )
+    client = MagicMock()
+    client.chat_postMessage.side_effect = RuntimeError("channel_not_found")
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Notify Q"},
+            }
+        ],
+    }
+
+    with (
+        patch("features.backblast.DbManager.get", return_value=event),
+        patch("features.backblast.DbManager.find_records") as find_records,
+        patch("features.backblast.build_missing_backblasts_form") as redraw,
+    ):
+        handle_missing_backblasts_overflow(
+            body, client, logging.getLogger("tests.notice_failed"), {}, SimpleNamespace(team_id="T123", org_id=1)
+        )
+
+    assert redraw.call_args.kwargs["notice"] == "That event was closed, so no reminder was sent."
+    assert redraw.call_args.kwargs["update_view_id"] == "V1"
+    # The early return still keeps the Q from being reminded.
+    find_records.assert_not_called()
+    client.chat_postMessage.assert_called_once()
+
+
+def test_missing_backblasts_form_shows_a_notice_under_the_header():
+    """The notice is the only explanation the admin gets when the DM failed. Dropping the block fails this."""
+    client = MagicMock()
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=1),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_records", return_value=[]),
+        patch("features.backblast.missing_backblasts_query", return_value=[]),
+    ):
+        build_missing_backblasts_form(
+            {"user": {"id": "U_ADMIN"}},
+            client,
+            MagicMock(),
+            {},
+            SimpleNamespace(team_id="T123", org_id=1),
+            update_view_id="V1",
+            notice="That event was closed, so no reminder was sent.",
+        )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    assert blocks[0]["type"] == "header"
+    assert blocks[1]["type"] == "section"
+    assert blocks[1]["text"]["text"] == ":warning: That event was closed, so no reminder was sent."
 
 
 CAPTURED_WEATHER = {

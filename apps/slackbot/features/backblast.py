@@ -308,6 +308,7 @@ def build_missing_backblasts_form(
     context: dict,
     region_record: SlackSettings,
     update_view_id: str = None,
+    notice: str = None,
 ):
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
@@ -358,11 +359,10 @@ def build_missing_backblasts_form(
         org_ids=selected_ao_ids or None,
     )
 
-    blocks = [
-        slack_orm.HeaderBlock(label=":mag: Missing Backblasts (Last 60 Days)"),
-        filter_block,
-        slack_orm.DividerBlock(),
-    ]
+    blocks = [slack_orm.HeaderBlock(label=":mag: Missing Backblasts (Last 60 Days)")]
+    if notice:
+        blocks.append(slack_orm.SectionBlock(label=f":warning: {notice}"))
+    blocks += [filter_block, slack_orm.DividerBlock()]
 
     if missing:
         for item in missing:
@@ -453,12 +453,13 @@ def handle_missing_backblasts_overflow(
                 team_id=region_record.team_id,
                 org_id=event_record.org_id,
             )
+            closed_notice = "That event was closed, so no reminder was sent."
+            # Shown in the modal only when the DM can't carry it.
+            modal_notice = closed_notice
             if slack_user_id:
                 try:
-                    client.chat_postMessage(
-                        channel=slack_user_id,
-                        text="That event was closed, so no reminder was sent.",
-                    )
+                    client.chat_postMessage(channel=slack_user_id, text=closed_notice)
+                    modal_notice = None
                 except Exception as notice_error:
                     log_error_event(
                         logger,
@@ -468,7 +469,9 @@ def handle_missing_backblasts_overflow(
                         team_id=region_record.team_id,
                         org_id=event_record.org_id,
                     )
-            build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id)
+            build_missing_backblasts_form(
+                body, client, logger, context, region_record, update_view_id=view_id, notice=modal_notice
+            )
             return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"
         event_type_str = " / ".join(t.name for t in event_record.event_types)
