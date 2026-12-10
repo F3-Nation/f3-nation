@@ -5,6 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   parseMarker,
+  closesThread,
   summarize,
   collectFacts,
   readCodeowners,
@@ -59,10 +60,11 @@ const pushedAt = (days) => ({
 
 const BOTS = new Set(["coderabbitai", "greptile-apps", "copilot"]);
 // A review-thread comment as GraphQL returns it. Humans default to members.
-const comment = (who, days, authorAssociation) => ({
+const comment = (who, days, authorAssociation, body) => ({
   author: { login: who, __typename: BOTS.has(who) ? "Bot" : "User" },
   authorAssociation: authorAssociation ?? (BOTS.has(who) ? "NONE" : "MEMBER"),
   createdAt: at(days),
+  body,
 });
 const thread = (who, days, isResolved = false, association) => ({
   isResolved,
@@ -85,6 +87,72 @@ test("a bot thread with no author reply starts the clock; team nudge at 5 days",
 test("a thread the author replied to last is waiting on the reviewer", () => {
   const pr = basePr({ reviewThreads: { nodes: [thread("pax", 1)] } });
   assert.equal(run(pr, 30).why, "not author's turn");
+});
+
+// A bot's thread the author answered on `days` with `body`.
+const answered = (body, days) => ({
+  isResolved: false,
+  comments: {
+    nodes: [comment("coderabbitai", 0), comment("pax", days, undefined, body)],
+  },
+});
+
+test("replies shaped like address-pr-comments' close their thread", () => {
+  for (const body of [
+    "Fixed in abc1234.",
+    "accepted as is. Fixed in abc1234.\n\n_written by Model_",
+    "**Not changed:** out of scope.",
+    "  Suggested change not used; I moved the check.",
+    "Moved it. Fixed in `abc1234`.",
+  ])
+    assert.equal(closesThread(body), true, body);
+  for (const body of [
+    "Fixed in abc1234. Should AOs get it too?",
+    "I fixed in a different way.",
+    "Fixed index handling in the loop.",
+    "Could you look again?",
+    undefined,
+  ])
+    assert.equal(closesThread(body), false, String(body));
+});
+
+test("a thread the author closed with a reply is theirs to resolve", () => {
+  const pr = basePr({
+    reviewThreads: { nodes: [answered("Fixed in abc1234.", 1)] },
+  });
+  const facts = summarize(pr, ["ci"], null);
+  assert.deepEqual(
+    facts.reasons.map((r) => [r.kind, r.count]),
+    [["resolve", 1]],
+  );
+  assert.equal(run(pr, 5.9).action, "none");
+  assert.equal(run(pr, 6.1).action, "nudge");
+});
+
+test("a thread the author asked in is still waiting on the reviewer", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [answered("Fixed in abc1234. Should AOs get it too?", 1)],
+    },
+  });
+  assert.equal(run(pr, 30).why, "not author's turn");
+});
+
+test("the nudge tells the author to resolve the threads they answered", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [
+        answered("Fixed in abc1234.", 0),
+        answered("Not changed: out of scope.", 0),
+      ],
+    },
+  });
+  const facts = summarize(pr, ["ci"], null);
+  const now = T0 + 8 * DAY;
+  assert.match(
+    nudgeBody(facts, decide(facts, now), now),
+    /2 review threads you answered are still unresolved: resolving them is your job/,
+  );
 });
 
 test("time waiting on codeowners doesn't count: clock starts at the review", () => {

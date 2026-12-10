@@ -364,6 +364,28 @@ test("an exempt PR waiting only on its threads is aged from the oldest unanswere
   assert.match(lineFor(list(result, "✍️"), 1), /· 9d$/);
 });
 
+test("an exempt PR is aged from the older of its unanswered and unresolved threads", () => {
+  const exempt = {
+    tier: "team",
+    reasons: [
+      { kind: "threads", since: Date.parse(ago(4)), count: 1 },
+      { kind: "resolve", since: Date.parse(ago(11)), count: 2 },
+    ],
+    exempt: true,
+  };
+  const result = report(
+    [
+      pr(1, {
+        bucket: "THREADS",
+        note: "3 unresolved (dan 3); 2 answered, not resolved",
+        turnSince: ago(1),
+      }),
+    ],
+    { facts: { 1: exempt } },
+  );
+  assert.match(lineFor(list(result, "✍️"), 1), /· 11d$/);
+});
+
 test("an exempt PR waiting only on its threads goes to ✍️, aged from turnSince", () => {
   const exempt = { tier: "team", reasons: [{ kind: "threads" }], exempt: true };
   const threads = {

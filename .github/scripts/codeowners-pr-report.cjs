@@ -12,7 +12,8 @@
  *      it is claimed but pr-review-inline hasn't run yet
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
- *   💬 the author replied in every open thread and waits on a reviewer
+ *   💬 the author replied in every open thread and asked a reviewer
+ *      something; the reviewer answers, and the author resolves
  *   ✍️ the author owes a reply, push or description edit that nobody else
  *      reminds them of (a THREADS PR with pr-triage's `authorOwes` and no
  *      nudge reason, or an exempt one)
@@ -151,11 +152,14 @@ function place(pr, facts, codeowners, slackIds) {
   if (bucket === "THREADS" && !nudged && (pr.authorOwes || facts.exempt)) {
     // Triage's note already includes owedNote, beside any open threads.
     const note = pr.note || pr.owedNote;
-    // The nudge's threads reason dates the oldest comment the author hasn't
-    // answered, in epoch ms; buildReport() parses an ISO string.
-    const threadsSince = facts.reasons?.find(
-      (r) => r.kind === "threads",
-    )?.since;
+    // The nudge's threads and resolve reasons date the oldest thread the
+    // author hasn't answered or hasn't resolved, in epoch ms; buildReport()
+    // parses an ISO string.
+    const threadTimes = (facts.reasons ?? [])
+      .filter((r) => r.kind === "threads" || r.kind === "resolve")
+      .map((r) => r.since)
+      .filter((t) => t != null);
+    const threadsSince = threadTimes.length ? Math.min(...threadTimes) : null;
     return {
       list: "author",
       since:

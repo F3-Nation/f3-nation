@@ -7,8 +7,9 @@
  * only while it's the author's turn under docs/PR_REVIEW_PROCESS.md: a
  * required check is failing, it conflicts with its base, a team member or a
  * bot has commented in an unresolved review thread since the author's last
- * reply, or a team member or a bot requested changes and nothing has been
- * pushed since. A draft is always the author's turn: reviewers don't pick up
+ * reply, an unresolved thread ends with the author's closing reply (see
+ * `closesThread()`) and so is only theirs to resolve, or a team member or a
+ * bot requested changes and nothing has been pushed since. A draft is always the author's turn: reviewers don't pick up
  * a draft until it's marked ready. While a ready PR waits on bots or
  * codeowners the clock doesn't run; it restarts from the earliest
  * open item (or the author's last activity, if later). Any push, author
@@ -208,6 +209,14 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     }
     return start;
   };
+  // A thread whose last comment is the author's closing reply is still theirs
+  // to resolve, from that reply on.
+  const answeredSince = (thread) => {
+    const last = (thread.comments?.nodes ?? []).at(-1);
+    return last?.author?.login === author && closesThread(last.body)
+      ? ts(last.createdAt)
+      : null;
+  };
   for (const thread of threads) {
     for (const comment of thread.comments?.nodes ?? []) {
       if (comment.author?.login === author)
@@ -293,6 +302,16 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
       kind: "threads",
       since: minTs(...waitingThreads.map(waitingSince)),
       count: waitingThreads.length,
+    });
+  }
+  const answeredThreads = threads.filter(
+    (thread) => !thread.isResolved && answeredSince(thread) != null,
+  );
+  if (!pr.isDraft && answeredThreads.length) {
+    reasons.push({
+      kind: "resolve",
+      since: minTs(...answeredThreads.map(answeredSince)),
+      count: answeredThreads.length,
     });
   }
 
@@ -418,6 +437,25 @@ function decide(facts, now) {
   };
 }
 
+/**
+ * Whether a review-thread reply closes its thread, leaving only resolving it:
+ * it asks nothing (no `?`) and either opens with `Accepted`, `Suggested
+ * change not used`, `Not changed`, `Not changing` or `Fixed in`, or ends with
+ * `Fixed in <sha>` (a closing `_written by …_` signature aside). These are the
+ * shapes address-pr-comments' replies take, and the ones scripts/pr-triage.sh
+ * and review-pr's review-watch.sh count.
+ */
+function closesThread(body) {
+  const text = body ?? "";
+  if (text.includes("?")) return false;
+  return (
+    /^\s*(\*\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\b/i.test(
+      text,
+    ) ||
+    /\bfixed in `?[0-9a-f]{7,40}`?\.?\s*(_written by [^\n]*_\s*)?$/i.test(text)
+  );
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** One line per open item, in the author's words. */
@@ -432,6 +470,8 @@ function describeReasons(reasons) {
         return `It has a merge conflict with \`${r.base ?? DEFAULT_BRANCH}\`.`;
       case "threads":
         return `${plural(r.count, "review thread")} ${r.count === 1 ? "is" : "are"} waiting on you: reply to each (say what you changed or why not), then resolve it.`;
+      case "resolve":
+        return `${plural(r.count, "review thread")} you answered ${r.count === 1 ? "is" : "are"} still unresolved: resolving ${r.count === 1 ? "it" : "them"} is your job, so resolve each one that's done, or ask in it what you still need.`;
       case "changes":
         return `${r.reviewers.map((w) => `@${w}`).join(", ")} requested changes, and nothing has been pushed since.`;
       default:
@@ -522,7 +562,7 @@ const PR_FIELDS = `
   }
   reviewThreads(first: 100) {
     nodes { isResolved comments(last: 20) { nodes {
-      createdAt authorAssociation author { login __typename }
+      createdAt authorAssociation author { login __typename } body
     } } }
   }
   commits(last: 1) {
@@ -939,6 +979,7 @@ module.exports = {
   SLACK_TIMEOUT_MS,
   MARKER,
   parseMarker,
+  closesThread,
   slackEscape,
   collectFacts,
   readCodeowners,

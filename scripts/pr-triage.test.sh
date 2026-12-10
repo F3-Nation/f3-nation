@@ -79,6 +79,9 @@ jq -n '
   # A thread someone opened whose last comment is the PR author'"'"'s reply.
   def replied($by; $author; $at): thread(false; $by)
     | .lastComment.nodes = [{author: {login: $author}, createdAt: $at}];
+  # The same, with the reply'"'"'s text.
+  def said_in($by; $author; $body): replied($by; $author; "2026-10-22T05:00:00Z")
+    | .lastComment.nodes[0].body = $body;
   def add_label_by($name; $at; $by): .labels.nodes += [{name: $name}]
     | .labelEvents.nodes += [{createdAt: $at, actor: {login: $by}, label: {name: $name}}];
   def add_label($name; $at): add_label_by($name; $at; "andy");
@@ -171,6 +174,14 @@ jq -n '
       | .assignees = {nodes: [{login: "pax"}, {login: "ANDY"}, {login: "drive-by"}]}
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z"),
           replied("coderabbitai"; "pax"; "2026-10-22T04:00:00Z")]),
+    (pr(99; "author closed every thread with a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Accepted as is. Fixed in abc1234.\n\n_written by Model_"),
+          said_in("coderabbitai"; "pax"; "**Not changed:** out of scope.")]),
+    (pr(100; "author closed one thread and asked in another"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Moved the check. Fixed in `abc1234`."),
+          said_in("andy"; "pax"; "Fixed in abc1234. Should AOs get it too?")]),
+    (pr(101; "a reviewer'"'"'s closing-shaped reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("pax"; "andy"; "Fixed in abc1234.")]),
     (pr(45; "author replied in only one thread"; "pax") | .reviews.nodes = [inline_review]
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z"), thread(false; "luis")]),
     (pr(46; "a codeowner'"'"'s own PR"; "Luis") | .reviews.nodes = [inline_review]
@@ -426,12 +437,20 @@ assert_eq "the label added after a failed local test clears it" "MANUAL" "$(buck
 assert_eq "the label added after a blocked local test clears it" "MANUAL" "$(bucket_of 41)"
 assert_eq "the label added before a failed local test doesn't clear it" "LOCAL" "$(bucket_of 42)"
 assert_eq "the label stands in for a local test that never ran" "MANUAL" "$(bucket_of 43)"
-assert_eq "every thread ending with the author's reply waits on a reviewer" "REPLY" "$(bucket_of 44)"
+assert_eq "every thread ending with an author reply that doesn't close it waits on a reviewer" "REPLY" "$(bucket_of 44)"
 assert_eq "threads awaiting the author count only those not ending with their reply" "1 0 0" \
   "$(field_of 7 threadsAwaitingAuthor) $(field_of 44 threadsAwaitingAuthor) $(field_of 9 threadsAwaitingAuthor)"
 assert_eq "a reviewer-reply note names who opened the threads" \
   "2 unresolved, author replied (andy 1, coderabbitai 1)" "$(note_of 44)"
 assert_eq "a thread still waiting on the author keeps the PR in THREADS" "THREADS" "$(bucket_of 45)"
+assert_eq "threads the author closed with a reply are still theirs to resolve" "THREADS" "$(bucket_of 99)"
+assert_eq "...noted as answered, not resolved" "2 unresolved (andy 1, coderabbitai 1); 2 answered, not resolved" \
+  "$(note_of 99)"
+assert_eq "...and counted as awaiting the author" "2 2" "$(field_of 99 threadsAwaitingAuthor) $(field_of 99 answeredThreads)"
+assert_eq "one author reply that asks something still waits on a reviewer" "REPLY" "$(bucket_of 100)"
+assert_eq "...while its closed thread counts as the author's" "1" "$(field_of 100 threadsAwaitingAuthor)"
+assert_eq "only the author's closing replies count as answered" "THREADS 0" \
+  "$(bucket_of 101) $(field_of 101 answeredThreads)"
 assert_eq "another codeowner's run counts on a codeowner's own PR" "LOCAL" "$(bucket_of 46)"
 assert_eq "the author's own pr-review-inline doesn't count" "INLINE" "$(bucket_of 60)"
 assert_eq "the author's own clean-review comment doesn't count" "INLINE" "$(bucket_of 61)"
