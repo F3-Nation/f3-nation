@@ -489,6 +489,7 @@ jobs:
           tests/utilities/test_home_schedule_query_postgres.py
           tests/features/calendar/test_nearby_regions_postgres.py
           tests/features/calendar/test_calendar_home_view_postgres.py
+          tests/features/calendar/test_event_type_filter_postgres.py
           tests/scripts/test_q_lineups_postgres.py
         env:
           SLACKBOT_POSTGRES_TESTS: "1"

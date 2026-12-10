@@ -1565,19 +1565,34 @@ def test_another_regions_take_q_option_follows_its_saved_settings(monkeypatch):
     assert visiting.allow_take_q is True
 
 
+def _event_type_filters(schedule_query) -> list[str]:
+    """The SQL of each filter Calendar Home passed when it looked up the event types to offer."""
+    filters = next(
+        call.kwargs.get("filters") or call.args[1]
+        for call in schedule_query.find_records.call_args_list
+        if call.args[0] is EventType
+    )
+    return [str(f.compile(compile_kwargs={"literal_binds": True})) for f in filters]
+
+
 def test_event_types_cover_every_region_in_scope():
     body = _region_body({actions.CALENDAR_HOME_REGION_SEARCH: ["200"]}, action_id=actions.CALENDAR_HOME_REGION_SEARCH)
 
     _, schedule_query = _render([], body, regions=[BROOK])
 
-    (type_filter,) = next(
-        call.kwargs.get("filters") or call.args[1]
-        for call in schedule_query.find_records.call_args_list
-        if call.args[0] is EventType
+    assert "event_types.specific_org_id IN (25273, 200) OR event_types.specific_org_id IS NULL" in (
+        _event_type_filters(schedule_query)
     )
-    assert str(type_filter.compile(compile_kwargs={"literal_binds": True})) == (
-        "event_types.specific_org_id IN (25273, 200) OR event_types.specific_org_id IS NULL"
-    )
+
+
+def test_event_type_filter_offers_only_active_types():
+    # A type a region admin deleted is inactive; the filter must not offer it.
+    body = _filter_body({}, action_id=actions.CALENDAR_HOME_FILTERS, value="show")
+
+    _, schedule_query = _render([], body)
+
+    active_only = str(EventType.is_active.is_(True).compile(compile_kwargs={"literal_binds": True}))
+    assert active_only in _event_type_filters(schedule_query)
 
 
 # ── Acting on another region's event ────────────────────────────────────────────────────────────────────────────
@@ -2094,6 +2109,35 @@ def test_a_saved_view_drops_regions_and_selections_no_longer_in_scope(monkeypatc
     schedule_query.save_view.assert_not_called()
     # The view is fingerprinted as it applies now, so the dropped ids don't make it look changed.
     assert _top_row_actions(view)[2:] == [actions.CALENDAR_HOME_RESET_VIEW]
+
+
+def _no_type_in_scope(_scope, aos, locations, _types, *_grouped):
+    """`selections_in_scope` when it drops every selected event type."""
+    return aos, locations, []
+
+
+def test_a_saved_view_whose_types_are_all_dropped_shows_every_type(monkeypatch):
+    monkeypatch.setattr(home, "selections_in_scope", _no_type_in_scope)
+
+    view, schedule_query = _render([], saved_view={actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["4"]}, update_view_id=None)
+
+    assert _summary(view) == "Showing: all upcoming events"
+    assert not any("event_instances_x_event_types" in str(f) for f in schedule_query.call_args.args[1])
+    assert json.loads(view["private_metadata"])["filters"] == {}
+
+
+def test_a_dropped_type_selected_on_screen_is_not_an_initial_option(monkeypatch):
+    monkeypatch.setattr(home, "selections_in_scope", _no_type_in_scope)
+    body = _filter_body(
+        {actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["4"]}, action_id=actions.CALENDAR_HOME_EVENT_TYPE_FILTER
+    )
+
+    view, schedule_query = _render([], body, records={EventType: [SimpleNamespace(id=3, name="Ruck")]})
+
+    type_input = next(b for b in view["blocks"] if b.get("block_id") == actions.CALENDAR_HOME_EVENT_TYPE_FILTER)
+    assert [o["value"] for o in type_input["element"]["options"]] == ["3"]
+    assert "initial_options" not in type_input["element"]
+    assert not any("event_instances_x_event_types" in str(f) for f in schedule_query.call_args.args[1])
 
 
 def test_a_redraw_inside_an_open_calendar_keeps_its_own_filters():
