@@ -101,6 +101,8 @@ if 'resource.label.project_id="f3-slackbot"' not in filters:
 metric = json.loads((root / "metrics" / "app-error-count.json").read_text())
 if metric["name"] != "app_error_count":
     errors.append("metric name")
+if 'resource.labels.job_name=~"-nonprod$"' not in metric["filter"]:
+    errors.append("app_error_count does not exclude -nonprod jobs")
 if "jsonPayload.event" not in metric["labelExtractors"]["event"]:
     errors.append("event extractor")
 if "jsonPayload.message" not in metric["labelExtractors"]["message_event"]:
@@ -314,15 +316,19 @@ write_policies() {
 
 run_script() {
   : >"${work}/stub.log"
+  # env -i drops BASH_ENV, HOME, and any SDK bin a caller shell prepended.
   output="$(
-    STUB_DIR="$work" \
+    env -i \
+      PATH="${safe_path}" \
+      HOME="${work}/home" \
+      TMPDIR="${work}" \
+      STUB_DIR="$work" \
       STUB_LOG="${work}/stub.log" \
       STUB_CURL_CODE="${STUB_CURL_CODE:-200}" \
       STUB_METRIC_EXISTS="${STUB_METRIC_EXISTS:-0}" \
       STUB_METRIC_CREATE_STATUS="${STUB_METRIC_CREATE_STATUS:-0}" \
       STUB_ALLOW_WRITES="${STUB_ALLOW_WRITES:-0}" \
       STUB_DRY_RUN="${STUB_DRY_RUN:-0}" \
-      PATH="${safe_path}" \
       "$BASH" "$script" "$@" </dev/null 2>&1
   )"
   status="$?"
@@ -335,7 +341,7 @@ count_log() {
 # PATH for every script run: the stub, then only the tools the script needs.
 # No directory on this PATH contains the real gcloud.
 tools="${work}/tools"
-mkdir -p "$tools" "${work}/empty"
+mkdir -p "$tools" "${work}/empty" "${work}/home"
 for tool in python3 grep sed mktemp chmod cat rm mkdir cp printf tr sleep dirname; do
   src="$(command -v "$tool")"
   ln -s "$src" "${tools}/${tool}"
@@ -358,13 +364,19 @@ else
   echo "PASS: empty PATH has no gcloud"
 fi
 
-# help does not touch gcloud, and still does not use the real PATH
-output="$(PATH="${safe_path}" "$BASH" "$script" --help </dev/null 2>&1)"
+# help does not touch gcloud, and does not inherit the caller environment
+output="$(
+  env -i PATH="${safe_path}" HOME="${work}/home" TMPDIR="${work}" \
+    "$BASH" "$script" --help </dev/null 2>&1
+)"
 status="$?"
 assert_eq "help exits 0" "0" "$status"
 assert_contains "help mentions dry-run" "$output" "--dry-run"
 
-output="$(PATH="${safe_path}" "$BASH" "$script" --nope </dev/null 2>&1)"
+output="$(
+  env -i PATH="${safe_path}" HOME="${work}/home" TMPDIR="${work}" \
+    "$BASH" "$script" --nope </dev/null 2>&1
+)"
 status="$?"
 assert_eq "unknown argument exits 1" "1" "$status"
 
@@ -390,6 +402,30 @@ STUB_DIR="$work" STUB_LOG="${work}/stub.log" STUB_DRY_RUN=1 PATH="${safe_path}" 
 write_status="$?"
 assert_eq "dry-run marker makes the stub refuse a write" "99" "$write_status"
 assert_contains "refused write is logged" "$(cat "${work}/stub.log")" "blocked write:"
+
+# A caller BASH_ENV can prepend the gcloud SDK. The script under test must not
+# see it. This fails while run_script still inherits the caller's environment.
+tripwire_bin="${work}/tripwire-bin"
+mkdir -p "$tripwire_bin" "${work}/home"
+cat >"${tripwire_bin}/gcloud" <<'EOF'
+#!/usr/bin/env bash
+echo "TRIPWIRE_GCLOUD" >>"${STUB_LOG}"
+exit 99
+EOF
+chmod +x "${tripwire_bin}/gcloud"
+cat >"${work}/bash-env.sh" <<EOF
+export PATH="${tripwire_bin}:\$PATH"
+EOF
+write_channels
+write_policies "[]"
+STUB_CURL_CODE=200
+STUB_METRIC_EXISTS=0
+STUB_METRIC_CREATE_STATUS=0
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
+BASH_ENV="${work}/bash-env.sh" run_script
+assert_eq "bash env does not change the script exit" "0" "$status"
+assert_not_contains "bash env tripwire gcloud is not called" "$(cat "${work}/stub.log")" "TRIPWIRE_GCLOUD"
 
 write_channels
 write_policies "[]"

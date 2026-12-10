@@ -212,9 +212,9 @@ request logs (HTTP 5xx with no event id) and a pile of unrelated errors cannot
 add up into one page. Slackbot's ordinary day is hundreds of errors across
 many events; an alert on the total would fire constantly.
 
-The platform and pipeline counters skip a Cloud Run job whose name ends in
-`-nonprod`. `f3data` also runs `analytics-etl-nonprod`, and a nonprod failure
-must not page `#prod-alerts`.
+All three counters skip a Cloud Run job whose name ends in `-nonprod`.
+`f3data` also runs `analytics-etl-nonprod`, and a nonprod failure must not
+page `#prod-alerts`.
 
 The definitions are `scripts/monitoring/metrics/*.json`.
 
