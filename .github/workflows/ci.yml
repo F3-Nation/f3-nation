@@ -42,6 +42,10 @@ env:
   NEXT_PUBLIC_GOOGLE_API_KEY: ci-google-api-key-placeholder
   NEXT_PUBLIC_MAP_API_KEY: ci-map-api-key-placeholder
   F3_CHANNEL: ci
+  # PostHog source map upload (build-time only): empty keeps builds keyless.
+  POSTHOG_PERSONAL_API_KEY: ""
+  POSTHOG_PROJECT_ID: ""
+  RELEASE_VERSION: ""
 
 jobs:
   # The staging-refresh obfuscator hard-fails on any unclassified table, so a
@@ -446,7 +450,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -474,6 +478,7 @@ jobs:
           tests/features/calendar/test_nearby_regions_postgres.py
           tests/features/calendar/test_calendar_home_view_postgres.py
           tests/features/calendar/test_event_type_filter_postgres.py
+          tests/scripts/test_q_lineups_postgres.py
         env:
           SLACKBOT_POSTGRES_TESTS: "1"
           SLACKBOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449
@@ -547,11 +552,10 @@ jobs:
       - name: Install the bundle's runtime dependencies
         working-directory: ${{ runner.temp }}/bundle
         run: pnpm install --prod --ignore-workspace --no-frozen-lockfile
-      # The in-process leg above ran test:characterization through turbo, whose
-      # task graph resets f3_test as a dependency. This leg calls
-      # test:characterization directly (see below), bypassing that graph, so
-      # the DB must be reset explicitly or these goldens run against whatever
-      # state the in-process leg left behind.
+      # The in-process leg above resets f3_test in the suite's global setup,
+      # which skips the reset for the live target so it never wipes tables
+      # under a booted server. Reset here, before the boot, or these goldens
+      # run against whatever state the in-process leg left behind.
       - name: Reset the test database before the live characterization run
         run: pnpm -C packages/db reset-test-db
       # NODE_ENV=test, not production: `production` would register error

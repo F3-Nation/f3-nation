@@ -2,7 +2,7 @@ import copy
 from datetime import datetime, timedelta
 from logging import Logger
 
-from f3_data_models.models import Attendance, Attendance_x_AttendanceType
+from f3_data_models.models import Attendance, Attendance_Type
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
@@ -160,8 +160,11 @@ def build_event_instance_add_form(
     event_type_service = _build_event_type_service()
     event_tag_service = _build_event_tag_service()
 
-    aos = ao_service.get_region_aos(region_record.org_id)
-    locations = location_service.get_org_locations(region_record.org_id)
+    aos = sorted(ao_service.get_region_aos(region_record.org_id), key=lambda ao: (ao.name or "").casefold())
+    locations = sorted(
+        location_service.get_org_locations(region_record.org_id),
+        key=lambda loc: get_location_display_name(loc).casefold(),
+    )
     event_types = event_type_service.get_all_event_types_for_org(region_record.org_id)
     event_tags = event_tag_service.get_all_tags_for_org(region_record.org_id)
 
@@ -454,7 +457,7 @@ def handle_event_instance_add(
                 event_instance_id=record.id,
                 user_id=q_user_id,
                 is_planned=True,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # 2 = Q
+                attendance_type=Attendance_Type.q,
             )
         )
         event_preblast.send_preblast(body, client, logger, context, region_record, record.id)

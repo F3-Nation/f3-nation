@@ -2,17 +2,14 @@
 
 `create_schema` builds the full `f3_data_models` schema in the disposable Postgres
 from `tests.postgres_fixture`. `seed_event` adds one event with a Q, a Co-Q and a PAX,
-typed only by `attendance.attendance_type` (no link-table rows), so a query that still
-reads the link table, or that drops its type filter, gets the wrong people back.
+so a query that drops its type filter gets the wrong people back.
 """
 
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     Base,
     Event_Category,
     EventInstance,
@@ -38,26 +35,12 @@ SLACK_IDS = {Q_USER: "U10", CO_Q_USER: "U11", PAX_USER: "U12"}
 F3_NAMES = {Q_USER: "TheQ", CO_Q_USER: "TheCoQ", PAX_USER: "ThePax"}
 
 
-SYNC_MIGRATION = Path(__file__).parents[3] / "packages/db/drizzle/0039_attendance_type_sync.sql"
-
-
 def create_schema(engine) -> None:
-    """The full schema, the three attendance types, and the trigger that derives the column from link rows.
-
-    The trigger comes from its migration, so writers that still add link rows (Take Q, Assign Q) update
-    the column here as they do in production.
-    """
+    """The full `f3_data_models` schema."""
     with engine.begin() as connection:
         connection.execute(text("CREATE EXTENSION citext"))
         connection.execute(text("CREATE SCHEMA slackbot"))
     Base.metadata.create_all(engine)
-    statements = [s.strip() for s in SYNC_MIGRATION.read_text().split("--> statement-breakpoint")]
-    with engine.begin() as connection:
-        connection.execute(text("INSERT INTO attendance_types (id, type) VALUES (1, 'PAX'), (2, 'Q'), (3, 'Co-Q')"))
-        for statement in statements:
-            body = "\n".join(line for line in statement.splitlines() if not line.startswith("--")).strip()
-            if body.startswith(("CREATE OR REPLACE FUNCTION", "CREATE TRIGGER")):
-                connection.exec_driver_sql(body)
 
 
 def seed_event(
@@ -66,14 +49,12 @@ def seed_event(
     start_date: date,
     event_id: int = 100,
     leaders: bool = True,
-    with_links: bool = False,
     is_planned: bool = True,
     **event_fields,
 ) -> int:
     """One event at the AO with a PAX and, unless `leaders` is False, a Q and a Co-Q.
 
     The PAX signed up first, then the Co-Q, then the Q, so "the first record" is never the Q by accident.
-    With `with_links`, each record also gets the link row matching its type, as a backfilled record has.
     The region has a Slack space in TEAM_ID, and every user's home region is the region.
     """
     with Session(engine) as session:
@@ -126,9 +107,6 @@ def seed_event(
                     is_planned=is_planned,
                     created=datetime(2026, 1, 1) + timedelta(minutes=order),
                     attendance_type=attendance_type,
-                    attendance_x_attendance_types=(
-                        [Attendance_x_AttendanceType(attendance_type_id=attendance_type.value)] if with_links else []
-                    ),
                 )
             )
         session.commit()

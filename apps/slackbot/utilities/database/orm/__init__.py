@@ -60,6 +60,8 @@ class SlackSettings:
     send_q_lineups_channel: Optional[str] = None
     send_q_lineups_day: Optional[int] = None
     send_q_lineups_hour_cst: Optional[int] = None
+    send_q_lineups_unfilled_only: Optional[bool] = None  # One Per AO only
+    send_q_lineups_weeks: Optional[int] = None  # One Per AO only; None counts as 1
     migration_date: Optional[str] = None
     reporting_region_leaderboard_enabled: Optional[bool] = None
     reporting_region_channel: Optional[str] = None
@@ -84,6 +86,7 @@ class SlackSettings:
     bot_log_channel: Optional[str] = None
     calendar_config_special_days_out: Optional[int] = None
     kotter_reports_enabled: Optional[bool] = None
+    backblast_weather_enabled: Optional[bool] = None  # None counts as on
     kotter_report_recipient_users: Optional[list[str]] = None
     kotter_report_include_admins: Optional[bool] = None
     kotter_report_include_site_qs: Optional[bool] = None

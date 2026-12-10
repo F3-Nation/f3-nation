@@ -55,8 +55,9 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
 
 - Custom oRPC query keys hold the procedure path array at `queryKey[0]`, or
   `invalidateQueries` can't reach them.
-- Never `.sort()` a cached array in place, and don't reset form state on a
-  background refetch.
+- Never `.sort()` a cached array in place.
+- Background refetches preserve edited form fields and refresh untouched fields
+  so saving a draft does not undo concurrent changes.
 - Async UI that can overlap (hover, search-as-you-type) ignores superseded
   responses and clears old results on a new query.
 - Edit forms send back fields they don't expose (scopes, flags), block submit

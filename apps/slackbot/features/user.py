@@ -1,11 +1,15 @@
 import copy
+import json
 import os
+import re
 from logging import Logger
 
 from f3_data_models.models import SlackUser, User
 from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
 
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import storage
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
@@ -48,6 +52,9 @@ USER_FORM_F3_NAME_ORIGIN = "user_f3_name_origin"
 USER_META_F3_NAME_ORIGIN = "f3_name_origin"
 USER_FORM_F3_WHY = "user_f3_why"
 USER_META_F3_WHY = "my_f3_why"
+PROFILE_PATH = "/v1/me/profile"
+PROFILE_SAVE_FAILED = "Your profile couldn't be saved. Please try again."
+PHOTO_SAVE_FAILED = "Your profile was saved, but your photo couldn't be uploaded. Please try again."
 
 
 def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -141,51 +148,135 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
             )
 
 
+def save_profile(user_id: int, fields: dict) -> dict:
+    """Saves the member's own profile through the API, sent on their behalf, and returns what the API sent."""
+    return get_f3_api_client().patch(PROFILE_PATH, json=fields, acting_user_id=user_id)
+
+
+# Form labels for the API fields this form sends, so a refused field is named the way the member sees it.
+PROFILE_FIELD_LABELS = {
+    "f3Name": "Username",
+    "homeRegionId": "Home Region",
+    "avatarUrl": "Profile picture",
+    "emergencyContact": "Emergency Contact",
+    "emergencyPhone": "Emergency Contact Phone",
+    "emergencyNotes": "Emergency Contact Notes",
+}
+
+
+def _field_issue_messages(issues: list) -> list[str]:
+    messages = []
+    for issue in issues:
+        path = issue.get("path") if isinstance(issue, dict) else None
+        label = PROFILE_FIELD_LABELS.get(path[0]) if isinstance(path, list) and path else None
+        if label is None:
+            return []
+        if issue.get("code") == "too_big" and isinstance(issue.get("maximum"), int):
+            messages.append(f"{label} can be at most {issue['maximum']} characters.")
+        else:
+            messages.append(f"{label} isn't valid.")
+    return messages
+
+
+def _safe_token(value) -> str:
+    """``value`` when it is an API error or issue code (letters and underscores only), else ``?``."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z_]{1,40}", value) else "?"
+
+
+def _save_refusal(error: F3ApiError) -> tuple[str, str]:
+    """For a refused save (400, 409): the API's own reason for the member, or a generic message when it gives
+    none, and a log summary that names fields and error codes but never an input value."""
+    try:
+        payload = json.loads(error.detail)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return PROFILE_SAVE_FAILED, "code=? fallback=true"
+    summary = f"code={_safe_token(payload.get('code'))}"
+    issues = safe_get(payload, "data", "issues")
+    if isinstance(issues, list) and issues:
+        fields = [
+            f"{_safe_token(safe_get(issue, 'path', 0))}:{_safe_token(issue.get('code'))}"
+            for issue in issues
+            if isinstance(issue, dict)
+        ]
+        summary += f" issues={','.join(fields)}"
+        message = " ".join(_field_issue_messages(issues))
+    else:
+        message = payload.get("message")
+        message = message if isinstance(message, str) else ""
+    if not message:
+        return PROFILE_SAVE_FAILED, f"{summary} fallback=true"
+    return message, f"{summary} fallback=false"
+
+
+def _save_or_explain(body: dict, client: WebClient, logger: Logger, user_id: int, fields: dict) -> dict | None:
+    """Saves ``fields`` and returns the API's response, or tells the member why the API refused and returns None.
+    Any other failure (auth, network, server) reaches the shared handler, which logs the API's detail and shows
+    its own message."""
+    try:
+        return save_profile(user_id, fields)
+    except F3ApiError as error:
+        if error.status_code not in (400, 409):
+            raise
+        message, summary = _save_refusal(error)
+        logger.warning(f"slackbot.profile.save_refused status={error.status_code} {summary}")
+        send_error_response(body, client, message)
+        return None
+
+
 def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
 
     form_data = FORM.get_selected_values(body)
     slack_user: SlackUser = get_user(
         safe_get(body, "user", "id") or safe_get(body, "user_id"), region_record, client, logger
     )
-    if slack_user.user_id:
-        user = DbManager.get(User, slack_user.user_id)
-        if user:
-            metadata = user.meta or {}
-            metadata[USER_EMERGENCY_INFO_SHARING] = "enabled" in form_data.get(USER_EMERGENCY_INFO_SHARING, [])
-            metadata[USER_META_START_DATE] = safe_get(form_data, USER_FORM_START_DATE)
-            metadata[USER_META_BROUGHT_BY] = safe_convert(safe_get(form_data, USER_FORM_BROUGHT_BY), int)
-            metadata[USER_META_F3_NAME_ORIGIN] = safe_get(form_data, USER_FORM_F3_NAME_ORIGIN)
-            metadata[USER_META_F3_WHY] = safe_get(form_data, USER_FORM_F3_WHY)
-            update_fields = {
-                User.f3_name: safe_get(form_data, USER_FORM_USERNAME),
-                User.home_region_id: safe_get(form_data, USER_FORM_HOME_REGION),
-                User.emergency_contact: safe_get(form_data, USER_FORM_EMERGENCY_CONTACT),
-                User.emergency_phone: safe_get(form_data, USER_FORM_EMERGENCY_CONTACT_PHONE),
-                User.emergency_notes: safe_get(form_data, USER_FORM_EMERGENCY_CONTACT_NOTES),
-                User.meta: metadata,
-            }
+    if not slack_user.user_id:
+        return
 
-            file = safe_get(form_data, USER_FORM_IMAGE_UPLOAD, 0)
-            photo_failed = False
-            if file:
-                file_list, file_send_list, file_ids, low_rez_file_ids = upload_files_to_storage(
-                    [file],
-                    client=client,
-                    logger=logger,
-                    bucket_name="user-avatars",
-                    file_name=str(slack_user.user_id),
-                    enforce_png=True,
-                )
-                if file_list:
-                    update_fields[User.avatar_url] = file_list[0]
-                else:
-                    photo_failed = True
+    fields = {
+        "f3Name": safe_get(form_data, USER_FORM_USERNAME),
+        "homeRegionId": safe_convert(safe_get(form_data, USER_FORM_HOME_REGION), int),
+        "emergencyContact": safe_get(form_data, USER_FORM_EMERGENCY_CONTACT),
+        "emergencyPhone": safe_get(form_data, USER_FORM_EMERGENCY_CONTACT_PHONE),
+        "emergencyNotes": safe_get(form_data, USER_FORM_EMERGENCY_CONTACT_NOTES),
+        # The API merges these keys into the stored meta, keeping keys this form doesn't own.
+        "meta": {
+            USER_EMERGENCY_INFO_SHARING: "enabled" in (form_data.get(USER_EMERGENCY_INFO_SHARING) or []),
+            USER_META_START_DATE: safe_get(form_data, USER_FORM_START_DATE),
+            USER_META_BROUGHT_BY: safe_convert(safe_get(form_data, USER_FORM_BROUGHT_BY), int),
+            USER_META_F3_NAME_ORIGIN: safe_get(form_data, USER_FORM_F3_NAME_ORIGIN),
+            USER_META_F3_WHY: safe_get(form_data, USER_FORM_F3_WHY),
+        },
+    }
 
-            DbManager.update_record(User, slack_user.user_id, update_fields)
-            if photo_failed:
-                send_error_response(
-                    body, client, "Your profile was saved, but your photo couldn't be uploaded. Please try again."
-                )
+    if _save_or_explain(body, client, logger, slack_user.user_id, fields) is None:
+        return
+
+    # The photo goes to a fixed object name that the saved avatar URL may already point to, so it is uploaded only
+    # after the API accepts the rest of the profile: a refused save never replaces the member's photo.
+    file = safe_get(form_data, USER_FORM_IMAGE_UPLOAD, 0)
+    if not file:
+        return
+    file_list, file_send_list, file_ids, low_rez_file_ids = upload_files_to_storage(
+        [file],
+        client=client,
+        logger=logger,
+        bucket_name="user-avatars",
+        file_name=str(slack_user.user_id),
+        enforce_png=True,
+    )
+    if not file_list:
+        send_error_response(body, client, PHOTO_SAVE_FAILED)
+        return
+    # Saved even when the URL is unchanged, so this upload wins over an avatar change made while it ran.
+    try:
+        save_profile(slack_user.user_id, {"avatarUrl": file_list[0]})
+    except F3ApiError as error:
+        # The rest of the profile is already saved, so every failure here is reported as a photo failure.
+        summary = f" {_save_refusal(error)[1]}" if error.status_code in (400, 409) else ""
+        logger.warning(f"slackbot.profile.avatar_save_failed status={error.status_code}{summary}")
+        send_error_response(body, client, PHOTO_SAVE_FAILED)
 
 
 FORM = BlockView(

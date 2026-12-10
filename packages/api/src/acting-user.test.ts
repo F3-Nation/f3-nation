@@ -50,7 +50,6 @@ let nationId: number;
 let regionId: number;
 let aoId: number;
 let otherRegionAoId: number;
-let hcTypeId: number;
 
 const roleId = async (name: UserRole): Promise<number> => {
   const [existing] = await db
@@ -164,18 +163,6 @@ beforeAll(async () => {
   regionId = await createOrg("region", nationId);
   aoId = await createOrg("ao", regionId);
   otherRegionAoId = await createOrg("ao", await createOrg("region", nationId));
-  const [hc] = await db
-    .select({ id: schema.attendanceTypes.id })
-    .from(schema.attendanceTypes)
-    .where(eq(schema.attendanceTypes.type, "PAX"));
-  hcTypeId =
-    hc?.id ??
-    (
-      await db
-        .insert(schema.attendanceTypes)
-        .values({ type: "PAX", description: "Regular attendee" })
-        .returning({ id: schema.attendanceTypes.id })
-    )[0]!.id;
 });
 
 beforeEach(async () => {
@@ -196,9 +183,6 @@ afterAll(async () => {
       .from(schema.attendance)
       .where(eq(schema.attendance.eventInstanceId, eventInstanceId));
     for (const { id } of rows) {
-      await db
-        .delete(schema.attendanceXAttendanceTypes)
-        .where(eq(schema.attendanceXAttendanceTypes.attendanceId, id));
       await db.delete(schema.attendance).where(eq(schema.attendance.id, id));
     }
     await db
@@ -222,7 +206,7 @@ describe("a delegated call to attendance.createPlanned", () => {
     await clientWith(delegatedHeaders(key, member)).attendance.createPlanned({
       eventInstanceId,
       userId: member,
-      attendanceTypeIds: [hcTypeId],
+      attendanceType: "pax",
     });
 
     const [attendance] = await plannedAttendance(eventInstanceId, member);
@@ -237,6 +221,84 @@ describe("a delegated call to attendance.createPlanned", () => {
   });
 });
 
+describe("a delegated call to me.updateProfile", () => {
+  it("saves the member's own profile, merges meta and records them as the actor", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+    await db
+      .update(schema.users)
+      .set({ meta: { kept_key: "kept", my_f3_why: "old why" } })
+      .where(eq(schema.users.id, member));
+
+    await clientWith(delegatedHeaders(key, member)).me.updateProfile({
+      f3Name: "Delegated Pax",
+      homeRegionId: regionId,
+      emergencyContact: "Contact",
+      emergencyPhone: "555-0101",
+      emergencyNotes: null,
+      avatarUrl: "https://storage.example.com/user-avatars/1.png",
+      meta: { my_f3_why: "new why", brought_by: null },
+    });
+
+    const [saved] = await db
+      .select({
+        f3Name: schema.users.f3Name,
+        homeRegionId: schema.users.homeRegionId,
+        emergencyContact: schema.users.emergencyContact,
+        emergencyPhone: schema.users.emergencyPhone,
+        emergencyNotes: schema.users.emergencyNotes,
+        avatarUrl: schema.users.avatarUrl,
+        meta: schema.users.meta,
+      })
+      .from(schema.users)
+      .where(eq(schema.users.id, member));
+    expect(saved).toEqual({
+      f3Name: "Delegated Pax",
+      homeRegionId: regionId,
+      emergencyContact: "Contact",
+      emergencyPhone: "555-0101",
+      emergencyNotes: null,
+      avatarUrl: "https://storage.example.com/user-avatars/1.png",
+      meta: { kept_key: "kept", my_f3_why: "new why", brought_by: null },
+    });
+    const history = await db.execute<{
+      changed_by: number | null;
+      changed_via: string | null;
+    }>(sql`
+      SELECT changed_by, changed_via FROM public_history.users
+      WHERE row_id = ${String(member)} AND op = 'U'
+      ORDER BY id DESC LIMIT 1`);
+    expect([...history]).toEqual([{ changed_by: member, changed_via: null }]);
+  });
+
+  it("changes only the acting member's row and refuses naming another member", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+    const other = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
+
+    await expect(
+      // @ts-expect-error — `id` is not an accepted field
+      client.me.updateProfile({ id: other, f3Name: "Hijacked" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await client.me.updateProfile({ f3Name: "Only Me" });
+
+    const rows = await db
+      .select({ id: schema.users.id, f3Name: schema.users.f3Name })
+      .from(schema.users)
+      .where(sql`${schema.users.id} IN (${member}, ${other})`)
+      .orderBy(schema.users.id);
+    expect(rows).toEqual([
+      { id: member, f3Name: "Only Me" },
+      { id: other, f3Name: null },
+    ]);
+  });
+});
+
 const hc = (
   headers: Record<string, string>,
   eventInstanceId: number,
@@ -245,7 +307,7 @@ const hc = (
   clientWith(headers).attendance.createPlanned({
     eventInstanceId,
     userId,
-    attendanceTypeIds: [hcTypeId],
+    attendanceType: "pax",
   });
 
 describe("who a delegated call may act as", () => {

@@ -1,0 +1,18 @@
+{
+  "host": "https://us.posthog.com",
+  "projectId": 499486,
+  "slackChannel": { "id": "C0CN8FZM805", "name": "#prod-alerts" },
+  "spikeDetection": { "threshold": 20, "multiplier": 5, "snoozeMinutes": 60 },
+  "perIssueIngestionLimit": { "events": 1000, "windowMinutes": 60 },
+  "alerts": {
+    "spiking": { "enabled": true },
+    "reopened": { "enabled": true, "where": { "environment": ["prod"] } },
+    "created": {
+      "enabled": false,
+      "where": {
+        "environment": ["prod"],
+        "$lib": ["posthog-node", "posthog-python"]
+      }
+    }
+  }
+}

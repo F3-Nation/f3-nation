@@ -61,6 +61,13 @@ unquoted `: ` makes YAML reject the whole frontmatter. `pnpm lint` runs
 To implement a GitHub issue — from the issue number through to a draft pull
 request — follow
 [`.agents/skills/implement-issue/SKILL.md`](.agents/skills/implement-issue/SKILL.md).
+To go on from there without further approvals — mark the PR ready, fix CI failures
+and merge conflicts, and answer review comments until the PR is merged or closed —
+follow [`.agents/skills/deliver-issue/SKILL.md`](.agents/skills/deliver-issue/SKILL.md).
+Approval at `implement-issue`'s publishing gate covers those pushes and replies, and
+resolving the threads `address-pr-comments` fully addressed, and nothing more: the skill
+never merges or force-pushes, and changes code only for comments from repository
+members, collaborators and installed apps.
 
 A skill listed in [`skills-lock.json`](skills-lock.json) is vendored from an
 upstream repository with the [`skills`](https://github.com/vercel-labs/skills)
@@ -81,10 +88,14 @@ release-please PR, follow
 [`.agents/skills/db-migration/SKILL.md`](.agents/skills/db-migration/SKILL.md)
 for any change to the database schema or migrations.
 
-When asked to write or edit comments or markdown, or to review a PR that
-touches comments or markdown, use
-[`.agents/skills/durable-docs/SKILL.md`](.agents/skills/durable-docs/SKILL.md)
-for the repo's durable documentation rules.
+Every comment, and every line of a committed markdown file, that you write or
+edit follows
+[`.agents/skills/durable-docs/SKILL.md`](.agents/skills/durable-docs/SKILL.md),
+even when the task isn't about docs and even if your tool does not load skills
+automatically. Before each commit, check what the diff adds or changes against
+its writing mode. When you review a PR, apply its review mode to every comment
+and markdown line the PR adds or changes; [`REVIEW.md`](REVIEW.md) makes that
+part of every review.
 
 To review a PR with inline comments, or to test one hands-on in a local
 sandbox, follow
@@ -93,6 +104,12 @@ or
 [`.agents/skills/pr-local-test/SKILL.md`](.agents/skills/pr-local-test/SKILL.md).
 Who runs each of them, and when, is set by
 [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md).
+To run both on someone else's PR in one unattended pass — wait for the review
+bots, review inline, wait while the author resolves every thread, re-review
+and test, and test again after a failed test — follow
+[`.agents/skills/review-pr/SKILL.md`](.agents/skills/review-pr/SKILL.md).
+Starting it approves everything those two skills post; it never resolves
+threads, approves the PR or queues it for merging.
 `pr-review-inline`'s reviewer prompts are bundled with it, so every assistant
 runs the same prompts, and its `--dry-run` option reviews your own draft PR
 without posting anything.
@@ -112,7 +129,7 @@ follow
 
 ## Project Structure & Module Organization
 
-- Deployable apps live in `apps/`, shared code in `packages/`, config in `tooling/`, and Turbo generators in `turbo/`.
+- Deployable apps live in `apps/`, shared code in `packages/`, config in `tooling/`, Turbo generators in `turbo/`, and OpenTofu infrastructure in `infra/` ([`infra/AGENTS.md`](infra/AGENTS.md)).
 - `packages/health/package.json` uses source-first entrypoints for monorepo workspace consumers and a `publishConfig` override for published `dist` artifacts. Do not remove `publishConfig` unless the workspace build orchestration guarantees `dist` artifacts exist before any consumer resolves the package.
 
 ## Environment Setup
@@ -126,7 +143,7 @@ follow
 - **First-time setup:** `pnpm local:setup` — copies per-directory `.env` files, starts Docker services, runs migrations, and seeds the database. See [docs/LOCAL_DEV_DOCKER.md](docs/LOCAL_DEV_DOCKER.md) for the full guide.
 - **Second checkout or worktree:** if your tool creates and tracks worktrees itself, let it. Otherwise run `git worktree add .claude/worktrees/<name> <branch>` from the main checkout, never into a sibling folder (`..`). A sandboxed agent can only write inside the repo; that folder is gitignored, is excluded from the Docker build context, and is where Claude Code puts its own. A skill whose worktree only lives for one run and is deleted at the end may use `/tmp` instead. Then `pnpm local:setup --slot N` (N = 1–9) gives the worktree its own ports, containers, and database so it can run next to the main one. See [Running several checkouts at once](docs/LOCAL_DEV_DOCKER.md#running-several-checkouts-at-once-git-worktrees).
 - **Docker services:** `pnpm docker:up` to start (Postgres, Adminer, GCS emulator, Mailpit), `pnpm docker:down` to stop.
-- Each app, `packages/env`, and `packages/db` has its own `.env` file (copied from `.env.example` by `pnpm local:setup`). Never commit `.env` files.
+- Each app, and each package whose scripts load one through `with-env`, has its own `.env` file (copied from its `.env.example` by `pnpm local:setup`). Never commit `.env` files.
 - Code quality: always run `pnpm lint:fix` (whole repo only; it takes no arguments) and `pnpm format:fix` (whole repo only; do not append `--filter`) to ensure your code passes all lint and formatting checks. Also run `pnpm typecheck` to validate types.
 - `pnpm lint` does **not** cover dead-code detection: CI's `lint` job runs `pnpm lint` and `pnpm lint:unused` (knip) as two separate steps, so run `pnpm lint:unused` as well before pushing.
 - `pnpm ci:local` chains the whole CI sequence (`format` → `lint` → `lint:unused` → `typecheck` → `build` → `test`) and is the closest local predictor of the CI gate.
@@ -191,14 +208,14 @@ Rules for files under `.github/` live in [`.github/AGENTS.md`](.github/AGENTS.md
 - Never downgrade a dependency, runtime or tool to satisfy a resolver; upgrade the other side. Security overrides cover the advisory's full vulnerable range, with the advisory ids in the PR. `minimumReleaseAge: 0` is intentional (the `recent-package-watch` job covers new releases).
 - A Node or pnpm bump updates every pin together: `.nvmrc`, root `engines`/`packageManager` and every Dockerfile. Docker base images use `name:version@sha256:`. Major or runtime bumps list upstream behavior changes in the PR and are checked in `packages/ui` and in a built image that actually starts.
 - Cloud Run services read `PORT` at runtime (it overrides a Dockerfile's `ENV PORT`); don't hard-code a port.
-- Adding, renaming or removing an env var updates, in the same PR: the `env.ts` schema, `.env.example` (saying what unset does) and `.env.cloud-run.example`, the app's `scripts/cloud-run-env.sh`, the `ci.yml` mock env, `turbo.json` (build-affecting vars in `globalEnv`, test-only vars in that task's `env`, per-commit values like `GITHUB_SHA` only in `globalPassThroughEnv`), and any doc that lists it. Prefer existing config (`F3_CHANNEL`) over a new variable. A local-dev-only switch that a package script sets (never `.env` or a deployed env) is exempt; document it in the app `README.md` and list it in `turbo.json`.
+- Adding, renaming or removing an env var updates, in the same PR: the `env.ts` schema, `.env.example` (saying what unset does), the app's `apps/<app>/infra/` stacks if it has them or else its `.env.cloud-run.example` and `scripts/cloud-run-env.sh`, the `ci.yml` mock env, `turbo.json` (build-affecting vars in `globalEnv`, test-only vars in that task's `env`, per-commit values like `GITHUB_SHA` only in `globalPassThroughEnv`), and any doc that lists it. Prefer existing config (`F3_CHANNEL`) over a new variable. A local-dev-only switch that a package script sets (never `.env` or a deployed env) is exempt; document it in the app `README.md` and list it in `turbo.json`.
 - Required production vars fail fast with no silent `localhost` fallback; URL vars use `z.url()`. `apps/api` uses `@t3-oss/env-core` with every var in `runtimeEnvStrict`; the Next apps use `@t3-oss/env-nextjs`.
 - New packages use `AGPL-3.0-or-later`. Registering or removing an app or package: [`docs/RELEASE_PROCESS.md` § Adding a New App to Release Please](docs/RELEASE_PROCESS.md#adding-a-new-app-to-release-please).
 
 ## Testing Guidelines
 
 - Use Vitest for unit and integration tests; name test files `*.test.ts[x]` and place under or near source code or in `__tests__`.
-- Suites that mutate the database run against a reset test DB. `packages/api`'s Vitest global setup resets it on every run (see [`packages/api/AGENTS.md`](packages/api/AGENTS.md)); other suites need `pnpm reset-test-db` (or `pnpm -C packages/db reset-test-db`) first.
+- Suites that mutate the database run against a reset test DB. `packages/api`'s Vitest global setup resets it on every run, as does `apps/api`'s characterization suite with its default target (see [`packages/api/AGENTS.md`](packages/api/AGENTS.md) and [`docs/testing.md`](docs/testing.md)); other suites need `pnpm reset-test-db` (or `pnpm -C packages/db reset-test-db`) first.
 - Prefer fixtures in `apps/map/tests` or `packages/*/__mocks__` instead of live service calls.
 - A test must fail if the line it guards is deleted: assert values and persisted state (not `200` or `toBeDefined()`), assert the specific error code (`rejects.toMatchObject({ code })`), and cover both sides of every guard, including a cross-org authorization case. Details and isolation rules: [`docs/testing.md` § Writing tests that can fail](docs/testing.md#writing-tests-that-can-fail).
 - **Coverage thresholds ratchet upward.** `vitest.config.ts` being rewritten by a
@@ -259,8 +276,15 @@ These rules cover everything an AI assistant writes to GitHub — issues, pull r
 - **Pre-flight:** run `bash scripts/gh-check.sh` before reading through `gh`, and `bash scripts/gh-check.sh --require-write` before writing. It confirms `gh` is signed in and can reach the repository with the access needed; set `GH_REPO=<owner>/<name>` to check a repository other than the current checkout. If it fails, show the user its message and stop. A CI workflow that grants its agent access through job `permissions:` skips both checks: a failed `gh` call fails the run, and the write check tests push access, which a token limited to the writes it needs doesn't have.
 - **Signature:** end every issue body, PR body, and comment with `_written by <model_name>_`, exactly once, as its final line. Name the actual model or agent (`Claude Opus 5.5`, `Codex`), not a generic label like `AI`. A footer your tool adds on its own goes above it.
 - **Draft PRs:** open pull requests with `gh pr create --draft`; the author marks them ready for review. The hosted review apps skip drafts and start once a PR is marked ready, so work in progress doesn't use up their review runs.
-- **Never resolve review threads.** Resolving them is the PR author's responsibility, once they have read the replies; see [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md#addressing-feedback). The one exception: a hosted review app posting as its own `[bot]` account may resolve the threads it opened, once a reply or a later commit settles them.
-- **Reply to every review comment you act on**, in its thread, whether you changed code or decided not to, saying what you did and why.
+- **Never resolve review threads**, except in two cases. Resolving them is the PR author's responsibility; see [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md#addressing-feedback). The `address-pr-comments` skill resolves a thread it fully addressed, under the conditions in [its Step 5d](.agents/skills/address-pr-comments/SKILL.md#5d--resolve-fully-addressed-threads). A hosted review app posting as its own `[bot]` account may resolve the threads it opened, once a reply or a later commit settles them.
+- **Reply to every review comment you act on**, in its thread, whether you changed code or decided not to, saying what you did and why. A suggestion accepted as is needs no why: the comment already gave it.
+- **When the comment proposes specific code** (a `suggestion` block or a code snippet), open the reply with how much of it you used. A person reads every reply to close the thread and has already read the comment, so the reply holds only what they don't know yet: how much of the code went in, what you changed from it and why, and the commit. Never re-explain the problem or the suggestion; an accepted suggestion gets nothing after `Accepted as is.` but the commit and the signature:
+  - `Accepted as is. Fixed in <sha>.`
+  - `Accepted in part: I changed <what> because <why>. Fixed in <sha>.`
+  - `Suggested change not used; I addressed the concern by <how>. Fixed in <sha>.`
+  - `Not changed: <why>.` when you decline both the code and the concern. For an out-of-scope finding, put the tracking issue link in `<why>`.
+
+  A reply that asks a question, or leaves the decision to a maintainer, doesn't use these forms; it says that no decision has been made yet.
 
 ## Filing Issues
 
@@ -286,7 +310,7 @@ These apply to every issue an agent opens, for any reason. The full rule and its
 
 ## Security & Environment
 
-- Store all secrets in per-directory `.env` files (one per app, `packages/env`, and `packages/db`). Package scripts load their `.env` through the `with-env` script prefix; app code reads configuration through its validated `env.ts` module. Never commit `.env` files to the repo.
+- Store all secrets in per-directory `.env` files (one per app and per package whose scripts load one through `with-env`). Package scripts load their `.env` through the `with-env` script prefix; app code reads configuration through its validated `env.ts` module. Never commit `.env` files to the repo.
 - Scope PostHog/analytics keys per environment and rotate if leaked. Run production DB changes only through scripts in `packages/db`.
 
 <!-- BEGIN:turborepo-agent-rules -->

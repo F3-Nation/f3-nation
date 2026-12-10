@@ -37,6 +37,11 @@
       "scope": [".github/**"]
     },
     {
+      "path": "infra/AGENTS.md",
+      "description": "Conventions for OpenTofu stacks and modules: infra/ and each app's apps/<app>/infra/.",
+      "scope": ["infra/**", "apps/*/infra/**"]
+    },
+    {
       "path": "apps/AGENTS.md",
       "description": "Shared conventions for the Next.js apps (admin, auth, homepage, map, me).",
       "scope": [
@@ -130,6 +135,11 @@
       "scope": ["packages/ui/**"]
     },
     {
+      "path": "docs/specs/admin-position-org-level.md",
+      "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
+      "scope": ["apps/admin/**", "packages/api/**"]
+    },
+    {
       "path": "docs/specs/admin-generic-org-management.md",
       "description": "Feature spec: Shared organization administration. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [
@@ -189,6 +199,18 @@
         "apps/homepage/**",
         "apps/*/src/app/**/health/**",
         "apps/api/src/app.ts"
+      ]
+    },
+    {
+      "path": "docs/specs/last-reviewed-deactivation.md",
+      "description": "Feature spec: Annual review dates and rows due for review. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "apps/admin/**",
+        "packages/api/**",
+        "packages/db/**",
+        "packages/db-python/**",
+        "packages/shared/**",
+        "packages/validators/**"
       ]
     },
     {
@@ -260,6 +282,11 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-q-lineups.md",
+      "description": "Feature spec: weekly Q lineups, per-AO lineup settings and the AO monthly summary opt-out. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -280,6 +307,11 @@
       "scope": ["packages/api/**"]
     },
     {
+      "path": "docs/specs/slackbot-backblast-weather.md",
+      "description": "Feature spec: Slackbot backblast weather and Gloom Misery Index. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slackbot-nonproduction-profile-privacy.md",
       "description": "Feature spec: Slackbot non-production profile privacy. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -292,6 +324,11 @@
     {
       "path": "docs/specs/slackbot-token-rotation.md",
       "description": "Feature spec: Slackbot token rotation. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-home-region-nudges.md",
+      "description": "Feature spec: Home-region nudge activity attribution and API-owned destination eligibility.",
       "scope": ["apps/slackbot/**"]
     },
     {

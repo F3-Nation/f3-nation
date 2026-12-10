@@ -172,4 +172,24 @@ describe("shared audit diagnostic boundary", () => {
     instance.logError("api.other.failed", {}, other);
     expect(reporter.mock.lastCall?.[2]).toBe(other);
   });
+
+  it("shares the error reporter across separate module evaluations", async () => {
+    vi.resetModules();
+    const first = await import("./index");
+    const reporter = vi.fn();
+    first.setErrorReporter(reporter);
+
+    vi.resetModules();
+    const second = await import("./index");
+    const instance = second.createLogger("bundle-test");
+    vi.spyOn(instance.logger, "error").mockImplementation(() => undefined);
+    const err = new Error("cross-bundle failure");
+    instance.logError("app.cross_bundle.failed", { requestId: "r1" }, err);
+
+    expect(reporter).toHaveBeenCalledWith(
+      "app.cross_bundle.failed",
+      { requestId: "r1" },
+      err,
+    );
+  });
 });

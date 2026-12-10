@@ -533,6 +533,8 @@ class ApiEventInstanceRepository:
             series_exception=existing.series_exception,
         )
         payload["id"] = instance_id
+        # eventTypeId alone would replace every saved type with the first one.
+        payload["eventTypeIds"] = list(existing.event_type_ids)
         result = self._client.post("/v1/event-instance", json=payload)
         fallback = existing.model_copy(
             update={
