@@ -8,7 +8,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { toast } from "@acme/ui/toast";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
@@ -19,6 +27,8 @@ import type * as ModalStore from "~/utils/store/modal";
 const mocks = vi.hoisted(() => ({
   byId: vi.fn<(input: unknown) => Promise<unknown>>(),
   save: vi.fn<(input: unknown) => Promise<unknown>>(),
+  orgs: vi.fn<(input: { orgTypes: string[] }) => Promise<unknown>>(),
+  eventTypes: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -37,6 +47,26 @@ vi.mock("@acme/ui/dialog", () => ({
   ),
   DialogHeader: ({ children }: { children: ReactNode }) => <>{children}</>,
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+}));
+vi.mock("@acme/ui/virtualized-combobox", () => ({
+  VirtualizedCombobox: ({
+    options,
+    onSelect,
+    isMulti,
+  }: {
+    options: { value: string; label: string }[];
+    onSelect: (value: string | string[]) => void;
+    isMulti: boolean;
+  }) =>
+    options.map(({ value, label }) => (
+      <button
+        key={value}
+        type="button"
+        onClick={() => onSelect(isMulti ? [value] : value)}
+      >
+        {label}
+      </button>
+    )),
 }));
 vi.mock("~/orpc/react", async () => ({
   ...(await import("@tanstack/react-query")),
@@ -68,11 +98,9 @@ vi.mock("~/orpc/react", async () => ({
 }));
 vi.mock("~/orpc/client", () => ({
   client: {
-    org: { all: () => Promise.resolve({ orgs: [], total: 0 }) },
+    org: { all: mocks.orgs },
     location: { all: () => Promise.resolve({ locations: [], totalCount: 0 }) },
-    eventType: {
-      all: () => Promise.resolve({ eventTypes: [], totalCount: 0 }),
-    },
+    eventType: { all: mocks.eventTypes },
   },
 }));
 
@@ -89,9 +117,29 @@ function mount(id: number) {
   );
 }
 
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {
+        /* no-op */
+      }
+      unobserve() {
+        /* no-op */
+      }
+      disconnect() {
+        /* no-op */
+      }
+    },
+  );
+  Object.assign(Element.prototype, { scrollIntoView: vi.fn() });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.save.mockResolvedValue({});
+  mocks.orgs.mockResolvedValue({ orgs: [], total: 0 });
+  mocks.eventTypes.mockResolvedValue({ eventTypes: [], totalCount: 0 });
 });
 afterEach(() => {
   cleanup();
@@ -150,10 +198,13 @@ describe("AdminWorkoutsModal", () => {
     }
   });
 
-  describe("Last Annual Review", () => {
+  describe("saving an existing event", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
-    const loadEvent = async (lastAnnualReview: string | null) => {
+    const loadEvent = async (
+      lastAnnualReview: string | null,
+      meta: Record<string, unknown> | null = null,
+    ) => {
       mocks.byId.mockResolvedValue({
         event: {
           id: 12,
@@ -172,7 +223,7 @@ describe("AdminWorkoutsModal", () => {
           regions: [{ regionId: 5 }],
           aos: [{ aoId: 8 }],
           eventTypes: [{ eventTypeId: 3 }],
-          meta: null,
+          meta,
           lastAnnualReview,
         },
       });
@@ -182,6 +233,20 @@ describe("AdminWorkoutsModal", () => {
     };
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    it("leaves stored metadata out of a workout rename", async () => {
+      await loadEvent(null, { mapSeed: true, note: "keep" });
+
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "The Grind North" },
+      });
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]?.[0];
+      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+      expect(sent).not.toHaveProperty("meta");
+    });
 
     it("shows the stored date and saves a new one", async () => {
       await loadEvent("2025-01-01");
@@ -239,5 +304,61 @@ describe("AdminWorkoutsModal", () => {
         lastAnnualReview: undefined,
       });
     });
+  });
+
+  it("keeps the default map seed value for a new workout", async () => {
+    mocks.orgs.mockImplementation(({ orgTypes }) =>
+      Promise.resolve({
+        orgs: orgTypes.includes("region")
+          ? [{ id: 5, name: "Test Region" }]
+          : [{ id: 8, name: "Test AO", parentId: 5 }],
+        total: 1,
+      }),
+    );
+    mocks.eventTypes.mockResolvedValue({
+      eventTypes: [{ id: 3, name: "Bootcamp", eventCategory: "test" }],
+      totalCount: 1,
+    });
+    mount(-1);
+
+    fireEvent.change(screen.getByPlaceholderText("Name"), {
+      target: { value: "The Grind" },
+    });
+    fireEvent.change(screen.getByLabelText("Start Time"), {
+      target: { value: "05:30" },
+    });
+    fireEvent.change(screen.getByLabelText("End Time"), {
+      target: { value: "06:15" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Start Date"), {
+      target: { value: "2026-01-05" },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Test Region" }));
+    fireEvent.keyDown(screen.getByText("Select an AO"), { key: "ArrowDown" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Test AO" }), {
+      key: "Enter",
+    });
+    fireEvent.keyDown(screen.getByLabelText("Day of Week"), {
+      key: "ArrowDown",
+    });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Monday" }), {
+      key: "Enter",
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Bootcamp (test)" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "The Grind",
+          meta: { mapSeed: false },
+        }),
+        expect.anything(),
+      ),
+    );
   });
 });

@@ -167,6 +167,7 @@ def test_lineup_signup_after_another_q_was_saved_is_refused_by_the_database(db, 
         pull_data(self, *args, **kwargs)
         for item in self.items:
             item.q_name = None
+            item.q_user_id = None
 
     monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data_before_the_q)
     client = MagicMock()

@@ -46,7 +46,13 @@ from utilities.constants import (
     WEEK_ALT_TEXT,
     WEEK_LABELS,
 )
-from utilities.helper_functions import current_date_cst, log_error_event, safe_convert, update_local_region_records
+from utilities.helper_functions import (
+    current_date_cst,
+    listed_name,
+    log_error_event,
+    safe_convert,
+    update_local_region_records,
+)
 from utilities.slack import actions
 from utilities.slack.sdk_orm import image_or_link_block
 from utilities.slack_tokens.client import slack_client_for_team
@@ -859,7 +865,7 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
         events = [e for e in events if (e.start_date - current_date_cst()).days <= special_days_out]
 
     for i, event in enumerate(events[:max_events]):
-        text += f"{i + 1}. *{event.name}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time} @ {event.org.name}\n"  # noqa
+        text += f"{i + 1}. *{listed_name(event.name)}* - {event.start_date.strftime('%A, %B %d')} - {event.start_time or 'TBD'} @ {listed_name(event.org.name)}\n"  # noqa
 
         if event.preblast_ts:
             # TODO: need to make this work for region-level events
@@ -874,9 +880,11 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
     return text
 
 
-def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blocks.Block:
-    blocks_list = []
-    # list special events
+def special_events_text(slack_settings_dict: dict, session=None) -> str:
+    """The region's upcoming special events as listed on its calendar post, or "" when none are shown."""
+    if slack_settings_dict.get("org_id") is None:
+        # Without a region the filters below would match events of every org that has no parent.
+        return ""
     filters = [
         or_(
             EventInstance.org_id == slack_settings_dict.get("org_id"),
@@ -893,11 +901,36 @@ def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blo
     else:
         special_events = session.query(EventInstance).options(joinedload(EventInstance.org)).filter(*filters).all()
     # limit to 10 upcoming events
-    special_events = sorted(special_events, key=lambda x: (x.start_date, x.start_time))[:10]
-    msg = create_special_events_text(special_events, slack_settings_dict)
+    # An event with no start time goes after that day's timed events.
+    special_events = sorted(special_events, key=lambda x: (x.start_date, not x.start_time, x.start_time or ""))[:10]
+    return create_special_events_text(special_events, slack_settings_dict)
+
+
+# Slack's limit on a section block's text.
+SECTION_TEXT_LIMIT = 3000
+
+
+def mrkdwn_sections(text: str) -> List[str]:
+    """Split mrkdwn into pieces within Slack's section text limit, each ending on a whole line."""
+    sections: List[str] = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        if current and len(current) + len(line) > SECTION_TEXT_LIMIT:
+            sections.append(current)
+            current = ""
+        current += line
+    if current:
+        sections.append(current)
+    return sections
+
+
+def create_special_events_blocks(slack_settings_dict: dict, session=None) -> blocks.Block:
+    blocks_list = []
+    msg = special_events_text(slack_settings_dict, session)
     if msg:
         blocks_list.append(blocks.HeaderBlock(text=":tada: Special Events:"))
-        blocks_list.append(blocks.SectionBlock(text=blocks.MarkdownTextObject(text=msg)))
+        for section in mrkdwn_sections(msg):
+            blocks_list.append(blocks.SectionBlock(text=blocks.MarkdownTextObject(text=section)))
     return blocks_list
 
 

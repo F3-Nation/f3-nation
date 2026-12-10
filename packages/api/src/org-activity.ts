@@ -16,38 +16,50 @@ import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
  * Callers must also invoke the throttled logIfOrgTreeExceedsMaxDepth scan in
  * org-tree.ts, since inactive ancestors beyond that limit are not checked.
  */
-const hasNoInactiveOrg = (orgIdColumn: AnyColumn, includeSelf: boolean) => {
+const inactiveSubtree = (includeSelf: boolean, distinct: boolean) => {
   const orgId = sql.identifier(schema.orgs.id.name);
   const parentId = sql.identifier(schema.orgs.parentId.name);
 
-  // notExists splices SQL directly, so the WITH subquery needs explicit parens.
-  return notExists(sql`(
-    SELECT 1 FROM (
-      WITH RECURSIVE tainted(id, depth, path) AS (
-        SELECT
-          ${schema.orgs.id},
-          0,
-          ARRAY[${schema.orgs.id}]
-        FROM ${schema.orgs}
-        WHERE ${schema.orgs.isActive} = false
+  return sql`
+    WITH RECURSIVE tainted(id, depth, path) AS (
+      SELECT
+        ${schema.orgs.id},
+        0,
+        ARRAY[${schema.orgs.id}]
+      FROM ${schema.orgs}
+      WHERE ${schema.orgs.isActive} = false
 
-        UNION ALL
+      UNION ALL
 
-        SELECT
-          child.${orgId},
-          tainted.depth + 1,
-          tainted.path || child.${orgId}
-        FROM ${schema.orgs} AS child
-        INNER JOIN tainted ON child.${parentId} = tainted.id
-        WHERE tainted.depth <= ${ORG_TREE_MAX_DEPTH}
-          AND NOT child.${orgId} = ANY(tainted.path)
-      )
-      SELECT id FROM tainted
-      WHERE depth >= ${includeSelf ? 0 : 1} AND depth <= ${ORG_TREE_MAX_DEPTH}
-    ) t
+      SELECT
+        child.${orgId},
+        tainted.depth + 1,
+        tainted.path || child.${orgId}
+      FROM ${schema.orgs} AS child
+      INNER JOIN tainted ON child.${parentId} = tainted.id
+      WHERE tainted.depth <= ${ORG_TREE_MAX_DEPTH}
+        AND NOT child.${orgId} = ANY(tainted.path)
+    )
+    SELECT ${distinct ? sql`DISTINCT ` : sql``}id FROM tainted
+    WHERE depth >= ${includeSelf ? 0 : 1} AND depth <= ${ORG_TREE_MAX_DEPTH}
+  `;
+};
+
+// notExists splices SQL directly, so the WITH subquery needs explicit parens.
+const hasNoInactiveOrg = (orgIdColumn: AnyColumn, includeSelf: boolean) =>
+  notExists(sql`(
+    SELECT 1 FROM (${inactiveSubtree(includeSelf, false)}) t
     WHERE t.id = ${orgIdColumn}
   )`);
-};
+
+/**
+ * A query returning one `id` column: every inactive organization and each
+ * descendant within ORG_TREE_MAX_DEPTH levels, each once. A query that flags
+ * many rows LEFT JOINs to this once instead of calling
+ * orgAndAncestorsAreActive per row, which PostgreSQL can't plan as a join in
+ * a SELECT list.
+ */
+export const inactiveOrgAndDescendantIds = () => inactiveSubtree(true, true);
 
 /**
  * True when no ancestor within ORG_TREE_MAX_DEPTH levels is inactive. Callers

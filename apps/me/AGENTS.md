@@ -112,10 +112,19 @@ Shared primitives live in `packages/ui`. Add the component there (see `packages/
 ### Avatar storage
 
 Avatar uploads go through `@acme/storage` as the Cloud Run service's own
-identity, never a stored key; the service account and its bucket and secret
-grants are set up per
-[`docs/GCP_APP_SETUP.md`](../../docs/GCP_APP_SETUP.md#4-create-runtime-service-accounts-and-cloud-run-services),
-and the auth modes are in [`packages/storage/README.md`](../../packages/storage/README.md).
+identity, never a stored key. The service account and its secret grants are
+declared in [`infra/`](infra/); its grant on the shared avatar bucket belongs
+to the bucket's project. The auth modes are in
+[`packages/storage/README.md`](../../packages/storage/README.md).
+
+### Cloud configuration and env vars
+
+[`infra/staging`](infra/staging/main.tf) and
+[`infra/production`](infra/production/main.tf) declare the whole Cloud Run
+service: the image, env vars, secrets, scaling, accounts and IAM. Each
+release deploys its image by applying them (see
+[`infra/README.md`](../../infra/README.md#app-stacks-and-releases)), and
+changes to them follow [`infra/AGENTS.md`](../../infra/AGENTS.md).
 
 ### Auth proxy and sessions
 
