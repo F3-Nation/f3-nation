@@ -345,12 +345,25 @@ production operations:
    logs contain `DEV SNAPSHOT: OK`.
 3. Attach the tar's `manifest.json` and the job log's leak-scan output to the
    tracking issue for the data-privacy reviewer's sign-off.
-4. Update the pin in this repo. Hash the published object (or the tar from
-   `--snapshot-out`) and replace the single line in
-   `packages/db/src/f3-dev-snapshot.sha256` with that sha256, then open a PR.
-   `pnpm db:load:snapshot` refuses a download whose hash does not match that
-   file, so a publish without this step breaks every local load. Record the
-   object's generation in the PR. Do not change bucket IAM there.
+4. Update the pin from the object that job wrote. Its log line
+   `uploaded gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar` includes
+   the generation. Download that generation and hash those bytes. A
+   `--snapshot-out` tar is a separate local archive: the option does not
+   upload it, and its export time makes the digest differ, so it is not the
+   pin.
+
+   ```bash
+   gcloud storage cp \
+     "gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar#GENERATION" \
+     /tmp/f3-dev-snapshot.tar
+   shasum -a 256 /tmp/f3-dev-snapshot.tar
+   ```
+
+   Replace the single line in `packages/db/src/f3-dev-snapshot.sha256` with
+   that sha256, then open a PR. `pnpm db:load:snapshot` refuses a download
+   whose hash does not match that file, so a publish without this step
+   breaks every local load. Record the generation in the PR. Do not change
+   bucket IAM there.
 
 The scoped-access check (a write outside `dev-snapshots/` is refused) was
 done once when the grant was first applied, and is recorded on the pull
@@ -385,6 +398,9 @@ Outside Cloud Run the snapshot is never uploaded. Pass an absolute
 ```bash
 pnpm -F @acme/scripts staging-refresh -- --snapshot-only --snapshot-out /tmp/f3-dev-snapshot.tar
 ```
+
+That file is not uploaded. Do not hash it into
+`packages/db/src/f3-dev-snapshot.sha256`.
 
 `--snapshot-only` refuses `--yes`, `--dry-run`, `--reuse-existing-stash`,
 `--skip-slackbot-restart` and `--allow-staging-db`, and a refresh refuses
