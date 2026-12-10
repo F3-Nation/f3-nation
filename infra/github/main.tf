@@ -108,10 +108,8 @@ resource "github_actions_environment_variable" "this" {
 # Untracked-resource checks: anything live that this root doesn't declare
 # warns in every plan and stays in the drift issue until it is added here.
 
-# The github_repository_environments data source requests the first page
-# again and again once a repository has more than one page of environments,
-# so the list is read from the API directly, 100 to a page; the check below
-# fails if there are ever more.
+# List environments directly because the provider's environment lister repeats
+# the first page. The environments_listed check warns if the list is incomplete.
 data "github_rest_api" "environments" {
   endpoint = "repos/F3-Nation/${local.repository}/environments?per_page=100"
 }
@@ -133,12 +131,15 @@ data "github_repository_environment_deployment_policies" "live" {
 locals {
   live_environments_page = jsondecode(data.github_rest_api.environments.body)
   live_environment_names = [for e in local.live_environments_page.environments : e.name]
+  # GitHub treats environment names as case-insensitive, so they are compared
+  # in lower case.
+  live_environment_names_lower = [for name in local.live_environment_names : lower(name)]
 
   # Declared environments that exist live. An environment added to the config
   # has nothing to read until it is applied, and GitHub answers 404.
   live_environments = {
     for k, v in local.environments : k => v
-    if contains(local.live_environment_names, k)
+    if contains(local.live_environment_names_lower, lower(k))
   }
 
   # Environments this root doesn't manage yet: other apps' (each app's own
@@ -153,10 +154,12 @@ locals {
     "staging-refresh",
   ]
 
-  untracked_environments = sort(setsubtract(
-    local.live_environment_names,
-    setunion(keys(local.environments), local.unmanaged_environments),
-  ))
+  known_environments_lower = [
+    for name in concat(keys(local.environments), local.unmanaged_environments) : lower(name)
+  ]
+  untracked_environments = sort([
+    for name in local.live_environment_names : name if !contains(local.known_environments_lower, lower(name))
+  ])
   untracked_environment_variables = sort(flatten([
     for env, d in data.github_actions_environment_variables.live : [
       for v in d.variables : "${env}/${v.name}" if !contains(keys(local.environments[env].variables), v.name)

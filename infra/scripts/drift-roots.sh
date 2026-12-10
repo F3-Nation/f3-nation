@@ -67,7 +67,12 @@ outputs="$(awk '
   job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
   job && /^    outputs:/ { out = 1; next }
   out && /^    [A-Za-z0-9_-]+:/ { out = 0 }
-  out && job && !/^ *#/ { sub(/^ */, ""); print }
+  out && job && !/^ *#/ {
+    # Drops the indent and a trailing comment, and unquotes a quoted key.
+    sub(/^ */, ""); sub(/[ \t]+#.*$/, "")
+    if (match($0, /^"[A-Za-z0-9_]+":/)) $0 = substr($0, 2, RLENGTH - 3) substr($0, RLENGTH)
+    print
+  }
 ' "${workflow}")"
 # The drift-issue job's ROOTS, one per line.
 issue_roots="$(awk '

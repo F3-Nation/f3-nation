@@ -130,6 +130,11 @@ workflow "$matrix" "      not_bootstrap: \${{ steps.plan.outputs.bootstrap }}
 run
 check "matches the whole output key" 1 "bootstrap isn't in the drift job's outputs"
 
+workflow "$matrix" "      \"bootstrap\": \${{ steps.plan.outputs.bootstrap }} # the bootstrap root
+      a_production: \${{ steps.plan.outputs.a_production }}" "$roots"
+run
+check "reads a quoted output key with a trailing comment" 0 ""
+
 workflow "$matrix" "$outputs" '["bootstrap"]'
 printf '  other:\n    steps:\n      - env:\n          ROOTS: %s\n' "'[\"bootstrap\", \"a_production\"]'" \
   >>"$tmp_dir/.github/workflows/infra.yml"
