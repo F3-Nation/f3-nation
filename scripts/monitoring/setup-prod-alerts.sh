@@ -91,7 +91,7 @@ require_tools() {
 }
 
 json_field() {
-  # $1 file, $2 dotted key of one top-level or userLabels field name (no dots).
+  # $1 file, $2 top-level string field name. Exits 1 when it is missing or empty.
   python3 - "$1" "$2" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))
@@ -184,7 +184,7 @@ PY
 
 classify_body() {
   python3 - "$1" <<'PY'
-import json, sys
+import json, re, sys
 try:
     doc = json.load(open(sys.argv[1]))
 except Exception:
@@ -197,15 +197,23 @@ error = doc.get("error")
 if isinstance(error, dict):
     code = error.get("code")
     status = error.get("status") or ""
-    if code == 409 or status == "ALREADY_EXISTS":
+    # Operation errors use the gRPC code. 6 is ALREADY_EXISTS. HTTP 409 is
+    # handled in add_to_scope before this runs; 409 stays so a body that
+    # still carries it is not reported as a failure.
+    if code in (6, 409) or status == "ALREADY_EXISTS":
         print("ok")
     else:
         print("fail")
     sys.exit(0)
-name = doc.get("name")
+name = doc.get("name") or ""
 # proto3 omits done when it is false. Poll until the field is explicitly true.
-if isinstance(name, str) and name and doc.get("done") is not True:
-    print("poll " + name)
+# The name is written into the curl config next to the bearer token, so it
+# has to be an operation resource and nothing else.
+if doc.get("done") is not True and name:
+    if re.fullmatch(r"(locations/global/)?operations/[A-Za-z0-9._-]+", name):
+        print("poll " + name)
+    else:
+        print("fail")
 else:
     print("ok")
 PY
@@ -219,7 +227,12 @@ monitoring_request() {
   local token cfg http_code
   last_body_file="$(mktemp "${tmp_dir}/body.XXXXXX")"
   cfg="$(mktemp "${tmp_dir}/curl.XXXXXX")"
-  token="$(gcloud auth print-access-token | tr -d '\n\r')"
+  token="$(gcloud auth print-access-token | tr -d '\n\r')" || token=""
+  if [ -z "$token" ]; then
+    rm -f "$cfg"
+    echo "setup-prod-alerts: could not get a gcloud access token." >&2
+    return 1
+  fi
   {
     printf '%s\n' "silent" "show-error" 'proto = "=https"' "max-time = 60"
     printf 'output = "%s"\n' "$last_body_file"
@@ -311,10 +324,14 @@ add_to_scope() {
 apply_metric() {
   local project="$1" file="$2" name verb
   name="$(json_field "$file" name)" || die "Metric file has no name: ${file}"
-  if gcloud --verbosity=error logging metrics describe "$name" --project="$project" >/dev/null 2>&1; then
+  describe_err="$(mktemp "${tmp_dir}/describe.XXXXXX")"
+  if gcloud --verbosity=error logging metrics describe "$name" --project="$project" >"$describe_err" 2>&1; then
     verb="update"
-  else
+  elif grep -q NOT_FOUND "$describe_err"; then
     verb="create"
+  else
+    scrub <"$describe_err" >&2
+    die "Could not read metric ${name} in ${project}."
   fi
   if [ "$dry_run" -eq 1 ]; then
     echo "dry-run: ${verb} metric ${name} in ${project}"
@@ -341,7 +358,8 @@ apply_policy() {
   case "$status" in
     0) ;;
     2) existing="" ;;
-    *) die "More than one policy is labeled f3_alert=${alert}. Remove the extra before re-running." ;;
+    3) die "More than one policy is labeled f3_alert=${alert}. Remove the extra before re-running." ;;
+    *) die "Could not read the policy list from ${SCOPING_PROJECT} (status ${status})." ;;
   esac
   prepared="$(mktemp "${tmp_dir}/policy.XXXXXX")"
   write_policy_file "$file" "$slack_channel" "$prepared" \
@@ -397,8 +415,11 @@ rejects the payload Cloud Monitoring sends.
 EOF
       exit 1
       ;;
-    *)
+    3)
       die "More than one Slack channel in ${SCOPING_PROJECT} is named ${SLACK_CHANNEL_NAME}. Remove the extra so one channel is attached."
+      ;;
+    *)
+      die "Could not read the notification channel list from ${SCOPING_PROJECT} (status ${status})."
       ;;
   esac
   rm -f "$tmp_dir/channels.json"

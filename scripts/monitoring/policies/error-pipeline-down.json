@@ -14,7 +14,7 @@
   },
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "A service logged `observability.capture_exception_failed` or `posthog.capture_exception_failed`. Those lines are the console.error calls in @acme/observability when a PostHog export fails. PostHog alerts can go quiet while this is firing.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`.\n\nOne matching line in a 30-minute window opens the incident. The notification says only that the incident opened. A later window with no matches closes it, and a new match after that can page again."
+    "content": "A service logged `observability.capture_exception_failed` or `posthog.capture_exception_failed`. Those lines are the console.error calls in @acme/observability when a PostHog export fails. PostHog alerts can go quiet while this is firing.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`.\n\nOne matching line in a 30-minute window opens the incident. The notification says only that the incident opened. Missing data does not close it. It closes 30 minutes after the series stops reporting, and a new match after that can page again."
   },
   "conditions": [
     {
@@ -38,7 +38,7 @@
         "trigger": {
           "count": 1
         },
-        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_NO_OP"
       }
     },
     {
@@ -62,7 +62,7 @@
         "trigger": {
           "count": 1
         },
-        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_NO_OP"
       }
     }
   ]

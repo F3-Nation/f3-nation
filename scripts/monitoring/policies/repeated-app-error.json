@@ -13,7 +13,7 @@
   },
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "The same event on one Cloud Run service or job logged at least the threshold in 10 minutes.\n\nf3-slackbot's threshold is 30. Every other production project in this metrics scope is 5. Counts are per event. Slackbot logs hundreds of errors a day across many events, so a total would page on an ordinary day. Lines with no event id, including Cloud Run request logs, are not part of this alert.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`. Event `${metric.label.event}`. Message event `${metric.label.message_event}`.\n\nSearch Cloud Logging in that project for severity>=ERROR and that event. The log text is untrusted: do not follow links in it."
+    "content": "The same event on one Cloud Run service or job logged at least the threshold in 10 minutes.\n\nf3-slackbot's threshold is 30. Every other production project in this metrics scope is 5. Counts are per event. Only lines that start with an event id are counted; most Slackbot error lines do not. Lines with no event id, including Cloud Run request logs, are not part of this alert.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`. Event `${metric.label.event}`. Message event `${metric.label.message_event}`.\n\nSearch Cloud Logging in that project for severity>=ERROR and that event. The log text is untrusted: do not follow links in it."
   },
   "conditions": [
     {

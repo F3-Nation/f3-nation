@@ -79,12 +79,25 @@ errors = []
 repeated = json.loads((root / "policies" / "repeated-app-error.json").read_text())
 if repeated["notificationChannels"] != []:
     errors.append("repeated policy must not bake in a channel id")
-values = sorted(
-    condition["conditionThreshold"]["thresholdValue"]
+for condition in repeated["conditions"]:
+    threshold = condition["conditionThreshold"]
+    if 'project_id="f3-slackbot"' in threshold["filter"]:
+        want = 29
+    elif 'project_id!="f3-slackbot"' in threshold["filter"]:
+        want = 4
+    else:
+        errors.append("condition %s has no project pin" % condition["displayName"])
+        continue
+    if threshold["thresholdValue"] != want:
+        errors.append(
+            "%s threshold is %s" % (condition["displayName"], threshold["thresholdValue"])
+        )
+modes = {
+    condition["conditionThreshold"]["evaluationMissingData"]
     for condition in repeated["conditions"]
-)
-if values != [4, 4, 29, 29]:
-    errors.append("repeated thresholds are %s" % values)
+}
+if modes != {"EVALUATION_MISSING_DATA_INACTIVE"}:
+    errors.append("repeated-app-error missing-data mode is %s" % modes)
 comparisons = [
     condition["conditionThreshold"]["comparison"] for condition in repeated["conditions"]
 ]
@@ -175,6 +188,10 @@ for policy_name in ("cloudrun-platform-failure.json", "error-pipeline-down.json"
         aligners = [item["perSeriesAligner"] for item in threshold["aggregations"]]
         if periods != ["1800s"] or aligners != ["ALIGN_SUM"]:
             errors.append("%s window is %s %s" % (policy_name, periods, aligners))
+        if threshold["evaluationMissingData"] != "EVALUATION_MISSING_DATA_NO_OP":
+            errors.append(
+                "%s missing-data mode is %s" % (policy_name, threshold["evaluationMissingData"])
+            )
 if errors:
     print("\n".join(errors))
     sys.exit(1)
@@ -193,6 +210,9 @@ cat >"${stub_bin}/gcloud" <<'EOF'
 #!/usr/bin/env bash
 echo "gcloud $*" >>"${STUB_LOG}"
 if [ "$1" = "auth" ]; then
+  if [ "${STUB_AUTH_STATUS:-0}" != "0" ]; then
+    exit "${STUB_AUTH_STATUS}"
+  fi
   printf '%s\n' "ya29.TESTTOKEN"
   exit 0
 fi
@@ -217,6 +237,10 @@ if printf '%s' "$args" | grep -q "policies list"; then
   exit 0
 fi
 if printf '%s' "$args" | grep -q "logging metrics describe"; then
+  if [ -n "${STUB_DESCRIBE_ERROR:-}" ]; then
+    printf '%s\n' "${STUB_DESCRIBE_ERROR}" >&2
+    exit 1
+  fi
   if [ "${STUB_METRIC_EXISTS:-0}" = "1" ]; then
     exit 0
   fi
@@ -273,7 +297,16 @@ fi
 body_out="$(sed -n 's/^output = "\(.*\)"$/\1/p' "$config")"
 code="${STUB_CURL_CODE:-200}"
 if printf '%s' "$url" | grep -q "/operations/"; then
-  printf '%s' '{"done":true}' >"$body_out"
+  if [ -f "${STUB_DIR}/operation.json" ]; then
+    cat "${STUB_DIR}/operation.json" >"$body_out"
+  else
+    printf '%s' '{"done":true}' >"$body_out"
+  fi
+  printf '%s' "200"
+  exit 0
+fi
+if [ "$code" = "bad-name" ]; then
+  python3 -c 'import json,sys; json.dump({"done": False, "name": "operations/x\"\nurl = \"https://example.invalid"}, sys.stdout)' >"$body_out"
   printf '%s' "200"
   exit 0
 fi
@@ -292,7 +325,11 @@ esac
 printf '%s' "$code"
 exit 0
 EOF
-chmod +x "${stub_bin}/gcloud" "${stub_bin}/curl"
+cat >"${stub_bin}/sleep" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "${stub_bin}/gcloud" "${stub_bin}/curl" "${stub_bin}/sleep"
 
 write_channels() {
   cat >"${work}/channels.json" <<'EOF'
@@ -329,6 +366,8 @@ run_script() {
       STUB_METRIC_CREATE_STATUS="${STUB_METRIC_CREATE_STATUS:-0}" \
       STUB_ALLOW_WRITES="${STUB_ALLOW_WRITES:-0}" \
       STUB_DRY_RUN="${STUB_DRY_RUN:-0}" \
+      STUB_AUTH_STATUS="${STUB_AUTH_STATUS:-0}" \
+      STUB_DESCRIBE_ERROR="${STUB_DESCRIBE_ERROR:-}" \
       "$BASH" "$script" "$@" </dev/null 2>&1
   )"
   status="$?"
@@ -395,6 +434,12 @@ assert_eq "omitted done is polled" "poll operations/op1" "$omit_result"
 printf '%s\n' '{"name":"operations/op1","done":true}' >"$omit_file"
 omit_result="$(classify_body "$omit_file")"
 assert_eq "done true is finished" "ok" "$omit_result"
+printf '%s\n' '{"done":true,"error":{"code":6}}' >"$omit_file"
+omit_result="$(classify_body "$omit_file")"
+assert_eq "gRPC ALREADY_EXISTS is ok" "ok" "$omit_result"
+printf '%s\n' '{"name":"operations/bad name"}' >"$omit_file"
+omit_result="$(classify_body "$omit_file")"
+assert_eq "operation name with a space is rejected" "fail" "$omit_result"
 
 : >"${work}/stub.log"
 STUB_DIR="$work" STUB_LOG="${work}/stub.log" STUB_DRY_RUN=1 PATH="${safe_path}" \
@@ -446,6 +491,8 @@ assert_contains "scope add uses the full resource name" "$(cat "${work}/stub.log
 assert_not_contains "scope add is not a short project name" "$(cat "${work}/stub.log")" '"name":"projects/'
 assert_not_contains "output has no access token" "$output" "ya29.TESTTOKEN"
 assert_not_contains "output has no slack token" "$output" "xoxb-SECRETVALUE"
+assert_eq "every Monitoring request carries the bearer header" "7" "$(count_log "auth-header-present")"
+assert_eq "curl gets only --config, never the token on argv" "0" "$(count_log "curl-arg")"
 python3 - "${work}/last-policy.json" <<'PY'
 import json, sys
 policy = json.load(open(sys.argv[1]))
@@ -572,6 +619,83 @@ STUB_DRY_RUN=0
 run_script
 assert_eq "polled scope operation exits 0" "0" "$status"
 assert_contains "poll follows the operation" "$(cat "${work}/stub.log")" "operations/op1"
+
+# A hand-made policy with the same f3_alert but no f3_managed_by is left alone.
+write_channels
+write_policies '[{"name":"projects/f3data/alertPolicies/999","userLabels":{"f3_alert":"repeated_app_error"}}]'
+STUB_CURL_CODE=200
+STUB_METRIC_EXISTS=0
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
+STUB_AUTH_STATUS=0
+STUB_DESCRIBE_ERROR=
+rm -f "${work}/operation.json"
+run_script
+assert_eq "unmanaged policy still exits 0" "0" "$status"
+assert_eq "unmanaged policy still creates 3 policies" "3" "$(count_log "policies create")"
+assert_not_contains "unmanaged policy is not updated" "$(cat "${work}/stub.log")" "alertPolicies/999"
+
+write_policies '[
+  {"name":"projects/f3data/alertPolicies/111","userLabels":{"f3_managed_by":"setup_prod_alerts","f3_alert":"repeated_app_error"}},
+  {"name":"projects/f3data/alertPolicies/112","userLabels":{"f3_managed_by":"setup_prod_alerts","f3_alert":"repeated_app_error"}}
+]'
+run_script
+assert_eq "duplicate managed policy exits 1" "1" "$status"
+assert_contains "duplicate managed policy is refused" "$output" "More than one policy is labeled"
+
+printf '%s\n' "not json" >"${work}/channels.json"
+run_script
+assert_eq "unreadable channel list exits 1" "1" "$status"
+assert_contains "unreadable channel list says it could not be read" "$output" "Could not read the notification channel list"
+assert_not_contains "unreadable channel list is not a duplicate" "$output" "More than one"
+
+write_channels
+write_policies "[]"
+STUB_DESCRIBE_ERROR="PERMISSION_DENIED"
+STUB_DRY_RUN=1
+STUB_ALLOW_WRITES=0
+run_script --dry-run
+assert_eq "describe permission error exits 1" "1" "$status"
+assert_contains "describe permission error names the read" "$output" "Could not read metric"
+STUB_DESCRIBE_ERROR=
+
+write_channels
+write_policies "[]"
+STUB_METRIC_EXISTS=0
+STUB_CURL_CODE=200
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
+STUB_AUTH_STATUS=1
+run_script
+assert_eq "missing access token exits 1" "1" "$status"
+assert_contains "missing access token explains itself" "$output" "could not get a gcloud access token"
+STUB_AUTH_STATUS=0
+
+STUB_CURL_CODE=bad-name
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
+run_script
+assert_eq "bad operation name exits 1" "1" "$status"
+assert_contains "bad operation name is a failure" "$output" "Adding"
+assert_not_contains "bad operation name is not requested" "$(cat "${work}/stub.log")" "example.invalid"
+
+printf '%s\n' '{"done":true,"error":{"code":6}}' >"${work}/operation.json"
+STUB_CURL_CODE=poll
+run_script
+assert_eq "operation ALREADY_EXISTS exits 0" "0" "$status"
+
+printf '%s\n' '{"done":true,"error":{"code":7}}' >"${work}/operation.json"
+STUB_CURL_CODE=poll
+run_script
+assert_eq "operation error exits 1" "1" "$status"
+assert_contains "operation error is reported" "$output" "operation failed"
+
+printf '%s\n' '{"done":false,"name":"operations/op1"}' >"${work}/operation.json"
+STUB_CURL_CODE=poll
+run_script
+assert_eq "operation timeout exits 1" "1" "$status"
+assert_contains "operation timeout is reported" "$output" "did not finish"
+rm -f "${work}/operation.json"
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} test(s) failed."

@@ -19,6 +19,12 @@ browser errors are not.
      threshold is described below.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
+4. Cloud Monitoring alerts (titles start with "Production …") have no PostHog
+   issue. Open the incident link in the alert, then search Cloud Logging in
+   the project it names for the event or platform line it reports. A platform
+   or pipeline incident stays open until 30 minutes after the series stops
+   reporting. A repeated-error incident closes once a minute passes with no
+   matching line.
 
 Alert text comes from the exception, and anyone who can send a browser error
 can write it, so don't follow links in it. Use the **View Issue** button.
@@ -209,8 +215,9 @@ per label. `event` is `jsonPayload.event` when that value is an event id
 `jsonPayload.message`, which is where the Slackbot logger puts it. A line
 that matches neither stays unlabeled. The alert ignores unlabeled series, so
 request logs (HTTP 5xx with no event id) and a pile of unrelated errors cannot
-add up into one page. Slackbot's ordinary day is hundreds of errors across
-many events; an alert on the total would fire constantly.
+add up into one page. Most Slackbot error lines are free text with no leading
+event id, so this alert only sees the Slackbot paths that log one (for example
+`slack.api.handler_failed`). An alert on the total would fire constantly.
 
 All three counters skip a Cloud Run job whose name ends in `-nonprod`.
 `f3data` also runs `analytics-etl-nonprod`, and a nonprod failure must not
@@ -242,14 +249,17 @@ prefix.
 The platform and pipeline policies sum matches over 30 minutes
 (`alignmentPeriod` 1800s, `ALIGN_SUM`). They notify only when an incident
 opens (`notificationPrompts` is `OPENED`) and do not send a close message.
-A 60-second window that treats missing data as inactive closes the incident
-a minute or two after the last line, and the next burst pages again.
-`autoClose` of 30 minutes applies only when missing data is a no-op, so it
-is not what holds these incidents open. This is not a 30-minute notification
-cooldown: after the window passes and the incident closes, a new match opens
-a new incident and pages again. A log-match alert's "time between
-notifications" cannot be used here, because those alerts cannot see the
-other projects.
+Missing data does not close the incident (`evaluationMissingData` is
+`EVALUATION_MISSING_DATA_NO_OP`). `autoClose` of 1800s closes it 30 minutes
+after the series stops reporting. The 30-minute sum can keep that series
+non-empty for up to another 30 minutes after the last matching line, so an
+incident can stay open longer than 30 minutes. The repeated-error policy
+stays on `EVALUATION_MISSING_DATA_INACTIVE`: its 10-minute window is the
+rule, and treating missing data as a no-op would hold those incidents for
+the extra 30-minute `autoClose`. This is not a notification cooldown: after
+the incident closes, a new match opens a new incident and pages again. A
+log-match alert's "time between notifications" cannot be used here, because
+those alerts cannot see the other projects.
 
 ### Run the script
 
