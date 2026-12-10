@@ -330,21 +330,14 @@ error or is killed. Reporting is on only when `POSTHOG_KEY` is set and
 Only the exception type and its causes' and implicit context's type names, the
 stack trace (code locations, no variable values), the dot-namespaced event
 name (or logger name), and short identifiers already on the record (`job`,
-`error_type`, `error_module`, `handler`, `error`) are sent, never the log
+`error_type`, `error_module`, `handler`, `error`, `status`) are sent, never the log
 message or exception text, and no person profile is created.
 
 Turn it on by putting the project key (the JS apps' `NEXT_PUBLIC_POSTHOG_KEY`)
 in `.env.cloud-run.<env>` as `POSTHOG_KEY` and running
 `bash scripts/cloud-run-env.sh --env <staging|prod>`, which updates the service
-and the scripts job. An empty `POSTHOG_KEY` there leaves the deployed value
-unchanged, so to turn reporting off, remove the variable from both:
-
-```bash
-gcloud run services update f3-slackbot --project <project> --region us-central1 --remove-env-vars=POSTHOG_KEY
-gcloud run jobs update f3-slackbot-scripts --project <project> --region us-central1 --remove-env-vars=POSTHOG_KEY
-```
-
-(`<project>` is `f3-slackbot-staging` or `f3-slackbot`.)
+and the scripts job. To turn reporting off, empty `POSTHOG_KEY` there and run
+the script again: it removes the variable from both.
 
 ### Unlinked workspace identities
 

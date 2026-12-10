@@ -372,7 +372,11 @@ class ErrorWithDetail(Exception):
         ),
         # The SDK reads exc.message, then exc.detail, before str(exc).
         (ErrorWithMessage("lookup failed for member@example.invalid"), "member@example.invalid", "lookup failed"),
-        (ErrorWithDetail({"error": "bad", "email": "member@example.invalid"}), "member@example.invalid", "bad"),
+        (
+            ErrorWithDetail({"error": "rejected", "email": "member@example.invalid"}),
+            "member@example.invalid",
+            "rejected",
+        ),
     ],
 )
 def test_real_sdk_events_carry_only_type_and_event_name(error, secret, kept):
@@ -604,6 +608,26 @@ def test_nothing_is_sent_without_a_key(enabled, monkeypatch):
     assert error_tracking.install_error_tracking(app="slackbot") is None
     assert error_tracking._client is None
     assert not [h for h in logging.getLogger().handlers if isinstance(h, PostHogErrorHandler)]
+
+
+def test_install_keeps_startup_alive_when_the_client_cannot_be_built(enabled, monkeypatch, caplog):
+    def no_threads(*args, **kwargs):
+        raise RuntimeError("can't start new thread phc_synthetic")
+
+    monkeypatch.setattr(error_tracking, "Posthog", no_threads)
+    with caplog.at_level(logging.WARNING, logger=error_tracking.__name__):
+        assert error_tracking.install_error_tracking(app="slackbot") is None
+    assert error_tracking._client is None
+    assert not [h for h in logging.getLogger().handlers if isinstance(h, PostHogErrorHandler)]
+    assert not [h for h in logging.getLogger("gunicorn.error").handlers if isinstance(h, PostHogErrorHandler)]
+    assert [r.getMessage() for r in caplog.records] == ["slackbot.error_tracking.init_failed error_type=RuntimeError"]
+
+    # A later call builds the client and attaches the handler.
+    monkeypatch.setattr(error_tracking, "Posthog", RecordingClient)
+    handler = error_tracking.install_error_tracking(app="slackbot")
+    assert handler is not None
+    assert isinstance(error_tracking._client, RecordingClient)
+    assert handler in logging.getLogger().handlers
 
 
 def test_install_configures_client_without_person_or_variable_capture(enabled, monkeypatch):

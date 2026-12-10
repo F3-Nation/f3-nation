@@ -25,7 +25,7 @@ from infrastructure.api_client.exceptions import (
     F3ApiError,
     F3ApiNotFoundError,
 )
-from infrastructure.error_tracking import install_error_tracking, safe_exception
+from infrastructure.error_tracking import install_error_tracking, safe_exception, scrub
 from infrastructure.strava_credentials import StravaNotConnectedError
 from utilities.builders import SUBMISSION_WAIT_VIEW, add_debug_form, add_loading_form, send_error_response
 from utilities.constants import ENABLE_DEBUGGING, LOCAL_DEVELOPMENT, SOCKET_MODE, is_production_deployment
@@ -225,8 +225,29 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 error=get_user_facing_error_message(exc),
             )
             if isinstance(exc, F3ApiError):
-                logger.error(f"slack.f3_api.detail {exc.detail}")
-            if isinstance(exc, StravaNotConnectedError):
+                handler_name = getattr(run_function, "__name__", type(run_function).__name__)
+                status = str(exc.status_code)
+                # One ERROR record per failure: F3ApiError's own text is only the
+                # status, so exc_info is safe for Cloud Logging and gives PostHog
+                # the stack. The response body stays out of this record.
+                logger.error(
+                    "slack.f3_api.handler_failed type=%s handler=%s status=%s",
+                    request_type,
+                    handler_name,
+                    status,
+                    exc_info=exc,
+                    extra={
+                        "json_fields": {
+                            "event": "slack.f3_api.handler_failed",
+                            "handler": handler_name,
+                            "status": status,
+                        }
+                    },
+                )
+                # The API's message, scrubbed of person data and credentials, at
+                # WARNING so it stays in Cloud Logging and is not sent to PostHog.
+                logger.warning("slack.f3_api.detail status=%s detail=%s", status, scrub(str(exc.detail))[:500])
+            elif isinstance(exc, StravaNotConnectedError):
                 logger.warning("strava.connection.not_found")
             elif isinstance(exc, SlackApiError):
                 handler_name = getattr(run_function, "__name__", type(run_function).__name__)

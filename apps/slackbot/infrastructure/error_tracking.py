@@ -83,7 +83,7 @@ _SCRUBBERS: list[tuple[re.Pattern[str], str]] = [
 
 # Structured fields already logged as identifiers. Free text and anything else
 # in json_fields stays in Cloud Logging.
-_FORWARDED_FIELDS = ("job", "error_type", "error_module", "handler", "error")
+_FORWARDED_FIELDS = ("job", "error_type", "error_module", "handler", "error", "status")
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 
 # gunicorn logs its own failures through one wrapper, so the call site is the
@@ -341,7 +341,14 @@ def install_error_tracking(app: str) -> PostHogErrorHandler | None:
             _attach_to_gunicorn_error(existing)
             return existing
     if _client is None:
-        _client = build_client(key)
+        # The SDK starts its sender threads in the constructor. If that fails,
+        # start without reporting rather than stop the service or job; _client
+        # stays None so a later call can try again.
+        try:
+            _client = build_client(key)
+        except Exception as exc:
+            _logger.warning("slackbot.error_tracking.init_failed error_type=%s", type(exc).__name__)
+            return None
     handler = PostHogErrorHandler(_client, app, environment)
     root.addHandler(handler)
     _attach_to_gunicorn_error(handler)

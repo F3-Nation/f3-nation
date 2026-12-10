@@ -152,6 +152,20 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done < "$ENV_FILE"
 unset _env_key _env_val
 
+# gcloud parses --update-env-vars/--update-secrets as dictionary flags. The
+# default separator is a comma, but values like SLACK_SCOPES also contain
+# commas, so use gcloud's custom delimiter escaping syntax.
+DICT_DELIM="__F3_ENV_DELIM__"
+
+# A value containing the delimiter would split into a bogus entry in the gcloud
+# call at the end. Reject it here, before any secret push or IAM grant.
+for var in "${ENV_FILE_VARS[@]}" "${!SECRET_MAP[@]}"; do
+  if [[ "${!var:-}" == *"$DICT_DELIM"* ]]; then
+    echo "Error: $var must not contain $DICT_DELIM."
+    exit 1
+  fi
+done
+
 # Validate SLACK_TOKEN_ENCRYPTION_KEY before any cloud call. A pushed bad value
 # makes every stored refresh token unreadable. Each comma-separated entry must
 # have a Fernet key's shape (32 bytes, url-safe base64); a placeholder fails.
@@ -359,14 +373,16 @@ done
 
 # Per-environment env vars (from env file, not secrets)
 # --update-env-vars never removes a key, so an unset ADMIN_TEAM_ID,
-# F3_API_ACT_FOR_USERS or POSTHOG_HOST goes to --remove-env-vars. Clearing
-# the act-for-users flag turns that off. Clearing the host returns reports
-# to the PostHog default.
+# F3_API_ACT_FOR_USERS, POSTHOG_KEY or POSTHOG_HOST goes to --remove-env-vars.
+# Clearing the act-for-users flag turns that off. Clearing the PostHog key
+# turns error reporting off; clearing the host returns reports to the PostHog
+# default.
+OPTIONAL_ENV_VARS=(ADMIN_TEAM_ID F3_API_ACT_FOR_USERS POSTHOG_KEY POSTHOG_HOST)
 REMOVE_ENV_VARS=()
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"
   [[ -n "$value" ]] && UPDATE_ARGS+=("${var}=${value}")
-  if [[ -z "$value" && ("$var" == "ADMIN_TEAM_ID" || "$var" == "F3_API_ACT_FOR_USERS" || "$var" == "POSTHOG_HOST") ]]; then
+  if [[ -z "$value" && " ${OPTIONAL_ENV_VARS[*]} " == *" $var "* ]]; then
     REMOVE_ENV_VARS+=("$var")
   fi
 done
@@ -382,11 +398,7 @@ for var in "${!SECRET_MAP[@]}"; do
   SECRET_ARGS+=("${var}=${secret_id}:latest")
 done
 
-# gcloud parses --update-env-vars/--update-secrets as dictionary flags. The
-# default separator is a comma, but values like SLACK_SCOPES also contain
-# commas, so use gcloud's custom delimiter escaping syntax.
-DICT_DELIM="__F3_ENV_DELIM__"
-
+# DICT_DELIM is set and checked right after the env file is read.
 join_dict_args() {
   local joined=""
   local arg
