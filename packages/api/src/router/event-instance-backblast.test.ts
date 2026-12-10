@@ -7,6 +7,8 @@
 
 import { vi } from "vitest";
 
+import type * as RescopeModule from "../require-editor-on-rescope";
+
 const mockLimit = vi.hoisted(() => vi.fn());
 const mockCaptureWeather = vi.hoisted(() => vi.fn());
 
@@ -21,6 +23,24 @@ vi.mock("../lib/weather/capture", () => ({
 }));
 
 vi.mock("../logger", { spy: true });
+
+// Runs after the save's authorization and before its row lock, so a test can
+// change the event in between.
+const afterAuthorization = vi.hoisted(() => ({
+  run: undefined as undefined | (() => Promise<void>),
+}));
+
+vi.mock("../require-editor-on-rescope", async (importOriginal) => {
+  const actual = await importOriginal<typeof RescopeModule>();
+  return {
+    requireEditorOnRescope: async (
+      args: Parameters<typeof actual.requireEditorOnRescope>[0],
+    ) => {
+      await actual.requireEditorOnRescope(args);
+      await afterAuthorization.run?.();
+    },
+  };
+});
 
 import { and, eq, schema, sql } from "@acme/db";
 import type { AttendanceType } from "@acme/shared/app/enums";
@@ -55,6 +75,7 @@ describe("Event Instance backblast procedures", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    afterAuthorization.run = undefined;
     mockLimit.mockResolvedValue({
       success: true,
       limit: 10,
@@ -714,6 +735,7 @@ describe("Event Instance backblast procedures", () => {
     it("answers CONFLICT when a referenced row disappears during the save", async () => {
       const s = await scheduledSetup();
       await editorOf(s.region);
+      await addAttendance(s.event.id, s.pax.id, "pax", false);
       // Stands in for a user deleted between the checks and the write: the
       // attendance insert fails as a foreign-key violation would.
       await db.execute(sql`
@@ -730,9 +752,17 @@ describe("Event Instance backblast procedures", () => {
 
       try {
         await expect(
-          createTestClient().eventInstance.saveBackblast(backblastInput(s)),
+          createTestClient().eventInstance.saveBackblast(
+            backblastInput(s, { eventTypeId: s.newType.id }),
+          ),
         ).rejects.toMatchObject({ code: "CONFLICT" });
-        expect((await eventInstanceRow(s.event.id)).backblast).toBeNull();
+        const row = await eventInstanceRow(s.event.id);
+        expect(row.backblast).toBeNull();
+        expect(row.name).toBe(s.event.name);
+        expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+        expect(await attendanceOf(s.event.id)).toEqual([
+          { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
+        ]);
       } finally {
         await db.execute(
           sql`drop trigger if exists test_backblast_fk_violation on attendance`,
@@ -755,18 +785,144 @@ describe("Event Instance backblast procedures", () => {
         ),
       ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
 
-      expect(logError).toHaveBeenCalledWith(
-        "api.event_instance.save_backblast_failed",
-        expect.objectContaining({
-          eventInstanceId: s.event.id,
-          orgId: s.ao.id,
-          pgCode: "22P05",
-        }),
-      );
-      // No error object: its message would carry the bound backblast text.
-      expect(vi.mocked(logError).mock.calls[0]?.length).toBe(2);
+      // Exactly these fields and no error object: the error's message would
+      // carry the bound backblast text.
+      expect(vi.mocked(logError).mock.calls).toEqual([
+        [
+          "api.event_instance.save_backblast_failed",
+          {
+            eventInstanceId: s.event.id,
+            orgId: s.ao.id,
+            pgCode: "22P05",
+            constraint: null,
+          },
+        ],
+      ]);
       expect((await eventInstanceRow(s.event.id)).backblast).toBeNull();
     });
+
+    it("lets a region's own event use a location of one of its AOs", async () => {
+      const s = await scheduledSetup();
+      const regionEvent = await createEventInstance(s.region.id);
+      const aoLocation = await createLocation(s.ao.id);
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, {
+          eventInstanceId: regionEvent.id,
+          orgId: s.region.id,
+          locationId: aoLocation.id,
+        }),
+      );
+
+      expect((await eventInstanceRow(regionEvent.id)).locationId).toBe(
+        aoLocation.id,
+      );
+    });
+
+    it("refuses a region's own event a location of the nation above it", async () => {
+      const s = await scheduledSetup();
+      const regionEvent = await createEventInstance(s.region.id);
+      const nation = await getOrCreateF3NationOrg();
+      const nationLocation = await createLocation(nation.id);
+      await editorOf(s.region);
+
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, {
+            eventInstanceId: regionEvent.id,
+            orgId: s.region.id,
+            locationId: nationLocation.id,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("re-checks the location and event type it keeps when the event moves to another region", async () => {
+      const s = await scheduledSetup();
+      const other = await createRegionWithAO();
+      // An editor of both regions, so only the references can refuse the move.
+      await mockAuthWithSession({
+        ...createEditorSession({ orgId: s.region.id, orgName: s.region.name }),
+        roles: [
+          { orgId: s.region.id, orgName: s.region.name, roleName: "editor" },
+          {
+            orgId: other.region.id,
+            orgName: other.region.name,
+            roleName: "editor",
+          },
+        ],
+      });
+
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, { orgId: other.ao.id }),
+        ),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await eventInstanceRow(s.event.id)).orgId).toBe(s.ao.id);
+    });
+
+    it.each([
+      ["a year-0000 date", { startDate: "0000-01-01" }],
+      ["a PAX count past the integer range", { paxCount: 2147483648 }],
+      ["an FNG count past the integer range", { fngCount: 2147483648 }],
+    ])("refuses %s before writing", async (_label, overrides) => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, overrides),
+        ),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await eventInstanceRow(s.event.id)).backblast).toBeNull();
+    });
+
+    it("accepts the largest counts the database stores", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, { paxCount: 2147483647, fngCount: 2147483647 }),
+      );
+
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        paxCount: 2147483647,
+        fngCount: 2147483647,
+      });
+    });
+
+    it.each<[string, "moved" | "deleted", string]>([
+      ["moved to another AO", "moved", "CONFLICT"],
+      ["deleted", "deleted", "NOT_FOUND"],
+    ])(
+      "refuses a save whose event was %s after it was authorized",
+      async (_label, change, code) => {
+        const s = await scheduledSetup();
+        await addAttendance(s.event.id, s.pax.id, "pax", false);
+        const otherAO = await createAO(s.region.id);
+        afterAuthorization.run = async () => {
+          await db
+            .update(schema.eventInstances)
+            .set(
+              change === "moved" ? { orgId: otherAO.id } : { isActive: false },
+            )
+            .where(eq(schema.eventInstances.id, s.event.id));
+        };
+        await editorOf(s.region);
+
+        await expect(
+          createTestClient().eventInstance.saveBackblast(backblastInput(s)),
+        ).rejects.toMatchObject({ code });
+
+        const row = await eventInstanceRow(s.event.id);
+        expect(row.backblast).toBeNull();
+        expect(row.isActive).toBe(change === "moved");
+        expect(await attendanceOf(s.event.id)).toEqual([
+          { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
+        ]);
+      },
+    );
 
     it("refuses an unscheduled backblast without an event type and creates nothing", async () => {
       const s = await scheduledSetup();
@@ -922,6 +1078,42 @@ describe("Event Instance backblast procedures", () => {
       expect(result).toEqual({ weather: storedMeanwhile });
       expect(await weatherOf(s.event.id)).toEqual(storedMeanwhile);
     });
+
+    it.each<[string, "org" | "startTime" | "location" | "deleted"]>([
+      ["moved to another org", "org"],
+      ["given another start time", "startTime"],
+      ["given another location", "location"],
+      ["deleted", "deleted"],
+    ])(
+      "stores nothing when the event was %s during the lookup",
+      async (_label, change) => {
+        const s = await scheduledSetup();
+        const otherAO = await createAO(s.region.id);
+        const otherLocation = await createLocation(s.region.id);
+        mockCaptureWeather.mockImplementation(async () => {
+          await db
+            .update(schema.eventInstances)
+            .set(
+              {
+                org: { orgId: otherAO.id },
+                startTime: { startTime: "0700" },
+                location: { locationId: otherLocation.id },
+                deleted: { isActive: false },
+              }[change],
+            )
+            .where(eq(schema.eventInstances.id, s.event.id));
+          return CAPTURED;
+        });
+        await editorOf(s.region);
+
+        const result = await createTestClient().eventInstance.captureWeather({
+          id: s.event.id,
+        });
+
+        expect(result).toEqual({ weather: null });
+        expect(await weatherOf(s.event.id)).toBeUndefined();
+      },
+    );
 
     it("stores nothing when the lookup has no answer yet", async () => {
       const s = await scheduledSetup();

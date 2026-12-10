@@ -1088,7 +1088,7 @@ export const eventInstanceRouter = {
             "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
           ),
         orgId: dbIdSchema.describe("The event's AO (or other org)"),
-        startDate: z.iso.date().describe("The event's date, YYYY-MM-DD"),
+        startDate: dbDateSchema.describe("The event's date, YYYY-MM-DD"),
         name: z.string().trim().min(1).describe("The backblast title"),
         locationId: dbIdSchema
           .nullish()
@@ -1110,8 +1110,20 @@ export const eventInstanceRouter = {
           .describe(
             "Slack timestamp of the posted backblast, or null when it isn't posted",
           ),
-        paxCount: z.number().int().min(0).nullable().describe("Total PAX"),
-        fngCount: z.number().int().min(0).nullable().describe("Total FNGs"),
+        paxCount: z
+          .number()
+          .int()
+          .min(0)
+          .max(2_147_483_647)
+          .nullable()
+          .describe("Total PAX"),
+        fngCount: z
+          .number()
+          .int()
+          .min(0)
+          .max(2_147_483_647)
+          .nullable()
+          .describe("Total FNGs"),
         meta: z
           .record(z.string(), z.unknown())
           .describe(
@@ -1175,7 +1187,7 @@ export const eventInstanceRouter = {
           .record(z.string(), z.unknown())
           .nullable()
           .describe(
-            "The stored reading: `status` is `captured` (with `source`, `observed_at`, `temperature_f`, `feels_like_f` and other conditions) or `unavailable`. Null when there is nothing to store yet.",
+            "The stored reading: `status` is `captured` (with `source`, `observed_at` and `temperature_f`, plus `feels_like_f` and other conditions when the source reported them) or `unavailable`. Null when there is nothing to store yet.",
           ),
       }),
     )

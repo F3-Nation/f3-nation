@@ -4,12 +4,14 @@
 
 ## 1. Summary
 
-When a Q posts, edits or saves a backblast to send later, everything it records
-about the workout is saved in one step that either fully succeeds or changes
-nothing: the event instance's details, its event type, and who attended in what
-role (Q, Co-Q or PAX). A backblast for a workout that wasn't on the calendar (an
-unscheduled backblast) creates the event in the same step. The F3 API owns this
-save, so the Slack app and any later app apply the same rules.
+When a Q posts, edits or saves a backblast to send later, the F3 API saves the
+event instance's details, its event type, and who attended in what role (Q,
+Co-Q or PAX) in one transaction that either fully succeeds or changes nothing.
+For a workout that wasn't on the calendar (an unscheduled backblast), that
+transaction also creates the event. Weather capture is a separate step before
+the save: a reading captured before a save that is then refused stays stored.
+The API owns this save, so the Slack app and any later app apply the same
+rules.
 
 ## 2. Context & links
 
@@ -79,8 +81,11 @@ save, so the Slack app and any later app apply the same rules.
   `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
   the API's, not the caller's.
 - **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
-  channel, WHEN it saves, THEN the posted message's Edit button carries the new
-  event's id.
+  channel, WHEN it is posted, THEN the message has no Edit button, and WHEN it
+  saves, THEN the message gets an Edit button that carries the new event's id.
+- **AC-7a — Slack, no channel:** GIVEN an AO with no Slack channel, WHEN a
+  backblast is submitted, THEN nothing is posted, the save stores no message
+  timestamp, and the Q is told it was saved only once the save succeeds.
 - **AC-8 — Slack, refusal:** GIVEN the API refuses a save (a 4xx answer),
   WHEN a new backblast was just posted, THEN the post is deleted and the Q is
   told it wasn't saved, with the API's reason; WHEN it was an edit, THEN the
@@ -98,11 +103,11 @@ Slack app calls as itself with its API key; who among Slack users may post or
 edit a backblast stays in the Slack app, as
 [ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md) describes.
 
-| Action                   | Allowed                                                                          | Explicitly denied                                   |
-| ------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Save a backblast         | Editors of the event's org or an ancestor (the Slack app's key in its regions)   | Editors of other orgs; callers without editor roles |
-| Move the event to an org | Editors of both the current and the destination org                              | Editors of only one of them                         |
-| Post or edit in Slack    | The Q, Co-Qs, region admins and Site Qs, as the Slack app's editing rules decide | Anyone those rules reject                           |
+| Action                    | Allowed                                                                                                              | Explicitly denied                                   |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Save a backblast          | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles |
+| Move the event to an org  | Editors of both the current and the destination org                                                                  | Editors of only one of them                         |
+| Edit a backblast in Slack | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else        |
 
 ## 6. Out of scope / non-goals
 

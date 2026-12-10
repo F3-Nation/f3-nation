@@ -1,9 +1,10 @@
 """Backblast lines for the weather the F3 API captured at a workout.
 
-The API looks the weather up once per event, stores it in the event's
-`meta["weather"]`, and stores the Gloom Misery Index next to it. These helpers
-only render a reading; `gloom_misery_index` repeats the API's formula so the
-line shown matches the number stored.
+The API stores one final reading per event in its `meta["weather"]`: a capture
+reuses a final reading when one is there, and never replaces one another capture
+stored. These helpers only render a reading. The bot works out the GMI it shows
+from the capture's reading and the submitted PAX count; the save works out the
+GMI it stores, with the same formula, from the reading stored when it saves.
 """
 
 import math

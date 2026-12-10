@@ -1156,8 +1156,12 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     backblast_data[actions.BACKBLAST_OP] = user_id
     backblast_data["event_instance_id"] = event_instance_id
 
-    def message_blocks() -> list:
-        """The posted message's blocks; its Edit button carries `backblast_data` as it is now."""
+    def message_blocks(with_edit: bool = True) -> list:
+        """The posted message's blocks; its Edit button carries `backblast_data` as it is now.
+
+        Without `with_edit` the actions offer only a new backblast, for a message posted
+        before its event exists.
+        """
         edit_block = slack_orm.ActionsBlock(
             elements=[
                 slack_orm.ButtonElement(
@@ -1172,6 +1176,8 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
                 ),
             ]
         )
+        if not with_edit:
+            edit_block.elements.pop(0)
 
         if region_record.strava_enabled:
             edit_block.elements.append(
@@ -1201,7 +1207,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             )
         return blocks
 
-    blocks = message_blocks()
+    # An unscheduled backblast's event exists only once it is saved, so its first post
+    # gets the Edit button afterwards.
+    blocks = message_blocks(with_edit=bool(event_instance_id))
 
     # The API works out each attendee's type: the Q, then Co-Qs, then everyone else.
     save_fields = {
@@ -1299,6 +1307,8 @@ COUNT: {count}
                 logger.error("Error with sendmail: {}".format(sendmail_err))
                 logger.debug("\nEmail Sent! \n{}".format(email_msg))
 
+    posted_message: dict | None = None
+    edited_in_place = False
     if create_or_edit == "create":
         text = (f"{moleskin_text_w_names}\n\nUse the 'New Backblast' button to create a new backblast")[:1500]
         if destination_channel:
@@ -1310,16 +1320,16 @@ COUNT: {count}
                 blocks=blocks,
                 metadata={"event_type": "backblast", "event_payload": backblast_data},
             )
+            posted_message = res
             action_text = "posted"
         else:
-            res = client.chat_postMessage(
-                channel=user_id,
-                text="Your backblast has been saved to the database but a Slack channel has not been configured for your AO, so it cannot be posted to Slack. The Slack channel can be set by an admin in `/f3-nation-settings` -> Calendar Settings -> Manage AOs.",  # noqa: E501
-            )
+            # Nothing is posted; the Q is told once the save succeeds.
+            res = None
             action_text = "saved (no channel)"
     elif create_or_edit == "edit":
         text = (f"{moleskin_text_w_names}\n\nUse the 'New Backblast' button to create a new backblast")[:1500]
         try:
+            edited_in_place = True
             res = client.chat_update(
                 channel=message_channel,
                 ts=message_ts,
@@ -1340,6 +1350,9 @@ COUNT: {count}
                 blocks=blocks,
                 metadata={"event_type": "backblast", "event_payload": backblast_data},
             )
+            # A replacement is a new post: a refused save takes it down like one.
+            edited_in_place = False
+            posted_message = res
         action_text = "edited"
     backblast_parsed = f"""Backblast! {title}
 Date: {the_date}
@@ -1350,25 +1363,34 @@ FNGs: {fngs_formatted}
 COUNT: {count}
 {weather_plain}{moleskin_text_w_names}
 """
-    rich_blocks: list = res["message"]["blocks"]
-    rich_blocks.pop(-1)
+    # Stored without the trailing actions block (the Edit button), which only
+    # works in the posted message.
+    rich_blocks: list = res["message"]["blocks"] if res else copy.deepcopy(blocks)
+    if event_instance_id:
+        rich_blocks.pop(-1)
 
     saved = _save_or_report(
         {
             **save_fields,
             "backblast": backblast_parsed,
             "backblastRich": rich_blocks,
-            "backblastTs": safe_convert(res["ts"], float),
+            "backblastTs": safe_convert(res["ts"], float) if res else None,
             "locationId": location_id,
         },
         body,
         client,
         logger,
-        posted=res if create_or_edit == "create" else None,
-        edited=create_or_edit == "edit",
+        posted=posted_message,
+        edited=create_or_edit == "edit" and edited_in_place,
     )
     if saved is None:
         return
+
+    if res is None:
+        client.chat_postMessage(
+            channel=user_id,
+            text="Your backblast has been saved to the database but a Slack channel has not been configured for your AO, so it cannot be posted to Slack. The Slack channel can be set by an admin in `/f3-nation-settings` -> Calendar Settings -> Manage AOs.",  # noqa: E501
+        )
     event_instance_id = saved["eventInstanceId"]
 
     # A new event's id exists only once it's saved, and the Edit button needs it.
@@ -1391,7 +1413,7 @@ COUNT: {count}
             send_error_response(
                 body=body,
                 client=client,
-                error="Your backblast was saved and posted, but its Edit button could not be set up, "
+                error="Your backblast was saved and posted, but its Edit button could not be added, "
                 "so it can't be edited from the posted message.",
             )
 
@@ -1528,7 +1550,10 @@ COUNT: {count}
                 time.sleep(1)
 
         if new_dr_posts:
-            updated_meta = dict(saved["meta"])
+            # Read again so keys stored since the save (a weather reading) are kept.
+            current = DbManager.get(EventInstance, event_instance_id)
+            stored_meta = safe_get(current, "meta")
+            updated_meta = dict(stored_meta) if isinstance(stored_meta, dict) else dict(saved["meta"])
             updated_meta["downrange_posts"] = new_dr_posts
             DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.meta: updated_meta})
 

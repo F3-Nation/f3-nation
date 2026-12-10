@@ -6349,7 +6349,7 @@
                   "fngCount": {
                     "anyOf": [
                       {
-                        "maximum": 9007199254740991,
+                        "maximum": 2147483647,
                         "minimum": 0,
                         "type": "integer"
                       },
@@ -6394,7 +6394,7 @@
                   "paxCount": {
                     "anyOf": [
                       {
-                        "maximum": 9007199254740991,
+                        "maximum": 2147483647,
                         "minimum": 0,
                         "type": "integer"
                       },
@@ -6958,7 +6958,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "The stored reading: `status` is `captured` (with `source`, `observed_at`, `temperature_f`, `feels_like_f` and other conditions) or `unavailable`. Null when there is nothing to store yet."
+                      "description": "The stored reading: `status` is `captured` (with `source`, `observed_at` and `temperature_f`, plus `feels_like_f` and other conditions when the source reported them) or `unavailable`. Null when there is nothing to store yet."
                     }
                   },
                   "required": [

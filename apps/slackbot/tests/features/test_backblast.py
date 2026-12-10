@@ -647,7 +647,7 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         assert "gloom_misery_index" not in text and "GMI" not in text
 
 
-def test_downrange_posts_are_recorded_on_top_of_the_meta_the_api_saved(
+def test_downrange_posts_are_recorded_on_top_of_the_stored_meta(
     region_record, submission_body, posting_context, monkeypatch
 ):
     downrange_client = MagicMock()
@@ -660,7 +660,7 @@ def test_downrange_posts_are_recorded_on_top_of_the_meta_the_api_saved(
         region_record,
         monkeypatch,
         lambda team_id: downrange_client,
-        meta={},
+        meta=dict(saved_meta),
         saved_meta=saved_meta,
     )
 
@@ -668,6 +668,31 @@ def test_downrange_posts_are_recorded_on_top_of_the_meta_the_api_saved(
     meta = update.kwargs["fields"][EventInstance.meta]
     assert {key: meta[key] for key in saved_meta} == saved_meta
     assert [post["team_id"] for post in meta["downrange_posts"]] == ["T_FIRST", "T_SECOND"]
+
+
+def test_downrange_posts_keep_a_reading_stored_after_the_save(
+    region_record, submission_body, posting_context, monkeypatch
+):
+    downrange_client = MagicMock()
+    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    # The event as read when the downrange posts are recorded: a capture stored a
+    # reading after the save answered without one.
+    stored = {"Custom": "value", "weather": dict(CAPTURED_WEATHER)}
+
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team_id: downrange_client,
+        meta=stored,
+        saved_meta={"Custom": "value"},
+    )
+
+    [update] = posting_context.db_manager.update_record.call_args_list
+    meta = update.kwargs["fields"][EventInstance.meta]
+    assert meta["weather"] == CAPTURED_WEATHER
+    assert meta["Custom"] == "value"
 
 
 def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
@@ -1081,8 +1106,50 @@ def test_an_edit_button_that_cannot_get_the_new_id_is_reported_and_the_post_is_l
 
     posting_context.save.assert_called_once()
     posting_context.client.chat_delete.assert_not_called()
-    assert "its Edit button could not be set up" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
+    assert "its Edit button could not be added" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
     bot_log.assert_called_once()
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["saved", "refused"])
+def test_without_a_channel_the_q_is_told_only_after_the_save(submission_body, posting_context, region_record, saved):
+    posting_context.ao_record.meta = {}
+    order = []
+    posting_context.client.chat_postMessage.side_effect = lambda **kwargs: order.append(("dm", kwargs["text"]))
+
+    def save(fields):
+        order.append(("save", fields))
+        if not saved:
+            raise F3ApiError(400, json.dumps({"message": "Refused"}))
+        return {"eventInstanceId": 42, "meta": {}}
+
+    posting_context.save.side_effect = save
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert fields["backblastTs"] is None
+    # The local blocks without the trailing Edit button: the section and the moleskin.
+    assert [block["type"] for block in fields["backblastRich"]] == ["section", "rich_text"]
+    assert order[0][0] == "save"
+    dms = [text for kind, text in order if kind == "dm"]
+    if saved:
+        assert len(dms) == 1 and "saved to the database" in dms[0]
+    else:
+        assert dms == ["Your backblast could not be saved: Refused. Please try again."]
+    posting_context.client.chat_delete.assert_not_called()
+
+
+def test_a_replacement_posted_after_a_failed_edit_is_taken_down_when_the_save_is_refused(
+    submission_body, posting_context, region_record
+):
+    posting_context.client.chat_update.side_effect = RuntimeError("message gone")
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
+    assert posting_context.client.chat_postMessage.call_args.kwargs["text"] == (
+        "Your backblast could not be saved: Refused. It has been removed from Slack. Please try again."
+    )
 
 
 def test_unscheduled_save_later_keeps_the_chosen_location(region_record, submission_body, posting_context):
@@ -1116,17 +1183,21 @@ def test_new_unscheduled_post_gets_its_saved_event_id_on_the_edit_button(
 
     handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
 
-    def edit_button_event_id(blocks):
-        [button] = [
+    def edit_buttons(blocks):
+        return [
             element
             for block in blocks
             if block.get("type") == "actions"
             for element in block["elements"]
             if element["action_id"] == actions.BACKBLAST_EDIT_BUTTON
         ]
+
+    def edit_button_event_id(blocks):
+        [button] = edit_buttons(blocks)
         return json.loads(button["value"])["event_instance_id"]
 
-    assert edit_button_event_id(posting_context.client.chat_postMessage.call_args.kwargs["blocks"]) is None
+    # The first post can't be edited yet: its event doesn't exist until the save.
+    assert edit_buttons(posting_context.client.chat_postMessage.call_args.kwargs["blocks"]) == []
     assert "eventInstanceId" not in _saved_fields(posting_context)
     update = posting_context.client.chat_update.call_args.kwargs
     assert (update["channel"], update["ts"]) == ("C_TEST", "999.000")

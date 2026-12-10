@@ -290,10 +290,12 @@ function optionalNumber(value: unknown, what: string): number | null {
   throw unexpected(`${what} is not a number`);
 }
 
+const ignore = () => undefined;
+
 /** Settles with `work`, or rejects once `signal` aborts, whichever comes first. */
 function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   // A rejection after the abort has nothing left to report.
-  work.catch(() => undefined);
+  work.catch(ignore);
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason as Error);
     if (signal.aborted) return onAbort();
@@ -337,6 +339,12 @@ class Budget {
             headers: REQUEST_HEADERS,
             signal,
           });
+          // A reply that arrives after the abort is dropped unread; its body
+          // is cancelled without waiting, so the caller isn't held up.
+          if (signal.aborted) {
+            response.body?.cancel().catch(ignore);
+            throw signal.reason as Error;
+          }
           return { status: response.status, body: await response.text() };
         })(),
       );

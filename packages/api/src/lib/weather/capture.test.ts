@@ -938,6 +938,27 @@ describe("captureWeather time budget", () => {
     });
   });
 
+  it("never reads the body of a reply that arrives after its request timed out", async () => {
+    const late = new Response(JSON.stringify({ properties: {} }));
+    const text = vi.spyOn(late, "text");
+    const cancel = vi.spyOn(late.body!, "cancel");
+    const http = fakeHttp({
+      // Ignores the abort signal and answers after the 3 s request timeout.
+      [POINTS_URL]: () =>
+        new Promise<Response>((resolve) =>
+          setTimeout(() => resolve(late), 4000),
+        ),
+      [OPEN_METEO_URL]: openMeteo(),
+    });
+
+    const result = capture(http);
+    await vi.advanceTimersByTimeAsync(8000);
+
+    await expect(result).resolves.toMatchObject({ source: "open-meteo" });
+    expect(text).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("returns null by the total budget when both sources hang", async () => {
     const http = fakeHttp({
       [POINTS_URL]: () => after(2900, points()),

@@ -54,8 +54,10 @@ const hasFinalWeather = (meta: unknown): boolean => {
 };
 
 /**
- * The orgs whose locations and event types an event under `orgId` may use:
- * the org itself, its parent region, and the region's other AOs.
+ * The orgs whose locations and event types an event under `orgId` may use.
+ * An AO's event may use its own, its region's and the region's other AOs';
+ * a region's own event may use its own and its AOs'. Any other org uses only
+ * its own.
  */
 async function regionScopeOrgIds(
   db: Context["db"],
@@ -65,21 +67,17 @@ async function regionScopeOrgIds(
     .select({ parentId: schema.orgs.parentId, orgType: schema.orgs.orgType })
     .from(schema.orgs)
     .where(eq(schema.orgs.id, orgId));
-  if (!org) return [orgId];
-  const ids = org.parentId == null ? [orgId] : [orgId, org.parentId];
-  if (org.orgType === "ao" && org.parentId != null) {
-    const siblings = await db
-      .select({ id: schema.orgs.id })
-      .from(schema.orgs)
-      .where(
-        and(
-          eq(schema.orgs.parentId, org.parentId),
-          eq(schema.orgs.orgType, "ao"),
-        ),
-      );
-    ids.push(...siblings.map(({ id }) => id));
-  }
-  return ids;
+  let regionId: number | null = null;
+  if (org?.orgType === "ao") regionId = org.parentId;
+  else if (org?.orgType === "region") regionId = orgId;
+  if (regionId == null) return [orgId];
+  const aos = await db
+    .select({ id: schema.orgs.id })
+    .from(schema.orgs)
+    .where(
+      and(eq(schema.orgs.parentId, regionId), eq(schema.orgs.orgType, "ao")),
+    );
+  return [...new Set([orgId, regionId, ...aos.map(({ id }) => id)])];
 }
 
 async function assertLocationUsable(
@@ -242,22 +240,30 @@ export async function saveBackblast(
 
   // Only references the save adds are checked, so a location or event type
   // closed after the event was scheduled doesn't block its backblast. A save
-  // that moves the event to another org checks both again.
-  const checkLocation =
-    input.locationId != null &&
-    (existing?.orgId !== input.orgId ||
-      existing.locationId !== input.locationId);
-  const checkEventType =
-    input.eventTypeId != null &&
-    (existing?.orgId !== input.orgId ||
-      !linkedEventTypeIds.includes(input.eventTypeId));
-  if (checkLocation || checkEventType) {
+  // that moves the event to another org checks every reference the event will
+  // have, including the ones it keeps.
+  const moving = existing?.orgId !== input.orgId;
+  const locationAfter =
+    "locationId" in input ? input.locationId : existing?.locationId;
+  const locationToCheck =
+    locationAfter != null && (moving || existing?.locationId !== locationAfter)
+      ? locationAfter
+      : null;
+  const eventTypesToCheck =
+    input.eventTypeId != null
+      ? moving || !linkedEventTypeIds.includes(input.eventTypeId)
+        ? [input.eventTypeId]
+        : []
+      : moving
+        ? linkedEventTypeIds
+        : [];
+  if (locationToCheck != null || eventTypesToCheck.length > 0) {
     const scope = await regionScopeOrgIds(ctx.db, input.orgId);
-    if (checkLocation && input.locationId != null) {
-      await assertLocationUsable(ctx.db, input.locationId, scope);
+    if (locationToCheck != null) {
+      await assertLocationUsable(ctx.db, locationToCheck, scope);
     }
-    if (checkEventType && input.eventTypeId != null) {
-      await assertEventTypeUsable(ctx.db, input.eventTypeId, scope);
+    for (const eventTypeId of eventTypesToCheck) {
+      await assertEventTypeUsable(ctx.db, eventTypeId, scope);
     }
   }
 
@@ -287,6 +293,7 @@ export async function saveBackblast(
           .select({
             meta: schema.eventInstances.meta,
             isActive: schema.eventInstances.isActive,
+            orgId: schema.eventInstances.orgId,
           })
           .from(schema.eventInstances)
           .where(eq(schema.eventInstances.id, input.eventInstanceId))
@@ -296,6 +303,14 @@ export async function saveBackblast(
         if (!locked?.isActive) {
           throw new ORPCError("NOT_FOUND", {
             message: "Event instance not found",
+          });
+        }
+        // The checks above authorized against the org read before the lock;
+        // an event moved since then must be saved again against its new org.
+        if (locked.orgId !== existing?.orgId) {
+          throw new ORPCError("CONFLICT", {
+            message:
+              "The event was moved while the backblast was being saved; try again",
           });
         }
         storedMeta = locked.meta;
@@ -474,6 +489,17 @@ export async function captureEventWeather(
   });
   if (weather == null) return null;
 
+  // The lookup took up to seconds; an event deleted, moved, or given another
+  // time or location meanwhile is no longer the one it describes.
+  const unchanged = and(
+    eq(schema.eventInstances.id, input.id),
+    eq(schema.eventInstances.isActive, true),
+    eq(schema.eventInstances.orgId, event.orgId),
+    eq(schema.eventInstances.startDate, event.startDate),
+    eq(schema.eventInstances.startTime, event.startTime),
+    sql`${schema.eventInstances.locationId} is not distinct from ${event.locationId}`,
+  );
+
   // Stored only while no final reading is there, so a capture that finished
   // first is never replaced.
   const [stored] = await ctx.db
@@ -485,7 +511,7 @@ export async function captureEventWeather(
     })
     .where(
       and(
-        eq(schema.eventInstances.id, input.id),
+        unchanged,
         sql`coalesce(${schema.eventInstances.meta} -> ${META_WEATHER} ->> 'status', '') not in ('captured', 'unavailable')`,
       ),
     )
@@ -495,7 +521,7 @@ export async function captureEventWeather(
   const [current] = await ctx.db
     .select({ meta: schema.eventInstances.meta })
     .from(schema.eventInstances)
-    .where(eq(schema.eventInstances.id, input.id));
+    .where(unchanged);
   return hasFinalWeather(current?.meta)
     ? ((current!.meta as Meta)[META_WEATHER] as Meta)
     : null;
