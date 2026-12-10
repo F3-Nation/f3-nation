@@ -3,13 +3,12 @@
 // `apply` writes to PostHog. Run: node --test scripts/posthog/alerts.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   createApi,
@@ -623,47 +622,29 @@ test("the CLI process exits 1 when the API key is missing", () => {
 
 test("the CLI process exits 2 when plan --check finds a difference", async () => {
   const dir = mkdtempSync(join(tmpdir(), "posthog-cli-"));
-  const key = join(dir, "key.pem");
-  const cert = join(dir, "cert.pem");
-  const made = spawnSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-      "-days",
-      "1",
-      "-nodes",
-      "-subj",
-      "/CN=localhost",
-    ],
-    { encoding: "utf8" },
+  const preload = join(dir, "fetch-stub.mjs");
+  // Loaded before the CLI. PostHog answers {} for every request, so the
+  // settings differ from the config and plan --check exits 2. Nothing is
+  // contacted, and the test does not need openssl.
+  writeFileSync(
+    preload,
+    'globalThis.fetch = async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } });\n',
   );
-  assert.equal(made.status, 0, made.stderr);
-  const server = createHttpsServer(
-    { key: readFileSync(key), cert: readFileSync(cert) },
-    (_req, res) => {
-      res.setHeader("content-type", "application/json");
-      res.end("{}");
-    },
-  );
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
   const child = spawn(
     process.execPath,
-    [cli, "plan", "--check", "--settings-only"],
+    [
+      "--import",
+      pathToFileURL(preload).href,
+      cli,
+      "plan",
+      "--check",
+      "--settings-only",
+    ],
     {
       env: {
         PATH: process.env.PATH,
         POSTHOG_CLI_API_KEY: "test-key",
-        POSTHOG_CLI_HOST: `https://127.0.0.1:${port}`,
-        NODE_TLS_REJECT_UNAUTHORIZED: "0",
+        POSTHOG_CLI_HOST: "https://alerts.test.invalid",
       },
     },
   );
@@ -680,6 +661,5 @@ test("the CLI process exits 2 when plan --check finds a difference", async () =>
   const status = await new Promise((resolve) => {
     child.on("close", resolve);
   });
-  server.close();
   assert.equal(status, 2, `${stdout}\n${stderr}`);
 });
