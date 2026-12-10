@@ -10,6 +10,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RouterOutputs } from "~/orpc/types";
+import { clearQueryErrorReport } from "~/utils/report-query-error";
 import * as modal from "~/utils/store/modal";
 
 type UpcomingInstance =
@@ -20,6 +21,7 @@ interface QueryState {
   data?: unknown;
   isLoading?: boolean;
   isError?: boolean;
+  isSuccess?: boolean;
   error?: Error | null;
 }
 
@@ -194,6 +196,11 @@ describe("WorkoutDetailsContent event resolution", () => {
     queryStates.clear();
     enabledCalls.length = 0;
     captureException.mockClear();
+    // Reports are remembered per series id for the life of the page, so start
+    // each test from recovered queries.
+    for (const id of [998, 999]) {
+      clearQueryErrorReport(`map.event_by_id.fetch_failed:${id}`);
+    }
     // Most locations carry a series event. An empty events array alongside a
     // non-null location means the location's only workouts are upcoming
     // instances; that case has its own describe block below.
@@ -315,6 +322,42 @@ describe("WorkoutDetailsContent event resolution", () => {
     expect(captureException).toHaveBeenCalledWith(error, {
       event: "map.event_by_id.fetch_failed",
     });
+  });
+
+  it("reports a failed parent-series fallback for each series id", () => {
+    const first = new Error("first series");
+    const second = new Error("second series");
+    queryStates.set("upcomingInstances", { data: [] });
+
+    queryStates.set("eventById", { isError: true, error: first });
+    renderPanel(999);
+    queryStates.set("eventById", { isError: true, error: second });
+    renderPanel(998);
+
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenNthCalledWith(1, first, {
+      event: "map.event_by_id.fetch_failed",
+    });
+    expect(captureException).toHaveBeenNthCalledWith(2, second, {
+      event: "map.event_by_id.fetch_failed",
+    });
+  });
+
+  it("reports a parent-series fallback that fails again after it succeeded", () => {
+    queryStates.set("upcomingInstances", { data: [] });
+
+    queryStates.set("eventById", { isError: true, error: new Error("first") });
+    renderPanel(999);
+    queryStates.set("eventById", { isError: true, error: new Error("retry") });
+    renderPanel(999);
+    expect(captureException).toHaveBeenCalledTimes(1);
+
+    queryStates.set("eventById", { isSuccess: true });
+    renderPanel(999);
+    queryStates.set("eventById", { isError: true, error: new Error("later") });
+    renderPanel(999);
+
+    expect(captureException).toHaveBeenCalledTimes(2);
   });
 
   it("holds off warning while the parent-series fallback is still in flight", () => {
