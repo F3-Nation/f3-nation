@@ -26,8 +26,7 @@ reporting).
 Accepting is the last resort. If our own code can tell the noise from a real
 failure, stop reporting the noise there instead. For example, a request the
 browser cancelled because the person left the page is not an API outage, so
-the fix is in the map's API client, not here
-([#1480](https://github.com/F3-Nation/f3-nation/issues/1480)).
+the fix is in the map's API client, not here.
 
 Accept an error only when:
 
@@ -37,25 +36,30 @@ Accept an error only when:
 
 ## How to accept an error
 
-1. **Open a GitHub issue** for the error, with the PostHog evidence (volume,
-   people, browsers, first seen). The case for accepting it is made there.
+1. **Write the evidence into the entry** (what the events look like, which
+   apps, whether a stack exists). The reason for accepting it lives in the
+   entry.
 2. **Add an entry** to the [register](#register) and the [entries](#entries)
-   below in a PR, with status **Proposed**. Every entry records:
+   below in a PR. It starts as **Waiting on fix** when a change in our code
+   must ship before the remaining events are noise, and as **Proposed**
+   otherwise. Every entry records:
    - the PostHog issue link;
    - the match pattern: exception type **and** message;
    - why it's accepted;
-   - how our code handles it (most browser errors are autocaptured by
-     `posthog-js` and nothing in our code catches them; say so);
-   - the deciding GitHub issue;
+   - how our code handles it (say which boundary or client catches it, or
+     that `posthog-js` autocaptures it and nothing in our code does);
    - who decided (a named person, not an agent);
    - the mechanism (below);
    - the date it was accepted;
    - what to re-check, and when.
 3. **A named reviewer approves it.** They fill in **Decided by** and
-   **Accepted** (the date), and the status moves to **Accepted**. Until then
-   nothing is applied in PostHog.
-4. **Someone with PostHog access applies the mechanism**, then records it on
-   the entry's **Applied** line (date, by whom) in a follow-up PR.
+   **Accepted** (the date), and the status moves from **Proposed** to
+   **Accepted**. Until then nothing is applied in PostHog. An entry that
+   started as **Waiting on fix** moves to **Proposed** once that code change
+   is on main, and only then can a reviewer accept it.
+4. **Someone with PostHog access applies the mechanism**, then the status
+   moves to **Applied** in a follow-up PR that records the entry's **Applied**
+   line (date, by whom). Approval alone does not apply it.
 
 ### Mechanisms
 
@@ -128,19 +132,24 @@ entries; they are the record.
 
 Status values:
 
+- **Waiting on fix:** the entry starts here when a change in our code must
+  ship before the remaining events are noise. Don't apply it: the error is
+  still actionable. Once that change is on main, move the entry to
+  **Proposed**.
 - **Proposed:** written up, waiting for a named reviewer. Don't apply it.
-- **Waiting on fix:** will be proposed once the linked code fix ships. Don't
-  apply it before then: the error is still actionable.
 - **Accepted:** a named reviewer approved it, but it isn't applied in PostHog
   yet.
-- **Applied:** the mechanism is live in PostHog.
-- **Retired:** no longer accepted.
+- **Applied:** the mechanism is live in PostHog. Move here only in the
+  follow-up that records the Applied line (date and who). Approval alone
+  does not apply it.
+- **Retired:** no longer accepted. Set the issue back to active, delete any
+  rule, and record why. Keep the entry.
 
-| Error                                                                                | Status         | Mechanism                     | Decided in                                                  | Decided by | Accepted |
-| ------------------------------------------------------------------------------------ | -------------- | ----------------------------- | ----------------------------------------------------------- | ---------- | -------- |
-| [`Script error.`](#script-error)                                                     | Proposed       | Sampled rule, issue active    | [#1484](https://github.com/F3-Nation/f3-nation/issues/1484) | —          | —        |
-| [Google Maps `Could not load "…"`](#google-maps-module-load-failures-could-not-load) | Waiting on fix | Chosen after the fix (volume) | [#1483](https://github.com/F3-Nation/f3-nation/issues/1483) | —          | —        |
-| [`ChunkLoadError` after a deploy](#chunkloaderror-after-a-deploy)                    | Waiting on fix | Status `suppressed`           | [#1485](https://github.com/F3-Nation/f3-nation/issues/1485) | —          | —        |
+| Error                                                                                | Status         | Mechanism                  | Decided by | Accepted |
+| ------------------------------------------------------------------------------------ | -------------- | -------------------------- | ---------- | -------- |
+| [`Script error.`](#script-error)                                                     | Proposed       | Sampled rule, issue active | —          | —        |
+| [Google Maps `Could not load "…"`](#google-maps-module-load-failures-could-not-load) | Waiting on fix | Chosen after the retry     | —          | —        |
+| [`ChunkLoadError` after a deploy](#chunkloaderror-after-a-deploy)                    | Waiting on fix | Status `suppressed`        | —          | —        |
 
 ## Entries
 
@@ -154,14 +163,13 @@ Status values:
   cross-origin noise.
 - **Why it's proposed:** browsers report `Script error.`, with no message or
   stack, when a script from another origin throws and was loaded without
-  CORS. On the map these come from scripts we don't own: 62% are Firefox for
+  CORS. On the map these come from scripts we don't own: many are Firefox for
   iOS, which injects its own scripts; others line up with injected
   crypto-wallet scripts (`window.ethereum.selectedAddress`) and a few with
-  Google Maps. There is nothing in them we can act on. 451 events from 132
-  people in the 30 days to the issue, steady since Sep 25.
+  Google Maps. There is nothing in them we can act on. They have been steady
+  for as long as the issue has been open.
 - **How our code handles it:** it doesn't. `posthog-js` autocaptures it
   (`capture_exceptions: true` in `apps/map/src/instrumentation-client.ts`).
-- **Decided in:** [#1484](https://github.com/F3-Nation/f3-nation/issues/1484)
 - **Decided by:** not yet (needs a named reviewer).
 - **Mechanism:** a suppression rule on the pattern above that keeps about 5%
   as a sentinel (`sampling_rate: 0.95` if that means 95% dropped; **confirm
@@ -172,8 +180,8 @@ Status values:
 - **Applied:** not yet.
 - **Re-check when:** the sentinel's volume rises above about 3× its first
   week, or events show a message or stack. If loading the Maps script with
-  `crossorigin` starts giving real messages for Google's share (an option in
-  #1484), those become ordinary issues and are not covered here.
+  `crossorigin` starts giving real messages for Google's share, those become
+  ordinary issues and are not covered here.
 
 ### Google Maps module load failures (`Could not load`)
 
@@ -186,25 +194,23 @@ Status values:
   rule, whether a message match other than exact is available.
 - **Why it will be proposed:** Google's loader fails to download one of its
   own modules, usually on a flaky mobile connection or when the page is
-  backgrounded mid-load (98% iOS). The failure is Google's. What we own is
-  what the person sees, and #1483 fixes that first: detect it and offer a
-  retry.
+  backgrounded mid-load, mostly on iOS. The failure is Google's. What we own
+  is what the person sees: detect the failure and offer a retry before
+  accepting what's left.
 - **How our code handles it:** today, it doesn't. `posthog-js` autocaptures
-  it. After #1483, the map detects the failure and shows a retry message; the
-  remaining events are the noise to accept here.
-- **Decided in:** [#1483](https://github.com/F3-Nation/f3-nation/issues/1483)
+  it. Once the map detects the failure and shows a retry, the remaining
+  events are the noise to accept here.
 - **Decided by:** not yet.
 - **Mechanism:** chosen when it's proposed, from the volume left after the
-  fix: a sampled rule (issue active) if it's still high (it was about 1,000
-  events a month), otherwise status `suppressed` with a re-check date.
-- **Accepted:** not yet. **Waiting on** the retry handling in #1483. Don't
-  hide it before that ships: until then each event is a person looking at a
-  half-rendered map.
+  retry: a sampled rule (issue active) if it's still high, otherwise status
+  `suppressed` with a re-check date.
+- **Accepted:** not yet. **Waiting on** the retry. Don't hide it before that
+  ships: until then each event is a person looking at a half-rendered map.
 - **Applied:** not yet.
-- **Re-check when:** under a rule, one person produces many events (the
-  `poly` / `marker` pattern in #1483, which suggests it repeats on every pan
-  or zoom), or the share from iOS drops sharply (it may no longer be a
-  connection problem). Under `suppressed`, on its re-check date.
+- **Re-check when:** under a rule, one person produces many events (it may
+  repeat on every pan or zoom), or the share from iOS drops sharply (it may
+  no longer be a connection problem). Under `suppressed`, on its re-check
+  date.
 
 ### `ChunkLoadError` after a deploy
 
@@ -212,18 +218,20 @@ Status values:
 - **Pattern:** type `ChunkLoadError`, message
   `Failed to load chunk /_next/static/chunks/….js`, only seen on the map.
 - **Why it will be proposed:** a tab left open across a deploy asks for code
-  chunks from the previous build, which no longer exist. #1485 fixes the
-  user-facing part (Next's `deploymentId` plus one guarded reload). Any
-  `ChunkLoadError` left after that is a tab that recovered by reloading.
-- **How our code handles it:** today, it doesn't: the error screen shows until
-  the person reloads. After #1485, the error boundaries reload once.
-- **Decided in:** [#1485](https://github.com/F3-Nation/f3-nation/issues/1485)
+  chunks from the previous build, which no longer exist. What the person sees
+  is the error screen until they retry. A `ChunkLoadError` that remains after
+  a one-time reload is a tab that recovered.
+- **How our code handles it:** the map's route error boundary
+  (`apps/map/src/app/error.tsx`) and root error boundary
+  (`apps/map/src/app/global-error.tsx`) catch it and report it with
+  `reportClientError`. The route boundary skips an error that already carries
+  a digest. Both then show the error screen. Neither reloads the page.
 - **Decided by:** not yet.
-- **Mechanism:** status `suppressed`. Low volume (18 events from 17 people
-  between Oct 16 and the issue), so no rule. All its exceptions are dropped
-  while suppressed.
-- **Accepted:** not yet. **Waiting on** the fix in #1485. Don't suppress
-  before it ships: until then each event is someone stuck on the error page.
+- **Mechanism:** status `suppressed`. Volume is low, so no sampling rule. All
+  its exceptions are dropped while suppressed.
+- **Accepted:** not yet. **Waiting on** a single automatic reload in those
+  boundaries. Don't suppress it before that ships: until then each event is
+  someone stuck on the error page.
 - **Applied:** not yet.
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
   week and look for events that aren't within about a day of a map deploy (a
