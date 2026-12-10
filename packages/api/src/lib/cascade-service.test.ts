@@ -24,8 +24,9 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 import { and, eq, gte, inArray, schema } from "@acme/db";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
-import type { SeriesData } from "./cascade-service";
+import type { SeriesData, SeriesSnapshot } from "./cascade-service";
 import {
+  changedInstanceFields,
   createEventInstancesForSeries,
   deleteFutureInstancesForSeries,
   isStructuralChange,
@@ -336,6 +337,82 @@ describe("Cascade Service", () => {
     it("should return false when fields are undefined", () => {
       expect(isStructuralChange({ dayOfWeek: "monday" }, {})).toBe(false);
       expect(isStructuralChange({}, { dayOfWeek: "monday" })).toBe(false);
+    });
+  });
+
+  describe("changedInstanceFields", () => {
+    const snapshot: SeriesSnapshot = {
+      id: 1,
+      orgId: 10,
+      locationId: 20,
+      name: "Bootcamp",
+      description: "Meet at the track",
+      startDate: "2026-01-05",
+      endDate: null,
+      startTime: "0530",
+      endTime: "0615",
+      dayOfWeek: "monday",
+      recurrencePattern: "weekly",
+      recurrenceInterval: 1,
+      indexWithinInterval: null,
+      isActive: true,
+      isPrivate: false,
+      highlight: false,
+      meta: { color: "red", nested: { a: 1 } },
+      eventTypeIds: [1, 2],
+      eventTagIds: [3, 4],
+    };
+
+    it("returns nothing when only the order of ids or meta keys differs", () => {
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          meta: { nested: { a: 1 }, color: "red" },
+          eventTypeIds: [2, 1],
+          eventTagIds: [4, 3],
+        }),
+      ).toEqual([]);
+    });
+
+    it("lists only the fields that changed", () => {
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          description: "Meet at the new track",
+        }),
+      ).toEqual(["description"]);
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          startTime: "0600",
+          isPrivate: true,
+          meta: null,
+          eventTypeIds: [1],
+          eventTagIds: [],
+        }),
+      ).toEqual([
+        "startTime",
+        "endTime",
+        "isPrivate",
+        "meta",
+        "eventTypeIds",
+        "eventTagIds",
+      ]);
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          locationId: 21,
+          name: "Bootcamp 2",
+          orgId: 11,
+          highlight: true,
+        }),
+      ).toEqual(["locationId", "name", "orgId", "highlight"]);
+    });
+
+    it("lists start and end time together when only one of them changed", () => {
+      expect(
+        changedInstanceFields(snapshot, { ...snapshot, endTime: "0600" }),
+      ).toEqual(["startTime", "endTime"]);
     });
   });
 

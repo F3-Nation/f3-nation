@@ -1,0 +1,195 @@
+name: PostHog alerts
+
+# Applies scripts/posthog/alerts.config.json to PostHog after it merges, and
+# checks once a day that nobody changed the live settings by hand.
+#
+# This does not use .github/actions/setup. alerts.mjs imports only Node
+# built-ins and calls fetch, so a pnpm install would do nothing the job uses.
+# It never runs `test` (that posts to the alert channel) or `backtest`.
+# It never runs on pull_request or merge_group: a job that holds the PostHog
+# key must not execute unreviewed branch code.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/posthog/alerts.config.json
+      - scripts/posthog/alerts.mjs
+  workflow_dispatch:
+  schedule:
+    # Daily drift check, off the hour so it misses the scheduler's peak.
+    - cron: "29 11 * * *"
+
+permissions:
+  contents: read
+
+# An apply on main must finish. A second main apply waits; it is never
+# cancelled mid-write. cancel-in-progress false still lets GitHub replace a
+# pending run in the same group, so the daily drift check and any run whose
+# ref is not main get their own groups and cannot take a pending apply's slot.
+# Same shape as infra.yml: the group name depends on the ref.
+concurrency:
+  group: posthog-alerts-${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' && 'drift' || 'apply') || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    # workflow_dispatch can name any ref. The key can silence alerting, so
+    # only main — code that already merged — may run this job.
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: posthog-production
+    steps:
+      # This run's commit. The next step skips plan and apply only when
+      # main's tip has a newer alerts.config.json or alerts.mjs. Another
+      # commit on main does not make this run stale.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Skip apply when main has newer alert config
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: node scripts/posthog/apply-gate.mjs
+
+      - name: Plan
+        if: steps.gate.outputs.apply == 'true'
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+        run: |
+          set -o pipefail
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          status=0
+          node scripts/posthog/alerts.mjs plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # Plan is read-only and can outlast a newer merge. Check again
+      # immediately before the first write. A failed check does not write.
+      - name: Recheck alert config before writing
+        id: writegate
+        if: steps.gate.outputs.apply == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: node scripts/posthog/apply-gate.mjs
+
+      - name: Apply
+        if: steps.gate.outputs.apply == 'true' && steps.writegate.outputs.apply == 'true'
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+        run: node scripts/posthog/alerts.mjs apply
+
+  drift:
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: posthog-production
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+    steps:
+      # Current main, so a re-run compares the live settings with the config
+      # that is on main now. This job never runs apply.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check for drift
+        id: check
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+        run: |
+          set +e
+          set -o pipefail
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          node scripts/posthog/alerts.mjs plan --check 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          code="${PIPESTATUS[0]}"
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          echo "code=${code}" >>"$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Fail when PostHog drifted or the check errored
+        env:
+          CHECK_CODE: ${{ steps.check.outputs.code }}
+        run: |
+          case "$CHECK_CODE" in
+            0) exit 0 ;;
+            2)
+              echo "PostHog differs from the committed alert config."
+              exit 1
+              ;;
+            *)
+              echo "The drift check failed (exit ${CHECK_CODE:-none})."
+              exit 1
+              ;;
+          esac
+
+  drift-issue:
+    needs: drift
+    if: ${{ !cancelled() && needs.drift.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open, comment on or close the drift issue
+    steps:
+      # No checkout: this job holds issues: write and must not execute repo
+      # code. The drift job's summary has the plan output.
+      - name: Open, update or close the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECK_CODE: ${{ needs.drift.outputs.code }}
+          JOB_RESULT: ${{ needs.drift.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="PostHog alerts: live settings differ from scripts/posthog/"
+          existing="$(gh api --paginate "repos/${GH_REPO}/issues?state=open&per_page=100" |
+            jq -rs --arg t "${title}" '
+              [.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == $t)]
+              | first | .number // empty')"
+
+          if [[ "${JOB_RESULT}" == "success" && "${CHECK_CODE}" == "0" ]]; then
+            echo "PostHog matches the committed alert config."
+            if [[ -n "${existing}" ]]; then
+              gh issue close "${existing}" --repo "${GH_REPO}" \
+                --comment "PostHog matches the committed alert config as of ${RUN_URL}."
+            fi
+            exit 0
+          fi
+
+          if [[ "${CHECK_CODE}" == "2" ]]; then
+            reason="PostHog differs from \`scripts/posthog/alerts.config.json\` (\`plan --check\` exited 2)."
+          else
+            reason="The drift check failed (job \`${JOB_RESULT}\`, \`plan --check\` exit \`${CHECK_CODE:-none}\`)."
+          fi
+          body="$(printf '%s\n\n%s\n\n%s\n' \
+            "The daily PostHog alert check found something to fix:" \
+            "${reason}" \
+            "The plan output is in the run summary: ${RUN_URL}. Change the config and merge it, or put the live settings back. See docs/ALERTING.md.")"
+          if [[ -n "${existing}" ]]; then
+            gh issue comment "${existing}" --repo "${GH_REPO}" --body "${body}"
+          else
+            gh issue create --repo "${GH_REPO}" --title "${title}" --body "${body}"
+          fi

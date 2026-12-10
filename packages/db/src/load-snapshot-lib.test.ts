@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it, vi } from "vitest";
@@ -18,9 +19,11 @@ import {
   NATION_CHECK_SQL,
   parseArgs,
   parseManifest,
+  pinnedSnapshotSha256,
   redactStderr,
   restoreArgs,
   runLoad,
+  sha256File,
   SNAPSHOT_URL,
   truncateSql,
   validateSourceUrl,
@@ -455,6 +458,9 @@ function harness(over: Partial<LoadDeps> = {}) {
     rmTmp: vi.fn(rec("rmTmp", () => Promise.resolve())),
     fetchToFile: vi.fn(rec("fetch", () => Promise.resolve())),
     copyFile: vi.fn(rec("copy", () => Promise.resolve())),
+    sha256File: vi.fn(
+      rec("sha256", () => Promise.resolve(pinnedSnapshotSha256())),
+    ),
     readText: rec("readText", () =>
       Promise.resolve(JSON.stringify(manifest())),
     ),
@@ -519,6 +525,7 @@ describe("runLoad", () => {
       "docker:psql",
       "mkTmp",
       "fetch",
+      "sha256",
       "tar:list",
       "tar:extract",
       "readText",
@@ -554,6 +561,52 @@ describe("runLoad", () => {
     expect(script).not.toMatch(/pg_restore[^\n]*\|\s*psql/);
   });
 
+  it("does not unpack a download whose sha256 is not the pin", async () => {
+    const { deps } = harness();
+    deps.sha256File = vi.fn(() => Promise.resolve("0".repeat(64)));
+    await expect(runLoad({ ...ARGS, yes: true }, deps)).rejects.toThrow(
+      /does not match the pinned[\s\S]*Publishing a snapshot/,
+    );
+    expect(deps.tar).not.toHaveBeenCalled();
+    expect(deps.docker).not.toHaveBeenCalledWith(
+      expect.arrayContaining(["bash"]),
+    );
+  });
+
+  it("pins a 64-character sha256", () => {
+    expect(pinnedSnapshotSha256()).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("tells a publisher to hash the published generation", () => {
+    const doc = readFileSync(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../../../docs/STAGING_REFRESH.md",
+      ),
+      "utf8",
+    );
+    const start = doc.indexOf("### Publishing a snapshot");
+    const pinStep = doc.slice(
+      doc.indexOf("4. Update the pin", start),
+      doc.indexOf("The scoped-access check", start),
+    );
+    expect(pinStep).toContain(
+      "uploaded gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar",
+    );
+    expect(pinStep).toContain("#GENERATION");
+    expect(pinStep).toMatch(/does not\s+upload it/);
+    expect(pinStep).not.toContain("or the tar from");
+  });
+
+  it("hashes a file as sha256", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "snapshot-sha-"));
+    const file = path.join(dir, "payload");
+    writeFileSync(file, "abc");
+    await expect(sha256File(file)).resolves.toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+  });
+
   it("copies a local --file instead of downloading", async () => {
     const { deps } = harness();
     await runLoad({ ...ARGS, file: "/tmp/mine.tar", yes: true }, deps);
@@ -562,6 +615,7 @@ describe("runLoad", () => {
       "/tmp/x/snapshot.tar",
     );
     expect(deps.fetchToFile).not.toHaveBeenCalled();
+    expect(deps.sha256File).not.toHaveBeenCalled();
     expect(deps.confirm).not.toHaveBeenCalled();
   });
 
