@@ -42,9 +42,9 @@ jobs:
     timeout-minutes: 10
     environment: posthog-production
     steps:
-      # This run's commit, not whatever main has moved on to. The next step
-      # skips plan and apply when this commit is no longer the tip, so
-      # re-running an old push cannot write that older config.
+      # This run's commit. The next step skips plan and apply only when
+      # main's tip has a newer alerts.config.json or alerts.mjs. Another
+      # commit on main does not make this run stale.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -53,21 +53,13 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Skip apply unless this commit is still the tip of main
+      - name: Skip apply when main has newer alert config
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_SHA: ${{ github.sha }}
-        run: |
-          tip="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
-          if [ "$tip" = "$RUN_SHA" ]; then
-            echo "apply=true" >>"$GITHUB_OUTPUT"
-            echo "This run is the tip of main; applying." >>"$GITHUB_STEP_SUMMARY"
-          else
-            echo "apply=false" >>"$GITHUB_OUTPUT"
-            echo "Skipping apply: this run is ${RUN_SHA}, but origin/main is ${tip}. Re-running it would write the older alert config." >>"$GITHUB_STEP_SUMMARY"
-          fi
+        run: node scripts/posthog/apply-gate.mjs
 
       - name: Plan
         if: steps.gate.outputs.apply == 'true'

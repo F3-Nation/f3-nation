@@ -95,9 +95,11 @@ Merging a change to
 [`scripts/posthog/alerts.mjs`](../scripts/posthog/alerts.mjs) into `main` applies
 the config.
 [`.github/workflows/posthog-alerts.yml`](../.github/workflows/posthog-alerts.yml)
-runs `plan`, then `apply`, on that push, and only when that commit is still
-the tip of `main`. A re-run of an older push skips `apply`, so it cannot write
-the older config. A change to the workflow file itself does not match the path
+runs `plan`, then `apply`, on that push. A re-run skips `apply` only when
+`main` has a newer `alerts.config.json` or `alerts.mjs` than that commit, and
+the log carries a warning saying which file changed. If `main` moved for
+another reason, the run still applies, so an unrelated merge cannot leave the
+config unapplied. A change to the workflow file itself does not match the path
 filter; after one of those merges, run the workflow once with `workflow_dispatch`
 on `main`. Once a day the same workflow runs
 `plan --check` on its own concurrency group. When PostHog no longer matches
