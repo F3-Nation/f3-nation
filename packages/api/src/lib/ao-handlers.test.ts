@@ -14,8 +14,9 @@ import { db } from "@acme/db/client";
 import { TEST_SECTOR_ORG_ID } from "@acme/shared/app/constants";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { createTestClient, mockAuthWithSession } from "../__tests__/test-utils";
 import type { Context } from "../shared";
-import { cleanup, uniqueId } from "../testing";
+import { cleanup, createEditorSession, uniqueId } from "../testing";
 import { createAO, updateAO } from "./ao-handlers";
 import { handleMoveAOToDifferentRegion } from "./update-request-handlers";
 
@@ -320,16 +321,58 @@ describe("AO region move keeps the AO's default location", () => {
 
   /** Waits until some other session is blocked by a lock `blockerPid` holds. */
   const waitForLockWait = async (blockerPid: number) => {
-    const deadline = Date.now() + 5_000;
+    await waitForLockWaiters(blockerPid, 1);
+  };
+
+  /**
+   * Waits until `count` sessions are blocked by `blockerPid`, including a
+   * session queued behind one of those direct waiters.
+   */
+  const waitForLockWaiters = async (blockerPid: number, count: number) => {
+    const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
-      const rows = await db.execute(
-        sql`SELECT 1 FROM pg_stat_activity WHERE ${blockerPid}::int = ANY(pg_blocking_pids(pid))`,
-      );
-      if (rows.length > 0) return;
+      const rows = await db.execute(sql`
+        SELECT DISTINCT activity.pid, left(activity.query, 180) AS query
+        FROM pg_stat_activity AS activity
+        WHERE activity.wait_event_type = 'Lock'
+          AND activity.query ILIKE '%event_instances%'
+          AND (
+            ${blockerPid}::int = ANY(pg_blocking_pids(activity.pid))
+            OR EXISTS (
+              SELECT 1
+              FROM pg_stat_activity AS direct
+              WHERE ${blockerPid}::int = ANY(pg_blocking_pids(direct.pid))
+                AND direct.pid = ANY(pg_blocking_pids(activity.pid))
+            )
+          )
+      `);
+      if (rows.length >= count) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    throw new Error(`No session waited on a lock held by ${blockerPid}`);
+    throw new Error(
+      `Expected ${count} sessions to wait on a lock held by ${blockerPid}`,
+    );
   };
+
+  const isDeadlock = (error: unknown) => {
+    const seen = new Set<unknown>();
+    let current: unknown = error;
+    while (current && typeof current === "object" && !seen.has(current)) {
+      seen.add(current);
+      if ("code" in current && current.code === "40P01") return true;
+      if (
+        current instanceof Error &&
+        current.message.includes("deadlock detected")
+      ) {
+        return true;
+      }
+      current = "cause" in current ? current.cause : undefined;
+    }
+    return false;
+  };
+
+  const settledDeadlock = (result: PromiseSettledResult<unknown>) =>
+    result.status === "rejected" && isDeadlock(result.reason);
 
   const instanceLocationOf = async (instanceId: number) => {
     const [row] = await db
@@ -862,51 +905,149 @@ describe("AO region move keeps the AO's default location", () => {
     expect(outcome).toBe("moved");
   });
 
-  it("updateAO keeps a venue active when an uncommitted workout already references it", async () => {
+  it("updateAO lets two moves from the same region commit together", async () => {
+    const { source, destination } = await createRegions();
+    const firstAo = await createAoIn(source.id);
+    const secondAo = await createAoIn(source.id);
+    const firstLocation = await createLocationIn(source.id);
+    const secondLocation = await createLocationIn(source.id);
+    const firstSeries = await createSeries(firstAo.id, firstLocation.id);
+    const secondSeries = await createSeries(secondAo.id, secondLocation.id);
+    const firstInstance = await createInstanceAt({
+      aoId: firstAo.id,
+      locationId: firstLocation.id,
+      seriesId: firstSeries.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+    const secondInstance = await createInstanceAt({
+      aoId: secondAo.id,
+      locationId: secondLocation.id,
+      seriesId: secondSeries.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    let blockerPid = 0;
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(
+          inArray(schema.eventInstances.id, [
+            firstInstance.id,
+            secondInstance.id,
+          ]),
+        )
+        .for("update");
+      blockerPid = await backendPid(tx);
+      markLocked();
+      await released;
+    });
+
+    await locked;
+    const firstMove = updateAO(ctx, {
+      id: firstAo.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    const secondMove = updateAO(ctx, {
+      id: secondAo.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    let waitError: unknown;
+    try {
+      await waitForLockWaiters(blockerPid, 2);
+    } catch (error) {
+      waitError = error;
+    } finally {
+      release();
+    }
+    const results = await Promise.allSettled([firstMove, secondMove, holder]);
+    expect(waitError).toBeUndefined();
+    expect(results.some(settledDeadlock)).toBe(false);
+    for (const result of results) {
+      expect(result.status).toBe("fulfilled");
+    }
+  }, 20_000);
+
+  it("updateAO commits while a workout edit updates one of its upcoming workouts", async () => {
     const { source, destination } = await createRegions();
     const ao = await createAoIn(source.id);
     const location = await createLocationIn(source.id);
-    await createSeries(ao.id, location.id);
-
-    let releaseInsert!: () => void;
-    const insertReleased = new Promise<void>((resolve) => {
-      releaseInsert = resolve;
+    const series = await createSeries(ao.id, location.id);
+    const instance = await createInstanceAt({
+      aoId: ao.id,
+      locationId: location.id,
+      seriesId: series.id,
+      startDate: isoDateDaysFromNow(1),
     });
-    let markInserted!: () => void;
-    const inserted = new Promise<void>((resolve) => {
-      markInserted = resolve;
+    await mockAuthWithSession(
+      createEditorSession({
+        orgId: ao.id,
+        orgName: ao.name,
+      }),
+    );
+
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
     });
     let blockerPid = 0;
-    const pendingWorkout = db.transaction(async (tx) => {
-      await tx.insert(schema.eventInstances).values({
-        name: `Uncommitted Workout ${uniqueId()}`,
-        orgId: ao.id,
-        locationId: location.id,
-        seriesId: null,
-        startDate: isoDateDaysFromNow(1),
-        isActive: true,
-        highlight: false,
-        isPrivate: false,
-      });
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, instance.id))
+        .for("update");
       blockerPid = await backendPid(tx);
-      markInserted();
-      await insertReleased;
+      markLocked();
+      await released;
     });
 
-    await inserted;
+    await locked;
     const move = updateAO(ctx, {
       id: ao.id,
       parentId: destination.id,
       internal: true,
     });
+    // The move has to be queued on the workout first. Otherwise the edit
+    // can commit and drop its row lock before the move asks for a lock
+    // that conflicts with it.
+    let edit: Promise<unknown> = Promise.resolve();
+    let waitError: unknown;
     try {
-      await waitForLockWait(blockerPid);
+      await waitForLockWaiters(blockerPid, 1);
+      edit = createTestClient().eventInstance.crupdate({
+        id: instance.id,
+        orgId: ao.id,
+        name: instance.name,
+        startDate: instance.startDate,
+        isActive: true,
+      });
+      await waitForLockWaiters(blockerPid, 2);
+    } catch (error) {
+      waitError = error;
     } finally {
-      releaseInsert();
-      await Promise.all([pendingWorkout, move]);
+      release();
     }
-
-    expect((await locationById(location.id)).isActive).toBe(true);
+    const results = await Promise.allSettled([move, edit, holder]);
+    expect(waitError).toBeUndefined();
+    expect(results.some(settledDeadlock)).toBe(false);
+    for (const result of results) {
+      expect(result.status).toBe("fulfilled");
+    }
   }, 20_000);
 
   it("updateAO leaves a workout on its venue when it transfers during the move", async () => {

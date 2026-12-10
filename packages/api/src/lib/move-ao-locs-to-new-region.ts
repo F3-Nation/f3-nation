@@ -68,11 +68,13 @@ export const moveAOLocsToNewRegion = async (
     .from(schema.orgs)
     .where(eq(schema.orgs.id, aoId));
   // Lock every location this move might switch off, lowest id first, before
-  // checking what still uses it. FOR NO KEY UPDATE still blocks another save
-  // of this venue, and it does not block the KEY SHARE a workout takes when
-  // its foreign key checks the venue. FOR UPDATE would, and the two waits
-  // deadlock when this transaction then updates that workout. An insert that
-  // has passed that check is caught by the SHARE lock in isLocationReferenced.
+  // checking what still uses it. NO KEY UPDATE on the venue avoids the KEY
+  // SHARE deadlock: FOR UPDATE would wait on a workout's foreign-key check
+  // while that workout waits on a row this move updates. A workout or series
+  // written onto the venue while the move runs can leave the venue inactive.
+  // Its upcoming workouts then drop off the public calendar, which filters
+  // out inactive venues (event-instance.ts:215). Reactivating the venue
+  // recovers them. The full fix is a writer-side guard, tracked as a follow-up.
   const locationIdsToLock = [
     ...new Set([
       ...aoEventsLocationIds,
@@ -203,12 +205,12 @@ const isLocationReferenced = async (
   locationId: number,
   movingAoId: number,
 ) => {
-  // SHARE waits until an insert or update that already passed its foreign-key
-  // check commits, so this scan sees that workout. SHARE does not conflict
-  // with KEY SHARE, so a workout edit can still finish while this move holds
-  // the venue.
-  await ctx.db.execute(sql`LOCK TABLE ${schema.eventInstances} IN SHARE MODE`);
-
+  // This scan only sees committed rows. NO KEY UPDATE on the venue avoids
+  // the KEY SHARE deadlock. A workout or series written onto the venue while
+  // the move runs can leave the venue inactive. Its upcoming workouts then
+  // drop off the public calendar, which filters out inactive venues
+  // (event-instance.ts:215). Reactivating the venue recovers them. The full
+  // fix is a writer-side guard, tracked as a follow-up.
   const [event] = await ctx.db
     .select({ id: schema.events.id })
     .from(schema.events)
