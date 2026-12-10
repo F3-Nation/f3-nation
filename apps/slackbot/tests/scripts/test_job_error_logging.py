@@ -5,6 +5,7 @@ synthetic sensitive markers, then checks that none of them reached the output an
 as before.
 """
 
+import json
 import logging
 from datetime import datetime
 from http.client import IncompleteRead
@@ -409,6 +410,111 @@ def test_malformed_http_200_does_not_post_a_second_lineup(monkeypatch, caplog, c
 def test_malformed_http_200_on_an_update_is_retried_once(monkeypatch, caplog, capsys):
     """An update still targets the same message, so one retry after a garbled reply can finish it."""
     calls, org, settings = _lineup_against_the_real_slack_client(monkeypatch, ['{"ok":true,"ts":', '{"ok":true}'])
+
+    assert (
+        q_lineups.send_q_lineup_message(org, [], settings, update_channel_id="C123", update_ts="1700000000.000100")
+        is True
+    )
+
+    log_privacy.assert_private(caplog, capsys)
+    assert calls == ["https://slack.com/api/chat.update", "https://slack.com/api/chat.update"]
+
+
+@pytest.mark.parametrize("code", ["internal_error", "fatal_error"])
+def test_slack_server_error_does_not_post_a_second_lineup(monkeypatch, caplog, capsys, code):
+    """Joining and posting again after internal_error or fatal_error leaves this red."""
+    calls, org, settings = _lineup_against_the_real_slack_client(
+        monkeypatch, [json.dumps({"ok": False, "error": code}), '{"ok":true,"ts":"1.2"}']
+    )
+
+    assert q_lineups.send_q_lineup_message(org, [], settings) is False
+
+    log_privacy.assert_private(caplog, capsys)
+    assert calls == ["https://slack.com/api/chat.postMessage"]
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert failed.json_fields["slack_error"] == code
+    assert not log_privacy.error_events(caplog, "slack.q_lineups.send_failed_retrying")
+
+
+@pytest.mark.parametrize("code", ["internal_error", "fatal_error"])
+def test_slack_server_error_on_an_update_is_retried_once(monkeypatch, caplog, capsys, code):
+    """An update of the same message is retried once, without joining the channel."""
+    calls, org, settings = _lineup_against_the_real_slack_client(
+        monkeypatch, [json.dumps({"ok": False, "error": code}), '{"ok":true}']
+    )
+
+    assert (
+        q_lineups.send_q_lineup_message(org, [], settings, update_channel_id="C123", update_ts="1700000000.000100")
+        is True
+    )
+
+    log_privacy.assert_private(caplog, capsys)
+    assert calls == ["https://slack.com/api/chat.update", "https://slack.com/api/chat.update"]
+
+
+def _lineup_against_raw_slack_bytes(monkeypatch, payloads):
+    """The pinned SDK reads these response bodies itself, so a bad encoding fails inside the client."""
+    from email.message import EmailMessage
+
+    from slack_sdk import WebClient
+
+    calls = []
+    remaining = iter(payloads)
+
+    def fake_urlopen(req, context=None, timeout=None):
+        calls.append(req.full_url)
+        headers = EmailMessage()
+        headers["Content-Type"] = "application/json; charset=utf-8"
+
+        class Response:
+            code = 200
+
+            def read(self):
+                return next(remaining)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        response = Response()
+        response.headers = headers
+        return response
+
+    monkeypatch.setattr("slack_sdk.web.base_client.load_http_proxy_from_env", lambda logger: None)
+    monkeypatch.setattr("slack_sdk.web.base_client.urlopen", fake_urlopen)
+
+    def client_for_team(team_id, **kwargs):
+        return WebClient(token="xoxb-synthetic-token", **kwargs)
+
+    monkeypatch.setattr(q_lineups, "slack_client_for_team", client_for_team)
+    monkeypatch.setattr(q_lineups, "_record_lineup_ts", MagicMock())
+    org = SimpleNamespace(id=21, name="Region", meta={})
+    settings = SlackSettings(team_id="T123", send_q_lineups_method="yes_for_all", send_q_lineups_channel="C123")
+    return calls, org, settings
+
+
+# A truncated emoji: the last code unit is missing, so UTF-8 decoding fails.
+_TRUNCATED_UTF8 = b'{"ok":true,"text":\xf0\x9f'
+
+
+def test_truncated_utf8_reply_does_not_post_a_second_lineup(monkeypatch, caplog, capsys):
+    """A decode failure on a new post is not a confirmed refusal and is not sent again."""
+    calls, org, settings = _lineup_against_raw_slack_bytes(monkeypatch, [_TRUNCATED_UTF8, b'{"ok":true,"ts":"1.2"}'])
+
+    assert q_lineups.send_q_lineup_message(org, [], settings) is False
+
+    log_privacy.assert_private(caplog, capsys)
+    assert calls == ["https://slack.com/api/chat.postMessage"]
+    (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
+    assert failed.json_fields["error_type"] == "UnicodeDecodeError"
+    assert "slack_error" not in failed.json_fields
+
+
+def test_truncated_utf8_reply_on_an_update_is_retried_once(monkeypatch, caplog, capsys):
+    """A decode failure while updating the same message is retried once."""
+    calls, org, settings = _lineup_against_raw_slack_bytes(monkeypatch, [_TRUNCATED_UTF8, b'{"ok":true}'])
 
     assert (
         q_lineups.send_q_lineup_message(org, [], settings, update_channel_id="C123", update_ts="1700000000.000100")

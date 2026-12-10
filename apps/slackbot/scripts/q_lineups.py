@@ -305,6 +305,21 @@ def _is_non_json_slack_reply(error: BaseException) -> bool:
     return isinstance(code, str) and code.startswith(_NON_JSON_SLACK_REPLY)
 
 
+# Slack documents that these can be returned after the write has already landed.
+_AMBIGUOUS_SLACK_CODES = frozenset({"fatal_error", "internal_error"})
+
+
+def _is_ambiguous_slack_code(error: BaseException) -> bool:
+    """A Slack error code that does not prove the message was rejected."""
+    if not isinstance(error, SlackApiError):
+        return False
+    try:
+        code = error.response.get("error")
+    except Exception:
+        return False
+    return code in _AMBIGUOUS_SLACK_CODES
+
+
 def send_q_lineup_message(
     org: Org,
     blocks: List[dict],
@@ -321,10 +336,10 @@ def send_q_lineup_message(
     the workspace has no installation, or when it has no lineup channel.
 
     A Slack refusal is retried after joining the channel. A timeout, dropped connection, cut-off reply,
-    or a reply that is not JSON is retried only when updating a message that already exists. A new post
-    is not sent again: the first try may already be in the channel. Any other error raises, so a database
-    error cannot post the lineup twice. A failed write of the new message's ts is logged and does not
-    post again.
+    a reply that is not JSON or cannot be decoded, or Slack's internal_error or fatal_error is retried
+    only when updating a message that already exists. A new post is not sent again: the first try may
+    already be in the channel. Any other error raises, so a database error cannot post the lineup twice.
+    A failed write of the new message's ts is logged and does not post again.
     """
     calendar_button_block = ActionsBlock(
         elements=[
@@ -393,7 +408,12 @@ def send_q_lineup_message(
                 # Slack refusals are retried once. A lost or unreadable reply is retried only for an
                 # update. Anything else raises: a resend after a database error can post the lineup twice.
                 context = {"team_id": slack_settings.team_id, "org_id": org.id}
-                ambiguous = _is_transport_error(e) or _is_non_json_slack_reply(e)
+                ambiguous = (
+                    _is_transport_error(e)
+                    or isinstance(e, UnicodeDecodeError)
+                    or _is_non_json_slack_reply(e)
+                    or _is_ambiguous_slack_code(e)
+                )
                 slack_refusal = isinstance(e, SlackApiError) and not ambiguous
                 if not slack_refusal and not ambiguous:
                     raise
