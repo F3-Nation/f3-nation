@@ -78,7 +78,9 @@ resource "github_repository_environment" "this" {
     }
   }
 
-  # Only the branches and tags in deployment_rules may deploy.
+  # Only refs matching the environment's custom rules may deploy. Those are
+  # the rules in deployment_rules plus any added by hand, which
+  # untracked_deployment_rules reports but this root doesn't remove.
   deployment_branch_policy {
     protected_branches     = false
     custom_branch_policies = true

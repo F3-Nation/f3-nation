@@ -6,6 +6,11 @@
 # Run directly: bash infra/scripts/drift-roots.test.sh
 set -uo pipefail
 
+if ! command -v jq >/dev/null 2>&1; then
+  echo "FAIL: jq is required" >&2
+  exit 1
+fi
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 failures=0
 
@@ -114,6 +119,26 @@ workflow "$matrix" "$outputs
           - { key: other_key, dir: infra/bootstrap }" "$roots"
 run
 check "ignores another job's matrix" 0 ""
+
+workflow "$matrix" "      bootstrap: \${{ steps.plan.outputs.bootstrap }}
+      # a_production: \${{ steps.plan.outputs.a_production }}" "$roots"
+run
+check "doesn't count a commented-out output" 1 "a_production isn't in the drift job's outputs"
+
+workflow "$matrix" "$outputs" '["bootstrap"]'
+printf '  other:\n    steps:\n      - env:\n          ROOTS: %s\n' "'[\"bootstrap\", \"a_production\"]'" \
+  >>"$tmp_dir/.github/workflows/infra.yml"
+run
+check "doesn't count ROOTS from another job" 1 "a_production isn't in the drift issue's ROOTS"
+
+workflow "$matrix" "$outputs" '["bootstrap", "a_production_x"]'
+run
+check "matches ROOTS entries exactly" 1 "a_production isn't in the drift issue's ROOTS"
+
+workflow "$matrix
+          - { key: bootstrap, dir: infra/other, released: false }" "$outputs" "$roots"
+run
+check "fails when two entries share a key" 1 "bootstrap is used by more than one"
 
 mkdir -p "$tmp_dir/apps/a/infra/prod"
 printf 'terraform {\n  backend "gcs" {}\n}\n' >"$tmp_dir/apps/a/infra/prod/versions.tf"

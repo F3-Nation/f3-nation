@@ -411,7 +411,7 @@ Bucket-level permission checks (`gcloud storage buckets get-iam-policy`, `testIa
 
 ## 7. Create GitHub Environments and Set Variables
 
-The app's GitHub environments live in [`infra/github`](../infra/github/main.tf). Add `${GH_STAGING_ENV}` and `${GH_PROD_ENV}` to its `environments` map, a staging entry with no reviewers and a production entry that lists its reviewers, and have an owner apply it as [`infra/README.md` § GitHub and Cloudflare](../infra/README.md#github-and-cloudflare) describes:
+The app's GitHub environments live in [`infra/github`](../infra/github/main.tf). Add `${GH_STAGING_ENV}` and `${GH_PROD_ENV}` to its `environments` map, a staging entry with no reviewers and a production entry that lists its reviewers, and have an owner apply it as [`infra/README.md` § GitHub and Cloudflare](../infra/README.md#github-and-cloudflare) describes. Environments that already exist, as when moving an app onto stacks, are imported instead of created; that section says how.
 
 - **Staging** has no reviewer, so it deploys only from `main` and the app's release tag (`branches = ["main"]`, `tags = ["${APP_NAME}@*"]`): that is what keeps a workflow on another branch from deploying as the staging service account. The tag must match the tag pattern that triggers the app's deploy workflow, and a second release line that deploys through the same environment needs a tag of its own. `main` is allowed because the deploy workflow's manual re-deploy runs from the branch it is dispatched on.
 - **Production** lists its reviewers, so every deploy waits for one of them to approve.

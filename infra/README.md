@@ -139,11 +139,19 @@ leaves that list when the secret itself is removed.
 may approve a deploy and where each domain points. Each adds an app's
 entries to one map: a new app's environments go in `github/`, its records in
 `cloudflare/`. Apply with your own credentials, from the stack's directory:
+for `github/`, your `gh` login as a repository admin; for `cloudflare/`, a
+token with DNS edit on the zone in `CLOUDFLARE_EDIT_TOKEN`.
 
 ```bash
-GITHUB_TOKEN="$(gh auth token)" tofu apply                   # github/, as a repository admin
-CLOUDFLARE_API_TOKEN=<token with DNS edit on the zone> tofu apply  # cloudflare/
+GITHUB_TOKEN="$(gh auth token)" tofu apply                                    # github/
+CLOUDFLARE_API_TOKEN="${CLOUDFLARE_EDIT_TOKEN:?set the Cloudflare edit token}" tofu apply  # cloudflare/
 ```
+
+To adopt an environment that already exists, such as another app's, also
+list it, its deployment rules and its variables in `github/imports.tf`'s
+import lists (`gh api repos/F3-Nation/f3-nation/environments/<name>/deployment-branch-policies`
+gives the rules' IDs), and remove it from `unmanaged_environments`. Then
+check that the plan imports each one and changes nothing you didn't mean to.
 
 An environment's secrets are added by hand
 (`gh secret set <name> --env <environment>`) and never reach state.
@@ -167,8 +175,10 @@ The drift run plans both with read-only credentials, stored on the
 - **Cloudflare:** a custom API token with **Zone → DNS → Read** on the
   `f3nation.com` zone only, stored as the `CLOUDFLARE_API_TOKEN` secret.
 
+With `GH_APP_KEY_FILE` set to the downloaded key's path:
+
 ```bash
-gh secret set GH_APP_PRIVATE_KEY --env tofu-plan < <key file>.pem
+gh secret set GH_APP_PRIVATE_KEY --env tofu-plan < "${GH_APP_KEY_FILE:?set the path to the downloaded .pem}"
 gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan
 ```
 

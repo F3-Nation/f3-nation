@@ -2,13 +2,18 @@
 # Fails when a root the daily drift run should plan is missing from it. A
 # root is a directory under infra or apps/*/infra whose config has a state
 # backend; modules have none. Each must be in the drift job's matrix, and
-# each matrix key in the job's outputs and in the drift issue's ROOTS.
+# each matrix key must be unique and in the job's outputs and the drift
+# issue's ROOTS.
 #
 # Usage: drift-roots.sh
 # Run from the repository root.
 set -uo pipefail
 
 workflow=".github/workflows/infra.yml"
+if ! command -v jq >/dev/null 2>&1; then
+  echo "::error::jq is required"
+  exit 1
+fi
 if [[ ! -r "${workflow}" ]]; then
   echo "::error::can't read ${workflow}"
   exit 1
@@ -50,6 +55,26 @@ if [[ -z "${keys}" || "$(wc -l <<<"${keys}")" != "$(wc -l <<<"${matrix_dirs}")" 
   echo "::error::can't read the drift job's matrix in ${workflow}: every entry needs a key and a dir"
   exit 1
 fi
+duplicates="$(sort <<<"${keys}" | uniq -d)"
+if [[ -n "${duplicates}" ]]; then
+  echo "::error::$(tr '\n' ' ' <<<"${duplicates}")is used by more than one entry in the drift job's matrix in ${workflow}"
+  exit 1
+fi
+
+# The drift job's outputs, without comment lines.
+outputs="$(awk '
+  /^  drift:/ { job = 1; next }
+  job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
+  job && /^    outputs:/ { out = 1; next }
+  out && /^    [A-Za-z0-9_-]+:/ { out = 0 }
+  out && job && !/^ *#/ { print }
+' "${workflow}")"
+# The drift-issue job's ROOTS, one per line.
+issue_roots="$(awk '
+  /^  drift-issue:/ { job = 1; next }
+  job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
+  job && /^ *ROOTS:/ { sub(/^ *ROOTS: */, ""); gsub(/^\047|\047$/, ""); print }
+' "${workflow}" | jq -r '.[]' 2>/dev/null)"
 
 missing=0
 while IFS= read -r root; do
@@ -59,13 +84,12 @@ while IFS= read -r root; do
   fi
 done <<<"${roots}"
 
-roots_line="$(grep -E '^[[:space:]]*ROOTS:' "${workflow}")"
 while IFS= read -r key; do
-  if ! grep -Fq "${key}: \${{ steps.plan.outputs.${key} }}" "${workflow}"; then
+  if ! grep -Fq "${key}: \${{ steps.plan.outputs.${key} }}" <<<"${outputs}"; then
     echo "::error::${key} isn't in the drift job's outputs in ${workflow}"
     missing=1
   fi
-  if [[ "${roots_line}" != *"\"${key}\""* ]]; then
+  if ! grep -Fxq -- "${key}" <<<"${issue_roots}"; then
     echo "::error::${key} isn't in the drift issue's ROOTS in ${workflow}"
     missing=1
   fi
