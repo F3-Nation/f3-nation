@@ -23,9 +23,11 @@ on:
 permissions:
   contents: read
 
-# An apply must finish. A second merge waits; it is never cancelled mid-write.
+# An apply must finish. A second apply waits; it is never cancelled mid-write.
+# The daily drift check only reads. It has its own group so it cannot take
+# the apply group's slot or replace a pending apply.
 concurrency:
-  group: posthog-alerts
+  group: ${{ github.event_name == 'schedule' && 'posthog-alerts-drift' || 'posthog-alerts-apply' }}
   cancel-in-progress: false
 
 jobs:
@@ -40,9 +42,15 @@ jobs:
     timeout-minutes: 10
     environment: posthog-production
     steps:
+      # The branch tip, not the SHA this run was started for. Re-running an
+      # old failed apply checks this out again, so it writes the current
+      # config instead of the older one. Refusing a mismatched SHA would
+      # skip the apply when an unrelated commit landed on main: the path
+      # filter would not start a replacement run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: main
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -68,18 +76,94 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: posthog-production
+    outputs:
+      code: ${{ steps.check.outputs.code }}
     steps:
+      # Current main, so a re-run compares the live settings with the config
+      # that is on main now. This job never runs apply.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: main
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
 
       - name: Check for drift
+        id: check
         env:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: |
+          set +e
           set -o pipefail
           node scripts/posthog/alerts.mjs plan --check | tee -a "$GITHUB_STEP_SUMMARY"
+          code="${PIPESTATUS[0]}"
+          echo "code=${code}" >>"$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Fail when PostHog drifted or the check errored
+        env:
+          CHECK_CODE: ${{ steps.check.outputs.code }}
+        run: |
+          case "$CHECK_CODE" in
+            0) exit 0 ;;
+            2)
+              echo "PostHog differs from the committed alert config."
+              exit 1
+              ;;
+            *)
+              echo "The drift check failed (exit ${CHECK_CODE:-none})."
+              exit 1
+              ;;
+          esac
+
+  drift-issue:
+    needs: drift
+    if: ${{ !cancelled() && needs.drift.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open, comment on or close the drift issue
+    steps:
+      # No checkout: this job holds issues: write and must not execute repo
+      # code. The drift job's summary has the plan output.
+      - name: Open, update or close the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECK_CODE: ${{ needs.drift.outputs.code }}
+          JOB_RESULT: ${{ needs.drift.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="PostHog alerts: live settings differ from scripts/posthog/"
+          existing="$(gh api --paginate "repos/${GH_REPO}/issues?state=open&per_page=100" |
+            jq -rs --arg t "${title}" '
+              [.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == $t)]
+              | first | .number // empty')"
+
+          if [[ "${JOB_RESULT}" == "success" && "${CHECK_CODE}" == "0" ]]; then
+            echo "PostHog matches the committed alert config."
+            if [[ -n "${existing}" ]]; then
+              gh issue close "${existing}" --repo "${GH_REPO}" \
+                --comment "PostHog matches the committed alert config as of ${RUN_URL}."
+            fi
+            exit 0
+          fi
+
+          if [[ "${CHECK_CODE}" == "2" ]]; then
+            reason="PostHog differs from \`scripts/posthog/alerts.config.json\` (\`plan --check\` exited 2)."
+          else
+            reason="The drift check failed (job \`${JOB_RESULT}\`, \`plan --check\` exit \`${CHECK_CODE:-none}\`)."
+          fi
+          body="$(printf '%s\n\n%s\n\n%s\n' \
+            "The daily PostHog alert check found something to fix:" \
+            "${reason}" \
+            "The plan output is in the run summary: ${RUN_URL}. Change the config and merge it, or put the live settings back. See docs/ALERTING.md.")"
+          if [[ -n "${existing}" ]]; then
+            gh issue comment "${existing}" --repo "${GH_REPO}" --body "${body}"
+          else
+            gh issue create --repo "${GH_REPO}" --title "${title}" --body "${body}"
+          fi

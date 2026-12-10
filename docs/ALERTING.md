@@ -95,15 +95,22 @@ Merging a change to
 [`scripts/posthog/alerts.mjs`](../scripts/posthog/alerts.mjs) into `main` applies
 the config.
 [`.github/workflows/posthog-alerts.yml`](../.github/workflows/posthog-alerts.yml)
-runs `plan`, then `apply`, on that push. Once a day the same workflow runs
-`plan --check` and fails when PostHog no longer matches the file.
+runs `plan`, then `apply`, on that push. The apply checks out the tip of
+`main`, not the commit the run was started for, so re-running an older failed
+apply writes the current config instead of the older one. Once a day the same
+workflow runs
+`plan --check` on its own concurrency group. When PostHog no longer matches
+the file, the run fails and opens or updates a GitHub issue
+(`PostHog alerts: live settings differ from scripts/posthog/`). A later clean
+run closes that issue.
 
-Running `apply` by hand is for emergencies, and for checking a change before
-you open a PR. Run `backtest` and `plan` first. You need a PostHog **personal
-API key** with access to F3 Monorepo (Settings → Personal API keys; scopes:
-error tracking, hog functions, integrations, project and query, with write
-access to error tracking and hog functions). Export it as
-`POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
+Running `apply` by hand is for emergencies only. It writes the config to
+production PostHog. Before a PR, run `backtest` and `plan`: `plan` shows what
+would change and writes nothing. You need a PostHog **personal API key** with
+access to F3 Monorepo (Settings → Personal API keys; scopes: error tracking,
+hog functions, integrations, project and query, with write access to error
+tracking and hog functions). Export it as `POSTHOG_CLI_API_KEY`, the variable
+`posthog-cli` also uses.
 
 ```bash
 # How often a setting would have alerted over the last 30 days. Flags try
@@ -111,11 +118,12 @@ access to error tracking and hog functions). Export it as
 node scripts/posthog/alerts.mjs backtest --threshold 15 --multiplier 5 --snooze 60
 node scripts/posthog/alerts.mjs backtest --days 14
 
-# Edit scripts/posthog/alerts.config.json, then check before the PR:
+# Edit scripts/posthog/alerts.config.json, then check before the PR.
+# `plan` writes nothing. That is the pre-PR check.
 node scripts/posthog/alerts.mjs plan          # shows what would change; changes nothing
 node scripts/posthog/alerts.mjs plan --check  # exits 2 when PostHog differs
 
-# By hand: an emergency, or a check of the change before you open the PR.
+# Emergency only. This writes the config to production PostHog.
 # Merging to main is how a change normally goes live.
 node scripts/posthog/alerts.mjs apply
 node scripts/posthog/alerts.mjs test          # posts a sample spiking alert to the channel
