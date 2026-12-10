@@ -140,6 +140,17 @@ def _safe_copy(original: BaseException, label: str, seen: set[int]) -> BaseExcep
     return reported
 
 
+def safe_exception(original: BaseException, event: str | None = None) -> BaseException:
+    """A copy with the original type and stack, and none of the message or response text.
+
+    Cloud Logging formats whatever exception is attached to the record, so callers
+    that share a record with it pass this copy to the PostHog handler instead of
+    the original.
+    """
+    label = f"{type(original).__name__}: {event}" if event else type(original).__name__
+    return _safe_copy(original, label, set())
+
+
 def reportable_exception(record: logging.LogRecord, original: BaseException | None) -> BaseException:
     """An exception safe to export: event name and type, never the message text.
 
@@ -151,8 +162,7 @@ def reportable_exception(record: logging.LogRecord, original: BaseException | No
     event = event_name(record)
     if original is None:
         return LoggedError(event or "logged error")
-    label = f"{type(original).__name__}: {event or record.name}"
-    return _safe_copy(original, label, set())
+    return safe_exception(original, event or record.name)
 
 
 def _scrub_event(event: Any) -> Any:
@@ -227,8 +237,16 @@ class PostHogErrorHandler(logging.Handler):
                 if isinstance(value, str) and _SAFE_VALUE.fullmatch(value):
                     properties[key] = value
 
-        exc_info = record.exc_info
-        original = exc_info[1] if exc_info and exc_info[1] is not None else None
+        # A caller that shares this record with Cloud Logging leaves exc_info
+        # empty and passes a sanitized exception here. Formatting exc_info would
+        # write the original Slack response body into the log.
+        supplied = getattr(record, "posthog_exception", None)
+        original: BaseException | None
+        if isinstance(supplied, BaseException):
+            original = supplied
+        else:
+            exc_info = record.exc_info
+            original = exc_info[1] if exc_info and exc_info[1] is not None else None
         # Never the record message or the original exception text. A real
         # exception keeps its traceback, so PostHog still groups by stack.
         exception = reportable_exception(record, original)

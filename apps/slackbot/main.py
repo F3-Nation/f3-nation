@@ -25,7 +25,7 @@ from infrastructure.api_client.exceptions import (
     F3ApiError,
     F3ApiNotFoundError,
 )
-from infrastructure.error_tracking import install_error_tracking
+from infrastructure.error_tracking import install_error_tracking, safe_exception
 from infrastructure.strava_credentials import StravaNotConnectedError
 from utilities.builders import SUBMISSION_WAIT_VIEW, add_debug_form, add_loading_form, send_error_response
 from utilities.constants import ENABLE_DEBUGGING, LOCAL_DEVELOPMENT, SOCKET_MODE, is_production_deployment
@@ -232,21 +232,21 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 handler_name = getattr(run_function, "__name__", type(run_function).__name__)
                 response = getattr(exc, "response", None)
                 slack_code = response.get("error") if response is not None else None
-                # The message stays the same for Cloud Logging. json_fields and
-                # exc_info are what PostHog keeps: the handler, the Slack error
-                # code, and the stack. The response body is not forwarded.
+                # Cloud Logging formats exc_info into the log message, and
+                # SlackApiError's text is the response body. The record stays
+                # code-only. PostHog gets a copy with the type and stack.
                 logger.error(
                     "slack.api.handler_failed type=%s handler=%s error=%s",
                     request_type,
                     handler_name,
                     slack_code,
-                    exc_info=exc,
                     extra={
                         "json_fields": {
                             "event": "slack.api.handler_failed",
                             "handler": handler_name,
                             "error": slack_code,
-                        }
+                        },
+                        "posthog_exception": safe_exception(exc, "slack.api.handler_failed"),
                     },
                 )
             else:

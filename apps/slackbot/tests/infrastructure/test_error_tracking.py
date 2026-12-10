@@ -195,6 +195,37 @@ def test_unsafe_forwarded_field_is_dropped(test_logger, client):
     assert "job" not in client.captures[0][1]["properties"]
 
 
+def test_posthog_exception_keeps_the_stack_when_exc_info_is_empty(client):
+    try:
+        raise SlackApiError("request failed", {"error": "channel_not_found", "real_name": "Synthetic Name"})
+    except SlackApiError as exc:
+        raised = exc
+    safe = error_tracking.safe_exception(raised, "slack.api.handler_failed")
+    record = logging.LogRecord(
+        "tests.error_tracking",
+        logging.ERROR,
+        __file__,
+        1,
+        "slack.api.handler_failed type=%s handler=%s error=%s",
+        ("shortcut", "failing_handler", "channel_not_found"),
+        None,
+    )
+    record.json_fields = {
+        "event": "slack.api.handler_failed",
+        "handler": "failing_handler",
+        "error": "channel_not_found",
+    }
+    record.posthog_exception = safe
+    PostHogErrorHandler(client, "slackbot", "staging").handle(record)
+    exception, kwargs = client.captures[0]
+    assert type(exception).__name__ == "SlackApiError"
+    assert exception.__traceback__ is raised.__traceback__
+    assert "Synthetic Name" not in str(exception)
+    assert kwargs["properties"]["handler"] == "failing_handler"
+    assert kwargs["properties"]["error"] == "channel_not_found"
+    assert "$exception_fingerprint" not in kwargs["properties"]
+
+
 def test_properties_carry_app_and_environment_and_no_person_data(test_logger, client):
     test_logger.error(
         "slack.user.lookup_failed user=U012ABCDEF9 email=member@example.invalid",

@@ -61,17 +61,22 @@ def test_slack_api_error_is_logged_with_handler_code_and_stack():
     ):
         main.main_response(body, logger, MagicMock(), MagicMock(), {})
 
-    logger.error.assert_called_once_with(
+    logger.error.assert_called_once()
+    args, kwargs = logger.error.call_args
+    assert args == (
         "slack.api.handler_failed type=%s handler=%s error=%s",
         "shortcut",
         "failing_handler",
         "channel_not_found",
-        exc_info=slack_error,
-        extra={
-            "json_fields": {
-                "event": "slack.api.handler_failed",
-                "handler": "failing_handler",
-                "error": "channel_not_found",
-            }
-        },
     )
+    assert "exc_info" not in kwargs
+    assert kwargs["extra"]["json_fields"] == {
+        "event": "slack.api.handler_failed",
+        "handler": "failing_handler",
+        "error": "channel_not_found",
+    }
+    safe = kwargs["extra"]["posthog_exception"]
+    assert safe is not slack_error
+    assert type(safe).__name__ == "SlackApiError"
+    assert safe.__traceback__ is slack_error.__traceback__
+    assert "Synthetic Name" not in str(safe)
