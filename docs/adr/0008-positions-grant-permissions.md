@@ -3,6 +3,11 @@
 - **Date:** 2026-11-25
 - **Author(s):** @taterhead247
 
+## Amendments
+
+| #   | Date | Amended by | What changed |
+| --- | ---- | ---------- | ------------ |
+
 ## Context
 
 [ADR 0002](0002-permission-based-authorization.md) decided that **code checks
