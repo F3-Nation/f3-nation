@@ -345,6 +345,12 @@ production operations:
    logs contain `DEV SNAPSHOT: OK`.
 3. Attach the tar's `manifest.json` and the job log's leak-scan output to the
    tracking issue for the data-privacy reviewer's sign-off.
+4. Update the pin in this repo. Hash the published object (or the tar from
+   `--snapshot-out`) and replace the single line in
+   `packages/db/src/f3-dev-snapshot.sha256` with that sha256, then open a PR.
+   `pnpm db:load:snapshot` refuses a download whose hash does not match that
+   file, so a publish without this step breaks every local load. Record the
+   object's generation in the PR. Do not change bucket IAM there.
 
 The scoped-access check (a write outside `dev-snapshots/` is refused) was
 done once when the grant was first applied, and is recorded on the pull

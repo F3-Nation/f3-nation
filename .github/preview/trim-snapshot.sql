@@ -4,8 +4,10 @@
 --
 -- Previews are public and the local API keys are in the repo, so keep only
 -- the org tree, locations, events and their types. Drop every person except
--- the seeded dev users, and keep event instances near today so the database
--- fits the sidecar's in-memory volume and restores quickly on cold start.
+-- the seeded dev users, including anyone who owns an API key. The local
+-- keys are recreated by the seed that runs after this script. Keep event
+-- instances near today so the database fits the sidecar's in-memory volume
+-- and restores quickly on cold start.
 BEGIN;
 DELETE FROM positions_x_orgs_x_users;
 DELETE FROM attendance;
@@ -13,11 +15,20 @@ DELETE FROM achievements_x_users;
 DELETE FROM expansions_x_users;
 DELETE FROM slack_users;
 DELETE FROM auth_accounts;
+-- trim-people: start
+-- Seed runs after this script and recreates the local keys. A key whose
+-- owner is not a dev user would keep that person on the public preview,
+-- so drop every key and then every non-dev user.
+DELETE FROM roles_x_api_keys_x_org;
+DELETE FROM api_keys;
 DELETE FROM roles_x_users_x_org
-  WHERE user_id IN (SELECT id FROM users WHERE email NOT LIKE 'dev-%@f3local.dev');
+  WHERE user_id IN (
+    SELECT id FROM users
+    WHERE email IS NULL OR email NOT LIKE 'dev-%@f3local.dev'
+  );
 DELETE FROM users
-  WHERE email NOT LIKE 'dev-%@f3local.dev'
-    AND id NOT IN (SELECT owner_id FROM api_keys WHERE owner_id IS NOT NULL);
+  WHERE email IS NULL OR email NOT LIKE 'dev-%@f3local.dev';
+-- trim-people: end
 DELETE FROM event_instances
   WHERE start_date < CURRENT_DATE - 7 OR start_date > CURRENT_DATE + 60;
 -- The audit triggers copied every deleted row into public_history; clear it so
@@ -119,4 +130,15 @@ BEGIN
   END LOOP;
 END $$;
 -- trim-check: end
+-- trim-dev-users: start
+DO $$
+DECLARE n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM users
+  WHERE email IS NULL OR email NOT LIKE 'dev-%@f3local.dev';
+  IF n > 0 THEN
+    RAISE EXCEPTION 'trim-snapshot: % non-dev users remain', n;
+  END IF;
+END $$;
+-- trim-dev-users: end
 COMMIT;
