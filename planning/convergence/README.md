@@ -73,7 +73,7 @@ Every item below reflects an aligned decision from product discovery and monorep
 
 ## 5. Team Topology, Roles & Decision Governance
 
-This plan assumes the **F3 internal team builds all deliverables**, while structuring clean boundaries (`Owner Seam`) so optional agency support (**MountainDev**) can be slotted into self-contained plumbing or Commz backend milestones without blocking volunteers.
+This plan structures delivery around clear architectural boundaries (`Owner Seam`) so Platform Engineering, Backend/Realtime, and parallel UI workstreams can execute cleanly without blocking one another.
 
 ### Roles & Ownership Model
 
@@ -81,7 +81,7 @@ This plan assumes the **F3 internal team builds all deliverables**, while struct
 - **Lead Architect ("Code Q"):** Owns monorepo integrity (`packages/*`, `apps/api`), Phase 0 ADRs, AI tooling rules (`AGENTS.md`), and final PR review on schema/auth/shared-package changes. Protected from writing routine UI screens.
 - **Volunteer Feature Contributors (4–5 Hobbyist Devs using AI tools):** Own loosely coupled vertical slices with clear specs and wireframe references (Home Hub, Map/Cal views, Codex/QSource Reader, Q Builder/Live Runner, Profile/PAX Vault charts & badges).
 - **Early QA / 5:30 AM Gloom Tester (Non-Coding Volunteer):** Tests weekly TestFlight / Google Play Internal builds on real phones in pre-dawn outdoor conditions, verifying offline resilience and readability.
-- **Optional Stipend Seam — MountainDev (If Engaged):** Best suited for bounded, unglamorous foundational plumbing (`EPIC-M0-3`, `EPIC-M0-5`: Expo monorepo scaffold, PKCE deep-links, offline query cache, EAS build pipelines) and/or the Commz/Push backend engine (`EPIC-M2-1`) behind fixed milestone deliverables and frequent small PRs.
+- **Platform Engineering & Backend/Realtime Workstreams (`EPIC-M0-3`, `EPIC-M0-5`, `EPIC-M2-1`):** Self-contained foundational workstreams (Expo monorepo scaffold, PKCE deep-links, offline query cache, EAS build pipelines, and the Commz/Push backend engine) structured around clear API/architecture contracts, milestone deliverables, and frequent small PRs.
 
 ### Anti-Drift Governance Rules (AI-Assisted Development)
 
@@ -89,6 +89,6 @@ This plan assumes the **F3 internal team builds all deliverables**, while struct
 2. **Type 2 Decisions (Two-Way Doors):** Component layout, local helpers, minor UI polish — decided directly by contributor + PR reviewer.
 3. **"Plan Before Prompt" & Spec-First Rule:** Per [`docs/AI_GUARDRAILS.md`](../../docs/AI_GUARDRAILS.md), contributors post a concise implementation checklist on the GitHub issue and author/confirm the feature spec's acceptance criteria before generating PR code.
 4. **Cadence:**
-   - **Weekly 15-min Triage:** PO + Code Q (plus MountainDev lead if contracted) — clear blockers and promote the top ready issues.
+   - **Weekly 15-min Triage:** PO + Code Q + active workstream leads — clear technical blockers and promote the top ready issues.
    - **Bi-Weekly 45–60 min Team Standup:** 10 min phone/web demos, 25 min contested Type 1 decisions, 15 min issue claiming.
    - **Monthly 20–30 min SLT Check-In:** Demo working software on device, confirm policy/pilot region readiness.

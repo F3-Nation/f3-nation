@@ -64,7 +64,7 @@ flowchart TD
 
 ### `EPIC-M0-3`: `apps/convergence` Monorepo Scaffold, Offline Cache & AI Constitution
 
-- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Code Q or MountainDev Plumbing Seam`
+- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Platform Engineering`
 - **Blocked By:** `EPIC-M0-2` (`ADR-0008`, `ADR-0011`)
 - **Monorepo Touchpoints:** `apps/convergence/`, `commitlint.config.mjs`, `packages/shared/src/common/enums.ts`, `apps/api/src/handler.ts`, `turbo.json`, `.greptile/files.json`
 - **Starter Sub-Issues:**
@@ -87,7 +87,7 @@ flowchart TD
 
 ### `EPIC-M0-5`: Native & Web F3 SSO Integration ("Walking Skeleton")
 
-- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence / Auth` | `Owner Seam: Code Q or MountainDev Plumbing Seam`
+- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence / Auth` | `Owner Seam: Platform Engineering`
 - **Blocked By:** `EPIC-M0-1`, `EPIC-M0-2` (`ADR-0008`), `EPIC-M0-3`
 - **Monorepo Touchpoints:** [`apps/auth`](../../apps/auth/), [`packages/sso/src/index.ts`](../../packages/sso/src/index.ts), `apps/api` env (`AUTH_TRUSTED_CLIENT_IDS`), `apps/convergence`
 - **Starter Sub-Issues:**
@@ -181,7 +181,7 @@ flowchart TD
 
 ### `EPIC-M2-1`: Commz Backend Engine & Unified Push Notification Pipeline
 
-- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: API / Convergence` | `Owner Seam: Code Q or MountainDev Seam`
+- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: API / Convergence` | `Owner Seam: Backend / Realtime`
 - **Blocked By:** `EPIC-M0-2` (`ADR-0009`), `EPIC-M1-1`
 - **Starter Sub-Issues:**
   - Implement Commz service/schema per `ADR-0009`: region core/topic/AO rooms, `event_instance_id`-linked root posts, nested threads, reactions, global 1:1 & group DMs, unread cursor tracking, and `event_mumblechatter` exclusion from global unread counts.
