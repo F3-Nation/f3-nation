@@ -95,6 +95,13 @@ guarantees:
 | `revalidateAuthProcedure`   | Accepts either a valid `SUPER_ADMIN_API_KEY` header or a nation admin session. Used for cache revalidation.                                                                                                                                                                                                                                                                             |
 | `apiKeyProcedure`           | Accepts a valid API key (`x-api-key` header), either the super-admin key or a DB-registered key.                                                                                                                                                                                                                                                                                        |
 
+The API docs (`/docs/openapi.json`) take each endpoint's auth from its tier:
+`publicProcedure` endpoints show no token, `publicReadProcedure` endpoints show
+the bearer token as optional, and every other tier shows it as required. Moving
+an endpoint to another tier updates the docs; don't set an endpoint's security by hand in
+`apps/api/src/docs.ts`. `apps/api/__tests__/openapi-security.test.ts` checks
+every endpoint.
+
 A request carrying the `acting-user-id` header (an API key acting for an F3
 user, [ADR 0006](adr/0006-first-party-app-acts-for-a-user.md)) is refused on
 every procedure unless it opts in with `.meta({ actsForUser: true })`. Opt in
