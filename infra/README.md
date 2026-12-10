@@ -1,7 +1,8 @@
 # Infrastructure (OpenTofu)
 
-Every piece of F3's cloud infrastructure that a stack here owns, from APIs to
-IAM, is declared in this directory and changed only through
+Every piece of F3's cloud infrastructure that a stack owns, from APIs to IAM,
+is declared in this directory, or for an app's environments in
+`apps/<app>/infra/`, and changed only through
 [OpenTofu](https://opentofu.org). A resource that exists but isn't declared is
 a bug: for the kinds of resource [Untracked resources](#untracked-resources)
 lists, the plan warns about it and the daily drift run reports it.
@@ -11,16 +12,20 @@ lists, the plan warns about it and the daily drift run reports it.
 These GCP projects are managed here, each whole: its APIs, IAM, and the
 resources its stack declares. Any other project is not yet managed by tofu.
 
-| Project     | Stack                      |
-| ----------- | -------------------------- |
-| `f3-github` | [`bootstrap/`](bootstrap/) |
+| Project             | Stack                                                       |
+| ------------------- | ----------------------------------------------------------- |
+| `f3-github`         | [`bootstrap/`](bootstrap/)                                  |
+| `f3-me-app-staging` | [`apps/me/infra/staging/`](../apps/me/infra/staging/)       |
+| `f3-me-app`         | [`apps/me/infra/production/`](../apps/me/infra/production/) |
 
 ## Layout
 
-| Path                                   | What it owns                                                                                                                          | Who applies it                          |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| [`bootstrap/`](bootstrap/)             | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, and the read-only `tofu-plan` account | A project owner, from their own machine |
-| [`modules/project/`](modules/project/) | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                   | Used by every stack                     |
+| Path                                                        | What it owns                                                                                                                                                                                  | Who applies it                                                                         |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`bootstrap/`](bootstrap/)                                  | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | A project owner, from their own machine                                                |
+| [`modules/project/`](modules/project/)                      | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
+| [`modules/cloud-run-app/`](modules/cloud-run-app/)          | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
+| `apps/<app>/infra/staging/`, `apps/<app>/infra/production/` | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -28,7 +33,9 @@ lost one can be restored; restoring state doesn't undo changes an apply made
 to live resources.
 
 `bootstrap/` is applied by a person because it grants the accounts CI runs
-as: if CI could apply it, CI could grant itself anything.
+as: if CI could apply it, CI could grant itself anything. Each account an app
+stack is applied as trusts one GitHub environment's jobs, and can write only
+its own stack's state.
 
 ## Working on a stack
 
@@ -44,6 +51,10 @@ tofu plan -out=tfplan
 bash ../scripts/plan-summary.sh . tfplan   # from infra/<stack>; adjust the path for deeper stacks
 ```
 
+An app stack also takes the release whose config is applied:
+`tofu plan -var release="$(tofu output -raw release)" -out=tfplan` plans your
+local config as if the release last applied had shipped it.
+
 `tofu plan` only reads, but it takes the state lock; use `-lock=false` for a
 look while someone else may be applying. Read the full plan yourself, then put
 only the output of [`scripts/plan-summary.sh`](scripts/plan-summary.sh) (each
@@ -57,6 +68,68 @@ a reviewer who needs the full diff runs the plan themselves.
 To adopt something that already exists, declare it and add an `import` block
 in the stack's `imports.tf`; the next plan shows it as imported, with any
 difference between the config and live as a change.
+
+## App stacks and releases
+
+An app's release deploys its image by applying its stacks, so config and
+code reach each environment together:
+
+- The **staging** deploy job builds the image when a release tag is pushed,
+  then applies `apps/<app>/infra/staging`.
+- The **production** deploy job, once a reviewer approves the production
+  deployment, copies the image to production's registry, then applies
+  `apps/<app>/infra/production`.
+
+Each job applies the stack at the release commit with
+[`scripts/release-apply.sh`](scripts/release-apply.sh), as the environment's
+`TOFU_APPLY_SA`, and lists the changes in the run summary. The stack runs the
+image tagged with the release's version, by the digest the tag points to, so
+the image and its settings start together in one new revision, in either
+direction: deploying an earlier release gets that release's settings with
+its image, unless a later release added a resource (see below), and
+redeploying a release whose image was rebuilt deploys the rebuild. If the
+revision can't start, the apply fails and the previous revision keeps
+serving.
+
+A release whose plan deletes or replaces a resource fails before applying
+anything. An owner reviews that plan and applies it by hand from the release
+tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
+the failed deploy job; the stack then plans no deletes, so the re-run
+applies. Production's job needs staging's, so when staging stops here,
+production deploys only once that re-run passes. A plan that deletes or
+replaces a secret or the service can't be applied even by hand, since both
+are deletion-protected: keep the resource declared and fix forward in a new
+release. Removing one on purpose is a reviewed change of its own: the module
+sets `deletion_protection = true` for every secret and the service, so first
+change the module to let that resource's protection be turned off, and apply
+that while the resource is still declared.
+
+Release Please counts files under `apps/<app>/` as part of the app, so a
+`fix` or `feat` change to an app's stacks alone makes a release of its own,
+the way a code change does (see
+[`docs/RELEASE_PROCESS.md`](../docs/RELEASE_PROCESS.md)). A change to a shared
+module reaches an app's environments at the app's next release. Re-running a
+deploy for an older release tag deploys that release's image and config,
+unless a later release added a resource: that plan deletes it, so the
+deploy stops before applying. A release
+from before the app had stacks can't be redeployed, since its commit has no
+stack to apply.
+
+Each apply records its release tag as the stack's `release` output, and the
+drift run plans the stack with that release's config, so a change merged but
+not yet released isn't reported as drift.
+
+A secret's value is never in a stack. Add one with
+`printf '%s' "$VALUE" | gcloud secrets versions add <secret> --project=<project> --data-file=-`;
+each instance reads the latest version when it starts, so new instances get
+it at once and running ones keep the old value until they're replaced; deploy
+to move every instance onto it.
+
+The runtime account reads only the secrets the service mounts
+(`env_secrets`) and those in `retained_secrets`. A change that stops mounting
+a secret moves it to `retained_secrets` in the same change, so a rollback or
+a deploy that fails partway can still start the revisions that mount it. It
+leaves that list when the secret itself is removed.
 
 ## IAM is authoritative
 
@@ -134,11 +207,16 @@ and the project's APIs and IAM policy.
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml):
 
 - **`check`**, on PRs and pushes to `main`: `tofu fmt -check`, then
-  [`scripts/check.sh`](scripts/check.sh), which runs `tofu validate` in every
-  directory and `tofu test` where there are tests, with no credentials.
+  [`scripts/check.sh`](scripts/check.sh), which runs
+  [`scripts/secret-check.sh`](scripts/secret-check.sh) to fail on any block
+  that would store a secret value in state, then runs `tofu validate` in every directory
+  under `infra/` and `apps/*/infra/` and `tofu test` where there are tests,
+  with no credentials.
 - **`drift`**, daily and on demand from `main`: plans each stack as
   `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
-  `main`. [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each
+  `main`, with [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack
+  at the release it last applied, every other stack as on `main`.
+  [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each
   plan and writes the run summary, and the `drift-issue` job runs
   [`scripts/drift-issue.sh`](scripts/drift-issue.sh), which opens or comments
   on the drift issue and closes it when every stack is clean. Both scripts

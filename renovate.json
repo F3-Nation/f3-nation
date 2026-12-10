@@ -12,6 +12,7 @@
     "docker-compose",
     "dockerfile",
     "pep621",
+    "terraform",
     "custom.regex"
   ],
   "timezone": "America/New_York",
@@ -33,6 +34,15 @@
       "matchStrings": ["ARG COREPACK_VERSION=(?<currentValue>\\S+)"],
       "depNameTemplate": "corepack",
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the OpenTofu version CI and the stacks run with",
+      "managerFilePatterns": ["/^infra/\\.opentofu-version$/"],
+      "matchStrings": ["^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"],
+      "depNameTemplate": "opentofu/opentofu",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "packageRules": [
@@ -100,6 +110,19 @@
       "matchDatasources": ["npm"],
       "matchPackageNames": ["@vis.gl/react-google-maps"],
       "allowedVersions": "<1.9.0"
+    },
+    {
+      "description": "OpenTofu providers: look versions up in the OpenTofu registry, which every .terraform.lock.hcl names as their source, and update every stack's lock file in one PR",
+      "matchManagers": ["terraform"],
+      "registryUrls": ["https://registry.opentofu.org"],
+      "groupName": "OpenTofu providers",
+      "groupSlug": "opentofu-providers"
+    },
+    {
+      "description": "Leave each stack's required_version floor alone: the terraform manager reads it as a Terraform version, but these stacks run OpenTofu, whose version lives in infra/.opentofu-version",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["required_version"],
+      "enabled": false
     }
   ]
 }

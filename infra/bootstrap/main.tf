@@ -1,7 +1,8 @@
 # The f3-github project: GitHub Actions' Workload Identity pool, the bucket
-# that holds every stack's state, and the account CI plans as. A person
-# applies this stack: it grants the accounts CI uses, so CI must not be able
-# to change it, and no CI account may write to its state.
+# that holds every stack's state, the account CI plans as, and the accounts
+# release deploy jobs apply app stacks as. A person applies this stack: it
+# grants the accounts CI uses, so CI must not be able to change it, and no CI
+# account may write to its state.
 
 locals {
   project_id = "f3-github"
@@ -28,6 +29,15 @@ locals {
   # GitHub puts the environment a job runs in into its OIDC subject, so each
   # account trusts exactly one environment's jobs.
   subject_prefix = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github_actions.name}/subject/repo:${local.repo}:environment"
+
+  # The accounts release deploy jobs apply an app's stack as, one per
+  # environment: account ID => the GitHub environment whose jobs may act as
+  # it, and the state prefix it may write. The app's stack makes the account
+  # an owner of that environment's project.
+  apply_accounts = {
+    "tofu-me-staging"    = { environment = "me-staging", state_prefix = "apps/me/staging" }
+    "tofu-me-production" = { environment = "me-production", state_prefix = "apps/me/production" }
+  }
 }
 
 module "project" {
@@ -43,8 +53,11 @@ module "project" {
     "roles/viewer"               = [google_service_account.tofu_plan.member]
     "roles/iam.securityReviewer" = [google_service_account.tofu_plan.member]
   }
-  service_accounts = [google_service_account.tofu_plan.email]
-  buckets          = [google_storage_bucket.state.name]
+  service_accounts = concat(
+    [google_service_account.tofu_plan.email],
+    [for a in google_service_account.tofu_apply : a.email],
+  )
+  buckets = [google_storage_bucket.state.name]
 }
 
 resource "google_iam_workload_identity_pool" "github_actions" {
@@ -117,6 +130,22 @@ data "google_iam_policy" "state" {
     role    = "roles/storage.bucketViewer"
     members = [google_service_account.tofu_plan.member]
   }
+
+  # Each apply account reads and writes only its own stack's state. Listing
+  # objects is checked against the bucket itself, so the condition allows
+  # the bucket's name too; object reads and writes are checked against the
+  # object's name, which must be under the prefix.
+  dynamic "binding" {
+    for_each = local.apply_accounts
+    content {
+      role    = "roles/storage.objectAdmin"
+      members = [google_service_account.tofu_apply[binding.key].member]
+      condition {
+        title      = "${binding.key}-state"
+        expression = "resource.name == \"projects/_/buckets/${google_storage_bucket.state.name}\" || resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.state.name}/objects/${binding.value.state_prefix}/\")"
+      }
+    }
+  }
 }
 
 resource "google_storage_bucket_iam_policy" "state" {
@@ -144,3 +173,30 @@ resource "google_service_account_iam_policy" "tofu_plan" {
   policy_data        = data.google_iam_policy.tofu_plan.policy_data
 }
 
+
+# The accounts release deploy jobs apply app stacks as. Each trusts only its
+# environment's jobs, and that environment's deployment policy decides which
+# refs may deploy to it.
+resource "google_service_account" "tofu_apply" {
+  for_each = local.apply_accounts
+
+  project      = local.project_id
+  account_id   = each.key
+  display_name = "OpenTofu apply: ${each.value.environment}"
+}
+
+data "google_iam_policy" "tofu_apply" {
+  for_each = local.apply_accounts
+
+  binding {
+    role    = "roles/iam.workloadIdentityUser"
+    members = ["${local.subject_prefix}:${each.value.environment}"]
+  }
+}
+
+resource "google_service_account_iam_policy" "tofu_apply" {
+  for_each = local.apply_accounts
+
+  service_account_id = google_service_account.tofu_apply[each.key].name
+  policy_data        = data.google_iam_policy.tofu_apply[each.key].policy_data
+}
