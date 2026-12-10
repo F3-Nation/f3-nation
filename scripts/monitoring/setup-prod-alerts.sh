@@ -202,8 +202,10 @@ if isinstance(error, dict):
     else:
         print("fail")
     sys.exit(0)
-if doc.get("done") is False and doc.get("name"):
-    print("poll " + doc["name"])
+name = doc.get("name")
+# proto3 omits done when it is false. Poll until the field is explicitly true.
+if isinstance(name, str) and name and doc.get("done") is not True:
+    print("poll " + name)
 else:
     print("ok")
 PY
@@ -276,7 +278,8 @@ add_to_scope() {
     return 0
   fi
   body="$(mktemp "${tmp_dir}/scope.XXXXXX")"
-  printf '{"name":"projects/%s"}\n' "$project" >"$body"
+  printf '{"name":"locations/global/metricsScopes/%s/projects/%s"}\n' \
+    "$SCOPING_PROJECT" "$project" >"$body"
   monitoring_request POST \
     "https://monitoring.googleapis.com/v1/locations/global/metricsScopes/${SCOPING_PROJECT}/projects" \
     "$body" || die "The metrics-scope request for ${project} failed."
@@ -366,7 +369,8 @@ apply_policy() {
 
 lookup_slack_channel() {
   local status
-  gcloud --verbosity=error monitoring channels list \
+  gcloud beta monitoring channels list \
+    --verbosity=error \
     --project="$SCOPING_PROJECT" --format=json >"$tmp_dir/channels.json" \
     || die "Could not list notification channels in ${SCOPING_PROJECT}."
   chmod 600 "$tmp_dir/channels.json"

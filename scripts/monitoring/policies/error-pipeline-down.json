@@ -9,11 +9,12 @@
   },
   "notificationChannels": [],
   "alertStrategy": {
-    "autoClose": "1800s"
+    "autoClose": "1800s",
+    "notificationPrompts": ["OPENED"]
   },
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "A service logged `observability.capture_exception_failed` or `posthog.capture_exception_failed`. Those lines are the console.error calls in @acme/observability when a PostHog export fails. PostHog alerts can go quiet while this is firing.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`."
+    "content": "A service logged `observability.capture_exception_failed` or `posthog.capture_exception_failed`. Those lines are the console.error calls in @acme/observability when a PostHog export fails. PostHog alerts can go quiet while this is firing.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`.\n\nOne matching line in a 30-minute window opens the incident. The notification says only that the incident opened. A later window with no matches closes it, and a new match after that can page again."
   },
   "conditions": [
     {
@@ -22,7 +23,7 @@
         "filter": "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\"",
         "aggregations": [
           {
-            "alignmentPeriod": "60s",
+            "alignmentPeriod": "1800s",
             "perSeriesAligner": "ALIGN_SUM",
             "crossSeriesReducer": "REDUCE_SUM",
             "groupByFields": [
@@ -31,8 +32,8 @@
             ]
           }
         ],
-        "comparison": "COMPARISON_GE",
-        "thresholdValue": 1,
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
         "duration": "0s",
         "trigger": {
           "count": 1
@@ -46,7 +47,7 @@
         "filter": "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\"",
         "aggregations": [
           {
-            "alignmentPeriod": "60s",
+            "alignmentPeriod": "1800s",
             "perSeriesAligner": "ALIGN_SUM",
             "crossSeriesReducer": "REDUCE_SUM",
             "groupByFields": [
@@ -55,8 +56,8 @@
             ]
           }
         ],
-        "comparison": "COMPARISON_GE",
-        "thresholdValue": 1,
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
         "duration": "0s",
         "trigger": {
           "count": 1

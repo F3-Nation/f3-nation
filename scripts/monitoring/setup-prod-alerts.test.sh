@@ -72,7 +72,7 @@ echo "PASS: staging, preview, nonprod, sandbox, and f3-nation-dev are refused"
 # --- committed definitions ---
 
 python3 - "$script_dir" <<'PY'
-import json, sys
+import json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 errors = []
@@ -83,8 +83,13 @@ values = sorted(
     condition["conditionThreshold"]["thresholdValue"]
     for condition in repeated["conditions"]
 )
-if values != [5, 5, 30, 30]:
+if values != [4, 4, 29, 29]:
     errors.append("repeated thresholds are %s" % values)
+comparisons = [
+    condition["conditionThreshold"]["comparison"] for condition in repeated["conditions"]
+]
+if comparisons != ["COMPARISON_GT"] * 4:
+    errors.append("repeated comparisons are %s" % comparisons)
 joined = json.dumps(repeated)
 if "webhook" in joined.lower():
     errors.append("webhook channel is not allowed")
@@ -100,12 +105,39 @@ if "jsonPayload.event" not in metric["labelExtractors"]["event"]:
     errors.append("event extractor")
 if "jsonPayload.message" not in metric["labelExtractors"]["message_event"]:
     errors.append("message extractor")
+
+
+def extractor_pattern(expr):
+    match = re.search(r'REGEXP_EXTRACT\([^,]+,\s*"(.*)"\)\s*$', expr)
+    if not match:
+        errors.append("could not read extractor: %s" % expr)
+        return None
+    return match.group(1)
+
+
+event_pattern = "[a-z0-9_]+(?:\\.[a-z0-9_]+)+"
+for key in ("event", "message_event"):
+    pattern = extractor_pattern(metric["labelExtractors"][key])
+    if pattern is None:
+        continue
+    compiled = re.compile(pattern)
+    if compiled.groups != 1:
+        errors.append("%s has %s capture groups" % (key, compiled.groups))
+    matched = compiled.match("auth.register.f3_api_failed")
+    if matched is None or matched.group(1) != "auth.register.f3_api_failed":
+        errors.append("%s drops auth.register.f3_api_failed" % key)
+    if event_pattern not in pattern:
+        errors.append("%s regex is not the one-group digit pattern" % key)
 platform = json.loads((root / "metrics" / "cloudrun-platform-failure-count.json").read_text())
 if "Memory limit of" not in platform["filter"]:
     errors.append("platform filter missing memory phrase")
 if 'Container called exit\\(([1-9][0-9]*)\\)' not in platform["filter"]:
     errors.append("platform filter exit regex escaped wrong: %s" % platform["filter"])
+if 'resource.labels.job_name=~"-nonprod$"' not in platform["filter"]:
+    errors.append("platform filter does not exclude -nonprod jobs")
 pipeline = json.loads((root / "metrics" / "error-pipeline-failure-count.json").read_text())
+if 'resource.labels.job_name=~"-nonprod$"' not in pipeline["filter"]:
+    errors.append("pipeline filter does not exclude -nonprod jobs")
 if "observability.capture_exception_failed" not in pipeline["filter"]:
     errors.append("pipeline filter")
 if "posthog.capture_exception_failed" not in pipeline["filter"]:
@@ -116,6 +148,31 @@ for path in (root / "policies").glob("*.json"):
         errors.append("%s has a channel baked in" % path.name)
     if "staging" in json.dumps(policy).lower():
         errors.append("%s mentions staging" % path.name)
+    if "COMPARISON_GE" in json.dumps(policy):
+        errors.append("%s still uses COMPARISON_GE" % path.name)
+    for condition in policy["conditions"]:
+        threshold = condition["conditionThreshold"]
+        for filt in re.findall(r'full_match\("([^"]*)"\)', threshold["filter"]):
+            if "[a-z0-9_]+(?:\\.[a-z0-9_]+)+" not in filt:
+                errors.append("%s filter regex drops digits or captures twice" % path.name)
+            if re.compile(filt).fullmatch("auth.register.f3_api_failed") is None:
+                errors.append("%s filter rejects auth.register.f3_api_failed" % path.name)
+for policy_name in ("cloudrun-platform-failure.json", "error-pipeline-down.json"):
+    policy = json.loads((root / "policies" / policy_name).read_text())
+    prompts = (policy.get("alertStrategy") or {}).get("notificationPrompts")
+    if prompts != ["OPENED"]:
+        errors.append("%s notificationPrompts are %s" % (policy_name, prompts))
+    for condition in policy["conditions"]:
+        threshold = condition["conditionThreshold"]
+        if threshold["comparison"] != "COMPARISON_GT" or threshold["thresholdValue"] != 0:
+            errors.append(
+                "%s threshold is %s %s"
+                % (policy_name, threshold["comparison"], threshold["thresholdValue"])
+            )
+        periods = [item["alignmentPeriod"] for item in threshold["aggregations"]]
+        aligners = [item["perSeriesAligner"] for item in threshold["aggregations"]]
+        if periods != ["1800s"] or aligners != ["ALIGN_SUM"]:
+            errors.append("%s window is %s %s" % (policy_name, periods, aligners))
 if errors:
     print("\n".join(errors))
     sys.exit(1)
@@ -138,7 +195,18 @@ if [ "$1" = "auth" ]; then
   exit 0
 fi
 args="$*"
-if printf '%s' "$args" | grep -q "channels list"; then
+# Writes are refused unless this run opted in. Dry-run always refuses, even if
+# the opt-in was left set. A grep for "channels list" used to hide a missing beta.
+case "$args" in
+  *"logging metrics create"*|*"logging metrics update"*|*"policies create"*|*"policies update"*)
+    if [ "${STUB_DRY_RUN:-0}" = "1" ] || [ "${STUB_ALLOW_WRITES:-0}" != "1" ]; then
+      echo "blocked write: $args" >>"${STUB_LOG}"
+      echo "stub refuses mutating gcloud: $args" >&2
+      exit 99
+    fi
+    ;;
+esac
+if [ "$1" = "beta" ] && [ "$2" = "monitoring" ] && [ "$3" = "channels" ] && [ "$4" = "list" ]; then
   cat "${STUB_DIR}/channels.json"
   exit 0
 fi
@@ -208,7 +276,8 @@ if printf '%s' "$url" | grep -q "/operations/"; then
   exit 0
 fi
 if [ "$code" = "poll" ]; then
-  printf '%s' '{"done":false,"name":"operations/op1"}' >"$body_out"
+  # done is omitted on purpose. proto3 drops false, and the script must poll.
+  printf '%s' '{"name":"operations/op1"}' >"$body_out"
   printf '%s' "200"
   exit 0
 fi
@@ -251,7 +320,9 @@ run_script() {
       STUB_CURL_CODE="${STUB_CURL_CODE:-200}" \
       STUB_METRIC_EXISTS="${STUB_METRIC_EXISTS:-0}" \
       STUB_METRIC_CREATE_STATUS="${STUB_METRIC_CREATE_STATUS:-0}" \
-      PATH="${stub_bin}:${PATH}" \
+      STUB_ALLOW_WRITES="${STUB_ALLOW_WRITES:-0}" \
+      STUB_DRY_RUN="${STUB_DRY_RUN:-0}" \
+      PATH="${safe_path}" \
       "$BASH" "$script" "$@" </dev/null 2>&1
   )"
   status="$?"
@@ -261,38 +332,82 @@ count_log() {
   grep -c -F -- "$1" "${work}/stub.log" || true
 }
 
-# help does not touch gcloud
-output="$("$BASH" "$script" --help 2>&1)"
+# PATH for every script run: the stub, then only the tools the script needs.
+# No directory on this PATH contains the real gcloud.
+tools="${work}/tools"
+mkdir -p "$tools" "${work}/empty"
+for tool in python3 grep sed mktemp chmod cat rm mkdir cp printf tr sleep dirname; do
+  src="$(command -v "$tool")"
+  ln -s "$src" "${tools}/${tool}"
+done
+ln -s "$BASH" "${tools}/bash"
+safe_path="${stub_bin}:${tools}"
+
+if [ -e "${tools}/gcloud" ] || [ -e "${work}/empty/gcloud" ]; then
+  echo "FAIL: test PATH contains a gcloud outside the stub"
+  failures=$((failures + 1))
+else
+  echo "PASS: test tool dirs have no gcloud"
+fi
+resolved="$(PATH="${safe_path}" command -v gcloud)"
+assert_eq "script PATH resolves gcloud to the stub" "${stub_bin}/gcloud" "$resolved"
+if PATH="${work}/empty" command -v gcloud >/dev/null 2>&1; then
+  echo "FAIL: empty PATH still finds gcloud"
+  failures=$((failures + 1))
+else
+  echo "PASS: empty PATH has no gcloud"
+fi
+
+# help does not touch gcloud, and still does not use the real PATH
+output="$(PATH="${safe_path}" "$BASH" "$script" --help </dev/null 2>&1)"
 status="$?"
 assert_eq "help exits 0" "0" "$status"
 assert_contains "help mentions dry-run" "$output" "--dry-run"
 
-output="$("$BASH" "$script" --nope 2>&1)"
+output="$(PATH="${safe_path}" "$BASH" "$script" --nope </dev/null 2>&1)"
 status="$?"
 assert_eq "unknown argument exits 1" "1" "$status"
 
-output="$(PATH="${work}/empty" "$BASH" "$script" 2>&1)"
-status="$?"
-mkdir -p "${work}/empty"
-# PATH was set before mkdir; re-run now that the directory exists and has no gcloud.
-output="$(PATH="${work}/empty:/usr/bin:/bin" "$BASH" "$script" 2>&1)"
+# require_tools only. The directory exists and is the whole PATH, so this cannot
+# fall through to /usr/bin/gcloud or the Homebrew gcloud.
+output="$(PATH="${work}/empty" require_tools 2>&1)"
 status="$?"
 assert_eq "missing gcloud exits 1" "1" "$status"
 assert_contains "missing gcloud explains itself" "$output" "gcloud is not on PATH"
+assert_not_contains "missing gcloud does not start setup" "$output" "Scoping project"
+
+omit_file="${work}/omit-done.json"
+printf '%s\n' '{"name":"operations/op1"}' >"$omit_file"
+omit_result="$(classify_body "$omit_file")"
+assert_eq "omitted done is polled" "poll operations/op1" "$omit_result"
+printf '%s\n' '{"name":"operations/op1","done":true}' >"$omit_file"
+omit_result="$(classify_body "$omit_file")"
+assert_eq "done true is finished" "ok" "$omit_result"
+
+: >"${work}/stub.log"
+STUB_DIR="$work" STUB_LOG="${work}/stub.log" STUB_DRY_RUN=1 PATH="${safe_path}" \
+  "${stub_bin}/gcloud" beta logging metrics create app_error_count >/dev/null 2>&1
+write_status="$?"
+assert_eq "dry-run marker makes the stub refuse a write" "99" "$write_status"
+assert_contains "refused write is logged" "$(cat "${work}/stub.log")" "blocked write:"
 
 write_channels
 write_policies "[]"
 STUB_CURL_CODE=200
 STUB_METRIC_EXISTS=0
 STUB_METRIC_CREATE_STATUS=0
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
 run_script
 assert_eq "create path exits 0" "0" "$status"
 assert_eq "creates 24 metrics" "24" "$(count_log "logging metrics create")"
 assert_eq "does not update metrics on first run" "0" "$(count_log "logging metrics update")"
 assert_eq "creates 3 policies" "3" "$(count_log "policies create")"
 assert_eq "scope posts skip the scoping project" "7" "$(count_log "curl https://monitoring.googleapis.com")"
-assert_not_contains "does not add f3data to its own scope" "$(cat "${work}/stub.log")" '"name":"projects/f3data"'
-assert_contains "scope add names another project" "$(cat "${work}/stub.log")" '"name":"projects/f3-api-app"'
+assert_eq "channel lookup uses the beta command" "1" "$(count_log "gcloud beta monitoring channels list")"
+assert_not_contains "does not add f3data to its own scope" "$(cat "${work}/stub.log")" 'projects/f3data"'
+assert_contains "scope add uses the full resource name" "$(cat "${work}/stub.log")" '"name":"locations/global/metricsScopes/f3data/projects/f3-api-app"'
+assert_not_contains "scope add is not a short project name" "$(cat "${work}/stub.log")" '"name":"projects/'
 assert_not_contains "output has no access token" "$output" "ya29.TESTTOKEN"
 assert_not_contains "output has no slack token" "$output" "xoxb-SECRETVALUE"
 python3 - "${work}/last-policy.json" <<'PY'
@@ -313,6 +428,8 @@ write_policies '[
 ]'
 STUB_METRIC_EXISTS=1
 STUB_CURL_CODE=409
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
 run_script
 assert_eq "re-run exits 0" "0" "$status"
 assert_eq "re-run updates metrics" "24" "$(count_log "logging metrics update")"
@@ -324,16 +441,44 @@ assert_not_contains "re-run output has no access token" "$output" "ya29."
 # dry-run reads, and does not create or call the metrics-scope API
 STUB_METRIC_EXISTS=0
 STUB_CURL_CODE=200
+STUB_ALLOW_WRITES=0
+STUB_DRY_RUN=1
 write_policies "[]"
 run_script --dry-run
 assert_eq "dry-run exits 0" "0" "$status"
 assert_contains "dry-run says it would create a metric" "$output" "dry-run: create metric app_error_count in f3-slackbot"
 assert_contains "dry-run says it would add a project" "$output" "dry-run: add f3-api-app"
+assert_contains "dry-run says it would create a policy" "$output" "dry-run: create policy"
 assert_eq "dry-run does not create metrics" "0" "$(count_log "logging metrics create")"
+assert_eq "dry-run does not update metrics" "0" "$(count_log "logging metrics update")"
+assert_eq "dry-run does not create policies" "0" "$(count_log "policies create")"
+assert_eq "dry-run does not update policies" "0" "$(count_log "policies update")"
 assert_eq "dry-run does not call curl" "0" "$(count_log "curl https://")"
+assert_not_contains "dry-run stub was not asked to block a write" "$(cat "${work}/stub.log")" "blocked write:"
+
+# The create-path dry-run never takes the update branch. Cover that branch too.
+write_policies '[
+  {"name":"projects/f3data/alertPolicies/111","userLabels":{"f3_managed_by":"setup_prod_alerts","f3_alert":"repeated_app_error"}},
+  {"name":"projects/f3data/alertPolicies/222","userLabels":{"f3_managed_by":"setup_prod_alerts","f3_alert":"cloudrun_platform_failure"}},
+  {"name":"projects/f3data/alertPolicies/333","userLabels":{"f3_managed_by":"setup_prod_alerts","f3_alert":"error_pipeline_down"}}
+]'
+STUB_METRIC_EXISTS=1
+STUB_ALLOW_WRITES=0
+STUB_DRY_RUN=1
+run_script --dry-run
+assert_eq "dry-run update path exits 0" "0" "$status"
+assert_contains "dry-run says it would update a metric" "$output" "dry-run: update metric app_error_count in f3-slackbot"
+assert_contains "dry-run says it would update a policy" "$output" "dry-run: update policy repeated_app_error"
+assert_eq "dry-run update path does not update metrics" "0" "$(count_log "logging metrics update")"
+assert_eq "dry-run update path does not create metrics" "0" "$(count_log "logging metrics create")"
+assert_eq "dry-run update path does not update policies" "0" "$(count_log "policies update")"
+assert_eq "dry-run update path does not create policies" "0" "$(count_log "policies create")"
+assert_not_contains "dry-run update path blocks no write" "$(cat "${work}/stub.log")" "blocked write:"
 
 # missing Slack channel fails before any create
 printf '%s\n' "[]" >"${work}/channels.json"
+STUB_ALLOW_WRITES=0
+STUB_DRY_RUN=0
 run_script
 assert_eq "missing slack channel exits 1" "1" "$status"
 assert_contains "missing channel names the slack channel" "$output" "#prod-alerts"
@@ -366,6 +511,8 @@ write_channels
 write_policies "[]"
 STUB_METRIC_EXISTS=0
 STUB_METRIC_CREATE_STATUS=1
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
 run_script
 assert_eq "metric create failure exits 1" "1" "$status"
 assert_contains "metric failure names the metric" "$output" "Could not create metric"
@@ -373,14 +520,19 @@ assert_contains "metric failure names the metric" "$output" "Could not create me
 # scope API failure is non-zero, and a token in the error body is scrubbed
 STUB_METRIC_CREATE_STATUS=0
 STUB_CURL_CODE=500
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
 run_script
 assert_eq "scope HTTP 500 exits 1" "1" "$status"
 assert_contains "scope failure is scrubbed" "$output" "[redacted]"
 assert_not_contains "scope failure does not echo the leaked token" "$output" "ya29.LEAKED"
 assert_not_contains "scope failure does not echo the access token" "$output" "ya29.TESTTOKEN"
 
-# an unfinished scope operation is polled to done without treating it as an error
+# an unfinished scope operation is polled to done without treating it as an error.
+# The first response omits done, which is how proto3 sends false.
 STUB_CURL_CODE=poll
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
 run_script
 assert_eq "polled scope operation exits 0" "0" "$status"
 assert_contains "poll follows the operation" "$(cat "${work}/stub.log")" "operations/op1"

@@ -185,7 +185,10 @@ set of policies. The projects are:
 
 Staging, preview, and sandbox projects are not members. The setup script
 refuses a project id that contains `staging`, `preview`, `nonprod`, or
-`sandbox`, and it refuses `f3-nation-dev`.
+`sandbox`, and it refuses `f3-nation-dev`. Adding the seven production
+projects to the `f3data` metrics scope lets every Monitoring Viewer on
+`f3data` read those projects' metrics, including log-metric event labels.
+Check who holds monitoring roles on `f3data` before running the script.
 
 ### Metrics
 
@@ -209,6 +212,10 @@ request logs (HTTP 5xx with no event id) and a pile of unrelated errors cannot
 add up into one page. Slackbot's ordinary day is hundreds of errors across
 many events; an alert on the total would fire constantly.
 
+The platform and pipeline counters skip a Cloud Run job whose name ends in
+`-nonprod`. `f3data` also runs `analytics-etl-nonprod`, and a nonprod failure
+must not page `#prod-alerts`.
+
 The definitions are `scripts/monitoring/metrics/*.json`.
 
 ### Policies
@@ -219,8 +226,12 @@ All three policies are in `f3data`. The numbers below are the ones in
 | Policy                                | Fires when                                                                                                           | Window     |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
 | Production repeated app errors        | The same event on one service or job reaches 30 lines in `f3-slackbot`, or 5 lines in any other project in the scope | 10 minutes |
-| Production Cloud Run platform failure | One matching platform line                                                                                           | 1 minute   |
-| Production error pipeline down        | One `console.error` from `@acme/observability` when a PostHog export fails                                           | 1 minute   |
+| Production Cloud Run platform failure | One matching platform line                                                                                           | 30 minutes |
+| Production error pipeline down        | One `console.error` from `@acme/observability` when a PostHog export fails                                           | 30 minutes |
+
+Monitoring accepts only greater-than and less-than comparisons. The files use
+`COMPARISON_GT` with 29, 4, and 0. For these integer counters that is 30 lines,
+5 lines, and one line.
 
 A service and a job are separate conditions inside the same policy, because a
 Monitoring condition aggregates one resource type. That is still one policy
@@ -228,11 +239,17 @@ per kind of failure, not one policy per app. The higher threshold is the
 project `f3-slackbot` exactly, not every project whose id starts with that
 prefix.
 
-The platform and pipeline policies open one incident on the first matching
-line and do not send another page while that incident stays open. They
-auto-close 30 minutes after the failures stop. A log-match alert's
-"time between notifications" cannot be used here, because those alerts cannot
-see the other projects.
+The platform and pipeline policies sum matches over 30 minutes
+(`alignmentPeriod` 1800s, `ALIGN_SUM`). They notify only when an incident
+opens (`notificationPrompts` is `OPENED`) and do not send a close message.
+A 60-second window that treats missing data as inactive closes the incident
+a minute or two after the last line, and the next burst pages again.
+`autoClose` of 30 minutes applies only when missing data is a no-op, so it
+is not what holds these incidents open. This is not a 30-minute notification
+cooldown: after the window passes and the incident closes, a new match opens
+a new incident and pages again. A log-match alert's "time between
+notifications" cannot be used here, because those alerts cannot see the
+other projects.
 
 ### Run the script
 

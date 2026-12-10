@@ -19,7 +19,7 @@
     {
       "displayName": "Slackbot Cloud Run service, 30 in 10 minutes",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\"))",
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
         "aggregations": [
           {
             "alignmentPeriod": "600s",
@@ -33,8 +33,8 @@
             ]
           }
         ],
-        "comparison": "COMPARISON_GE",
-        "thresholdValue": 30,
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 29,
         "duration": "0s",
         "trigger": {
           "count": 1
@@ -45,7 +45,7 @@
     {
       "displayName": "Slackbot Cloud Run job, 30 in 10 minutes",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\"))",
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
         "aggregations": [
           {
             "alignmentPeriod": "600s",
@@ -59,8 +59,8 @@
             ]
           }
         ],
-        "comparison": "COMPARISON_GE",
-        "thresholdValue": 30,
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 29,
         "duration": "0s",
         "trigger": {
           "count": 1
@@ -71,7 +71,7 @@
     {
       "displayName": "Other production Cloud Run service, 5 in 10 minutes",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\"))",
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
         "aggregations": [
           {
             "alignmentPeriod": "600s",
@@ -85,8 +85,8 @@
             ]
           }
         ],
-        "comparison": "COMPARISON_GE",
-        "thresholdValue": 5,
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 4,
         "duration": "0s",
         "trigger": {
           "count": 1
@@ -97,7 +97,7 @@
     {
       "displayName": "Other production Cloud Run job, 5 in 10 minutes",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z_]+(\\.[a-z_]+)+\"))",
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
         "aggregations": [
           {
             "alignmentPeriod": "600s",
@@ -111,8 +111,8 @@
             ]
           }
         ],
-        "comparison": "COMPARISON_GE",
-        "thresholdValue": 5,
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 4,
         "duration": "0s",
         "trigger": {
           "count": 1

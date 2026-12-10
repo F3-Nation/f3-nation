@@ -1,7 +1,7 @@
 {
   "name": "error_pipeline_failure_count",
   "description": "Lines @acme/observability writes with console.error when sending an exception to PostHog fails. These stay out of the logger on purpose, so a logger failure cannot hide them. A burst here means PostHog alerts can go quiet.",
-  "filter": "severity>=ERROR AND resource.type=(\"cloud_run_revision\" OR \"cloud_run_job\") AND (\"observability.capture_exception_failed\" OR \"posthog.capture_exception_failed\")",
+  "filter": "severity>=ERROR AND resource.type=(\"cloud_run_revision\" OR \"cloud_run_job\") AND (\"observability.capture_exception_failed\" OR \"posthog.capture_exception_failed\") AND NOT resource.labels.job_name=~\"-nonprod$\"",
   "metricDescriptor": {
     "metricKind": "DELTA",
     "valueType": "INT64",
