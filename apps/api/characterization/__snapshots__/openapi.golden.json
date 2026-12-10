@@ -16177,6 +16177,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List AO leadership for regions",
         "tags": [
           "Org Chart"
