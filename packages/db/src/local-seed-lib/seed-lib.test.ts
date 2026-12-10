@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LOCAL_API_KEYS, LOCAL_OAUTH_CLIENTS } from "./data";
 import { resetAllSequences, resetSequences } from "./sequences";
+import { POSITIONS } from "./data";
+import { seedPositions } from "./positions";
 import { seedApiKeys, seedDevUsers, seedOAuthClients } from "./users";
 
 describe("resetAllSequences", () => {
@@ -258,5 +260,115 @@ describe("resetSequences", () => {
     );
     await resetSequences(db);
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("seedPositions", () => {
+  // Records every lookup and answers it from the fixtures the test supplies.
+  const fakeDb = (
+    rowsFor: (
+      name: string,
+    ) => { id: number; name: string; orgId: number | null }[] = () => [],
+  ) => {
+    const where: SQL[] = [];
+    const inserted: unknown[] = [];
+    const deletes: unknown[] = [];
+    const updates: unknown[] = [];
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: (query: SQL) => {
+            where.push(query);
+            const { params } = new PgDialect().sqlToQuery(query);
+            return Promise.resolve(rowsFor(String(params[0])));
+          },
+        }),
+      }),
+      insert: () => ({
+        values: (row: unknown) => {
+          inserted.push(row);
+          return Promise.resolve();
+        },
+      }),
+      delete: () => ({
+        where: (row: unknown) => {
+          deletes.push(row);
+          return Promise.resolve();
+        },
+      }),
+      update: () => ({
+        set: () => ({
+          where: (row: unknown) => {
+            updates.push(row);
+            return Promise.resolve();
+          },
+        }),
+      }),
+    };
+    return { db, where, inserted, deletes, updates };
+  };
+
+  it("inserts the global rows and never touches an org's own row", async () => {
+    const { db, where, inserted, deletes, updates } = fakeDb();
+    await seedPositions(db as never);
+
+    expect(inserted).toHaveLength(POSITIONS.length);
+    expect(deletes).toHaveLength(0);
+    expect(updates).toHaveLength(0);
+    expect(inserted).toEqual(
+      POSITIONS.map((position) => ({
+        name: position.name,
+        description: position.description,
+        orgId: null,
+        orgType: "region",
+        isActive: true,
+      })),
+    );
+
+    // Every lookup asks for this position by name and requires a global row, so a
+    // lookup reusing one name, or an OR that lets a regional row answer for a
+    // global one, fails here rather than in production.
+    const lookups = where.map((query) => new PgDialect().sqlToQuery(query));
+    expect(lookups).toHaveLength(POSITIONS.length);
+    lookups.forEach(({ sql, params }, index) => {
+      expect(sql).toMatch(
+        /"positions"\."name" = \$1 and "positions"\."org_id" is null/,
+      );
+      expect(params).toEqual([POSITIONS[index]!.name]);
+    });
+  });
+
+  it("skips only the names that already have a global row", async () => {
+    const existing = POSITIONS[0]!;
+    const { db, inserted } = fakeDb((name) =>
+      name === existing.name ? [{ id: 1, name, orgId: null }] : [],
+    );
+    await seedPositions(db as never);
+
+    expect(inserted.map((row) => (row as { name: string }).name)).toEqual(
+      POSITIONS.slice(1).map((position) => position.name),
+    );
+  });
+
+  it("keeps a region's own row with a nation position's name out of the way", async () => {
+    // Both rows answer the first lookup if the org predicate is dropped, so the
+    // fixture has to be named exactly: only the global row may suppress an insert.
+    const existing = POSITIONS[1]!;
+    const { db, inserted, where } = fakeDb((name) =>
+      name === existing.name
+        ? [
+            { id: 2, name, orgId: 7 },
+            { id: 3, name, orgId: null },
+          ]
+        : [],
+    );
+    await seedPositions(db as never);
+
+    expect(inserted.map((row) => (row as { name: string }).name)).toEqual(
+      POSITIONS.filter((position) => position.name !== existing.name).map(
+        (position) => position.name,
+      ),
+    );
+    expect(where).toHaveLength(POSITIONS.length);
   });
 });

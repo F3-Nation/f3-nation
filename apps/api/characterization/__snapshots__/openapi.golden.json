@@ -24,7 +24,7 @@
       "name": "F3 Nation",
       "url": "https://f3nation.com"
     },
-    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public reads)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/ping\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
+    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
     "title": "F3 Nation API",
     "version": "0.0.0-characterization"
   },
@@ -4972,6 +4972,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all events",
         "tags": [
           "event"
@@ -8113,6 +8119,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all event types",
         "tags": [
           "event-type"
@@ -8821,6 +8833,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Event to region lookup",
         "tags": [
           "event"
@@ -9126,6 +9144,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get event by ID",
         "tags": [
           "event"
@@ -9739,6 +9763,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all locations",
         "tags": [
           "location"
@@ -11538,6 +11568,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get AOs in region",
         "tags": [
           "map.location"
@@ -11697,6 +11733,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get map data",
         "tags": [
           "map.location"
@@ -11729,6 +11771,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Location to region lookup",
         "tags": [
           "map"
@@ -11904,9 +11952,46 @@
                                     "description": "Event ID",
                                     "type": "number"
                                   },
+                                  "indexWithinInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first."
+                                  },
                                   "name": {
                                     "description": "Event name",
                                     "type": "string"
+                                  },
+                                  "recurrenceInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Weeks or months between occurrences. Null means 1."
+                                  },
+                                  "recurrencePattern": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "weekly",
+                                          "monthly"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "How the series repeats. Null means every week."
                                   },
                                   "startDate": {
                                     "anyOf": [
@@ -11940,6 +12025,9 @@
                                   "endTime",
                                   "startDate",
                                   "endDate",
+                                  "recurrencePattern",
+                                  "recurrenceInterval",
+                                  "indexWithinInterval",
                                   "eventTypes",
                                   "aoId",
                                   "aoLogo",
@@ -12585,6 +12673,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get location workout data",
         "tags": [
           "map.location"
@@ -12773,6 +12867,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get regions with coordinates",
         "tags": [
           "map.location"
@@ -13047,6 +13147,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get upcoming event instance exceptions and one-off events",
         "tags": [
           "map.location"
@@ -13080,6 +13186,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get workout count",
         "tags": [
           "map.location"
@@ -13182,6 +13294,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Submit feedback",
         "tags": [
           "feedback"
@@ -14846,6 +14964,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List all organizations",
         "tags": [
           "org"
@@ -15479,6 +15603,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List org chart orgs",
         "tags": [
           "Org Chart"
@@ -15587,6 +15717,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Search AOs by name",
         "tags": [
           "Org Chart"
@@ -15747,6 +15883,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List org chart leadership",
         "tags": [
           "Org Chart"
@@ -15967,6 +16109,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get AOs at a location",
         "tags": [
           "Org Chart"
@@ -16211,6 +16359,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get org chart org",
         "tags": [
           "Org Chart"
@@ -16867,6 +17021,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get organization by ID",
         "tags": [
           "org"
@@ -16996,6 +17156,7 @@
             "description": "OK"
           }
         },
+        "security": [],
         "summary": "Health check",
         "tags": [
           "ping"
@@ -18697,6 +18858,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get one region and its workouts",
         "tags": [
           "region-pages"
@@ -18898,6 +19065,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List regions for the region directory",
         "tags": [
           "region-pages"

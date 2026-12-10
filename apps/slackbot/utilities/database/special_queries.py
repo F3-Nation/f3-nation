@@ -327,7 +327,7 @@ def selections_in_scope(
 ) -> tuple[list[int], list[int], list[int]]:
     """The AO, location and event-type selections the filter still offers, each in the order given: active AOs of a
     region in scope that lists AOs, active locations of a region in scope that lists locations
-    (`location_grouped_ids`), and event types of a region in scope or nation-wide. Any other selection would keep
+    (`location_grouped_ids`), and active event types of a region in scope or nation-wide. Any other selection would keep
     filtering the calendar with nothing on screen to clear it."""
     location_grouped = set(location_grouped_ids or [])
     ao_scope = [i for i in scope_ids if i not in location_grouped]
@@ -366,6 +366,7 @@ def selections_in_scope(
                     select(EventType.id).where(
                         EventType.id.in_(event_type_ids),
                         or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None)),
+                        EventType.is_active.is_(True),
                     )
                 )
             )
@@ -689,7 +690,7 @@ def missing_backblasts_query(
     org_ids: List[int] = None,
     limit: int = 50,
 ) -> List[MissingBackblastQuery]:
-    """Returns EventInstances from the last 60 days that are active, have no pax recorded,
+    """Returns EventInstances from the last 60 days that are active, not closed, have no pax recorded,
     and have not been admin-dismissed."""
     import datetime
 
@@ -699,6 +700,11 @@ def missing_backblasts_query(
     with get_session() as session:
         filters = [
             EventInstance.is_active,
+            # A closed event has no backblast to chase. NULL means "not an exception".
+            or_(
+                EventInstance.series_exception.is_(None),
+                EventInstance.series_exception != Series_Exception.closed,
+            ),
             EventInstance.pax_count.is_(None),
             EventInstance.start_date >= sixty_days_ago,
             EventInstance.start_date <= today,

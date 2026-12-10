@@ -95,6 +95,13 @@ guarantees:
 | `revalidateAuthProcedure`   | Accepts either a valid `SUPER_ADMIN_API_KEY` header or a nation admin session. Used for cache revalidation.                                                                                                                                                                                                                                                                             |
 | `apiKeyProcedure`           | Accepts a valid API key (`x-api-key` header), either the super-admin key or a DB-registered key.                                                                                                                                                                                                                                                                                        |
 
+The API docs (`/docs/openapi.json`) take each endpoint's auth from its tier:
+`publicProcedure` endpoints show no token, `publicReadProcedure` endpoints show
+the bearer token as optional, and every other tier shows it as required. Moving
+an endpoint to another tier updates the docs; don't set an endpoint's security by hand in
+`apps/api/src/docs.ts`. `apps/api/__tests__/openapi-security.test.ts` checks
+every endpoint.
+
 A request carrying the `acting-user-id` header (an API key acting for an F3
 user, [ADR 0006](adr/0006-first-party-app-acts-for-a-user.md)) is refused on
 every procedure unless it opts in with `.meta({ actsForUser: true })`. Opt in
@@ -346,23 +353,31 @@ violation is a `BAD_REQUEST`, not a 500.
 - **Connection pooling for Cloud Run.** The shared client lives in
   [`packages/db/src/utils/functions.ts`](../packages/db/src/utils/functions.ts).
   Configure bounded `max`, plus `connect_timeout` and `idle_timeout`, sized so
-  `instances × max` stays under the Postgres/PgBouncer ceiling. Match the driver
-  to the pooler: with **PgBouncer transaction pooling**, set `prepare: false`
-  (prepared statements break in that mode). Make SSL behavior explicit and
-  environment-aware.
-  - **Current deployment (verified 2026-09):** the TypeScript apps reach
-    Postgres through PgBouncer in `pool_mode = transaction` — hence
-    `prepare: false` in the shared client. PgBouncer caps client connections
-    at `max_client_conn = 1000` and its own connections into Postgres at
-    `max_db_connections = 40`. For the direct path the architecture is
-    moving to, sum the peak connections of every database client — a
-    service's `--max-instances` × its maximum pool connections (overflow
-    included), a Cloud Run job's concurrent tasks (overlapping executions
-    included) × its maximum pool connections (overflow included) — and keep
-    the total under the Postgres connection budget (see ADR 0004).
+  `instances × max` stays under the Postgres connection budget. Make SSL
+  behavior explicit and environment-aware.
+  - **No pooler.** Deployed services connect straight to Cloud SQL through
+    Cloud Run's Cloud SQL connector: a Unix socket under `/cloudsql/…`, named
+    by a `host=` parameter in `DATABASE_URL` (see `splitSocketHost`). Local
+    Postgres, tests and the Cloud SQL proxy connect over TCP. With nothing
+    between the clients and Postgres, their own limits are the only cap: sum
+    the peak connections of every database client — a service's
+    `--max-instances` × its maximum pool connections (overflow included), a
+    Cloud Run job's concurrent tasks (overlapping executions included) × its
+    maximum pool connections (overflow included) — and keep the total under
+    the connection budget in [ADR 0004](adr/0004-retire-pgbouncer.md). Count
+    every new database client against it.
+  - The shared client's `prepare: false` and `getDbUrl()`'s SSL-off setting
+    are not required by anything today. Changing either is a production
+    behavior change, so ship it on its own and test it. For `prepare`,
+    Drizzle's unnamed queries stay unprepared either way; Drizzle queries
+    built with `.prepare(name)` and tagged-template calls on the raw client
+    would start preparing, so find and exercise those first.
+  - If a transaction-pooling pooler is ever put back in front of Postgres,
+    match the driver to it: `prepare: false`, and no session state (`SET`,
+    `LISTEN`/`NOTIFY`, advisory locks).
   - Leave `max_lifetime` on the postgres-js default: it is a per-connection
     jittered 30–60 min; a fixed value synchronizes expiry into reconnect
-    stampedes through the pooler.
+    stampedes against Cloud SQL.
 - **Migrations** (Drizzle, `packages/db`): generate and commit migrations; keep
   the journal consistent; run migrations as a **deploy step**, not during
   `docker build`. Use `pnpm db:pull` / `db:push` and `reset-test-db` per
