@@ -6,6 +6,11 @@ import { isTruthy } from "@acme/shared/common/functions";
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { logDebug, logWarn } from "../logger";
 import type { Context } from "../shared";
+import type { SeriesSnapshot } from "./cascade-service";
+import {
+  loadSeriesSnapshot,
+  syncFutureInstancesAfterSeriesEdit,
+} from "./cascade-service";
 
 /**
  * Moves the locations for an org to a new parent org
@@ -13,7 +18,7 @@ import type { Context } from "../shared";
  * Example 1
  * AO 1 moves from region 1 to region 2,
  * We need to make a copy of the locations for AO 1's Event 1 and Event 2 to the new region
- * We need to move the Events to the new location
+ * We need to move the Events, and their upcoming workouts, to the new location
  * We need to delete the old locations if no events exist on it
  * We need to point AO 1's default location at its copy (copying it too if none of AO 1's events use it)
  *
@@ -28,13 +33,24 @@ export const moveAOLocsToNewRegion = async (
     newRegionId: number;
     aoId: number;
     alsoLockLocationIds?: number[];
+    /**
+     * Set by a caller that already authorized the move. A missing session is
+     * refused without this; it does not replace a session's role check.
+     */
+    internal?: boolean;
   },
 ) => {
   const newLocationIds: number[] = [];
   // Old location id -> its copy in the new region.
   const copiedLocationIds = new Map<number, number>();
   logDebug("api.move_ao_locs.start", { input });
-  const { aoId, oldRegionId, newRegionId, alsoLockLocationIds = [] } = input;
+  const {
+    aoId,
+    oldRegionId,
+    newRegionId,
+    alsoLockLocationIds = [],
+    internal = false,
+  } = input;
 
   const aoEvents = await ctx.db
     .select()
@@ -116,11 +132,19 @@ export const moveAOLocsToNewRegion = async (
     const eventIdsOnThisLocation = aoEvents
       .filter((e) => e.locationId === aoEventLocation.id)
       .map((e) => e.id);
-    const updatedEvents = await ctx.db
-      .update(schema.events)
-      .set({ locationId: newLocation.id })
-      .where(inArray(schema.events.id, eventIdsOnThisLocation))
-      .returning();
+    // Re-point upcoming workouts in the same step as the series. Leaving them
+    // on the old venue makes isLocationReferenced count the moving AO's own
+    // future dates, so the venue stays active and the next workouts stay there.
+    const updatedEvents = await syncSeriesAroundLocationChange({
+      ctx,
+      eventIds: eventIdsOnThisLocation,
+      apply: () =>
+        ctx.db
+          .update(schema.events)
+          .set({ locationId: newLocation.id })
+          .where(inArray(schema.events.id, eventIdsOnThisLocation))
+          .returning(),
+    });
 
     logDebug("api.move_ao_locs.moved_events", {
       movedEventsCount: updatedEvents.length,
@@ -157,6 +181,7 @@ export const moveAOLocsToNewRegion = async (
     newRegionId,
     copiedLocationIds,
     newLocationIds,
+    internal,
   });
 
   return { newLocationIds, copiedLocationIds };
@@ -205,18 +230,21 @@ const isLocationReferenced = async (
 
 /**
  * True when this caller may switch off a location owned by `orgId`.
- * A session-less caller is an internal handler that already authorized the
- * move. An HTTP caller must be an editor of the location's region; editor on
- * the AO alone is not enough, because the venue belongs to the region.
+ * A caller with no session is refused unless `internal` is set, which marks
+ * a handler that already authorized the move. An HTTP caller must be an
+ * editor of the location's region; editor on the AO alone is not enough,
+ * because the venue belongs to the region.
  */
 const callerMayEditLocation = async ({
   ctx,
   orgId,
+  internal = false,
 }: {
   ctx: Context;
   orgId: number;
+  internal?: boolean;
 }) => {
-  if (!ctx.session) return true;
+  if (!ctx.session) return internal;
   const result = await checkHasRoleOnOrg({
     orgId,
     session: ctx.session,
@@ -274,10 +302,17 @@ const moveAODefaultLocation = async (
     newRegionId: number;
     copiedLocationIds: Map<number, number>;
     newLocationIds: number[];
+    internal: boolean;
   },
 ) => {
-  const { aoId, oldRegionId, newRegionId, copiedLocationIds, newLocationIds } =
-    input;
+  const {
+    aoId,
+    oldRegionId,
+    newRegionId,
+    copiedLocationIds,
+    newLocationIds,
+    internal,
+  } = input;
 
   const [ao] = await ctx.db
     .select({ defaultLocationId: schema.orgs.defaultLocationId })
@@ -328,6 +363,7 @@ const moveAODefaultLocation = async (
     const mayEditLocation = await callerMayEditLocation({
       ctx,
       orgId: defaultLocation.orgId,
+      internal,
     });
     if (
       mayEditLocation &&
@@ -358,4 +394,30 @@ const moveAODefaultLocation = async (
     oldDefaultLocationId,
     newDefaultLocationId,
   });
+};
+
+/**
+ * Same sequence as the move-to-location handlers' syncSeriesAround: lock each
+ * series, apply the location change, then copy that change onto its current
+ * and future workouts. Call inside the move's transaction.
+ */
+const syncSeriesAroundLocationChange = async <T>({
+  ctx,
+  eventIds,
+  apply,
+}: {
+  ctx: Context;
+  eventIds: number[];
+  apply: () => Promise<T>;
+}): Promise<T> => {
+  const before: SeriesSnapshot[] = [];
+  for (const eventId of [...eventIds].sort((a, b) => a - b)) {
+    const snapshot = await loadSeriesSnapshot(ctx.db, eventId, { lock: true });
+    if (snapshot) before.push(snapshot);
+  }
+  const result = await apply();
+  for (const snapshot of before) {
+    await syncFutureInstancesAfterSeriesEdit(ctx.db, snapshot);
+  }
+  return result;
 };

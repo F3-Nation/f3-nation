@@ -266,10 +266,12 @@ describe("AO region move keeps the AO's default location", () => {
     aoId,
     locationId,
     startDate,
+    seriesId = null,
   }: {
     aoId: number;
     locationId: number;
     startDate: string;
+    seriesId?: number | null;
   }) => {
     const [instance] = await db
       .insert(schema.eventInstances)
@@ -277,7 +279,7 @@ describe("AO region move keeps the AO's default location", () => {
         name: `Default Move Instance ${uniqueId()}`,
         orgId: aoId,
         locationId,
-        seriesId: null,
+        seriesId,
         startDate,
         isActive: true,
         highlight: false,
@@ -345,6 +347,7 @@ describe("AO region move keeps the AO's default location", () => {
     const updated = await updateAO(ctx, {
       id: ao.id,
       parentId: destination.id,
+      internal: true,
     });
 
     const newDefaultId = await defaultLocationOf(ao.id);
@@ -500,8 +503,12 @@ describe("AO region move keeps the AO's default location", () => {
     const series = await createSeries(ao.id, seriesLocation.id);
     await setDefaultLocation(ao.id, defaultOnly.id);
 
-    await updateAO(ctx, { id: ao.id, parentId: destination.id });
-    await updateAO(ctx, { id: ao.id, parentId: source.id });
+    await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    await updateAO(ctx, { id: ao.id, parentId: source.id, internal: true });
 
     const activeLocationsIn = async (regionId: number) =>
       (
@@ -568,6 +575,7 @@ describe("AO region move keeps the AO's default location", () => {
       id: ao.id,
       parentId: destination.id,
       defaultLocationId: defaultOnly.id,
+      internal: true,
     });
 
     const newDefaultId = await defaultLocationOf(ao.id);
@@ -599,6 +607,33 @@ describe("AO region move keeps the AO's default location", () => {
       orgId: destination.id,
       isActive: true,
     });
+  });
+
+  it("updateAO moves the AO's own upcoming workouts onto the copied location and switches the old venue off", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    const series = await createSeries(movingAo.id, location.id);
+    await setDefaultLocation(movingAo.id, location.id);
+    const instance = await createInstanceAt({
+      aoId: movingAo.id,
+      locationId: location.id,
+      seriesId: series.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+
+    await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
+
+    const seriesLocationId = await seriesLocationOf(series.id);
+    expect(seriesLocationId).not.toBe(location.id);
+    expect(await defaultLocationOf(movingAo.id)).toBe(seriesLocationId);
+    expect((await locationById(seriesLocationId)).orgId).toBe(destination.id);
+    const [moved] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, instance.id));
+    expect(moved?.locationId).toBe(seriesLocationId);
+    expect((await locationById(location.id)).isActive).toBe(false);
   });
 
   it("updateAO keeps a default location active while an upcoming workout uses it", async () => {
@@ -649,9 +684,30 @@ describe("AO region move keeps the AO's default location", () => {
       startDate: isoDateDaysFromNow(-30),
     });
 
-    await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
+    await updateAO(ctx, {
+      id: movingAo.id,
+      parentId: destination.id,
+      internal: true,
+    });
 
     expect((await locationById(defaultOnly.id)).isActive).toBe(false);
+  });
+
+  it("updateAO leaves an unreferenced default active when the caller is not internal", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const defaultOnly = await createLocationIn(source.id);
+    await createSeries(ao.id, seriesLocation.id);
+    await setDefaultLocation(ao.id, defaultOnly.id);
+
+    await updateAO(ctx, { id: ao.id, parentId: destination.id });
+
+    const newDefaultId = await defaultLocationOf(ao.id);
+    if (newDefaultId == null) throw new Error("AO lost its default location");
+    expect(newDefaultId).not.toBe(defaultOnly.id);
+    expect((await locationById(newDefaultId)).orgId).toBe(destination.id);
+    expect((await locationById(defaultOnly.id)).isActive).toBe(true);
   });
 
   it("updateAO rejects adopting an inactive location as a new default", async () => {

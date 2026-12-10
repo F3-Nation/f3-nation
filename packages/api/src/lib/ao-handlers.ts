@@ -67,7 +67,18 @@ export const createAO = async (
  */
 export const updateAO = async (
   ctx: Context,
-  { id, ...params }: Partial<typeof schema.orgs.$inferInsert> & { id: number },
+  {
+    id,
+    internal,
+    ...params
+  }: Partial<typeof schema.orgs.$inferInsert> & {
+    id: number;
+    /**
+     * Already-authorized caller. Forwarded to the region move so a missing
+     * session does not switch a venue off. Never written onto the org row.
+     */
+    internal?: boolean;
+  },
 ) => {
   const set: Partial<typeof schema.orgs.$inferInsert> = {
     ...removeUndefinedFromObject(params),
@@ -113,6 +124,7 @@ export const updateAO = async (
             typeof set.defaultLocationId === "number"
               ? [set.defaultLocationId]
               : [],
+          internal,
         });
         newLocationIds.push(...result.newLocationIds);
         // The move already pointed the AO's default at its copy. A caller
