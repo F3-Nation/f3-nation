@@ -217,10 +217,20 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
       ? ts(last.createdAt)
       : null;
   };
+  // The last time a counted commenter answered a reply in which the author
+  // asked something: until then the PR waited on a reviewer, so the author's
+  // turn to resolve their answered threads starts no earlier.
+  let lastReviewerAnswer = null;
   for (const thread of threads) {
+    let asked = false;
     for (const comment of thread.comments?.nodes ?? []) {
-      if (comment.author?.login === author)
+      if (comment.author?.login === author) {
         lastAuthorActivity = maxTs(lastAuthorActivity, ts(comment.createdAt));
+        asked = !closesThread(comment.body);
+      } else if (asked && commentCounts(comment)) {
+        lastReviewerAnswer = maxTs(lastReviewerAnswer, ts(comment.createdAt));
+        asked = false;
+      }
     }
   }
   const contexts = headCommit?.statusCheckRollup?.contexts?.nodes ?? [];
@@ -321,7 +331,10 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
   if (!pr.isDraft && answeredThreads.length && !reviewerOwesReply) {
     reasons.push({
       kind: "resolve",
-      since: minTs(...answeredThreads.map(answeredSince)),
+      since: maxTs(
+        minTs(...answeredThreads.map(answeredSince)),
+        lastReviewerAnswer,
+      ),
       count: answeredThreads.length,
     });
   }

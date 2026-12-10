@@ -171,6 +171,47 @@ test("a closed thread is the author's when another still waits on them", () => {
   );
 });
 
+test("a reviewer's late answer starts the author's turn to resolve from then", () => {
+  const asked = {
+    isResolved: true,
+    comments: {
+      nodes: [
+        comment("coderabbitai", 0),
+        comment("pax", 1, undefined, "Should AOs get it too?"),
+        comment("andy", 20, undefined, "No, regions only."),
+      ],
+    },
+  };
+  const pr = basePr({
+    reviewThreads: { nodes: [answered("Fixed in abc1234.", 1), asked] },
+  });
+  assert.deepEqual(
+    summarize(pr, ["ci"], null).reasons.map((r) => [r.kind, r.since]),
+    [["resolve", Date.parse(at(20))]],
+  );
+  assert.equal(run(pr, 24.9).action, "none");
+  assert.equal(run(pr, 25.1).action, "nudge");
+});
+
+test("a drive-by comment after the author's question doesn't count as an answer", () => {
+  const asked = {
+    isResolved: true,
+    comments: {
+      nodes: [
+        comment("pax", 1, undefined, "Should AOs get it too?"),
+        comment("drive-by", 20, "NONE", "+1"),
+      ],
+    },
+  };
+  const pr = basePr({
+    reviewThreads: { nodes: [answered("Fixed in abc1234.", 1), asked] },
+  });
+  assert.deepEqual(
+    summarize(pr, ["ci"], null).reasons.map((r) => [r.kind, r.since]),
+    [["resolve", Date.parse(at(1))]],
+  );
+});
+
 test("the nudge tells the author to resolve the threads they answered", () => {
   const pr = basePr({
     reviewThreads: {
