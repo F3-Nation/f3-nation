@@ -690,7 +690,7 @@ def missing_backblasts_query(
     org_ids: List[int] = None,
     limit: int = 50,
 ) -> List[MissingBackblastQuery]:
-    """Returns EventInstances from the last 60 days that are active, have no pax recorded,
+    """Returns EventInstances from the last 60 days that are active, not closed, have no pax recorded,
     and have not been admin-dismissed."""
     import datetime
 
@@ -700,6 +700,11 @@ def missing_backblasts_query(
     with get_session() as session:
         filters = [
             EventInstance.is_active,
+            # A closed event has no backblast to chase. NULL means "not an exception".
+            or_(
+                EventInstance.series_exception.is_(None),
+                EventInstance.series_exception != Series_Exception.closed,
+            ),
             EventInstance.pax_count.is_(None),
             EventInstance.start_date >= sixty_days_ago,
             EventInstance.start_date <= today,
