@@ -20,7 +20,10 @@ import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 
 import { getQueryData, orpc, useQuery } from "~/orpc/react";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
 import { setView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
 import { setSelectedItem } from "~/utils/store/selected-item";
@@ -116,6 +119,7 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
   const {
     data: lookedUpLocation,
     isError: lookupFailed,
+    isSuccess: lookupSucceeded,
     error: lookupError,
   } = useQuery(
     orpc.map.location.locationWorkout.queryOptions({
@@ -127,9 +131,19 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
   const map = mapStore.use.map();
   const hasCenteredOnLookedUpLocation = useRef(false);
 
+  const lookupReportKey = `map.location_workout.fetch_failed:${initialLocation.lookupLocationId}`;
+
   useEffect(() => {
-    reportQueryError(lookupError, "map.location_workout.fetch_failed");
-  }, [lookupError]);
+    reportQueryError(
+      lookupError,
+      "map.location_workout.fetch_failed",
+      lookupReportKey,
+    );
+  }, [lookupError, lookupReportKey]);
+
+  useEffect(() => {
+    if (lookupSucceeded) clearQueryErrorReport(lookupReportKey);
+  }, [lookupSucceeded, lookupReportKey]);
 
   // Sync the derived initial state into the external stores in an effect.
   // Writing to these stores during render updates other subscribed components

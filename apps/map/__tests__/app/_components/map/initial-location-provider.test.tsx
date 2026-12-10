@@ -8,6 +8,7 @@ import {
   InitialLocationProvider,
   useInitialLocation,
 } from "~/app/_components/map/initial-location-provider";
+import { clearQueryErrorReport } from "~/utils/report-query-error";
 import type { setView as SetView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
 import { setSelectedItem } from "~/utils/store/selected-item";
@@ -26,7 +27,9 @@ const h = vi.hoisted(() => ({
   locationWorkout: undefined as
     { location: { lat: number; lon: number } | null } | undefined,
   lookupFailed: false,
+  lookupSucceeded: false,
   lookupError: undefined as Error | undefined,
+  captureException: vi.fn(),
   queryOptions: [] as {
     input: { locationId: number };
     enabled: boolean;
@@ -37,6 +40,10 @@ const h = vi.hoisted(() => ({
   useRealSetView: false,
 }));
 
+vi.mock("posthog-js", () => ({
+  default: { captureException: h.captureException },
+}));
+vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
@@ -69,6 +76,7 @@ vi.mock("~/orpc/react", () => ({
   useQuery: () => ({
     data: h.locationWorkout,
     isError: h.lookupFailed,
+    isSuccess: h.lookupSucceeded,
     error: h.lookupError,
   }),
 }));
@@ -90,7 +98,12 @@ describe("InitialLocationProvider initial zoom", () => {
     h.eventsAndLocations = undefined;
     h.locationWorkout = undefined;
     h.lookupFailed = false;
+    h.lookupSucceeded = false;
     h.lookupError = undefined;
+    h.captureException.mockClear();
+    for (const id of [52667, 52668]) {
+      clearQueryErrorReport(`map.location_workout.fetch_failed:${id}`);
+    }
     mapStore.setState({ zoom: 7 });
   });
 
@@ -161,7 +174,12 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
     h.lookupFailed = false;
+    h.lookupSucceeded = false;
     h.lookupError = undefined;
+    h.captureException.mockClear();
+    for (const id of [52667, 52668]) {
+      clearQueryErrorReport(`map.location_workout.fetch_failed:${id}`);
+    }
     h.useRealSetView = false;
     mapStore.setState({
       center: WICHITA,
@@ -370,6 +388,51 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     expect(screen.getByTestId("center").textContent).toBe("36.2,-81.66");
     expect(h.setView).not.toHaveBeenCalled();
   });
+
+  it("reports a failed location lookup once per outage and again after a success", () => {
+    h.lookupFailed = true;
+    h.lookupError = new Error("first");
+    const view = renderProvider(SHARED_STANDALONE_LINK);
+
+    h.lookupError = new Error("retry");
+    view.rerender(providerTree());
+    expect(h.captureException).toHaveBeenCalledTimes(1);
+
+    h.lookupFailed = false;
+    h.lookupSucceeded = true;
+    h.lookupError = undefined;
+    view.rerender(providerTree());
+
+    h.lookupFailed = true;
+    h.lookupSucceeded = false;
+    h.lookupError = new Error("later");
+    view.rerender(providerTree());
+
+    expect(h.captureException).toHaveBeenCalledTimes(2);
+    expect(h.captureException).toHaveBeenNthCalledWith(2, h.lookupError, {
+      event: "map.location_workout.fetch_failed",
+    });
+  });
+
+  it("reports failed location lookups separately per location id", () => {
+    const first = new Error("first location");
+    const second = new Error("second location");
+
+    h.lookupFailed = true;
+    h.lookupError = first;
+    renderProvider("?locationId=52667&eventId=-1");
+
+    h.lookupError = second;
+    renderProvider("?locationId=52668&eventId=-2");
+
+    expect(h.captureException).toHaveBeenCalledTimes(2);
+    expect(h.captureException).toHaveBeenNthCalledWith(1, first, {
+      event: "map.location_workout.fetch_failed",
+    });
+    expect(h.captureException).toHaveBeenNthCalledWith(2, second, {
+      event: "map.location_workout.fetch_failed",
+    });
+  });
 });
 
 describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
@@ -381,7 +444,12 @@ describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
     h.eventsAndLocations = [];
     h.locationWorkout = undefined;
     h.lookupFailed = false;
+    h.lookupSucceeded = false;
     h.lookupError = undefined;
+    h.captureException.mockClear();
+    for (const id of [52667, 52668]) {
+      clearQueryErrorReport(`map.location_workout.fetch_failed:${id}`);
+    }
     mapStore.setState({
       center: WICHITA,
       zoom: 7,
