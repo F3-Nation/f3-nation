@@ -93,8 +93,10 @@ Examples from the codebase:
 
 Besides replacing audit-history failures wholesale, the `err` serializer strips
 a failed query's bound values: in every error of the `cause` chain (a function
-`cause` is called first), of an `AggregateError`'s `errors`, and of any other
-property that holds an error (error-like objects included), Drizzle's
+`cause` is called first, and the copy keeps its own `cause`), of an
+`AggregateError`'s `errors` (a non-array `errors` value too), and of any other
+property that holds an error, including one level into an array or plain
+object (error-like objects included), Drizzle's
 `\nparams: …` message suffix becomes `[redacted]`, the `params` field (and
 postgres.js's `parameters`/`args`) is dropped, and in database errors the
 quoted values Postgres echoes back and the values in `detail`

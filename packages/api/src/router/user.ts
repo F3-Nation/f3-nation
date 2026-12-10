@@ -794,8 +794,8 @@ export const userRouter = {
               "The profile or home region changed concurrently. Reload and try again.",
           });
         }
-        // Not the raw error: the transaction's queries bind profile values.
-        // Only the id and SQLSTATE, matching api.me.update_profile_tx_failed.
+        // Not the raw error: the transaction's queries bind profile values, so
+        // only the id and SQLSTATE are logged.
         logError("api.user.crupdate_tx_failed", {
           userId: input.id,
           code: getPgError(error)?.code,

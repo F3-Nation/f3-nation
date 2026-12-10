@@ -145,6 +145,16 @@ const isErrorLike = (value: unknown): value is ErrorLike =>
   value !== null &&
   typeof (value as { message?: unknown }).message === "string";
 
+// A record pino will copy field by field. Class instances (errors, dates)
+// are not records: their own redaction, or leaving them untouched, is enough.
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value) as object | null;
+  return proto === Object.prototype || proto === null;
+};
+
 // A driver error: postgres.js names its errors PostgresError; other drivers
 // are recognised by a SQLSTATE `code`.
 const isDatabaseError = (error: ErrorLike): boolean =>
@@ -154,9 +164,11 @@ const isDatabaseError = (error: ErrorLike): boolean =>
 /**
  * A copy of `error` that is safe to write to the log. In every error of its
  * `.cause` chain (a function `cause` is called first, and dropped if that
- * call throws), every member of an AggregateError's `errors`, and every
- * other property that holds an error, Error or merely error-like
- * (`{ message, stack }`):
+ * call throws; the copy gets its own `cause` so a prototype method is not
+ * called again while the line is written), every member of an AggregateError's
+ * `errors` (a non-array `errors` value too), and every other property that
+ * holds an error, including one level into an array or plain object, Error
+ * or merely error-like (`{ message, stack }`):
  *
  * - Drizzle's bound params are redacted from the message and stack, wherever
  *   the `Failed query: …` sits in the message, and the `params` field is
@@ -223,14 +235,44 @@ function redactChain(
     (safeMembers?.length !== members.length ||
       safeMembers.some((member, index) => member !== members[index]));
 
-  // pino also copies any other enumerable property. One that holds an error
-  // (for example `original`) has to be redacted too, or its params survive.
+  // pino copies any other enumerable property as it stands, including an
+  // array or a plain object. An error one level inside one of those (or a
+  // non-array `errors` value) has to be redacted too, or its params survive.
+  // `errors` is skipped only when it is the aggregate-member array above.
+  const isAggregateMembers = (key: string) =>
+    key === "errors" && Array.isArray(error.errors);
+  const redactNested = (value: unknown): unknown => {
+    if (isErrorLike(value)) return redactLinked(value);
+    if (Array.isArray(value)) {
+      const next = value.map((item: unknown) =>
+        isErrorLike(item) ? redactLinked(item) : item,
+      );
+      const changed = next.some((item, index) => item !== value[index]);
+      return changed ? next : value;
+    }
+    if (!isPlainRecord(value)) return value;
+    const entries = Object.entries(value).map(([childKey, child]) => {
+      const safe = isErrorLike(child) ? redactLinked(child) : child;
+      return [childKey, safe] as const;
+    });
+    const changed = entries.some(
+      ([childKey, safe]) => safe !== value[childKey],
+    );
+    if (!changed) return value;
+    const record = Object.create(
+      Object.getPrototypeOf(value) as object | null,
+    ) as Record<string, unknown>;
+    for (const [childKey, safe] of entries) record[childKey] = safe;
+    return record;
+  };
   const safeLinked = new Map<string, unknown>();
   for (const key of Object.keys(error)) {
-    if (key === "cause" || key === "errors" || VALUE_FIELDS.has(key)) continue;
+    if (key === "cause" || isAggregateMembers(key) || VALUE_FIELDS.has(key)) {
+      continue;
+    }
     const value: unknown = Reflect.get(error, key);
-    if (!isErrorLike(value)) continue;
-    safeLinked.set(key, redactLinked(value));
+    const safe = redactNested(value);
+    if (safe !== value) safeLinked.set(key, safe);
   }
   const linkedChanged = [...safeLinked].some(
     ([key, safe]) => safe !== Reflect.get(error, key),
@@ -259,7 +301,9 @@ function redactChain(
     Object.getPrototypeOf(error) as object | null,
   ) as ErrorLike;
   for (const key of Object.keys(error)) {
-    if (key === "cause" || key === "errors" || VALUE_FIELDS.has(key)) continue;
+    if (key === "cause" || isAggregateMembers(key) || VALUE_FIELDS.has(key)) {
+      continue;
+    }
     Reflect.set(
       copy,
       key,
@@ -284,7 +328,9 @@ function redactChain(
       ),
     ),
   );
-  if (cause !== undefined) {
+  // Own `cause` even when the function returned nothing or threw. Otherwise
+  // the copy inherits the method and pino calls it again, outside this try.
+  if (cause !== undefined || causeWasFunction) {
     Object.defineProperty(copy, "cause", hidden(safeCause));
   }
   if (safeMembers !== undefined) {

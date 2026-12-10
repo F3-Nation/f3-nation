@@ -103,6 +103,15 @@ describe("redactDatabaseError", () => {
     expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
+  it("drops a missing stack instead of inventing one", () => {
+    const error = queryError();
+    error.stack = undefined;
+    const safe = redactDatabaseError(error);
+    expect(safe.message).toBe(`Failed query: ${SQL}\nparams: [redacted]`);
+    expect(safe.stack).toBeUndefined();
+    expect(JSON.stringify({ ...safe })).not.toContain(PII);
+  });
+
   it("drops a stack whose header can't be matched to the message", () => {
     const error = queryError();
     error.stack = `Error: something else\n    at ${PII}`;
@@ -210,6 +219,9 @@ describe("redactDatabaseError", () => {
       original: queryError(),
     });
     const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(serialized.original).toMatchObject({
+      message: `Failed query: ${SQL}\nparams: [redacted]`,
+    });
     expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
@@ -218,6 +230,67 @@ describe("redactDatabaseError", () => {
       cause: () => queryError(),
     });
     const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(serialized.message).toBe(
+      `outer: Failed query: ${SQL}\nparams: [redacted]`,
+    );
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+  });
+
+  it("does not call a prototype cause method while serializing", () => {
+    class Wrapped extends Error {}
+    // A method, not an own property: the copy has no private state, so
+    // calling the inherited method while writing the line would throw.
+    Object.defineProperty(Wrapped.prototype, "cause", {
+      value(): never {
+        throw new Error(`params: ${PII}`);
+      },
+    });
+    const serialized = pino.stdSerializers.err(
+      redactDatabaseError(new Wrapped("outer")),
+    );
+    expect(serialized.message).toBe("outer");
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+  });
+
+  it("redacts a query error stored on a non-array errors property", () => {
+    const error = Object.assign(new Error("outer"), { errors: queryError() });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    expect(serialized.errors).toMatchObject({
+      message: `Failed query: ${SQL}\nparams: [redacted]`,
+    });
+    expect(JSON.stringify(serialized)).not.toContain(PII);
+  });
+
+  it("leaves a nested array and record unchanged when they hold no query values", () => {
+    const meta = Object.create(null) as Record<string, unknown>;
+    meta.tag = "kept";
+    const error = Object.assign(new Error("outer"), {
+      failures: [new Error("plain"), "note"],
+      context: { note: "kept" },
+      meta,
+    });
+    expect(redactDatabaseError(error)).toBe(error);
+  });
+
+  it("redacts a query error nested one level down", () => {
+    const error = Object.assign(new Error("outer"), {
+      failures: [queryError()],
+      context: { inner: queryError() },
+    });
+    const serialized = pino.stdSerializers.err(redactDatabaseError(error));
+    const failures: unknown = serialized.failures;
+    const context: unknown = serialized.context;
+    expect(Array.isArray(failures) ? failures[0] : undefined).toMatchObject({
+      message: `Failed query: ${SQL}\nparams: [redacted]`,
+    });
+    expect(
+      context !== null &&
+        typeof context === "object" &&
+        "inner" in context &&
+        context.inner,
+    ).toMatchObject({
+      message: `Failed query: ${SQL}\nparams: [redacted]`,
+    });
     expect(JSON.stringify(serialized)).not.toContain(PII);
   });
 
