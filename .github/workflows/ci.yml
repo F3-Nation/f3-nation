@@ -486,6 +486,7 @@ jobs:
           tests/features/test_attendance_type_handlers_postgres.py
           tests/scripts/test_attendance_type_scripts_postgres.py
           tests/scripts/test_calendar_query_postgres.py
+          tests/scripts/test_award_achievements_postgres.py
           tests/utilities/test_home_schedule_query_postgres.py
           tests/features/calendar/test_nearby_regions_postgres.py
           tests/features/calendar/test_calendar_home_view_postgres.py

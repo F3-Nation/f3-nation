@@ -1,6 +1,9 @@
 """
 Achievement management feature module.
 
+Not live: these screens open only for regions listed in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS, and nothing
+schedules the automatic award job (scripts/award_achievements.py).
+
 This module provides:
 - Achievement configuration (enable/disable, channel selection)
 - Create, edit, delete custom achievements for a region

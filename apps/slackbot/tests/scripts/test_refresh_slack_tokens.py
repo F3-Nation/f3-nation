@@ -234,12 +234,26 @@ def test_hourly_runner_runs_sweep_first(monkeypatch):
 
 def test_hourly_runner_reports_failed_refreshes_after_running_every_job(monkeypatch):
     calls = []
-    silence_other_jobs(monkeypatch, achievement_callback=lambda: calls.append("achievements"))
+    silence_other_jobs(monkeypatch, completion_callback=lambda *args, **kwargs: calls.append("completion"))
     monkeypatch.setattr(hourly_runner.refresh_slack_tokens, "refresh_expiring_tokens", _sweep_returning(calls, 1))
+    jobs = [
+        (hourly_runner.calendar_images, "generate_calendar_images"),
+        (hourly_runner.backblast_reminders, "send_backblast_reminders"),
+        (hourly_runner.preblast_reminders, "send_preblast_reminders"),
+        (hourly_runner.auto_preblast_send, "send_automated_preblasts"),
+        (hourly_runner.q_lineups, "send_lineups"),
+        (hourly_runner.update_slack_users, "update_slack_users"),
+        (hourly_runner.update_slack_users, "update_home_regions"),
+        (hourly_runner.fng_reminders, "send_fng_reminders"),
+        (hourly_runner.home_region_nudge, "send_home_region_nudges"),
+        (hourly_runner.f3versary_announcements, "send_f3versary_announcements"),
+    ]
+    for module, function in jobs:
+        monkeypatch.setattr(module, function, lambda *a, _name=function, **k: calls.append(_name))
 
     assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is False
 
-    assert calls == ["sweep", "achievements"]
+    assert calls == ["sweep", *(function for _, function in jobs), "completion"]
 
 
 def test_hourly_runner_continues_when_sweep_fails(monkeypatch):
