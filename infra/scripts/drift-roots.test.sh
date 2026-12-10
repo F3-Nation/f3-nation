@@ -130,6 +130,17 @@ check "fails when it finds no root" 1 "no root"
 mv "$tmp_dir/infra/bootstrap/v.bak" "$tmp_dir/infra/bootstrap/versions.tf"
 mv "$tmp_dir/apps/a/infra/production/v.bak" "$tmp_dir/apps/a/infra/production/versions.tf"
 
+workflow "$matrix" "$outputs" "$roots"
+printf 'variable "y" {}\n' >"$tmp_dir/infra/bootstrap/unreadable.tf"
+chmod 000 "$tmp_dir/infra/bootstrap/unreadable.tf"
+if [[ -r "$tmp_dir/infra/bootstrap/unreadable.tf" ]]; then
+  echo "PASS: fails when a file can't be read (skipped: running as root)"
+else
+  run
+  check "fails when a file can't be read" 1 "couldn't read every file"
+fi
+rm -f "$tmp_dir/infra/bootstrap/unreadable.tf"
+
 rm -f "$tmp_dir/.github/workflows/infra.yml"
 run
 check "fails when the workflow can't be read" 1 "infra.yml"

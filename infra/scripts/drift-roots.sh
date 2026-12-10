@@ -19,8 +19,17 @@ for app_infra in apps/*/infra; do
   if [[ -d "${app_infra}" ]]; then dirs+=("${app_infra}"); fi
 done
 
-roots="$(grep -rlE --include='*.tf' --include='*.tofu' '^[[:space:]]*backend[[:space:]]+"' "${dirs[@]}" |
-  grep -v '/\.terraform/' | while IFS= read -r file; do dirname "${file}"; done | sort -u)"
+# grep exits 1 when nothing matches and 2 on an error, such as a file it
+# can't read; an error would leave that file's root out of the list.
+status=0
+files="$(grep -rlE --include='*.tf' --include='*.tofu' '^[[:space:]]*backend[[:space:]]+"' "${dirs[@]}")" || status=$?
+if [[ "${status}" -gt 1 ]]; then
+  echo "::error::couldn't read every file under ${dirs[*]}"
+  exit 1
+fi
+roots="$(grep -v '/\.terraform/' <<<"${files}" | while IFS= read -r file; do
+  if [[ -n "${file}" ]]; then dirname "${file}"; fi
+done | sort -u)"
 if [[ -z "${roots}" ]]; then
   echo "::error::no root with a state backend found under ${dirs[*]}"
   exit 1
