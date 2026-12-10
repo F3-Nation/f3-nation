@@ -10,6 +10,6 @@ locals {
 
 import {
   for_each = local.adopted_records
-  to       = cloudflare_dns_record.this[each.key]
+  to       = module.records.cloudflare_dns_record.this[each.key]
   id       = "${local.zone_id}/${each.value}"
 }

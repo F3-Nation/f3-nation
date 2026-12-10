@@ -414,7 +414,7 @@ Bucket-level permission checks (`gcloud storage buckets get-iam-policy`, `testIa
 The app's GitHub environments live in [`infra/github`](../infra/github/main.tf). Add `${GH_STAGING_ENV}` and `${GH_PROD_ENV}` to its `environments` map, a staging entry with no reviewers and a production entry that lists its reviewers, and have an owner apply it as [`infra/README.md` § GitHub and Cloudflare](../infra/README.md#github-and-cloudflare) describes. Environments that already exist, as when moving an app onto stacks, are imported instead of created; that section says how.
 
 - **Staging** has no reviewer, so it deploys only from `main` and the app's release tag (`branches = ["main"]`, `tags = ["${APP_NAME}@*"]`): that is what keeps a workflow on another branch from deploying as the staging service account. The tag must match the tag pattern that triggers the app's deploy workflow, and a second release line that deploys through the same environment needs a tag of its own. `main` is allowed because the deploy workflow's manual re-deploy runs from the branch it is dispatched on.
-- **Production** lists its reviewers, so every deploy waits for one of them to approve.
+- **Production:** Set `can_admins_bypass = false` and list the required reviewers. Each reviewer's login must have an entry in the `users` map. This makes production deployments wait for an eligible reviewer instead of allowing an administrator to bypass the approval.
 - **Variables:** each environment's `WIF_SA` is the service account that environment deploys as (`$STAGING_SA` and `$PROD_SA`). An app with stacks also sets `TOFU_APPLY_SA`, the account its release applies that environment's stack as (see [`infra/AGENTS.md`](../infra/AGENTS.md)). These are `vars.*`, not secrets: no credentials are stored in GitHub, and auth happens through WIF token exchange at runtime.
 
 `WIF_PROVIDER` is an organization-level variable, because every app shares one WIF provider, so it is not set per environment. If the organization doesn't have it yet (for example, because the pool was just created as part of the shared infrastructure setup), an organization admin sets it to `projects/${WIF_PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-actions/providers/github`.
@@ -443,7 +443,7 @@ gcloud beta run domain-mappings create \
   --project="$GCP_PROD_PROJECT"
 ```
 
-Each command prints the DNS record the domain needs: a CNAME to `ghs.googlehosted.com`, not proxied. Add each to `records` in [`infra/cloudflare`](../infra/cloudflare/main.tf) and have an owner apply it as [`infra/README.md` § GitHub and Cloudflare](../infra/README.md#github-and-cloudflare) describes. Propagation can take up to 24 hours but is usually minutes.
+Each command prints the DNS record the domain needs: a CNAME to `ghs.googlehosted.com`, not proxied. Add each to `records` in [`infra/cloudflare`](../infra/cloudflare/main.tf). If the DNS record already exists, also add its Cloudflare record ID to `adopted_records` in `infra/cloudflare/imports.tf`, and check that the plan imports the record rather than creating it. Then have an owner apply it as [`infra/README.md` § GitHub and Cloudflare](../infra/README.md#github-and-cloudflare) describes. Propagation can take up to 24 hours but is usually minutes.
 
 ---
 

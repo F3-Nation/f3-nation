@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Fails when a root the daily drift run should plan is missing from it. A
 # root is a directory under infra or apps/*/infra whose config has a state
-# backend; modules have none. Each must be in the drift job's matrix, and
-# each matrix key must be unique and in the job's outputs and the drift
-# issue's ROOTS.
+# backend; modules have none. Each must be in the drift job's matrix, each
+# matrix entry must have its own key and dir, each key must be unique and in
+# the job's outputs and the drift issue's ROOTS, and nothing may be listed
+# that isn't a root or a matrix key.
 #
 # Usage: drift-roots.sh
 # Run from the repository root.
@@ -40,18 +41,32 @@ if [[ -z "${roots}" ]]; then
   exit 1
 fi
 
-# The drift job's matrix entries, without comment lines: from its `include:`
-# to the job's `outputs:`.
-matrix="$(awk '
+# The drift job's matrix entries, one per line as "<key> <dir>", read from
+# its `include:` to the job's `outputs:` without comment lines. An entry
+# runs from one `- ` to the next, so a field is read only from its own
+# entry, and only under its exact name: `stack_dir` isn't `dir`.
+entries="$(awk '
+  function field(name,    rest) {
+    if (!match(entry, "[{, ]" name ": *\"?[^\",} ]+")) return ""
+    rest = substr(entry, RSTART + 1, RLENGTH - 1)
+    sub("^" name ": *\"?", "", rest)
+    return rest
+  }
+  function flush() {
+    if (seen) print field("key") " " field("dir")
+    entry = " "; seen = 0
+  }
   /^  drift:/ { job = 1; next }
   job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
-  job && /^ *include:/ { inc = 1; next }
-  inc && /^ *outputs:/ { inc = 0 }
-  inc && !/^ *#/ { print }
+  job && /^ *include:/ { inc = 1; entry = " "; next }
+  inc && /^ *outputs:/ { flush(); inc = 0 }
+  inc && /^ *#/ { next }
+  inc && /^ *- / { flush(); seen = 1; sub(/^ *- */, " ") }
+  inc { entry = entry " " $0 }
 ' "${workflow}")"
-keys="$(grep -oE 'key: *"?[A-Za-z0-9_]+' <<<"${matrix}" | sed -E 's/key: *"?//')"
-matrix_dirs="$(grep -oE 'dir: *"?[^",} ]+' <<<"${matrix}" | sed -E 's/dir: *"?//')"
-if [[ -z "${keys}" || "$(wc -l <<<"${keys}")" != "$(wc -l <<<"${matrix_dirs}")" ]]; then
+keys="$(cut -d' ' -f1 <<<"${entries}")"
+matrix_dirs="$(cut -d' ' -f2 <<<"${entries}")"
+if [[ -z "${entries}" ]] || grep -qE '^ | $' <<<"${entries}"; then
   echo "::error::can't read the drift job's matrix in ${workflow}: every entry needs a key and a dir"
   exit 1
 fi
@@ -74,11 +89,21 @@ outputs="$(awk '
     print
   }
 ' "${workflow}")"
-# The drift-issue job's ROOTS, one per line.
+# ROOTS from the drift-issue job's step that runs drift-issue.sh, one per
+# line. A step runs from one `- ` at its indent to the next.
 issue_roots="$(awk '
+  function flush() {
+    if (step ~ /drift-issue\.sh/) print roots
+    step = ""; roots = ""
+  }
   /^  drift-issue:/ { job = 1; next }
-  job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
-  job && /^ *ROOTS:/ { sub(/^ *ROOTS: */, ""); gsub(/^\047|\047$/, ""); print }
+  job && /^  [A-Za-z0-9_-]+:/ { flush(); job = 0 }
+  !job { next }
+  /^ *#/ { next }
+  /^      - / { flush() }
+  { step = step "\n" $0 }
+  /^ *ROOTS:/ { roots = $0; sub(/^ *ROOTS: */, "", roots); gsub(/^\047|\047$/, "", roots) }
+  END { if (job) flush() }
 ' "${workflow}" | jq -r '.[]' 2>/dev/null)"
 
 missing=0
@@ -88,6 +113,18 @@ while IFS= read -r root; do
     missing=1
   fi
 done <<<"${roots}"
+while IFS= read -r dir; do
+  if ! grep -Fxq -- "${dir}" <<<"${roots}"; then
+    echo "::error::${dir} is in the drift job's matrix but isn't a root"
+    missing=1
+  fi
+done <<<"${matrix_dirs}"
+while IFS= read -r key; do
+  if [[ -n "${key}" ]] && ! grep -Fxq -- "${key}" <<<"${keys}"; then
+    echo "::error::${key} is in the drift issue's ROOTS but not in the drift job's matrix"
+    missing=1
+  fi
+done <<<"${issue_roots}"
 
 while IFS= read -r key; do
   if ! grep -Fxq "${key}: \${{ steps.plan.outputs.${key} }}" <<<"${outputs}"; then

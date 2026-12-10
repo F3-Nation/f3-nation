@@ -20,14 +20,16 @@ resources its stack declares. Any other project is not yet managed by tofu.
 
 ## Layout
 
-| Path                                                        | What it owns                                                                                                                                                                                  | Who applies it                                                                         |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`bootstrap/`](bootstrap/)                                  | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | A project owner, from their own machine                                                |
-| [`modules/project/`](modules/project/)                      | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
-| [`modules/cloud-run-app/`](modules/cloud-run-app/)          | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
-| `apps/<app>/infra/staging/`, `apps/<app>/infra/production/` | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
-| [`github/`](github/)                                        | This repository's GitHub Actions environments: reviewers, the branches and tags that may deploy, and their plain variables                                                                    | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
-| [`cloudflare/`](cloudflare/)                                | The `f3nation.com` zone's DNS records for the apps                                                                                                                                            | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| Path                                                           | What it owns                                                                                                                                                                                  | Who applies it                                                                         |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | A project owner, from their own machine                                                |
+| [`modules/project/`](modules/project/)                         | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
+| [`modules/cloud-run-app/`](modules/cloud-run-app/)             | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
+| [`modules/github-environments/`](modules/github-environments/) | A repository's GitHub Actions environments, their deployment rules and plain variables, and the checks for live ones the config doesn't declare                                               | Used by `github/`                                                                      |
+| [`modules/cloudflare-records/`](modules/cloudflare-records/)   | DNS records in one Cloudflare zone, with a precondition that stops a plan against any other zone                                                                                              | Used by `cloudflare/`                                                                  |
+| `apps/<app>/infra/staging/`, `apps/<app>/infra/production/`    | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
+| [`github/`](github/)                                           | This repository's GitHub Actions environments: reviewers, the branches and tags that may deploy, and their plain variables                                                                    | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| [`cloudflare/`](cloudflare/)                                   | The `f3nation.com` zone's DNS records for the apps                                                                                                                                            | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -154,12 +156,12 @@ gives the rules' IDs), and remove it from `unmanaged_environments`. Then
 check that the plan imports each one and changes nothing you didn't mean to.
 
 An environment's secrets are added by hand
-(`gh secret set <name> --env <environment>`) and never reach state.
+(`gh secret set <name> --env <environment> --repo F3-Nation/f3-nation`) and never reach state.
 
-Every plan of `github/` also lists the repository's live environments, and
-each declared environment's variables and deployment rules, and warns about
-any it doesn't declare. Environments it doesn't manage yet are listed in its
-`unmanaged_environments`.
+The GitHub root reports environments absent from both `environments` and
+`unmanaged_environments`. It checks for undeclared variables and deployment
+rules only in managed environments that already exist, and warns separately
+if the environment listing is incomplete.
 
 The drift run plans both with read-only credentials, stored on the
 `tofu-plan` environment:
@@ -178,8 +180,8 @@ The drift run plans both with read-only credentials, stored on the
 With `GH_APP_KEY_FILE` set to the downloaded key's path:
 
 ```bash
-gh secret set GH_APP_PRIVATE_KEY --env tofu-plan < "${GH_APP_KEY_FILE:?set the path to the downloaded .pem}"
-gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan
+gh secret set GH_APP_PRIVATE_KEY --env tofu-plan --repo F3-Nation/f3-nation < "${GH_APP_KEY_FILE:?set the path to the downloaded .pem}"
+gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan --repo F3-Nation/f3-nation
 ```
 
 ## IAM is authoritative

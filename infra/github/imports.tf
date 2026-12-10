@@ -3,7 +3,7 @@
 
 import {
   for_each = toset(["me-staging", "me-production", "tofu-plan"])
-  to       = github_repository_environment.this[each.key]
+  to       = module.environments.github_repository_environment.this[each.key]
   id       = "${local.repository}:${each.key}"
 }
 
@@ -20,12 +20,12 @@ locals {
 
 import {
   for_each = local.adopted_deployment_rules
-  to       = github_repository_environment_deployment_policy.this[each.key]
+  to       = module.environments.github_repository_environment_deployment_policy.this[each.key]
   id       = "${local.repository}:${split("/", each.key)[0]}:${each.value}"
 }
 
 import {
   for_each = toset(local.adopted_variables)
-  to       = github_actions_environment_variable.this[each.key]
+  to       = module.environments.github_actions_environment_variable.this[each.key]
   id       = "${local.repository}:${replace(each.key, "/", ":")}"
 }

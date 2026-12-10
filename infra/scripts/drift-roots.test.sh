@@ -38,8 +38,11 @@ $1
 $2
   drift-issue:
     steps:
-      - env:
+      - uses: actions/checkout
+      - name: Report
+        env:
           ROOTS: '$3'
+        run: bash infra/scripts/drift-issue.sh
 YAML
 }
 
@@ -149,6 +152,47 @@ workflow "$matrix
           - { key: bootstrap, dir: infra/other, released: false }" "$outputs" "$roots"
 run
 check "fails when two entries share a key" 1 "bootstrap is used by more than one"
+
+workflow "          - { key: bootstrap }
+          - { dir: infra/bootstrap, released: false }
+          - { key: a_production, dir: apps/a/infra/production, released: true }" "$outputs" "$roots"
+run
+check "fails when key and dir are on separate entries" 1 "every entry needs a key and a dir"
+
+workflow "          - { key: bootstrap, stack_dir: infra/bootstrap, released: false }
+          - { key: a_production, dir: apps/a/infra/production, released: true }" "$outputs" "$roots"
+run
+check "doesn't read another field ending in dir" 1 "every entry needs a key and a dir"
+
+cat >"$tmp_dir/.github/workflows/infra.yml" <<YAML
+jobs:
+  drift:
+    strategy:
+      matrix:
+        include:
+$matrix
+    outputs:
+$outputs
+  drift-issue:
+    steps:
+      - name: Setup
+        env:
+          ROOTS: '$roots'
+      - name: Report
+        run: bash infra/scripts/drift-issue.sh
+YAML
+run
+check "reads ROOTS only from the step that runs drift-issue.sh" 1 "bootstrap isn't in the drift issue's ROOTS"
+
+workflow "$matrix
+          - { key: gone, dir: infra/gone, released: false }" "$outputs
+      gone: \${{ steps.plan.outputs.gone }}" '["bootstrap", "a_production", "gone"]'
+run
+check "fails on a matrix dir that isn't a root" 1 "infra/gone is in the drift job's matrix but isn't a root"
+
+workflow "$matrix" "$outputs" '["bootstrap", "a_production", "retired"]'
+run
+check "fails on a ROOTS key that isn't in the matrix" 1 "retired is in the drift issue's ROOTS but not in the drift job's matrix"
 
 mkdir -p "$tmp_dir/apps/a/infra/prod"
 printf 'terraform {\n  backend "gcs" {}\n}\n' >"$tmp_dir/apps/a/infra/prod/versions.tf"
