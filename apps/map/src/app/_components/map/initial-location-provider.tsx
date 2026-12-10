@@ -184,14 +184,14 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
     // Still waiting on the request. An outage is retried by the banner, so
     // the link keeps the camera until a location comes back. Jumping to GPS
     // would mark the map moved and that recovery could not take it back.
-    // A rate limit is not retried; holding the camera would leave the map
-    // on the remembered city.
+    // Any other failure, a rate limit included, has nothing left to retry
+    // it, so holding the camera would leave the map on the remembered city.
     if (!lookupFailed && lookedUpLocation === undefined) return;
     if (lookupFailed && isApiUnavailableError(lookupError)) return;
 
     // Confirmed miss, or an exhausted error nothing retries. Hand the camera
     // to the GPS first jump. A miss will not start returning a location, so
-    // it is final. A rate limit is not: a later success can still center if
+    // it is final. An error is not: a later success can still center if
     // the visitor has not moved. If GPS resolved while the lookup was in
     // flight, it already stood down, so make that jump here.
     if (!lookupFailed) {
