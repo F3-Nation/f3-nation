@@ -21,6 +21,9 @@ export const UpdatePane = () => {
     orpc.map.location.locationWorkout.queryOptions({
       input: { locationId: locationOrderedLocationMarkers?.[0]?.id ?? -1 },
       enabled: mode === "edit" && !!locationOrderedLocationMarkers?.[0]?.id,
+      // A failed lookup falls back to this component's empty state rather than
+      // throwing into global-error.tsx (see workout-details-content.tsx).
+      throwOnError: false,
     }),
   );
 

@@ -43,6 +43,9 @@ export const LocationEditButtons = ({
     orpc.map.location.locationWorkout.queryOptions({
       input: { locationId },
       enabled: mode === "edit" && !!locationId,
+      // A failed lookup falls back to this component's empty state rather than
+      // throwing into global-error.tsx (see workout-details-content.tsx).
+      throwOnError: false,
     }),
   );
 

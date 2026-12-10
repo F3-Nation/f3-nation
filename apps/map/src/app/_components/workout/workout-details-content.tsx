@@ -100,12 +100,27 @@ export const WorkoutDetailsContent = ({
   providedEventId,
   chipSize,
 }: WorkoutDetailsContentProps) => {
-  const { data: results, isLoading } = useQuery(
+  const {
+    data: results,
+    isLoading,
+    error: locationError,
+  } = useQuery(
     orpc.map.location.locationWorkout.queryOptions({
       input: { locationId },
       enabled: locationId >= 0,
+      // A failed lookup must reach the "Location not found or unavailable"
+      // warning below, not throw into global-error.tsx and replace the whole map
+      // (see the app-wide throwOnError in ~/orpc/query-client). Every observer
+      // of this query opts out, since any one of them throwing takes the map
+      // down. Skipping the throw skips global-error.tsx's capture too, so the
+      // effect below reports it.
+      throwOnError: false,
     }),
   );
+
+  useEffect(() => {
+    reportQueryError(locationError, "map.location_workout.fetch_failed");
+  }, [locationError]);
 
   const {
     instances: upcomingInstancesData,

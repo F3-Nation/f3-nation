@@ -28,6 +28,9 @@ export const useSelectedItem = () => {
     orpc.map.location.locationWorkout.queryOptions({
       input: { locationId: debouncedLocationId ?? -1 },
       enabled: typeof debouncedLocationId === "number",
+      // A failed lookup falls back to this component's empty state rather than
+      // throwing into global-error.tsx (see workout-details-content.tsx).
+      throwOnError: false,
     }),
   );
 

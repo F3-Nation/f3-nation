@@ -317,6 +317,39 @@ describe("WorkoutDetailsContent event resolution", () => {
     });
   });
 
+  it("opts the location lookup out of the app-wide throwOnError", () => {
+    queryStates.set("upcomingInstances", { data: [] });
+
+    renderPanel(999);
+
+    // A 4xx such as a rate limit would otherwise throw into global-error.tsx
+    // and replace the whole map instead of reaching the warning below.
+    const calls = enabledCalls.filter((call) => call.key === "locationWorkout");
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => call.throwOnError === false)).toBe(true);
+  });
+
+  it("warns and reports once when the location lookup fails", () => {
+    const error = new Error("Too many requests");
+    queryStates.set("upcomingInstances", { data: [] });
+    queryStates.set("locationWorkout", { isError: true, error });
+
+    const { rerender } = renderPanel(999);
+    rerender(
+      <WorkoutDetailsContent
+        locationId={10}
+        providedEventId={999}
+        chipSize="small"
+      />,
+    );
+
+    expect(screen.getByText("Location not found or unavailable.")).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.location_workout.fetch_failed",
+    });
+  });
+
   it("holds off warning while the parent-series fallback is still in flight", () => {
     queryStates.set("upcomingInstances", { data: [] });
 
