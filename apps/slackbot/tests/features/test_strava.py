@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-import requests
 from f3_data_models.models import SlackUser, User
 
 from features import strava
@@ -156,7 +155,7 @@ def test_build_strava_form_linked_user(
         assert hasattr(blocks[0], "label") and "Strava is not connected or no recent activities were found" in str(
             blocks[0].label
         )
-        assert hasattr(blocks[1], "label") and "Strava client ID and secret are not configured" in str(blocks[1].label)
+        assert hasattr(blocks[1], "label") and "Strava client ID is not configured" in str(blocks[1].label)
     else:
         assert not any(
             hasattr(block, "label") and "Strava is not connected or no recent activities were found" in str(block.label)
@@ -201,7 +200,7 @@ def test_build_strava_form_unlinked_user(
     blocks = mock_block_view.call_args.kwargs["blocks"]
     assert len(blocks) == 1
     assert isinstance(blocks[0], slack_orm.SectionBlock)
-    assert "Strava client ID and secret are not configured" in str(blocks[0].label)
+    assert "Strava client ID is not configured" in str(blocks[0].label)
 
     mock_strava_form_instance.update_modal.assert_called_once()
     kwargs = mock_strava_form_instance.update_modal.call_args.kwargs
@@ -405,32 +404,22 @@ def strava_env(monkeypatch):
     ],
 )
 @patch("features.strava.DbManager")
-@patch("features.strava.requests.post")
-def test_exchange_token_rejects_unissued_state(mock_post, mock_db_manager, slack_user_store, strava_env, args):
+def test_exchange_token_rejects_unissued_state(mock_db_manager, slack_user_store, strava_env, args):
     issue_strava_oauth_state(7)
 
     response = strava_exchange_token(_callback_request(args))
 
     assert response.status_code == 400
     assert "invalid or has expired" in json.loads(response.get_data(as_text=True))["error"]
-    mock_post.assert_not_called()
     mock_db_manager.update_record.assert_not_called()
 
 
 @patch("features.strava.save_connection", return_value=True)
 @patch("features.strava.DbManager")
-@patch("features.strava.requests.post")
 def test_exchange_token_links_tokens_to_the_user_the_state_was_issued_to(
-    mock_post, mock_db_manager, mock_save, slack_user_store, strava_env
+    mock_db_manager, mock_save, slack_user_store, strava_env
 ):
     state = issue_strava_oauth_state(7)
-    bundle = {
-        "athlete": {"id": 555},
-        "access_token": "access",
-        "refresh_token": "refresh",
-        "expires_at": 123,
-    }
-    mock_post.return_value.json.return_value = bundle
 
     response = strava_exchange_token(_callback_request({"state": state, "code": "auth-code"}))
 
@@ -438,62 +427,38 @@ def test_exchange_token_links_tokens_to_the_user_the_state_was_issued_to(
     assert json.loads(response.get_data(as_text=True)) == {
         "message": "Authorization successful! You can return to Slack."
     }
-    assert mock_post.call_args.kwargs["data"]["code"] == "auth-code"
-    assert mock_post.call_args.kwargs["timeout"] == 10
-    mock_save.assert_called_once_with(42, bundle)
+    mock_save.assert_called_once_with(42, "auth-code")
     mock_db_manager.update_record.assert_not_called()
 
     replay = strava_exchange_token(_callback_request({"state": state, "code": "auth-code"}))
     assert replay.status_code == 400
-    assert mock_post.call_count == 1
     assert mock_save.call_count == 1
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
-        "http_error",
-        requests.ConnectionError("synthetic-down"),
-        requests.Timeout("synthetic-slow"),
-        "invalid_json",
-    ],
-)
 @patch("features.strava.save_connection")
-@patch("features.strava.requests.post")
-def test_exchange_token_provider_failure_returns_502_and_saves_nothing(
-    mock_post, mock_save, slack_user_store, strava_env, failure, caplog
-):
+def test_exchange_token_provider_failure_returns_502_and_saves_nothing(mock_save, slack_user_store, strava_env, caplog):
+    from infrastructure.strava_credentials import StravaProviderError
+
     state = issue_strava_oauth_state(7)
-    if failure == "http_error":
-        mock_post.return_value.status_code = 400
-        mock_post.return_value.raise_for_status.side_effect = requests.HTTPError(
-            "synthetic-body", response=mock_post.return_value
-        )
-    elif failure == "invalid_json":
-        mock_post.return_value.json.side_effect = ValueError("synthetic-body")
-    else:
-        mock_post.side_effect = failure
+    mock_save.side_effect = StravaProviderError("synthetic-body")
 
     response = strava_exchange_token(_callback_request({"state": state, "code": "synthetic-code"}))
 
     assert response.status_code == 502
     assert "Reopen the Strava option in Slack" in json.loads(response.get_data(as_text=True))["error"]
-    mock_save.assert_not_called()
+    mock_save.assert_called_once_with(42, "synthetic-code")
     assert "slack.strava.token_exchange.failed" in caplog.text
     assert "synthetic" not in caplog.text
-    if failure == "http_error":
-        assert "status=400" in caplog.text
+    assert "synthetic" not in response.get_data(as_text=True)
 
 
 @patch("features.strava.save_connection")
-@patch("features.strava.requests.post")
 def test_exchange_ownership_conflict_keeps_connection_and_shows_support_message(
-    mock_post, mock_save, slack_user_store, strava_env
+    mock_save, slack_user_store, strava_env
 ):
     from infrastructure.strava_credentials import StravaOwnershipConflict
 
     state = issue_strava_oauth_state(7)
-    mock_post.return_value.json.return_value = {"synthetic": "provider-payload"}
     mock_save.side_effect = StravaOwnershipConflict
 
     response = strava_exchange_token(_callback_request({"state": state, "code": "synthetic-code"}))
@@ -505,19 +470,14 @@ def test_exchange_ownership_conflict_keeps_connection_and_shows_support_message(
             "The existing connection has not changed. Please contact support for help."
         )
     }
-    mock_save.assert_called_once()
-    assert mock_save.call_args.args[0] == 42
+    mock_save.assert_called_once_with(42, "synthetic-code")
     assert "synthetic" not in response.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("failure", [False, RuntimeError("synthetic-storage"), ValueError("synthetic-provider")])
 @patch("features.strava.save_connection")
-@patch("features.strava.requests.post")
-def test_exchange_save_failure_returns_service_unavailable(
-    mock_post, mock_save, slack_user_store, strava_env, failure, caplog
-):
+def test_exchange_save_failure_returns_service_unavailable(mock_save, slack_user_store, strava_env, failure, caplog):
     state = issue_strava_oauth_state(7)
-    mock_post.return_value.json.return_value = {"synthetic": "provider-payload"}
     if isinstance(failure, Exception):
         mock_save.side_effect = failure
     else:
@@ -529,13 +489,14 @@ def test_exchange_save_failure_returns_service_unavailable(
     assert json.loads(response.get_data(as_text=True)) == {
         "message": "Strava could not be connected right now. Please try again later."
     }
-    assert mock_save.call_args.args[0] == 42
+    assert mock_save.call_args.args == (42, "synthetic-code")
     assert "synthetic" not in response.get_data(as_text=True)
     assert "synthetic" not in caplog.text
+    if isinstance(failure, ValueError):
+        assert "strava.exchange.api_client_unavailable" in caplog.text
 
 
-@patch("features.strava.requests.post")
-def test_exchange_token_without_code_uses_up_state(mock_post, slack_user_store, strava_env):
+def test_exchange_token_without_code_uses_up_state(slack_user_store, strava_env):
     state = issue_strava_oauth_state(7)
 
     response = strava_exchange_token(_callback_request({"state": state, "error": "access_denied"}))
@@ -543,18 +504,18 @@ def test_exchange_token_without_code_uses_up_state(mock_post, slack_user_store, 
     assert response.status_code == 400
     assert json.loads(response.get_data(as_text=True)) == {"error": "No code provided."}
     assert STRAVA_OAUTH_STATE_META_KEY not in slack_user_store.records[7].meta
-    mock_post.assert_not_called()
 
 
-@patch("features.strava.requests.post")
-def test_exchange_token_unconfigured_returns_500(mock_post, slack_user_store, monkeypatch):
+@patch("features.strava.save_connection", return_value=True)
+def test_exchange_token_does_not_need_the_bots_strava_secret(mock_save, slack_user_store, monkeypatch):
     monkeypatch.delenv("STRAVA_CLIENT_ID", raising=False)
     monkeypatch.delenv("STRAVA_CLIENT_SECRET", raising=False)
+    state = issue_strava_oauth_state(7)
 
-    response = strava_exchange_token(_callback_request({"state": "7.token", "code": "c"}))
+    response = strava_exchange_token(_callback_request({"state": state, "code": "auth-code"}))
 
-    assert response.status_code == 500
-    mock_post.assert_not_called()
+    assert response.status_code == 200
+    mock_save.assert_called_once_with(42, "auth-code")
 
 
 @patch("features.strava.DbManager")
@@ -644,31 +605,12 @@ def test_activity_lookup_never_falls_back_to_legacy_metadata():
     get.assert_not_called()
 
 
-@pytest.mark.parametrize("configured", [True, False])
-def test_refresh_request_uses_stored_token_and_bounded_provider_wait(monkeypatch, configured):
+def test_refresh_asks_the_api_for_an_access_token():
     from features.strava import check_and_refresh_strava_token
 
-    for name in ("STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET"):
-        if configured:
-            monkeypatch.setenv(name, "synthetic-config")
-        else:
-            monkeypatch.delenv(name, raising=False)
-    bundle = {"access_token": "synthetic-access", "refresh_token": "synthetic-rotated", "expires_at": 200}
-    with (
-        patch("features.strava.get_access_token", side_effect=lambda uid, refresh: refresh("synthetic-refresh")),
-        patch("features.strava.requests.post") as post,
-    ):
-        post.return_value.json.return_value = bundle
-        if configured:
-            assert check_and_refresh_strava_token(User(id=12)) == bundle
-            assert post.call_args.kwargs["data"]["refresh_token"] == "synthetic-refresh"
-            assert post.call_args.kwargs["data"]["grant_type"] == "refresh_token"
-            assert post.call_args.kwargs["timeout"] == 10
-            post.return_value.raise_for_status.assert_called_once()
-        else:
-            with pytest.raises(ValueError, match="Strava application credentials are not configured"):
-                check_and_refresh_strava_token(User(id=12))
-            post.assert_not_called()
+    with patch("features.strava.get_access_token", return_value="synthetic-access") as token:
+        assert check_and_refresh_strava_token(User(id=12)) == "synthetic-access"
+    token.assert_called_once_with(12)
 
 
 @pytest.mark.parametrize("operation", ["update_strava_activity", "get_strava_activity"])

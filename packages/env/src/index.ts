@@ -25,6 +25,10 @@ export const env = createEnv({
     TEST_DATABASE_URL: z.string().min(1).optional(),
     API_KEY: z.string().min(1),
     SUPER_ADMIN_API_KEY: z.string().min(1).optional(),
+    // Strava OAuth client used only by the credential endpoints. Unset, those
+    // endpoints fail closed. The client id is also in the bot's authorize URL.
+    STRAVA_CLIENT_ID: z.string().min(1).optional(),
+    STRAVA_CLIENT_SECRET: z.string().min(1).optional(),
     NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED: z.string().optional(),
     GCS_EMULATOR_HOST: z.string().optional(),
     // Comma-separated auth server origins whose JWTs packages/api accepts.

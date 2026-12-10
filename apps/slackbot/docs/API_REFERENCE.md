@@ -48,6 +48,15 @@ request, and reads its configuration from the environment:
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
 
+Strava connections are
+[`POST /v1/strava/connection`](../../../packages/api/src/router/strava.ts) and
+`GET /v1/strava/access-token/{userId}` in that same router. The bot calls them
+with its own key and no acting user. The key needs `strava_credentials` on F3
+Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
+the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
+authorize URL. Those two calls wait 20 seconds so they outlast the API's
+Strava request. Other calls keep `F3_API_TIMEOUT_SECONDS`.
+
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
 returning error responses. Catch `F3ApiNotFoundError` where a missing record

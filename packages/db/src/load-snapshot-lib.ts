@@ -429,12 +429,22 @@ export interface Seeders {
     regionIds: Record<string, number>,
   ) => Promise<{
     adminUserId: number;
-    roleIds: { adminId: number; editorId: number; actForUsersId: number };
+    roleIds: {
+      adminId: number;
+      editorId: number;
+      actForUsersId: number;
+      stravaCredentialsId: number;
+    };
   }>;
   seedApiKeys: (
     adminUserId: number,
     nationId: number,
-    roleIds: { adminId: number; editorId: number; actForUsersId: number },
+    roleIds: {
+      adminId: number;
+      editorId: number;
+      actForUsersId: number;
+      stravaCredentialsId: number;
+    },
     regionIds: Record<string, number>,
   ) => Promise<string[]>;
   seedOAuthClients: () => Promise<void>;

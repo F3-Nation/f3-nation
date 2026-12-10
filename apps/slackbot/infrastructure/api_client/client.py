@@ -70,8 +70,15 @@ class F3ApiClient:
     # Public verb methods
     # ------------------------------------------------------------------
 
-    def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        return self._request("get", path, params=params)
+    def get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> Any:
+        """``timeout_seconds`` replaces the client's timeout for an endpoint known to
+        take longer, when it is the longer of the two."""
+        return self._request("get", path, params=params, timeout_seconds=timeout_seconds)
 
     def post(
         self,
