@@ -80,10 +80,11 @@ region decides whether PAX from other regions may take its Qs this way.
 - **AC-7** — GIVEN AOs and locations are selected, from any regions WHEN the
   schedule is queried THEN it lists only events at one of the selected AOs or
   locations. An AO, location or event-type selection whose region has left the
-  scope is dropped.
+  scope, or that the filter no longer offers (an inactive AO or location, a
+  deleted event type), is dropped.
 - **AC-8** — GIVEN regions are in scope WHEN the event-type filter renders
-  THEN it offers the event types of every region in scope and the
-  nation-wide types.
+  THEN it offers the active event types of every region in scope and the
+  active nation-wide types; a deleted (inactive) type is not offered.
 - **AC-9** — GIVEN "Show only my events" is selected WHEN the schedule is
   queried THEN it lists the member's upcoming HCs and Qs in every region,
   whatever regions are selected, except other regions' private events; the
