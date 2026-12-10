@@ -34,6 +34,8 @@ function client(name: string, marker: string | null) {
   });
   const db = {
     execute,
+    transaction: (fn: (tx: { execute: typeof execute }) => Promise<void>) =>
+      fn({ execute }),
     select: () => ({ from: () => Promise.resolve([]) }),
   } as unknown as AppDb;
   return { db, statements };

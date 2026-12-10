@@ -45,7 +45,9 @@ gcloud run jobs execute f3-staging-refresh --project f3data --region us-central1
    `public_history` schemas with a read-only login. History table data is
    excluded; the audit helpers and empty history tables keep source triggers
    usable in the copy. Never `codex`, `regionpages` or `temp`: they hold PII
-   nothing here classifies.
+   nothing here classifies. `obfuscate-db`'s coverage checks skip `codex`, so
+   drop that schema from any copy you scrub by hand: its submitter names,
+   emails and submission data would otherwise stay in place.
 3. Restores the dump into a throwaway Postgres inside the job's container and
    deletes the dump. Raw prod data never leaves that container.
 4. Obfuscates the copy (`obfuscate-db`), then runs the verification suite
@@ -727,8 +729,9 @@ grants, overriding default privileges.
 The coverage gate covers every table, partitioned table and materialized view
 in every non-system schema (not just `public` and `auth`), so a new schema
 stops the run until it's classified here. Excluded: `drizzle` (migration
-bookkeeping) and the `refresh_keep*` holding schemas the staging scripts
-create.
+bookkeeping), the `refresh_keep*` holding schemas the staging scripts create,
+and `codex` (never copied by staging refresh; drop it before any manual
+scrub).
 
 ### `auth` schema (OAuth/OIDC provider, apps/auth)
 

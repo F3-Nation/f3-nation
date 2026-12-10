@@ -151,6 +151,7 @@ catalog:
   vitest-canvas-mock: ^1.2.0
   zod: ^4.6.7
   zustand: ^5.1.0
+  "@electric-sql/pglite": ^0.5.11
 # Key peer-dependent packages by their peers' versions only, not by each peer's
 # own peer subtree. Without this, a difference deep in a peer chain (such as
 # which supports-color debug resolves under next's @babel/core) forks next-auth

@@ -35,13 +35,17 @@ export const COLUMN_SNAPSHOT_PATH = fileURLToPath(
 // migration 0028 and was caught this way). Excluded: drizzle's migration
 // bookkeeping and the refresh_keep* holding schemas that staging-api-keys.ts
 // / staging-slack.ts create on staging (the verify harness plays staging too,
-// so they exist there during the run).
+// so they exist there during the run). `codex` is excluded because migration
+// 0045 creates it on every migrated database, but its submitter PII
+// (user_submissions name and email) is unclassified and staging-refresh.ts's
+// DUMP_SCHEMAS never copies it: adding codex there requires removing it here.
 export const COVERAGE_EXCLUDED_SCHEMAS = [
   "pg_catalog",
   "information_schema",
   "drizzle",
   "refresh_keep",
   "refresh_keep_slack",
+  "codex",
 ];
 
 function splitSnapshot(text: string): { header: string[]; entries: string[] } {
