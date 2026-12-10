@@ -64,7 +64,7 @@ def test_missing_backblasts_lists_only_leader_slack_ids(db):
 
 
 def test_missing_backblasts_leaves_out_closed_events(db):
-    """A closed event has no backblast to chase, so it isn't listed and its Q can't be notified (#1888)."""
+    """A closed event has no backblast to chase, so it isn't listed and its Q can't be notified."""
     seed_event(db, start_date=date.today() - timedelta(days=1))
     seed_event(db, start_date=date.today() - timedelta(days=2), event_id=101, series_exception=Series_Exception.closed)
     seed_event(

@@ -1,6 +1,5 @@
 import copy
 import json
-import logging
 import os
 import time
 from collections import defaultdict
@@ -442,16 +441,19 @@ def handle_missing_backblasts_overflow(
             EventInstance, event_instance_id, joinedloads=[EventInstance.org, EventInstance.event_types]
         )
         if event_record.series_exception == Series_Exception.closed:
-            # Closed after this list was drawn: there's no backblast to chase (#1888).
+            # Closed after this list was drawn: there's no backblast to chase.
             # Tell the admin and redraw without the row. A silent redraw looks like Notify Q did nothing.
-            log_error_event(
-                logger,
-                "slack.missing_backblasts.notify_skipped_closed",
-                RuntimeError("closed"),
-                level=logging.WARNING,
-                event_id=event_instance_id,
-                team_id=region_record.team_id,
-                org_id=event_record.org_id,
+            logger.warning(
+                f"slack.missing_backblasts.notify_skipped_closed event_id={event_instance_id} "
+                f"team_id={region_record.team_id} org_id={event_record.org_id}",
+                extra={
+                    "json_fields": {
+                        "event": "slack.missing_backblasts.notify_skipped_closed",
+                        "event_id": event_instance_id,
+                        "team_id": region_record.team_id,
+                        "org_id": event_record.org_id,
+                    }
+                },
             )
             closed_notice = "That event was closed, so no reminder was sent."
             # Shown in the modal only when the DM can't carry it.

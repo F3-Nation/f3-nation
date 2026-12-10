@@ -163,7 +163,7 @@ def test_missing_backblast_notify_q_messages_only_the_leaders(db, region_record,
 
 
 def test_missing_backblasts_modal_leaves_out_a_closed_event(db, region_record):
-    """#1888: a closed event has no backblast, so the list offers no row (and no Notify Q) for it."""
+    """A closed event has no backblast, so the list offers no row (and no Notify Q) for it."""
     seed_event(db, start_date=date.today() - timedelta(days=1))
     seed_event(db, start_date=date.today() - timedelta(days=2), event_id=101, series_exception=Series_Exception.closed)
     client = MagicMock()
@@ -203,7 +203,7 @@ def test_missing_backblast_notify_q_does_not_message_the_q_of_an_event_closed_si
     client.chat_postMessage.assert_called_once()
     assert client.chat_postMessage.call_args.kwargs["channel"] == SLACK_IDS[PAX_USER]
     assert "closed" in client.chat_postMessage.call_args.kwargs["text"].lower()
-    logged = logger.log.call_args.args[2]
+    logged = logger.warning.call_args.args[0]
     assert "slack.missing_backblasts.notify_skipped_closed" in logged
     assert "event_id=100" in logged
     redraw.assert_called_once()

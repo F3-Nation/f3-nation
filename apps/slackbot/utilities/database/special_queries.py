@@ -699,7 +699,7 @@ def missing_backblasts_query(
     with get_session() as session:
         filters = [
             EventInstance.is_active,
-            # A closed event has no backblast to chase (#1888). NULL means "not an exception".
+            # A closed event has no backblast to chase. NULL means "not an exception".
             or_(
                 EventInstance.series_exception.is_(None),
                 EventInstance.series_exception != Series_Exception.closed,
