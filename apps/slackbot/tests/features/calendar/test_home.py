@@ -3,21 +3,31 @@ import json
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 import pytest
-from f3_data_models.models import Attendance_Type, EventType, Location, Org, Org_Type, Series_Exception
+from f3_data_models.models import (
+    Attendance,
+    Attendance_Type,
+    EventType,
+    Location,
+    Org,
+    Org_Type,
+    Series_Exception,
+)
 from slack_sdk.errors import SlackApiError
 
-from features.calendar import home
+from application.attendance import AttendanceData
+from features.calendar import home, other_region_preblast
 from features.calendar.home import (
     HOME_PAGE_SIZE,
     SLACK_MODAL_BLOCK_LIMIT,
     _append_calendar_event_group,
     build_home_form,
 )
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.slack import actions, orm
 
 
@@ -52,14 +62,112 @@ def test_assign_q_does_not_delete_existing_attendance_for_unlinked_selection(mon
             coq_field: {"type": "multi_users_select", "selected_users": ["U_HIDDEN"]}
         }
     client.users_info.side_effect = lambda user: {"user": {"id": user, "profile": {}}}
-    with patch.object(home, "DbManager") as database:
-        database.find_records.return_value = [SimpleNamespace(id=9, user_id=42, attendance_type=Attendance_Type.q)]
-        with pytest.raises(helper_functions.UnlinkedSlackIdentityError):
-            home.handle_assign_q_form(body, client, MagicMock(), {}, SimpleNamespace(team_id="T_TEST", org_id=1))
-        database.delete_records.assert_not_called()
-        database.create_record.assert_not_called()
-        database.update_record.assert_not_called()
+    with pytest.raises(helper_functions.UnlinkedSlackIdentityError):
+        home.handle_assign_q_form(body, client, MagicMock(), {}, SimpleNamespace(team_id="T_TEST", org_id=1))
+    assert _attendance_writes() == []
     client.chat_postMessage.assert_not_called()
+
+
+USER_IDS = {"U_ACTOR": 41, "U_Q": 42, "U_CO_Q": 43, "U_CO_Q_2": 44}
+
+
+def _assign_q_body(q: list[str], co_qs: list[str]) -> dict:
+    """The Assign Q form's submission, as Slack sends it."""
+    q_field, co_q_field = actions.CALENDAR_HOME_ASSIGN_Q_USER, actions.CALENDAR_HOME_ASSIGN_Q_CO_QS
+    metadata = {
+        "event_instance_id": 7,
+        "update_view_id": "V_HOME",
+        "event_instance_name": "The Forge",
+        "event_instance_date": "Monday, September 07",
+    }
+    return {
+        "type": "view_submission",
+        "user": {"id": "U_ACTOR"},
+        "view": {
+            "id": "V_ASSIGN",
+            "callback_id": actions.HOME_ASSIGN_Q_CALLBACK_ID,
+            "private_metadata": json.dumps(metadata),
+            "blocks": [],
+            "state": {
+                "values": {
+                    q_field: {q_field: {"type": "multi_users_select", "selected_users": q}},
+                    co_q_field: {co_q_field: {"type": "multi_users_select", "selected_users": co_qs}},
+                }
+            },
+        },
+    }
+
+
+@pytest.fixture
+def assign_q(monkeypatch):
+    monkeypatch.setattr(home, "get_user", lambda slack_id, *_a, **_k: SimpleNamespace(user_id=USER_IDS[slack_id]))
+    monkeypatch.setattr(home, "build_home_form", MagicMock())
+    monkeypatch.setattr(home, "send_error_response", MagicMock())
+    database = MagicMock()
+    monkeypatch.setattr(home, "DbManager", database)
+    return database
+
+
+@pytest.mark.parametrize(
+    ("q", "co_qs", "expected"),
+    [
+        (["U_Q"], ["U_CO_Q", "U_CO_Q_2"], (42, [43, 44])),
+        ([], ["U_CO_Q"], (None, [43])),
+        ([], [], (None, [])),
+        # A user picked as both Q and Co-Q is the Q.
+        (["U_Q"], ["U_Q", "U_CO_Q"], (42, [43])),
+    ],
+)
+def test_assign_q_saves_the_q_and_co_qs_in_one_api_call(assign_q, q, co_qs, expected):
+    client = MagicMock()
+
+    home.handle_assign_q_form(_assign_q_body(q, co_qs), client, MagicMock(), {}, SimpleNamespace(team_id="T", org_id=1))
+
+    home._build_attendance_service.return_value.assign_qs.assert_called_once_with(7, *expected)
+    assert _attendance_writes() == ["assign_qs"]
+    assert not [c for c in assign_q.mock_calls if c[0] in ("create_record", "update_record", "delete_records")]
+    assert home.build_home_form.call_args.kwargs["update_view_id"] == "V_HOME"
+
+
+def test_assign_q_tells_the_picked_users_after_saving(assign_q):
+    client = MagicMock()
+
+    home.handle_assign_q_form(
+        _assign_q_body(["U_Q"], ["U_CO_Q", "U_ACTOR"]), client, MagicMock(), {}, SimpleNamespace(team_id="T", org_id=1)
+    )
+
+    # The admin who picked themself isn't messaged.
+    assert [c.kwargs["channel"] for c in client.chat_postMessage.call_args_list] == ["U_Q", "U_CO_Q"]
+    assert "assigned you to Q The Forge" in client.chat_postMessage.call_args_list[0].kwargs["text"]
+
+
+def test_assign_q_the_api_refuses_because_someone_took_q_asks_the_admin_to_try_again(assign_q):
+    home._build_attendance_service.return_value.assign_qs.side_effect = F3ApiError(
+        409, '{"message":"Someone else took Q while you were assigning it; try again"}'
+    )
+    client = MagicMock()
+    body = _assign_q_body(["U_Q"], ["U_CO_Q"])
+
+    home.handle_assign_q_form(body, client, MagicMock(), {}, SimpleNamespace(team_id="T", org_id=1))
+
+    home.send_error_response.assert_called_once_with(body=body, client=client, error=home.ASSIGN_Q_TAKEN_TEXT)
+    assert "try again" in home.ASSIGN_Q_TAKEN_TEXT
+    client.chat_postMessage.assert_not_called()
+    home.build_home_form.assert_not_called()
+
+
+def test_assign_q_api_failure_reaches_the_admin_and_tells_no_one(assign_q):
+    home._build_attendance_service.return_value.assign_qs.side_effect = F3ApiError(500, "Failed to save attendance")
+    client = MagicMock()
+
+    with pytest.raises(F3ApiError):
+        home.handle_assign_q_form(
+            _assign_q_body(["U_Q"], ["U_CO_Q"]), client, MagicMock(), {}, SimpleNamespace(team_id="T", org_id=1)
+        )
+
+    client.chat_postMessage.assert_not_called()
+    home.build_home_form.assert_not_called()
+    home.send_error_response.assert_not_called()
 
 
 def _calendar_event(
@@ -113,8 +221,12 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
     # No saved Calendar Home view unless a test supplies one.
     monkeypatch.setattr(home, "get_calendar_home_view", lambda _slack_user_pk: None)
-    # Un-HC goes through the F3 API's attendance service.
-    monkeypatch.setattr(home, "_build_attendance_service", MagicMock())
+    # Attendance writes go through the F3 API's attendance service. The event has no planned attendance, and Un-HC
+    # deletes a PAX's record.
+    attendance_service = MagicMock()
+    attendance_service.return_value.get_planned_for_event_instance.return_value = []
+    attendance_service.return_value.remove_hc.return_value = None
+    monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
     monkeypatch.setattr(
@@ -332,12 +444,19 @@ def test_open_q_slot_is_bold_and_take_q_leads_the_menu():
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
 
 
-def test_going_and_q_show_icons_and_offer_un_hc_and_edit_preblast():
+def test_going_and_q_show_icons_and_offer_edit_preblast_without_un_hc():
+    # A Q or Co-Q steps down with Take myself off Q, so the menu offers no Un-HC.
     view, _ = _render([_calendar_event(7, FUTURE, user_attending=True, user_q=True)])
 
     section = _event_blocks(view)[1]
     assert section["text"]["text"].endswith("Q: Chip · 3 HC · :muscle: :white_check_mark:")
-    assert _menu(section) == ["Un-HC", "Edit Preblast"]
+    assert _menu(section) == ["Edit Preblast"]
+
+
+def test_going_as_pax_offers_un_hc():
+    view, _ = _render([_calendar_event(7, FUTURE, user_attending=True)])
+
+    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "View Preblast"]
 
 
 def test_admin_menu_leads_with_hc_then_admin_actions():
@@ -812,16 +931,13 @@ def test_event_menu_hc_and_un_hc(option, expected):
     ):
         home.handle_home_event(body, MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T_TEST", org_id=1))
 
+    database.create_record.assert_not_called()
+    database.delete_records.assert_not_called()
     if expected == "create":
-        attendance = database.create_record.call_args.args[0]
-        assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-        assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
-        database.delete_records.assert_not_called()
+        home._build_attendance_service.return_value.add_hc.assert_called_once_with(7, 42, acting_user_id=42)
     else:
-        # The API removes only the HC role, keeping a Q or Co-Q on the same attendance.
+        # The API client deletes a PAX's record; a Q or Co-Q keeps theirs.
         home._build_attendance_service.return_value.remove_hc.assert_called_once_with(7, 42)
-        database.delete_records.assert_not_called()
-        database.create_record.assert_not_called()
 
 
 def test_internal_calendar_refresh_preserves_legacy_modal_error_suppression():
@@ -902,6 +1018,24 @@ def test_assign_q_form_prefills_the_current_q_and_co_qs():
     assert elements[actions.CALENDAR_HOME_ASSIGN_Q_CO_QS].get("initial_users") == ["U_COQ"]
 
 
+def test_assign_q_form_reads_only_planned_leaders():
+    """Assign Q saves planned attendance, so a backblast's actual Q and Co-Qs must not prefill it."""
+    from features.calendar import home
+
+    event = SimpleNamespace(
+        name="Workout", org=SimpleNamespace(name="AO"), start_date=datetime.date(2026, 9, 30), start_time="0530"
+    )
+    with patch.object(home, "DbManager") as database:
+        database.get.return_value = event
+        database.find_records.return_value = []
+        home.build_assign_q_form(
+            {"trigger_id": "T"}, MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T_TEST"), event_instance_id=7
+        )
+
+    filters = [str(f) for f in database.find_records.call_args.kwargs["filters"]]
+    assert str(Attendance.is_planned) in filters
+
+
 def _home_event_body(action: str) -> dict:
     return {
         "user": {"id": "U_ACTOR"},
@@ -921,24 +1055,102 @@ def _patch_home_event(monkeypatch, home, preblast_info=None):
     monkeypatch.setattr(home, "build_preblast_info", lambda *_a, **_k: info)
 
 
-@pytest.mark.parametrize(
-    ("attendance_type", "inserts_q"),
-    [(Attendance_Type.pax, True), (Attendance_Type.co_q, True), (Attendance_Type.q, False)],
-)
-def test_take_q_adds_q_link_only_when_attendance_is_not_q(monkeypatch, attendance_type, inserts_q):
-    from features.calendar import home
+def _attendance_writes() -> list[str]:
+    """The attendance writes the handler asked the F3 API for."""
+    writes = ("add_hc", "remove_hc", "take_q", "remove_q", "assign_qs")
+    return [name for name, *_ in home._build_attendance_service.return_value.mock_calls if name in writes]
 
+
+def test_take_q_signs_the_user_up_through_the_api(monkeypatch):
     _patch_home_event(monkeypatch, home)
-    attendance = SimpleNamespace(id=9, attendance_type=attendance_type)
-    with patch.object(home, "DbManager") as database:
-        database.find_records.return_value = [attendance]
-        home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    if inserts_q:
-        [created] = [c.args[0] for c in database.create_record.call_args_list]
-        assert (created.attendance_id, created.attendance_type_id) == (9, 2)
-    else:
-        database.create_record.assert_not_called()
+    home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home._build_attendance_service.return_value.take_q.assert_called_once_with(7, 42)
+    assert _attendance_writes() == ["take_q"]
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_the_api_refuses_as_taken_shows_the_taken_notice(monkeypatch):
+    # The pre-check found no other Q, but one was saved before this write.
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    home._build_attendance_service.return_value.take_q.side_effect = F3ApiError(409, "Event already has a Q assigned")
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+    home.build_preblast_info.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["HC", "Un-HC", "Take Q"])
+def test_an_api_failure_reaches_the_user_and_leaves_the_home_tab_as_it_was(monkeypatch, action):
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    service = home._build_attendance_service.return_value
+    for write in (service.add_hc, service.remove_hc, service.take_q):
+        write.side_effect = F3ApiError(500, "Failed to save attendance")
+    client = MagicMock()
+
+    with pytest.raises(F3ApiError):
+        home.handle_home_event(_home_event_body(action), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    client.views_push.assert_not_called()
+    home.build_home_form.assert_not_called()
+    home.build_preblast_info.assert_not_called()
+
+
+def test_hc_signs_the_user_up_as_themself(monkeypatch):
+    _patch_home_event(monkeypatch, home)
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home._build_attendance_service.return_value.add_hc.assert_called_once_with(7, 42, acting_user_id=42)
+    home.build_home_form.assert_called_once()
+
+
+@pytest.mark.parametrize("attendance_type", [Attendance_Type.pax, Attendance_Type.q, Attendance_Type.co_q])
+def test_a_repeat_hc_writes_redraws_and_announces_nothing(monkeypatch, attendance_type):
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock())
+    home._build_attendance_service.return_value.get_planned_for_event_instance.return_value = [
+        AttendanceData(id=9, event_instance_id=7, user_id=42, attendance_type=attendance_type)
+    ]
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home._build_attendance_service.return_value.get_planned_for_event_instance.assert_called_once_with(7)
+    assert _attendance_writes() == []
+    home.build_home_form.assert_not_called()
+    home.build_preblast_info.assert_not_called()
+
+
+def _hc_saved_but_its_response_lost() -> None:
+    """The HC write fails as a network error, but the API saved it: the follow-up read finds the record."""
+    service = home._build_attendance_service.return_value
+    saved = AttendanceData(id=9, event_instance_id=7, user_id=42, attendance_type=Attendance_Type.pax)
+    service.get_planned_for_event_instance.side_effect = [[], [saved]]
+    service.add_hc.side_effect = F3ApiError(0, "Network error calling F3 API POST /v1/attendance")
+
+
+def test_an_hc_saved_despite_a_lost_response_refreshes_the_home_tab_and_preblast(monkeypatch):
+    preblast_info = SimpleNamespace(
+        event_record=SimpleNamespace(preblast_ts="1700000000.000100", meta={}),
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
+        preblast_blocks=[],
+    )
+    _patch_home_event(monkeypatch, home, preblast_info)
+    _hc_saved_but_its_response_lost()
+    client = MagicMock()
+    with patch.object(home, "DbManager"):
+        home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert _attendance_writes() == ["add_hc"]
+    home.build_home_form.assert_called_once()
+    assert client.chat_update.call_args.kwargs["ts"] == "1700000000.000100"
+    assert home.post_hc_thread_reply.call_args.kwargs["is_hc"] is True
 
 
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
@@ -1111,12 +1323,12 @@ def test_selecting_the_home_region_in_the_search_adds_nothing():
     assert "more region" not in _summary(view)
 
 
-def test_q_of_another_regions_event_is_offered_edit_preblast():
+def test_q_of_another_regions_event_is_offered_edit_preblast_without_un_hc():
     view, _ = _render(
         [_calendar_event(7, FUTURE, user_attending=True, user_q=True, region_id=200)], admin=True, regions=[BROOK]
     )
 
-    assert _menu(_event_blocks(view)[1]) == ["Un-HC", "Edit Preblast"]
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
 
 
 @pytest.mark.parametrize(
@@ -1391,6 +1603,7 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
     monkeypatch.setattr(home, "build_home_form", MagicMock())
     monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
@@ -1406,6 +1619,8 @@ def brook_event(monkeypatch):
     state.database.get.return_value = SimpleNamespace(f3_name="Pickle <!here>")
     state.database.find_records.return_value = []
     monkeypatch.setattr(home, "DbManager", state.database)
+    # Naming PAX across workspaces reads the same database.
+    monkeypatch.setattr(other_region_preblast, "DbManager", state.database)
     return state
 
 
@@ -1415,9 +1630,7 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
 
     home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, region_record)
 
-    attendance = brook_event.database.create_record.call_args.args[0]
-    assert (attendance.event_instance_id, attendance.user_id, attendance.is_planned) == (7, 42, True)
-    assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [1]
+    home._build_attendance_service.return_value.add_hc.assert_called_once_with(7, 42, acting_user_id=42)
     home.build_home_form.assert_called_once()
     # The preblast is rebuilt for Brook's workspace without looking the viewer up there.
     args = brook_event.build_preblast_info.call_args.args
@@ -1435,6 +1648,29 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
         "U_ACTOR",
     )
     assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
+
+
+def test_an_hc_on_another_regions_event_saved_despite_a_lost_response_updates_its_preblast(brook_event):
+    _hc_saved_but_its_response_lost()
+
+    home.handle_home_event(
+        _home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST")
+    )
+
+    home.build_home_form.assert_called_once()
+    brook_event.target_client.chat_update.assert_called_once()
+    assert home.post_hc_thread_reply.call_args.kwargs["is_hc"] is True
+
+
+def test_un_hc_by_a_leader_of_another_regions_event_changes_and_announces_nothing(brook_event):
+    # The API client keeps a Q's or Co-Q's record and returns it.
+    home._build_attendance_service.return_value.remove_hc.return_value = SimpleNamespace(id=1)
+
+    home.handle_home_event(_home_event_body("Un-HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    home.build_home_form.assert_called_once()
 
 
 def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_workspace(brook_event):
@@ -1456,6 +1692,7 @@ def test_admin_actions_on_another_regions_event_are_refused(brook_event, action)
 
     home.handle_home_event(_home_event_body(action), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
+    assert _attendance_writes() == []
     brook_event.database.create_record.assert_not_called()
     brook_event.database.update_record.assert_not_called()
     brook_event.database.delete_records.assert_not_called()
@@ -1470,7 +1707,7 @@ def test_take_q_on_another_regions_event_is_refused_when_that_region_turned_it_o
 
     home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
     brook_event.target_client.chat_update.assert_not_called()
     notice = client.views_push.call_args.kwargs["view"]
     assert "in its own Slack" in json.dumps(notice["blocks"])
@@ -1487,7 +1724,7 @@ def test_take_q_on_another_regions_event_follows_the_saved_setting_over_this_ins
 
     home.handle_home_event(_home_event_body("Take Q"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
     assert "event instance 7" in logger.warning.call_args.args[0]
 
 
@@ -1499,7 +1736,7 @@ def test_actions_on_another_regions_private_or_inactive_event_are_refused(brook_
 
     home.handle_home_event(_home_event_body(action), client, logger, {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
     brook_event.build_preblast_info.assert_not_called()
     client.views_push.assert_not_called()
     # Redrawn, so the stale row disappears.
@@ -1515,7 +1752,7 @@ def test_event_closed_on_another_regions_event_does_nothing_quietly(brook_event)
     home.handle_home_event(_home_event_body("Event Closed"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
 
     logger.warning.assert_not_called()
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
 
 
 def test_hc_on_another_regions_event_is_kept_when_that_workspace_rejects_the_update(brook_event):
@@ -1525,8 +1762,7 @@ def test_hc_on_another_regions_event_is_kept_when_that_workspace_rejects_the_upd
 
     home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
 
-    attendance = brook_event.database.create_record.call_args.args[0]
-    assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
+    home._build_attendance_service.return_value.add_hc.assert_called_once_with(7, 42, acting_user_id=42)
     home.build_home_form.assert_called_once()
     assert "event instance 7 in the workspace of region 200" in logger.error.call_args.args[0]
 
@@ -1537,8 +1773,21 @@ def test_take_q_on_another_regions_event_already_taken_by_someone_else_is_refuse
 
     home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
     brook_event.target_client.chat_update.assert_not_called()
+    assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+    home.build_home_form.assert_called_once()
+
+
+def test_take_q_on_another_regions_event_refused_by_the_one_planned_q_index_is_refused(brook_event):
+    # The pre-check found no other Q, but one was saved before this write.
+    home._build_attendance_service.return_value.take_q.side_effect = F3ApiError(409, "Event already has a Q assigned")
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    brook_event.target_client.chat_update.assert_not_called()
+    brook_event.build_preblast_info.assert_not_called()
     assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
     home.build_home_form.assert_called_once()
 
@@ -1549,7 +1798,7 @@ def test_hc_on_another_regions_event_posts_no_copy_when_its_preblast_cant_be_upd
 
     home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_called_once()
+    home._build_attendance_service.return_value.add_hc.assert_called_once()
     brook_event.target_client.chat_postMessage.assert_not_called()
     home.post_hc_thread_reply.assert_not_called()
     assert logger.error.call_args.args[0] == (
@@ -1644,7 +1893,7 @@ def test_take_q_on_this_regions_event_already_taken_by_someone_else_is_refused(b
 
     home.handle_home_event(_home_event_body("Take Q"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
     assert "already taken" in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
     home.build_home_form.assert_called_once()
 
@@ -1652,15 +1901,26 @@ def test_take_q_on_this_regions_event_already_taken_by_someone_else_is_refused(b
 def test_take_q_on_another_regions_event_signs_the_user_up_as_q(brook_event):
     home.handle_home_event(_home_event_body("Take Q"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    attendance = brook_event.database.create_record.call_args.args[0]
-    assert (attendance.event_instance_id, attendance.user_id) == (7, 42)
-    assert [t.attendance_type_id for t in attendance.attendance_x_attendance_types] == [2]
+    home._build_attendance_service.return_value.take_q.assert_called_once_with(7, 42)
     assert brook_event.target_client.chat_update.call_args.kwargs["channel"] == "C_T_200"
     home.post_hc_thread_reply.assert_not_called()
 
 
-@pytest.mark.parametrize("action", ["View Preblast", "Edit Preblast"])
-def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event, action):
+def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event):
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Preblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    assert _attendance_writes() == []
+
+
+def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(brook_event):
+    action = "View Preblast"
     client = MagicMock()
     client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
     region_record = SimpleNamespace(org_id=1, team_id="T_TEST", preblast_moleskin_template={"home": "template"})
@@ -1680,10 +1940,9 @@ def test_another_regions_preblast_opens_read_only_with_the_viewers_mentions(broo
     assert update["view_id"] == "V_PREBLAST"
     view = update["view"]
     assert view["blocks"][0] == PREBLAST_SUMMARY
-    note = json.dumps(view["blocks"][-1])
-    assert ("edit" in note) is (action == "Edit Preblast")
+    assert "another region" in json.dumps(view["blocks"][-1])
     assert "submit" not in view
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
 
 
 def test_another_regions_preblast_shows_its_mentions_and_channel_links_as_text(brook_event):
@@ -1758,7 +2017,7 @@ def test_hc_on_an_event_in_a_region_not_on_slack_only_records_the_hc(brook_event
 
     home.handle_home_event(_home_event_body("HC"), MagicMock(), logger, {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_called_once()
+    home._build_attendance_service.return_value.add_hc.assert_called_once()
     brook_event.build_preblast_info.assert_not_called()
     logger.error.assert_not_called()
 
@@ -1769,7 +2028,7 @@ def test_action_on_a_missing_event_does_nothing(brook_event, monkeypatch):
 
     home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
 
-    brook_event.database.create_record.assert_not_called()
+    assert _attendance_writes() == []
     # Redrawn, so the stale row disappears.
     home.build_home_form.assert_called_once()
 
@@ -2130,3 +2389,154 @@ def test_a_failed_saved_view_write_logs_the_row_id_but_not_the_error_text():
     assert home._write_saved_view(MagicMock(side_effect=DB_ERROR), SLACK_USER_PK, logger, SAVED_VIEW) is False
 
     _assert_logs_only_the_row_id(logger)
+
+
+def test_a_settings_lookup_that_fails_after_an_action_is_logged_not_raised(brook_event, monkeypatch):
+    def fail(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(home, "get_target_settings", fail)
+    logger = MagicMock()
+
+    home.update_other_region_preblast_post(logger, {}, 7, 200, "U_ACTOR", 42, None)
+
+    assert "event instance 7" in logger.error.call_args.args[0]
+    brook_event.target_client.chat_update.assert_not_called()
+
+
+def _open_calendar_images(
+    monkeypatch, image_names, special_events="1. *Convergence* - Saturday, June 06 - 0600 @ Home AO\n"
+):
+    """Open Calendar Images for a region with these week images, all reachable; return the Slack client."""
+    region_record = SimpleNamespace(
+        org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_config_special_days_out=None, **image_names
+    )
+    client = MagicMock()
+    client.views_push.return_value = {"view": {"id": "V_IMAGES"}}
+
+    def lookup(_settings):
+        # Slack's trigger is spent first, so a slow lookup can't expire it.
+        client.views_push.assert_called_once()
+        return special_events
+
+    text_lookup = MagicMock(side_effect=lookup)
+    monkeypatch.setattr(home, "special_events_text", text_lookup)
+    monkeypatch.setattr(home.requests, "head", lambda *_a, **_k: SimpleNamespace(status_code=200))
+    monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
+    monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
+
+    home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, MagicMock(), {}, region_record)
+
+    text_lookup.assert_called_once()
+    assert text_lookup.call_args.args[0]["org_id"] == 1
+    return client
+
+
+def _calendar_images_view(monkeypatch, image_names, **kwargs):
+    """The Calendar Images view as the reader ends up seeing it."""
+    client = _open_calendar_images(monkeypatch, image_names, **kwargs)
+    if client.views_update.called:
+        assert client.views_update.call_args.kwargs["view_id"] == "V_IMAGES"
+        return client.views_update.call_args.kwargs["view"]
+    return client.views_push.call_args.kwargs["view"]
+
+
+def _action_ids(view):
+    return [element["action_id"] for b in view["blocks"] if b["type"] == "actions" for element in b["elements"]]
+
+
+def test_calendar_images_show_the_channel_posts_special_events_and_nearby_button(monkeypatch):
+    view = _calendar_images_view(monkeypatch, {"calendar_image_current": "1-current.png"})
+
+    assert [b["type"] for b in view["blocks"]] == ["image", "actions", "header", "section"]
+    assert view["blocks"][0]["image_url"] == "https://images.example/1-current.png"
+    assert _action_ids(view) == [actions.NEARBY_EVENTS_OPEN]
+    assert actions.OPEN_CALENDAR_BUTTON not in json.dumps(view)
+    assert view["blocks"][2]["text"]["text"] == ":tada: Special Events:"
+    assert "*Convergence*" in view["blocks"][3]["text"]["text"]
+
+
+def test_calendar_images_open_before_the_special_events_are_looked_up(monkeypatch):
+    client = _open_calendar_images(monkeypatch, {"calendar_image_current": "1-current.png"})
+
+    # The trigger is used before the lookup, which can be slow; the events follow in an update.
+    pushed = client.views_push.call_args.kwargs
+    assert pushed["trigger_id"] == "TRIGGER"
+    assert [b["type"] for b in pushed["view"]["blocks"]] == ["image", "actions"]
+
+
+def test_calendar_images_without_images_still_offer_special_events(monkeypatch):
+    view = _calendar_images_view(monkeypatch, {})
+
+    assert "No calendar images available" in view["blocks"][0]["text"]["text"]
+    assert _action_ids(view) == [actions.NEARBY_EVENTS_OPEN]
+    assert "*Convergence*" in view["blocks"][-1]["text"]["text"]
+
+
+def test_calendar_images_leave_out_an_empty_special_events_list(monkeypatch):
+    client = _open_calendar_images(monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="")
+
+    assert [b["type"] for b in client.views_push.call_args.kwargs["view"]["blocks"]] == ["image", "actions"]
+    client.views_update.assert_not_called()
+
+
+def test_a_long_special_events_list_is_split_into_sections_slack_accepts(monkeypatch):
+    lines = [f"{i}. *{'Convergence ' * 30}* - <slack://channel?team=T&id=C&ts=1.0|Click here>\n" for i in range(1, 11)]
+    view = _calendar_images_view(
+        monkeypatch, {"calendar_image_current": "1-current.png"}, special_events="".join(lines)
+    )
+
+    sections = [b["text"]["text"] for b in view["blocks"][3:]]
+    assert len(sections) > 1
+    assert all(len(text) <= 3000 for text in sections)
+    # Each section ends on a whole line, so no link is cut in two.
+    assert "".join(sections) == "".join(lines)
+
+
+def test_calendar_images_still_open_when_the_special_events_lookup_fails(monkeypatch):
+    def broken_lookup(*_a, **_k):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(home.requests, "head", lambda *_a, **_k: SimpleNamespace(status_code=200))
+    monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
+    monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
+    monkeypatch.setattr(home, "special_events_text", broken_lookup)
+    region_record = SimpleNamespace(
+        org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_image_current="1-current.png"
+    )
+    client = MagicMock()
+    client.views_push.return_value = {"view": {"id": "V_IMAGES"}}
+    logger = MagicMock()
+
+    home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, logger, {}, region_record)
+
+    view = client.views_push.call_args.kwargs["view"]
+    assert [b["type"] for b in view["blocks"]] == ["image", "actions"]
+    client.views_update.assert_not_called()
+    assert (
+        logger.log.call_args.kwargs["extra"]["json_fields"]["event"]
+        == "slack.calendar_images.view_special_events_failed"
+    )
+
+
+def _images_then_failed_update(monkeypatch, slack_error):
+    """Open Calendar Images and have Slack reject the update that adds the special events with `slack_error`."""
+    monkeypatch.setattr(home.requests, "head", lambda *_a, **_k: SimpleNamespace(status_code=200))
+    monkeypatch.setattr(home.storage, "public_url", lambda _bucket, name: f"https://images.example/{name}")
+    monkeypatch.setattr(orm.storage, "is_publicly_reachable", lambda _url: True)
+    monkeypatch.setattr(home, "special_events_text", lambda _settings: "1. *Convergence*\n")
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST", calendar_weeks_shown=1, calendar_image_current="1.png")
+    client = MagicMock()
+    client.views_push.return_value = {"view": {"id": "V_IMAGES"}}
+    client.views_update.side_effect = SlackApiError("update failed", {"ok": False, "error": slack_error})
+    home.build_calendar_image_form({"trigger_id": "TRIGGER"}, client, MagicMock(), {}, region_record)
+
+
+def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch):
+    with pytest.raises(SlackApiError):
+        _images_then_failed_update(monkeypatch, "invalid_blocks")
+
+
+def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(monkeypatch):
+    # The reader closed the view before the update reached it.
+    _images_then_failed_update(monkeypatch, "not_found")

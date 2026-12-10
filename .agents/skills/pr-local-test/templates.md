@@ -38,9 +38,10 @@ Tell me when that's done and I'll check again.
 > Your GitHub login can't comment on this repo. I'll draft the feedback for you to paste.
 
 > 🛡️ **Safety check** _(only if gated)_
-> This PR comes from <outside the team / a fork>. Running it will <install N new packages /
-> run a new setup script / contact <host>>, with your Google Maps key in its settings.
-> Reply **"go, run it"** to allow that. Anything else and I'll clean up without running it.
+> This PR needs a safety check because <it comes from another repository / GitHub reports an
+> outside author / I couldn't verify the author's association>. <What changes what runs at
+> install or start: N new packages / a new setup script / contacts <host> / nothing beyond the
+> app changes.> If you have a Google Maps key set, setup copies it into the sandbox's settings.
 
 **What changed:** <1–2 sentences a volunteer would follow.>
 **Parts of F3 affected:** <Map · Admin · Sign-in · …>
@@ -56,8 +57,7 @@ Tell me when that's done and I'll check again.
 **Sandbox:** its own copy of the code, database, and ports (<first port>–<last port>), so your own work keeps running. <"Removed when we're done." / "Kept running afterwards, as you asked.">
 **Other test runs on this machine:** <only if any: "N running" / "N left over from closed sessions; say 'clean up pr-local-test' to remove them">
 
-<Not gated:> Starting now. Say **stop** at any time.
-<Gated:> Waiting for **"go, run it"**.
+Starting now. Say **stop** at any time.
 ```
 
 ## Results
@@ -87,7 +87,7 @@ Tell me when that's done and I'll check again.
 These stay out of the PR review. Each one is either already tracked or gets a new issue.
 
 - **<plain description>.** Already tracked in #<n>.
-- **<plain description>.** New issue drafted: "<title>"
+- **<plain description>.** <New issue filed: #<n> "<title>" / Drafted, not filed: <reason> / Possible security issue: not filed publicly; report it through GitHub's private vulnerability reporting>
 
 ### 🙋 Your turn _(only if 🙋 checks exist)_
 
@@ -98,18 +98,18 @@ The apps are still running. Please:
 
 ### 🧹 Sandbox
 
-<"Removed: test apps stopped, test database deleted, code copy and ports released. Only the drafts below remain, until you answer." / "Still running, as you asked: Map <url> · Admin <url> · … Say **update** after new commits to re-test, or **done** to remove it.">
+<"Removed: test apps stopped, test database deleted, code copy and ports released." / "Still running, as you asked: Map <url> · Admin <url> · … Say **update** after new commits to re-test, or **done** to remove it.">
 
-### 💬 Proposed GitHub changes for PR #<N> (nothing has been posted yet)
+### 💬 GitHub feedback for PR #<N> _(final results only; leave it out while 🙋 checks wait)_
 
-**PR summary comment:** <2–4 line preview>
+**Review:** <"Posted: <link>" / "Not posted: <draft-only / can't post from this machine / the PR changed since the test / held, as you asked>; the full draft is at the end"> · <2–4 line preview of the summary>
 **Line comments (<count>):**
 
 - <plain one-liner> → `<path>:<line>`
 
-**New issues to file (<count>)** _(only if any)_:
+**New issues (<count>)** _(only if any)_:
 
-- "<title>": <one plain line on what it's about>
+- <#<n> / Drafted, not filed: <reason>> "<title>": <one plain line on what it's about>
 
-Reply **post** to publish the review for PR #<N> and file the issues. You can also approve just one ("post the review only", "file the issues only"), tell me what to change, or say **skip** to post nothing.
+<Only for what wasn't posted, its full text, ready to paste: the review summary, each line comment with its `path:line`, and each issue's title and body.>
 ```

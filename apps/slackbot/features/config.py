@@ -117,9 +117,11 @@ def build_config_general_form(
             actions.CONFIG_PREBLAST_MOLESKINE_TEMPLATE: region_record.preblast_moleskin_template
             or constants.DEFAULT_PREBLAST_MOLESKINE_TEMPLATE,
             actions.CONFIG_ENABLE_STRAVA: "enable" if region_record.strava_enabled == 1 else "disable",
+            actions.CONFIG_BACKBLAST_WEATHER: "no" if region_record.backblast_weather_enabled is False else "yes",
             actions.CONFIG_PREBLAST_REMINDER_DAYS: region_record.preblast_reminder_days,
             actions.CONFIG_BACKBLAST_REMINDER_DAYS: region_record.backblast_reminder_days,
-            actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option or "q_only",
+            actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option
+            or constants.AUTOMATED_PREBLAST_Q_ONLY,
             actions.CONFIG_AUTOMATED_PREBLAST_TIME: f"{str(region_record.automated_preblast_hour_cst).zfill(2)}:00"
             if region_record.automated_preblast_hour_cst is not None
             else "12:00",
@@ -299,13 +301,16 @@ def handle_config_general_post(
     region_record.backblast_moleskin_template = safe_get(config_data, actions.CONFIG_BACKBLAST_MOLESKINE_TEMPLATE)
     region_record.preblast_moleskin_template = safe_get(config_data, actions.CONFIG_PREBLAST_MOLESKINE_TEMPLATE)
     region_record.strava_enabled = 1 if safe_get(config_data, actions.CONFIG_ENABLE_STRAVA) == "enable" else 0
+    region_record.backblast_weather_enabled = safe_get(config_data, actions.CONFIG_BACKBLAST_WEATHER) != "no"
     region_record.preblast_reminder_days = safe_convert(
         safe_get(config_data, actions.CONFIG_PREBLAST_REMINDER_DAYS), int
     )
     region_record.backblast_reminder_days = safe_convert(
         safe_get(config_data, actions.CONFIG_BACKBLAST_REMINDER_DAYS), int
     )
-    region_record.automated_preblast_option = safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST) or "q_only"
+    region_record.automated_preblast_option = (
+        safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST) or constants.AUTOMATED_PREBLAST_Q_ONLY
+    )
     region_record.automated_preblast_hour_cst = safe_convert(
         (safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST_TIME) or "12:00").split(":")[0], int
     )

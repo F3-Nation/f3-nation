@@ -13,7 +13,6 @@ from cryptography.fernet import Fernet
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     EventType,
     EventType_x_EventInstance,
@@ -63,8 +62,14 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
+from utilities.weather import capture_weather, feels_like_f, gloom_misery_index, weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
+META_WEATHER = "weather"
+META_GLOOM_MISERY_INDEX = "gloom_misery_index"
+RESERVED_META_KEYS = (META_WEATHER, META_GLOOM_MISERY_INDEX)
+# Slack's maximum length for a section block's text.
+SLACK_SECTION_TEXT_LIMIT = 3000
 
 
 def add_custom_field_blocks(
@@ -570,7 +575,7 @@ def build_backblast_form(
                     event_instance_id=event_instance_id,
                     user_id=f3_user_id,
                     is_planned=True,
-                    attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # assign as Q
+                    attendance_type=Attendance_Type.q,
                 )
             )
         except Exception as e:
@@ -592,7 +597,8 @@ def build_backblast_form(
         attendance_records: List[Attendance] = DbManager.find_records(
             Attendance,
             [Attendance.event_instance_id == event_instance_id, Attendance.is_planned != already_saved],
-            joinedloads="all",
+            # Only the relationships the form reads, so the query joins no other tables.
+            joinedloads=[Attendance.slack_users, Attendance.user],
         )
         attendance_slack_dict = {
             r: next((s.slack_id for s in (r.slack_users or []) if s.slack_team_id == region_record.team_id), None)
@@ -757,7 +763,10 @@ def build_backblast_form(
 
     backblast_form.set_options({actions.BACKBLAST_EVENT_TYPE: event_type_options})
     backblast_form.set_initial_values(initial_backblast_data)
-    backblast_form = add_custom_field_blocks(backblast_form, region_record, initial_values=event_metadata)
+    # The weather keys share meta with custom fields; a field of the same name must not
+    # show the stored record.
+    custom_field_values = {key: value for key, value in event_metadata.items() if key not in RESERVED_META_KEYS}
+    backblast_form = add_custom_field_blocks(backblast_form, region_record, initial_values=custom_field_values)
 
     if safe_get(backblast_metadata, actions.BACKBLAST_FILE, 0):
         backblast_form.blocks.insert(
@@ -808,6 +817,50 @@ def build_backblast_form(
             title_text="Backblast",
             parent_metadata=backblast_metadata,
         )
+
+
+def backblast_weather(event: EventInstance | None, location_id: int | None, logger: Logger) -> dict | None:
+    """The event's weather record: the one already in its meta, else a one-time capture.
+
+    Returns None when there is nothing to store yet: an unscheduled event (no start
+    time), a location without coordinates or that can't be read, a workout that
+    hasn't started, or a weather source that failed without answering (a later save
+    tries again).
+    """
+    stored = safe_get(event.meta if event else None, META_WEATHER)
+    if isinstance(stored, dict) and stored.get("status") in ("captured", "unavailable"):
+        return stored
+    start_time = safe_get(event, "start_time")
+    if not start_time or not location_id:
+        return None
+    # Weather is best effort: a failed read skips it rather than stopping the backblast.
+    try:
+        location: Location | None = DbManager.get(Location, location_id)
+    except Exception:
+        logger.warning(
+            "slack.backblast.weather_location_read_failed",
+            extra={"json_fields": {"location_id": location_id}},
+            exc_info=True,
+        )
+        return None
+    if location is None or location.latitude is None or location.longitude is None:
+        return None
+    return capture_weather(
+        location.latitude,
+        location.longitude,
+        event.start_date,
+        start_time,
+        log_context={"event_instance_id": safe_get(event, "id"), "location_id": location_id},
+    )
+
+
+def _backblast_attendance_type(user: SlackUser, the_q: str | None, the_coq: list[str] | None) -> Attendance_Type:
+    """The type a backblast attendee is saved with: the Q, a Co-Q, or otherwise a PAX."""
+    if user.slack_id == the_q:
+        return Attendance_Type.q
+    if user.slack_id in (the_coq or []):
+        return Attendance_Type.co_q
+    return Attendance_Type.pax
 
 
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -980,7 +1033,16 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     q_url = q_user.avatar_url
     count = count or auto_count
 
-    post_msg = f"""*Backblast! {title}*
+    weather = backblast_weather(event, location_id, logger)
+    pax_count = safe_convert(count, int) or 0
+    gmi = gloom_misery_index(feels_like_f(weather), pax_count)
+    show_weather = region_record.backblast_weather_enabled is not False
+    weather_text = "".join(f"\n{line}" for line in weather_lines(weather, pax_count)) if show_weather else ""
+    weather_plain = (
+        "".join(f"{line}\n" for line in weather_lines(weather, pax_count, bold=False)) if show_weather else ""
+    )
+
+    post_header = f"""*Backblast! {title}*
 *DATE*: {the_date}
 *AO*: {event_org.name}
 *Q*: <@{the_q}>{the_coqs_formatted}
@@ -989,10 +1051,17 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
 *COUNT*: {count}"""
 
     custom_fields = {}
+    custom_text = ""
     for field, value in backblast_data.items():
         if (field[: len(actions.CUSTOM_FIELD_PREFIX)] == actions.CUSTOM_FIELD_PREFIX) and value:
-            post_msg += f"\n*{field[len(actions.CUSTOM_FIELD_PREFIX) :]}*: {str(value)}"
+            custom_text += f"\n*{field[len(actions.CUSTOM_FIELD_PREFIX) :]}*: {str(value)}"
             custom_fields[field[len(actions.CUSTOM_FIELD_PREFIX) :]] = value
+
+    # Slack rejects a section longer than its text limit, which would stop the post and
+    # the save. Weather is best effort, so its lines give way rather than push it over.
+    if len(post_header + weather_text + custom_text) > SLACK_SECTION_TEXT_LIMIT:
+        weather_text = ""
+    post_msg = post_header + weather_text + custom_text
 
     if file_list:
         custom_fields["files"] = file_list
@@ -1001,6 +1070,15 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     if selected_options:
         for option in selected_options:
             custom_fields[option] = True
+
+    # Rebuilt from the form on every save, so the one-time weather capture is carried over here.
+    # A region custom field with the same name never takes these keys.
+    for key in RESERVED_META_KEYS:
+        custom_fields.pop(key, None)
+    if weather:
+        custom_fields[META_WEATHER] = weather
+    if gmi is not None:
+        custom_fields[META_GLOOM_MISERY_INDEX] = gmi
 
     msg_block = slack_orm.SectionBlock(label=post_msg)
 
@@ -1021,7 +1099,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=q_user.user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],  # assign as Q
+                attendance_type=Attendance_Type.q,
                 is_planned=True,
             )
         )
@@ -1087,7 +1165,7 @@ Q: {q_name} {the_coqs_names}
 PAX: {pax_names}
 FNGs: {fngs_formatted}
 COUNT: {count}
-{moleskin_text_w_names}
+{weather_plain}{moleskin_text_w_names}
 """
         db_fields = {
             EventInstance.start_date: the_date,
@@ -1108,15 +1186,14 @@ COUNT: {count}
             fields={EventType_x_EventInstance.event_type_id: event_type},
         )
 
-        attendance_types = [2 if u.slack_id == the_q else 3 if u.slack_id in (the_coq or []) else 1 for u in db_users]
         attendance_records = [
             Attendance(
                 event_instance_id=event_instance_id,
                 user_id=user.user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=attendance_type)],
+                attendance_type=_backblast_attendance_type(user, the_q, the_coq),
                 is_planned=False,
             )
-            for user, attendance_type in zip(db_users, attendance_types, strict=False)
+            for user in db_users
         ]
         DbManager.create_records(attendance_records)
 
@@ -1225,7 +1302,7 @@ Q: {q_name} {the_coqs_names}
 PAX: {pax_names}
 FNGs: {fngs_formatted}
 COUNT: {count}
-{moleskin_text_w_names}
+{weather_plain}{moleskin_text_w_names}
 """
     rich_blocks: list = res["message"]["blocks"]
     rich_blocks.pop(-1)
@@ -1251,15 +1328,14 @@ COUNT: {count}
         fields={EventType_x_EventInstance.event_type_id: event_type},
     )  # TODO: handle multiple event types
 
-    attendance_types = [2 if u.slack_id == the_q else 3 if u.slack_id in (the_coq or []) else 1 for u in db_users]
     attendance_records = [
         Attendance(
             event_instance_id=event_instance_id,
             user_id=user.user_id,
-            attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=attendance_type)],
+            attendance_type=_backblast_attendance_type(user, the_q, the_coq),
             is_planned=False,
         )
-        for user, attendance_type in zip(db_users, attendance_types, strict=False)
+        for user in db_users
     ]
 
     DbManager.delete_records(
@@ -1322,7 +1398,11 @@ COUNT: {count}
 *FNGs*: {fngs_formatted}
 *COUNT*: {count}"""
             for field, value in custom_fields.items():
-                if field not in ("files", "file_ids", "downrange_posts") and not field.endswith("_low_rez") and value:
+                if (
+                    field not in ("files", "file_ids", "downrange_posts", META_WEATHER, META_GLOOM_MISERY_INDEX)
+                    and not field.endswith("_low_rez")
+                    and value
+                ):
                     cross_post_msg += f"\n*{field}*: {str(value)}"
 
             cross_blocks = [

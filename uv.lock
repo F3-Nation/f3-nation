@@ -667,6 +667,7 @@ dependencies = [
     { name = "slack-bolt" },
     { name = "sqlalchemy" },
     { name = "sqlalchemy-utils" },
+    { name = "urllib3" },
     { name = "watchfiles" },
 ]
 
@@ -709,6 +710,7 @@ requires-dist = [
     { name = "slack-bolt", specifier = "==1.30.0" },
     { name = "sqlalchemy", specifier = "==2.1.9" },
     { name = "sqlalchemy-utils", specifier = "==0.43.0" },
+    { name = "urllib3", specifier = "==2.8.0" },
     { name = "watchfiles", specifier = "==1.3.0" },
 ]
 

@@ -295,6 +295,27 @@
       "when": 1795881861098,
       "tag": "0041_add_act_for_users_role",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796386289133,
+      "tag": "0042_one_planned_q_per_event_instance",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796644804578,
+      "tag": "0043_drop_attendance_type_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796664397106,
+      "tag": "0044_add_last_annual_review_to_locations_and_events",
+      "breakpoints": true
     }
   ]
 }

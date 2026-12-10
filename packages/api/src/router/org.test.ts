@@ -665,9 +665,165 @@ describe("Org Router", () => {
 
       expect(result.org).toBeNull();
     });
+
+    it("returns the last annual review date to an anonymous caller from byId and all", async () => {
+      const tree = createOrgTree();
+      const nation = await getOrCreateF3NationOrg();
+      const region = await tree.create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      createdOrgIds.push(region.id);
+      await db
+        .update(schema.orgs)
+        .set({ lastAnnualReview: "2025-01-01" })
+        .where(eq(schema.orgs.id, region.id));
+      await mockAuthWithSession(null);
+      const client = createTestClient();
+
+      const byId = await client.org.byId({ id: region.id });
+      const all = await client.org.all({
+        orgTypes: ["region"],
+        searchTerm: region.name,
+      });
+
+      expect(byId.org?.lastAnnualReview).toBe("2025-01-01");
+      expect(all.orgs.find((org) => org.id === region.id)).toMatchObject({
+        lastAnnualReview: "2025-01-01",
+      });
+    });
   });
 
   describe("crupdate", () => {
+    it.each([
+      ["wrong organization type", "BAD_REQUEST"],
+      ["missing parent", "BAD_REQUEST"],
+      ["another region", "UNAUTHORIZED"],
+      ["deleted AO", "NOT_FOUND"],
+    ] as const)(
+      "refuses to clear a description for %s without changing stored data",
+      async (scenario, code) => {
+        const tree = createOrgTree();
+        const nation = await getOrCreateF3NationOrg();
+        const region = await tree.create({
+          orgType: "region",
+          parentId: nation.id,
+        });
+        createdOrgIds.push(region.id);
+        const ao = await tree.create({ orgType: "ao", parentId: region.id });
+        createdOrgIds.push(ao.id);
+        await db
+          .update(schema.orgs)
+          .set({ description: "Protected description" })
+          .where(inArray(schema.orgs.id, [region.id, ao.id]));
+        const target = scenario === "wrong organization type" ? region : ao;
+        let sessionOrg = target;
+        if (scenario === "another region") {
+          sessionOrg = await tree.create({
+            orgType: "region",
+            parentId: nation.id,
+          });
+          createdOrgIds.push(sessionOrg.id);
+        }
+        await mockAuthWithSession(
+          createEditorSession({
+            orgId: sessionOrg.id,
+            orgName: sessionOrg.name,
+          }),
+        );
+        if (scenario === "deleted AO") await tree.remove(ao.id);
+        const before = await db
+          .select()
+          .from(schema.orgs)
+          .where(inArray(schema.orgs.id, [region.id, ao.id]))
+          .orderBy(schema.orgs.id);
+
+        await expect(
+          createTestClient().org.crupdate({
+            id: target.id,
+            name: target.name,
+            orgType: "ao",
+            parentId: scenario === "missing parent" ? null : region.id,
+            isActive: true,
+            description: null,
+            email: null,
+            website: "",
+            phone: "",
+            twitter: "",
+            facebook: "",
+            instagram: "",
+          }),
+        ).rejects.toMatchObject({ code });
+        expect(
+          await db
+            .select()
+            .from(schema.orgs)
+            .where(inArray(schema.orgs.id, [region.id, ao.id]))
+            .orderBy(schema.orgs.id),
+        ).toEqual(before);
+      },
+    );
+
+    it("persists explicit AO description clears and replacements", async () => {
+      const tree = createOrgTree();
+      const nation = await getOrCreateF3NationOrg();
+      const region = await tree.create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      createdOrgIds.push(region.id);
+      await mockAuthWithSession(await createAdminSession());
+      const client = createTestClient();
+      const { org } = await client.org.crupdate({
+        email: null,
+        website: "",
+        phone: "",
+        twitter: "",
+        facebook: "",
+        instagram: "",
+        name: `Description AO ${uniqueId()}`,
+        orgType: "ao",
+        parentId: region.id,
+        isActive: true,
+        description: "Old calendar description",
+        logoUrl: "https://example.com/ao.png",
+        meta: { retained: true },
+      });
+      if (!org) throw new Error("Failed to create AO");
+      createdOrgIds.push(org.id);
+      const update = (description: string | null) =>
+        client.org.crupdate({
+          email: null,
+          website: "",
+          phone: "",
+          twitter: "",
+          facebook: "",
+          instagram: "",
+          isActive: true,
+          id: org.id,
+          name: org.name,
+          orgType: "ao",
+          parentId: region.id,
+          description,
+        });
+      const stored = () =>
+        db.query.orgs.findFirst({ where: eq(schema.orgs.id, org.id) });
+
+      expect((await stored())?.description).toBe("Old calendar description");
+      await update(null);
+      expect(await stored()).toMatchObject({
+        description: null,
+        logoUrl: "https://example.com/ao.png",
+        meta: { retained: true },
+        parentId: region.id,
+        isActive: true,
+      });
+      await update("Replacement description");
+      expect((await stored())?.description).toBe("Replacement description");
+      await update("");
+      expect((await stored())?.description).toBe("");
+    });
+
     it("should create a new region org", async () => {
       const f3Nation = await getOrCreateF3NationOrg();
       const session = await createAdminSession();

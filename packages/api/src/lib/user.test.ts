@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { getPgError, isForeignKeyViolationError } from "./user";
+import {
+  getPgError,
+  isDuplicateEmailError,
+  isForeignKeyViolationError,
+} from "./user";
 
 describe("isForeignKeyViolationError", () => {
   it.each([
@@ -23,6 +27,26 @@ describe("isForeignKeyViolationError", () => {
     ["string cause", new Error("x", { cause: "23503" }), false],
   ])("%s -> %s", (_label, error, expected) => {
     expect(isForeignKeyViolationError(error)).toBe(expected);
+  });
+});
+
+describe("isDuplicateEmailError", () => {
+  it.each([
+    [
+      "unique violation on users_email_key",
+      { code: "23505", constraint_name: "users_email_key" },
+      true,
+    ],
+    [
+      "unique violation on another constraint",
+      { code: "23505", constraint_name: "users_f3_name_key" },
+      false,
+    ],
+    ["unique violation without a constraint", { code: "23505" }, false],
+    ["foreign key violation", { code: "23503" }, false],
+    ["null", null, false],
+  ])("%s -> %s", (_label, error, expected) => {
+    expect(isDuplicateEmailError(error)).toBe(expected);
   });
 });
 

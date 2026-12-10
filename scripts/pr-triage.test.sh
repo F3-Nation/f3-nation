@@ -83,6 +83,14 @@ jq -n '
     | .labelEvents.nodes += [{createdAt: $at, actor: {login: $by}, label: {name: $name}}];
   def add_label($name; $at): add_label_by($name; $at; "andy");
   def pushed($at): .commits.nodes[0].commit |= (.oid = "pushed" | .committedDate = $at);
+  def said($by; $at): {author: {login: $by}, body: "Please change this.", createdAt: $at};
+  # A passing report that still asks for a description edit.
+  def mismatch_review: review("andy"; "2026-10-22T02:00:00Z";
+    "✅ **Recommend approving as-is.**\n| Check | Result |\n**Description mismatch:** the body is stale.\n"
+    + "<!-- pr-local-test -->\n_written by Model_"; []);
+  def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
+  # GitHub dates the push by the check suites it creates when the push arrives.
+  def suites_at($at): .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: $at}]};
 
   {data: {viewer: {login: "viewer"}, repository: {pullRequests: {pageInfo: {hasNextPage: false}, nodes: [
     (pr(1; "draft"; "someone") | .isDraft = true),
@@ -242,7 +250,95 @@ jq -n '
       | .assignees = {nodes: [{login: "viewer"}]} | .reviewThreads.nodes = [thread(false; "andy")]),
     (pr(72; "author replied in the viewer'"'"'s thread, another codeowner assigned"; "pax")
       | .reviews.nodes = [inline_review] | .assignees = {nodes: [{login: "andy"}]}
-      | .reviewThreads.nodes = [replied("viewer"; "pax"; "2026-10-22T05:00:00Z")])
+      | .reviewThreads.nodes = [replied("viewer"; "pax"; "2026-10-22T05:00:00Z")]),
+    (pr(73; "codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("Andy"; "2026-10-22T05:00:00Z")]),
+    (pr(74; "codeowner commented, then the author replied"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("Someone"; "2026-10-22T06:00:00Z"),
+          said("Someone"; "2026-10-22T08:00:00Z")]),
+    (pr(75; "codeowner commented, then the author pushed"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("someone"; "2026-10-22T08:00:00Z")]
+      | pushed("2026-10-22T06:00:00Z")),
+    (pr(76; "a non-codeowner commented after the last push"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("drive-by"; "2026-10-22T05:00:00Z")]),
+    (pr(77; "codeowner author commented on their own PR"; "Luis") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("luis"; "2026-10-22T05:00:00Z"), said("luis"; "2026-10-22T07:00:00Z")]),
+    (pr(78; "codeowner commented after the author replied in every thread"; "pax")
+      | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T04:00:00Z")]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]),
+    (pr(79; "passing local test asked for a description fix"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]),
+    (pr(80; "description fix asked, then a review bot edited it"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits.nodes = [edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]),
+    (pr(81; "description fix asked, then the author edited it"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T08:00:00Z"),
+          edited("someone"; "User"; "2026-10-22T04:00:00Z"),
+          edited("coderabbitai"; "Bot"; "2026-10-22T03:00:00Z"),
+          edited("someone"; "User"; "2026-10-22T01:00:00Z")]),
+    (pr(82; "description fix asked, then the author only pushed"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review] | pushed("2026-10-22T04:00:00Z")),
+    (pr(83; "description edited before the fix was asked"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T01:00:00Z")]),
+    (pr(84; "codeowner commented, then the author pushed an older commit"; "someone")
+      | .reviews.nodes = [inline_review] | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]
+      | pushed("2026-10-22T04:00:00Z") | suites_at("2026-10-22T06:00:00Z")),
+    (pr(85; "codeowner commented after the push of an older commit"; "someone")
+      | .reviews.nodes = [inline_review] | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]
+      | pushed("2026-10-22T03:00:00Z") | suites_at("2026-10-22T04:00:00Z")),
+    (pr(86; "description fix asked, bot edits since, older edits cut off"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+            edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]}),
+    (pr(87; "description fix asked, cut-off edits reach back past the report"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+            edited("coderabbitai"; "Bot"; "2026-10-22T01:00:00Z")]}),
+    (pr(98; "description fix asked, people edited since, older edits cut off"; "someone")
+      | .reviews.nodes = [inline_review, mismatch_review]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("someone"; "User"; "2026-10-22T05:00:00Z"),
+            edited("someone"; "User"; "2026-10-22T04:00:00Z")]}),
+    (pr(88; "codeowner commented before the inline review"; "someone")
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]),
+    (pr(89; "passing local test mentions the marker only inside a table cell"; "someone")
+      | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
+          "✅ **Recommend approving as-is.**\n| Check | Result |\n| Description | ✅ no **Description mismatch:** found |\n"
+          + "<!-- pr-local-test -->\n_written by Model_"; [])]),
+    (pr(90; "codeowner commented twice with no answer"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("luis"; "2026-10-22T07:00:00Z")]),
+    (pr(91; "codeowner commented, author answered, codeowner commented again"; "someone")
+      | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z"), said("someone"; "2026-10-22T06:00:00Z"),
+          said("andy"; "2026-10-22T07:00:00Z")]),
+    (pr(92; "codeowner'"'"'s clean-review note after the push"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "No issues found.\n<!-- pr-review-inline -->\n_written by Model_",
+          createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(93; "codeowner'"'"'s local-test note after the push"; "someone") | .reviews.nodes = [inline_review, local_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "Re-ran it.\n<!-- pr-local-test -->\n_written by Model_",
+          createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(94; "codeowner commented, then the author replied in every thread"; "pax")
+      | .reviews.nodes = [inline_review]
+      | .comments.nodes += [said("andy"; "2026-10-22T04:00:00Z")]
+      | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z")]),
+    (pr(95; "codeowner commented between a push'"'"'s two check suites"; "someone")
+      | .reviews.nodes = [inline_review] | .comments.nodes += [said("andy"; "2026-10-22T05:00:00Z")]
+      | pushed("2026-10-22T03:00:00Z")
+      | .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: "2026-10-22T06:00:00Z"},
+          {createdAt: "2026-10-22T04:00:00Z"}]}),
+    (pr(97; "codeowner commented, the author replied in a thread, then a bot replied"; "pax")
+      | .reviews.nodes = [inline_review, review("pax"; "2026-10-22T05:00:00Z"; ""; ["Done."])]
+      | .comments.nodes += [said("andy"; "2026-10-22T04:00:00Z")]
+      | .reviewThreads.nodes = [replied("andy"; "coderabbitai"; "2026-10-22T06:00:00Z")]),
+    (pr(96; "passing local test without a mismatch, then a description edit"; "someone")
+      | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
+          "✅ **Recommend approving as-is.**\n| Check | Result |\n<!-- pr-local-test -->\n_written by Model_"; [])]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")])
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -373,6 +469,69 @@ assert_eq "an author's reply to a bot falls to the assigned viewer" "true" "$(tu
 assert_eq "an author's reply to another codeowner isn't the assigned viewer's" "false" "$(turn_of 70)"
 assert_eq "an author's reply in the viewer's thread is theirs even when someone else is assigned" "true" \
   "$(turn_of 72)"
+assert_eq "a codeowner's comment after the last push, in any case, waits on the author" "THREADS" "$(bucket_of 73)"
+assert_eq "...and says so" "a codeowner commented; waiting on the author" "$(note_of 73)"
+assert_eq "...and isn't the viewer's turn" "false" "$(turn_of 73)"
+assert_eq "the author's reply, in any case, answers a codeowner's comment" "LOCAL" "$(bucket_of 74)"
+assert_eq "the author's push answers a codeowner's comment" "LOCAL" "$(bucket_of 75)"
+assert_eq "a non-codeowner's comment doesn't hold the PR" "LOCAL" "$(bucket_of 76)"
+assert_eq "a codeowner author's own comment doesn't hold their PR" "LOCAL" "$(bucket_of 77)"
+assert_eq "a codeowner's comment after the author's thread replies keeps it out of REPLY" "THREADS" \
+  "$(bucket_of 78)"
+assert_eq "...and notes both" "1 unresolved (andy 1); a codeowner commented; waiting on the author" "$(note_of 78)"
+assert_eq "a passing local test that lists a description mismatch waits on the author" "THREADS" \
+  "$(bucket_of 79)"
+assert_eq "...and says so" "local test asked for description fixes" "$(note_of 79)"
+assert_eq "a review bot's description edit doesn't answer it" "THREADS" "$(bucket_of 80)"
+assert_eq "a person's description edit after the report answers it" "MANUAL" "$(bucket_of 81)"
+assert_eq "a push alone doesn't answer a description fix" "THREADS" "$(bucket_of 82)"
+assert_eq "a description edit before the report doesn't answer it" "THREADS" "$(bucket_of 83)"
+assert_eq "a commit made before a codeowner's comment but pushed after it answers the comment" "LOCAL" \
+  "$(bucket_of 84)"
+assert_eq "a codeowner's comment after the push of an older commit waits on the author" "THREADS" \
+  "$(bucket_of 85)"
+assert_eq "bot edits since the report with older edits cut off don't hold the PR" "MANUAL" "$(bucket_of 86)"
+assert_eq "cut-off edits that reach back past the report still hold the PR" "THREADS" "$(bucket_of 87)"
+assert_eq "a codeowner's comment before the inline review keeps INLINE" "INLINE" "$(bucket_of 88)"
+assert_eq "...but marks the PR as owing the author" "true" "$(field_of 88 authorOwes)"
+assert_eq "...with the reason" "a codeowner commented; waiting on the author" "$(field_of 88 owedNote)"
+assert_eq "nothing owed by default" "false" "$(field_of 8 authorOwes)"
+assert_eq "...so nothing is owed since any time" "null" "$(field_of 8 owedSince)"
+assert_eq "a codeowner's comment is owed from when it was made" "2026-10-22T05:00:00Z" "$(field_of 73 owedSince)"
+assert_eq "a description fix is owed from the report" "2026-10-22T02:00:00Z" "$(field_of 79 owedSince)"
+assert_eq "a ❌ local test's fixes are owed from the report" "2026-10-22T02:00:00Z" "$(field_of 50 owedSince)"
+assert_eq "repeated codeowner comments are owed from the first unanswered one" "2026-10-22T05:00:00Z" \
+  "$(field_of 90 owedSince)"
+assert_eq "a comment the author already answered doesn't date what's owed" "2026-10-22T07:00:00Z" \
+  "$(field_of 91 owedSince)"
+assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
+assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
+assert_eq "a codeowner's pr-local-test note doesn't wait on the author" "MANUAL" "$(bucket_of 93)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 93 authorOwes)"
+assert_eq "the author's replies in every thread answer an earlier codeowner comment" "REPLY" "$(bucket_of 94)"
+assert_eq "a push is dated by its earliest check suite" "THREADS" "$(bucket_of 95)"
+assert_eq "the author's thread reply answers a codeowner comment though a bot replied after it" \
+  "false" "$(field_of 97 authorOwes)"
+turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
+assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
+  "$(turn_since_of 74)"
+assert_eq "turnSince counts from a person's description edit after a mismatch report" "2026-10-22T04:00:00Z" \
+  "$(turn_since_of 81)"
+assert_eq "turnSince counts from when the push arrived, not the commit's date" "2026-10-22T06:00:00Z" \
+  "$(turn_since_of 84)"
+assert_eq "a description edit with no mismatch reported doesn't move turnSince" "2026-10-22T02:00:00Z" \
+  "$(turn_since_of 96)"
+assert_eq "an author's comment that answers no codeowner doesn't move turnSince" "2026-10-22T00:00:00Z" \
+  "$(turn_since_of 51)"
+assert_eq "a push is the first answer, so a later comment doesn't move turnSince" "2026-10-22T06:00:00Z" \
+  "$(turn_since_of 75)"
+assert_eq "an author's thread reply answers a codeowner's comment" "2026-10-22T05:00:00Z" \
+  "$(turn_since_of 97)"
+assert_eq "cut-off edits since a mismatch report never date turnSince late" "2026-10-22T02:00:00Z" \
+  "$(turn_since_of 98)"
+assert_eq "a codeowner author's own comments don't move turnSince" "2026-10-22T00:00:00Z" \
+  "$(turn_since_of 77)"
 assert_eq "the board has a filter for PRs that are the viewer's responsibility" "1" \
   "$(grep -c '\["responsible", "My responsibility", (pr) => pr.viewersTurn\]' "$tmp_dir/board.html")"
 assert_eq "a hostile title can't close the data block" "0" "$hostile_count"

@@ -191,6 +191,18 @@ class ApiAoRepositoryTest(unittest.TestCase):
             },
         )
 
+    def test_explicit_clear_takes_precedence_over_description(self):
+        self.repo.update(7, 10, "Synthetic AO", "Old description", None, None, clear_description=True)
+        self.assertIsNone(self.client.post.call_args.kwargs["json"]["description"])
+
+    def test_update_with_meta_changes_for_a_missing_ao_raises_and_saves_nothing(self):
+        self.client.get.side_effect = F3ApiNotFoundError(404, "Not found")
+
+        with self.assertRaises(F3ApiNotFoundError):
+            self.repo.update(7, 10, "AO", None, None, None, meta_updates={"skip_monthly_summary": True})
+
+        self.client.post.assert_not_called()
+
     def test_update_without_logo_omits_logo_url(self):
         self.repo.update(
             ao_id=7,
@@ -201,6 +213,7 @@ class ApiAoRepositoryTest(unittest.TestCase):
             default_location_id=None,
         )
         call_kwargs = self.client.post.call_args[1]["json"]
+        self.assertNotIn("description", call_kwargs)
         self.assertNotIn("logoUrl", call_kwargs)
         self.assertNotIn("meta", call_kwargs)
         self.client.get.assert_not_called()
