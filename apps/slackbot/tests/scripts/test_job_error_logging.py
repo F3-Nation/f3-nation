@@ -778,7 +778,7 @@ def test_failed_lineup_signup_dm_is_logged_and_the_signup_kept(unjoinable_lineup
 def test_failed_automated_preblast_logs_privately_and_sends_the_next(monkeypatch, caplog, capsys, make_error):
     items = [
         SimpleNamespace(
-            event=SimpleNamespace(id=event_id, meta={}, preblast=None, series_exception=None),
+            event=SimpleNamespace(id=event_id, meta={}, preblast=None, preblast_rich=None, series_exception=None),
             q_name="Synthetic Member Name",
             slack_settings=SlackSettings(team_id="T123", automated_preblast_option="all"),
         )
