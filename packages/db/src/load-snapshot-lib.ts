@@ -550,7 +550,7 @@ async function acquire(
     const expected = pinnedSnapshotSha256();
     if (actual !== expected) {
       throw new Error(
-        `Refusing to unpack the snapshot: sha256 ${actual} does not match the pinned ${expected}.`,
+        `Refusing to unpack the snapshot: sha256 ${actual} does not match the pinned ${expected}. The publish overwrites one object, so update packages/db/src/f3-dev-snapshot.sha256 in the same change. The steps are "Publishing a snapshot" in docs/STAGING_REFRESH.md.`,
       );
     }
   }

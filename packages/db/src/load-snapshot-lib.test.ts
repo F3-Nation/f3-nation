@@ -564,7 +564,7 @@ describe("runLoad", () => {
     const { deps } = harness();
     deps.sha256File = vi.fn(() => Promise.resolve("0".repeat(64)));
     await expect(runLoad({ ...ARGS, yes: true }, deps)).rejects.toThrow(
-      /does not match the pinned/,
+      /does not match the pinned[\s\S]*Publishing a snapshot/,
     );
     expect(deps.tar).not.toHaveBeenCalled();
     expect(deps.docker).not.toHaveBeenCalledWith(

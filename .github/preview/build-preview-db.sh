@@ -57,7 +57,9 @@ mark_disposable() {
 catalog_dir=""
 
 dump_catalog() {
-  docker exec seed-postgres psql -U f3local -d f3nation -v ON_ERROR_STOP=1 -At <<'SQL' | sort >"$1"
+  # -i is required. Without it docker exec never reads this heredoc, psql
+  # prints nothing, and the before/after files compare equal.
+  docker exec -i seed-postgres psql -U f3local -d f3nation -v ON_ERROR_STOP=1 -At <<'SQL' | sort >"$1"
 SELECT 'schema ' || nspname FROM pg_namespace
  WHERE nspname NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg_%'
 UNION ALL
@@ -73,6 +75,12 @@ SELECT 'trigger ' || n.nspname || '.' || c.relname || '.' || t.tgname
  WHERE NOT t.tgisinternal
    AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_%';
 SQL
+  # A migrated database has at least `schema public`. An empty file means
+  # the query never ran, so the later diff would pass for any snapshot.
+  if [[ ! -s "$1" ]]; then
+    echo "catalog capture is empty; the schema query did not run" >&2
+    exit 1
+  fi
 }
 
 record_catalog() {

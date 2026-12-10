@@ -99,6 +99,55 @@ else
   failures=$((failures + 1))
 fi
 
+# docker exec without -i never reads the heredoc, so both catalog files
+# would be empty and the diff would pass. This stub prints a schema line
+# only when -i is present and the SQL arrives on stdin.
+cat >"$tmp_dir/docker" <<'STUB'
+#!/usr/bin/env bash
+interactive=false
+for arg in "$@"; do
+  if [[ "$arg" == "-i" ]]; then
+    interactive=true
+  fi
+done
+sql=""
+if [[ "$interactive" == true ]]; then
+  sql="$(cat)"
+fi
+if [[ "$interactive" == true && "$sql" == *"pg_namespace"* ]]; then
+  printf 'schema public\n'
+fi
+STUB
+chmod +x "$tmp_dir/docker"
+
+dump_fn="$(awk '/^dump_catalog\(\)/,/^}/' "$build")"
+{
+  echo "set -o pipefail"
+  echo "$dump_fn"
+  echo 'dump_catalog "$1"'
+} >"$tmp_dir/run-catalog.sh"
+
+catalog_file="$tmp_dir/catalog.txt"
+set +e
+PATH="$tmp_dir:$PATH" bash "$tmp_dir/run-catalog.sh" "$catalog_file" \
+  >"$tmp_dir/catalog.out" 2>"$tmp_dir/catalog.err"
+catalog_code=$?
+set +e
+catalog_body="$(cat "$catalog_file" 2>/dev/null || true)"
+if [[ "$catalog_code" -eq 0 && "$catalog_body" == *"schema public"* ]]; then
+  echo "PASS: catalog capture is non-empty when docker exec has -i"
+else
+  echo "FAIL: catalog capture was empty or the query did not run (exit ${catalog_code})"
+  cat "$tmp_dir/catalog.err"
+  failures=$((failures + 1))
+fi
+if [[ "$dump_fn" != *"[[ ! -s \"\$1\" ]]"* ]]; then
+  echo "FAIL: dump_catalog does not fail on an empty capture"
+  failures=$((failures + 1))
+else
+  echo "PASS: an empty catalog capture fails the build"
+fi
+
 if [[ "$failures" -ne 0 ]]; then
   echo "${failures} failed"
   exit 1
