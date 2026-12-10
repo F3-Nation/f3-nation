@@ -113,6 +113,8 @@ describe("OpenAPI security follows each procedure's tier", () => {
   it.each([
     ["event.all", BEARER_OPTIONAL],
     ["eventInstance.all", BEARER_OPTIONAL],
+    ["eventInstance.calendarHomeSchedule", BEARER_OPTIONAL],
+    ["lastReviewed.all", BEARER_OPTIONAL],
     ["location.all", BEARER_OPTIONAL],
     ["org.all", BEARER_OPTIONAL],
     ["eventType.all", BEARER_OPTIONAL],

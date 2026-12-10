@@ -98,7 +98,7 @@ guarantees:
 The API docs (`/docs/openapi.json`) take each endpoint's auth from its tier:
 `publicProcedure` endpoints show no token, `publicReadProcedure` endpoints show
 the bearer token as optional, and every other tier shows it as required. Moving
-an endpoint to another tier updates the docs; don't list paths by hand in
+an endpoint to another tier updates the docs; don't set an endpoint's security by hand in
 `apps/api/src/docs.ts`. `apps/api/__tests__/openapi-security.test.ts` checks
 every endpoint.
 

@@ -213,35 +213,4 @@ describe("docs openapi route", () => {
       "#/components/parameters/ClientHeader",
     );
   });
-
-  it("passes the calendar home schedule GET security through", async () => {
-    process.env.NEXT_PUBLIC_API_URL = "https://api.f3nation.com/";
-
-    generateMock.mockResolvedValueOnce({
-      servers: [{ url: "https://api.f3nation.com" }],
-      paths: {
-        "/v1/event-instance/calendar-home-schedule": {
-          get: { security: [{}, { bearerAuth: [] }] },
-        },
-      },
-    } as never);
-
-    const { openApiJson: GET } = await import("../src/docs");
-    const response = await GET(
-      new Request("https://api.f3nation.com/docs/openapi.json"),
-    );
-    const spec = (await response.json()) as {
-      paths: {
-        "/v1/event-instance/calendar-home-schedule": {
-          get: { security?: unknown[]; parameters?: { $ref?: string }[] };
-        };
-      };
-    };
-    const { get } = spec.paths["/v1/event-instance/calendar-home-schedule"];
-
-    expect(get.security).toEqual([{}, { bearerAuth: [] }]);
-    expect(get.parameters?.[0]?.$ref).toBe(
-      "#/components/parameters/ClientHeader",
-    );
-  });
 });
