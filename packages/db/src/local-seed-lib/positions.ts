@@ -8,8 +8,7 @@ export async function seedPositions(db: AppDb): Promise<void> {
   //
   // Only global rows are considered. A region can define a position with the same
   // name as a nation position, a region's own "Site Q", and those rows belong to
-  // the region: an earlier seed made per-region copies, but a fresh local:setup
-  // does not, so nothing here deletes or converts an org-owned row.
+  // the region, so nothing here deletes or converts an org-owned row.
   for (const position of POSITIONS) {
     const globalRows = await db
       .select()
