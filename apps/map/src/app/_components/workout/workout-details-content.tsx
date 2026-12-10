@@ -758,15 +758,16 @@ export const WorkoutDetailsContent = ({
                 ? locationInstances.find((i) => i.id === -group.id)
                 : undefined;
             // Date the card's tag the way the banner does, so a single closed
-            // date doesn't read as a workout that has stopped meeting. A
-            // one-off already shows its own date above, so it keeps the bare
-            // label.
+            // date doesn't read as a workout that has stopped meeting. Only a
+            // date of the status the bar shows is named, so the text and the
+            // color agree. A one-off already shows its own date above, so it
+            // keeps the bare label.
             const notice =
-              group.id < 0
+              group.id < 0 || !status
                 ? undefined
                 : group.events
                     .map((e) =>
-                      findNextExceptionNotice(e, upcomingInstancesData),
+                      findNextExceptionNotice(e, upcomingInstancesData, status),
                     )
                     .filter((n) => n != null)
                     .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];

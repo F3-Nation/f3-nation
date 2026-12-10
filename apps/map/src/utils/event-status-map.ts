@@ -87,27 +87,33 @@ export interface ExceptionNotice {
 export function findNextExceptionNotice(
   event: { id: number; startTime: string | null } | null | undefined,
   instances: readonly ExceptionInstance[] | undefined,
+  /** Only consider exceptions of this status, e.g. the one a card is colored by. */
+  status?: NonNullable<MapStatus>,
 ): ExceptionNotice | undefined {
   if (!event || !instances?.length) return undefined;
 
-  const matches =
+  const matches = (
     event.id > 0
       ? instances.filter((instance) => instance.seriesId === event.id)
-      : instances.filter((instance) => instance.id === -event.id);
+      : instances.filter((instance) => instance.id === -event.id)
+  ).filter(
+    (instance) =>
+      status == null || instanceMapStatus(instance.seriesException) === status,
+  );
 
   // The API returns these unordered, and only the soonest is announced.
   const next = sortUpcomingInstancesByDate(matches)[0];
   if (!next) return undefined;
 
-  const status = instanceMapStatus(next.seriesException);
+  const nextStatus = instanceMapStatus(next.seriesException);
   const hasNewTime =
     next.seriesException !== "closed" &&
     next.startTime != null &&
     next.startTime !== event.startTime;
 
   return {
-    status,
-    label: statusLabel(status),
+    status: nextStatus,
+    label: statusLabel(nextStatus),
     startDate: next.startDate,
     overrideStartTime: hasNewTime ? next.startTime : null,
   };
