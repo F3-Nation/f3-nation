@@ -158,10 +158,10 @@ Status values:
 
 - **PostHog issue:** [01a0d998-030c-78c3-99dd-3fdf4cc5b1d0](https://us.posthog.com/project/499486/error-tracking/01a0d998-030c-78c3-99dd-3fdf4cc5b1d0)
 - **Pattern:** exception type exact `Error` **and** message exact
-  `Script error.`. The events have no stack and `synthetic: true`. All of them
-  are from the map today, but the rule can't filter on `app`, so it would also
-  apply to any other app's `Script error.` events, which are the same
-  cross-origin noise.
+  `Script error.`. The events have no stack and `synthetic: true`. The rule
+  can't filter on `app`, so it also matches `Script error.` events from every
+  other app in the shared project. Review the matching events in every app
+  before applying it.
 - **Why it's proposed:** browsers report `Script error.`, with no message or
   stack, when a script from another origin throws and was loaded without
   CORS. On the map these come from scripts we don't own: many are Firefox for
@@ -204,7 +204,9 @@ Status values:
 - **Decided by:** not yet.
 - **Mechanism:** chosen when it's proposed, from the volume left after the
   retry: a sampled rule (issue active) if it's still high, otherwise status
-  `suppressed` with a re-check date.
+  `suppressed` with a re-check date. `suppressed` drops every exception, so
+  choose it only once the retry reports its own failure as a separate event:
+  a map that stays broken after the retry must still be seen.
 - **Accepted:** not yet. **Waiting on** the retry. Don't hide it before that
   ships: until then each event is a person looking at a half-rendered map.
 - **Applied:** not yet.
@@ -221,8 +223,9 @@ Status values:
 - **Why it will be proposed:** a tab left open across a deploy asks for code
   chunks from the previous build, which no longer exist. What the person sees
   is the error screen until they retry. Once the error boundaries reload the
-  page once on their own, each `ChunkLoadError` still reported comes from a
-  tab that then recovered.
+  page once on their own, a `ChunkLoadError` still reported comes from a tab
+  that recovered after the reload, unless the reload also failed. That tab
+  reports a second event in the same session.
 - **How our code handles it:** the map's route error boundary
   (`apps/map/src/app/error.tsx`) and root error boundary
   (`apps/map/src/app/global-error.tsx`) catch it and report it with
@@ -234,7 +237,8 @@ Status values:
   its exceptions are dropped while suppressed.
 - **Accepted:** not yet. **Waiting on** a single automatic reload in those
   boundaries. Don't suppress it before that ships: until then each event is
-  someone stuck on the error page.
+  someone stuck on the error page. Before suppressing, confirm that a tab
+  whose reload fails reports that second event.
 - **Applied:** not yet.
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
   week and look for events that aren't within about a day of a map deploy (a
