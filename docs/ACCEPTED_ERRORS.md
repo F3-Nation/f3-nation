@@ -104,7 +104,8 @@ Rules for a suppression rule:
 
 - **Match type and message**, both exact where the UI allows, so it can't
   swallow a real bug that shares one of them.
-- **Check it matches nothing else**, in every app, before saving (above).
+- **Check it matches nothing else**, in every app, before saving (see
+  [Mechanisms](#mechanisms)).
 - **Never drop everything.** Dropping 100% removes the sentinel, and then
   nothing tells us the error changed.
 
@@ -225,7 +226,8 @@ Status values:
   (`apps/map/src/app/error.tsx`) and root error boundary
   (`apps/map/src/app/global-error.tsx`) catch it and report it with
   `reportClientError`. The route boundary skips an error that already carries
-  a digest. Both then show the error screen. Neither reloads the page.
+  a digest. Both then show the error screen. Neither reloads the page. A
+  chunk that fails to load outside render is autocaptured by `posthog-js`.
 - **Decided by:** not yet.
 - **Mechanism:** status `suppressed`. Volume is low, so no sampling rule. All
   its exceptions are dropped while suppressed.
