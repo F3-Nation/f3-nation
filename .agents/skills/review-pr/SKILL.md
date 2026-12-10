@@ -304,9 +304,10 @@ Stop, say why in plain language, and wait for the reviewer, when:
 
 - the author is waiting on a reviewer's answer (`reply_needed`): link each open thread whose last
   comment is the author's and isn't a closing reply, and mention the merge conflict when
-  `mergeable` is `CONFLICTING`. The reviewer answers or resolves them, then says to go on, and
-  the run waits again;
-- a Renovate PR has open review threads: link them, since only a reviewer will resolve them;
+  `mergeable` is `CONFLICTING`. The reviewer answers them, leaving resolving to the author, then
+  says to go on, and the run waits again;
+- a Renovate PR has open review threads: link them. Renovate can't resolve its own threads, so
+  the reviewer resolves them in its place, as its stand-in author;
 - the local test is about to run a gated PR's code (a fork or an outside contributor): give the
   plan and the safety summary, and wait for the reviewer's go-ahead. When they say not to run
   it, have the sub-agent clean up its run and go to [Finish](#finish);
