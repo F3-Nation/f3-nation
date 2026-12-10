@@ -24,8 +24,9 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 import { and, eq, gte, inArray, schema } from "@acme/db";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
-import type { SeriesData } from "./cascade-service";
+import type { SeriesData, SeriesSnapshot } from "./cascade-service";
 import {
+  changedInstanceFields,
   createEventInstancesForSeries,
   deleteFutureInstancesForSeries,
   isStructuralChange,
@@ -336,6 +337,82 @@ describe("Cascade Service", () => {
     it("should return false when fields are undefined", () => {
       expect(isStructuralChange({ dayOfWeek: "monday" }, {})).toBe(false);
       expect(isStructuralChange({}, { dayOfWeek: "monday" })).toBe(false);
+    });
+  });
+
+  describe("changedInstanceFields", () => {
+    const snapshot: SeriesSnapshot = {
+      id: 1,
+      orgId: 10,
+      locationId: 20,
+      name: "Bootcamp",
+      description: "Meet at the track",
+      startDate: "2026-01-05",
+      endDate: null,
+      startTime: "0530",
+      endTime: "0615",
+      dayOfWeek: "monday",
+      recurrencePattern: "weekly",
+      recurrenceInterval: 1,
+      indexWithinInterval: null,
+      isActive: true,
+      isPrivate: false,
+      highlight: false,
+      meta: { color: "red", nested: { a: 1 } },
+      eventTypeIds: [1, 2],
+      eventTagIds: [3, 4],
+    };
+
+    it("returns nothing when only the order of ids or meta keys differs", () => {
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          meta: { nested: { a: 1 }, color: "red" },
+          eventTypeIds: [2, 1],
+          eventTagIds: [4, 3],
+        }),
+      ).toEqual([]);
+    });
+
+    it("lists only the fields that changed", () => {
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          description: "Meet at the new track",
+        }),
+      ).toEqual(["description"]);
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          startTime: "0600",
+          isPrivate: true,
+          meta: null,
+          eventTypeIds: [1],
+          eventTagIds: [],
+        }),
+      ).toEqual([
+        "startTime",
+        "endTime",
+        "isPrivate",
+        "meta",
+        "eventTypeIds",
+        "eventTagIds",
+      ]);
+      expect(
+        changedInstanceFields(snapshot, {
+          ...snapshot,
+          locationId: 21,
+          name: "Bootcamp 2",
+          orgId: 11,
+          highlight: true,
+        }),
+      ).toEqual(["locationId", "name", "orgId", "highlight"]);
+    });
+
+    it("lists start and end time together when only one of them changed", () => {
+      expect(
+        changedInstanceFields(snapshot, { ...snapshot, endTime: "0600" }),
+      ).toEqual(["startTime", "endTime"]);
     });
   });
 
@@ -1015,6 +1092,43 @@ describe("Cascade Service", () => {
         expect(inst.startDate < "2026-05-01").toBe(true);
       }
     });
+
+    it("deletes from today when no cutoff date is given", async () => {
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const series = await createTestSeries(ao.id, null, {
+        dayOfWeek: "thursday",
+        recurrencePattern: "weekly",
+        startDate: "2026-12-01",
+        endDate: "2027-03-31",
+      });
+      await createEventInstancesForSeries(db, series, 1, "2026-12-01");
+      // Thursday inside the fixture, with a meeting the day before and more
+      // after. The real clock would make this fail outside Dec 2026–Mar 2027.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-10T15:00:00Z"));
+      try {
+        const deletedCount = await deleteFutureInstancesForSeries(
+          db,
+          series.id,
+        );
+
+        expect(deletedCount).toBeGreaterThan(0);
+        const remaining = await db
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.seriesId, series.id));
+        expect(remaining.map((inst) => inst.startDate)).toContain("2026-12-03");
+        expect(remaining.map((inst) => inst.startDate)).not.toContain(
+          "2026-12-10",
+        );
+        for (const inst of remaining) {
+          expect(inst.startDate < "2026-12-10").toBe(true);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("updateFutureInstances", () => {
@@ -1111,6 +1225,44 @@ describe("Cascade Service", () => {
           .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, inst.id));
         expect(joinRows.length).toBe(1);
         expect(joinRows[0]!.eventTypeId).toBe(eventType2.id);
+      }
+    });
+
+    it("clears future event type associations when the list is empty", async () => {
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const eventType = await createTestEventType();
+      const series = await createTestSeries(ao.id, null, {
+        dayOfWeek: "friday",
+        recurrencePattern: "weekly",
+        startDate: "2026-04-01",
+        endDate: "2026-04-30",
+        eventTypeIds: [eventType.id],
+      });
+      await createEventInstancesForSeries(db, series, 4, "2026-04-01");
+      await updateFutureInstances(
+        db,
+        { ...series, eventTypeIds: [eventType.id] },
+        "2026-04-01",
+      );
+
+      await updateFutureInstances(
+        db,
+        { ...series, eventTypeIds: [] },
+        "2026-04-01",
+      );
+
+      const instances = await db
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.seriesId, series.id));
+      expect(instances.length).toBeGreaterThan(0);
+      for (const inst of instances) {
+        const joinRows = await db
+          .select()
+          .from(schema.eventInstancesXEventTypes)
+          .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, inst.id));
+        expect(joinRows).toEqual([]);
       }
     });
 
