@@ -15,7 +15,7 @@ tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/check-vitest-thresholds-test.XXXXXX")" || 
 
 config_path="packages/demo/vitest.config.ts"
 mts_path="packages/demo/vitest.config.mts"
-remedy="restore any number removed from an existing config (see \`git log -p -- ${config_path}\`); for a new workspace, set each to 0, make sure the block has \`autoUpdate: true\`, run this workspace's \`pnpm test\` once to raise them to the measured coverage, and commit the result"
+remedy="restore any number removed from an existing config (see \`git log -p -- ${config_path}\`); for a new workspace, set each to 0, make sure the block has \`autoUpdate: true\`, run this workspace's \`pnpm test\` once to raise them to the measured coverage, and commit the result. A metric that never had a number, on any workspace, starts at 0 the same way; do not lower a number that is still there"
 coverage_test='{ "scripts": { "test": "vitest --run --coverage" } }'
 
 # Wraps a thresholds body in the config shape every workspace uses.
