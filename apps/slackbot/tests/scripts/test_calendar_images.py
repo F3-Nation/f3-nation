@@ -1959,4 +1959,4 @@ def test_special_events_text_handles_event_org_with_null_meta(monkeypatch):
     assert "1. *Convergence* - Wednesday, September 30 - 0600 @ Synthetic AO\n" in text
     assert "2. *With Channel* - Wednesday, September 30 - 0700 @ Channel AO\n" in text
     assert text.count("Click here to go to the preblast thread!") == 1
-    assert "slack://channel?team=T1&id=C12345&ts=1700000001.0" in text
+    assert "slack://channel?team=T1&id=C12345&ts=1700000001.000000" in text

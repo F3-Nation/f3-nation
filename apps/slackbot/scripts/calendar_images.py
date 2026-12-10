@@ -875,7 +875,7 @@ def create_special_events_text(events: List[EventInstance], slack_settings_dict:
                 channel_id = ((getattr(event.org, "meta", None) if event.org else None) or {}).get("slack_channel_id")
 
             if channel_id:
-                text += f"<slack://channel?team={slack_settings_dict.get('team_id')}&id={channel_id}&ts={event.preblast_ts}|Click here to go to the preblast thread!>\n"  # noqa
+                text += f"<slack://channel?team={slack_settings_dict.get('team_id')}&id={channel_id}&ts={float(event.preblast_ts):.6f}|Click here to go to the preblast thread!>\n"  # noqa
 
     return text
 
