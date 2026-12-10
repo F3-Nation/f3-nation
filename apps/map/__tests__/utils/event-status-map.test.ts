@@ -508,6 +508,27 @@ describe("findNextExceptionNotice", () => {
     expect(notice?.overrideStartTime).toBe("0630");
   });
 
+  it("skips earlier exceptions of another status when one is asked for", () => {
+    // A card colored closed names its closure, not an earlier time change.
+    const notice = findNextExceptionNotice(
+      series,
+      [
+        exceptionInstance({ id: 2, startDate: "2026-09-02" }),
+        exceptionInstance({
+          id: 3,
+          startDate: "2026-09-09",
+          seriesException: "closed",
+        }),
+      ],
+      "closed",
+    );
+    expect(notice?.status).toBe("closed");
+    expect(notice?.startDate).toBe("2026-09-09");
+    expect(
+      findNextExceptionNotice(series, [exceptionInstance()], "closed"),
+    ).toBeUndefined();
+  });
+
   it("omits the time for a closed instance", () => {
     // A closure carries whatever time the row happened to hold; printing it
     // would read as "come at 6:15" for a workout that is not happening.
