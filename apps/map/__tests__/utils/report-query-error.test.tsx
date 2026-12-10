@@ -188,4 +188,18 @@ describe("reportQueryError", () => {
         key;
     }
   });
+
+  it("tries again on the next failure when the capture itself threw", () => {
+    captureException.mockImplementationOnce(() => {
+      throw new Error("ingest host blocked");
+    });
+
+    expect(() => reportQueryError(new Error("first"), EVENT)).not.toThrow();
+    const retry = new Error("retry");
+    reportQueryError(retry, EVENT);
+    reportQueryError(new Error("later retry"), EVENT);
+
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenLastCalledWith(retry, { event: EVENT });
+  });
 });

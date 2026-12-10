@@ -34,7 +34,6 @@ export function reportQueryError(
   queryKey: string = event,
 ): void {
   if (!error || reportedQueries.has(queryKey)) return;
-  reportedQueries.add(queryKey);
   // Gate on the env flag — the same stable signal instrumentation-client.ts
   // uses to decide whether to init posthog-js at all.
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
@@ -46,6 +45,9 @@ export function reportQueryError(
   try {
     // PostHog takes flat properties rather than Sentry's `tags` bag.
     posthog.captureException(error, { event });
+    // Only a capture that went through uses up the report: after a throw, the
+    // next failed retry gets to try again.
+    reportedQueries.add(queryKey);
   } catch {
     // Swallowed deliberately, and without a console.error: unlike the
     // reporter's own failure paths (docs/OBSERVABILITY_PLAN.md §6), this is
