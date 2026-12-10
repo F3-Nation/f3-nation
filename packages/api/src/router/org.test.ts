@@ -1623,6 +1623,60 @@ describe("Org Router", () => {
       });
       expect(await storedMeta()).toEqual({ password_vault_enabled: true });
     });
+    it("refuses a region's switched-off default location with an org-neutral message", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const client = createTestClient();
+      const nation = await getOrCreateF3NationOrg();
+      const [region] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Inactive default region ${uniqueId()}`,
+          orgType: "region",
+          parentId: nation.id,
+          isActive: true,
+        })
+        .returning();
+      if (!region) throw new Error("Failed to create region");
+      createdOrgIds.push(region.id);
+
+      const [inactive] = await db
+        .insert(schema.locations)
+        .values({
+          name: `Switched-off venue ${uniqueId()}`,
+          orgId: region.id,
+          isActive: false,
+          latitude: 35.2,
+          longitude: -80.8,
+        })
+        .returning();
+      if (!inactive) throw new Error("Failed to create location");
+      createdLocationIds.push(inactive.id);
+
+      await expect(
+        client.org.crupdate({
+          id: region.id,
+          name: region.name,
+          orgType: "region",
+          parentId: nation.id,
+          isActive: true,
+          defaultLocationId: inactive.id,
+          email: null,
+          phone: null,
+          description: null,
+          website: null,
+          twitter: null,
+          facebook: null,
+          instagram: null,
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Cannot use an inactive location as a default location",
+      });
+      const stored = await db.query.orgs.findFirst({
+        where: eq(schema.orgs.id, region.id),
+      });
+      expect(stored?.defaultLocationId).toBeNull();
+    });
     it("rejects an update when the org hierarchy changes before its row lock", async () => {
       const nation = await getOrCreateF3NationOrg();
       await mockAuthWithSession(await createAdminSession());

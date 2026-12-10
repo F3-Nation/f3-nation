@@ -295,7 +295,7 @@ export const assertDefaultLocationIsActive = async ({
   }
   if (!location.isActive) {
     throw new ORPCError("BAD_REQUEST", {
-      message: "Cannot use an inactive location as an AO's default location",
+      message: "Cannot use an inactive location as a default location",
     });
   }
 };
