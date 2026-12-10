@@ -77,7 +77,8 @@ even in production — each app mints its own session — so nothing is lost.
 Three independent recipes, from simplest to most complete. All data referenced
 is deterministic seed data (`packages/db/src/local-seed-lib/data.ts`) plus the
 preview-only fixtures injected by `.github/workflows/preview-env.yml` at
-seed-dump time.
+seed-dump time. The blocking tier refuses to run on a `preview-snapshot`
+preview, so its specs only ever see this data.
 
 ### Recipe 1 — Direct api RBAC via seeded API keys (no browser, no auth app)
 
@@ -225,13 +226,17 @@ than leaving implicit across three files:
   nation-admin mock user**, with no verification.
 
 **Net effect: every preview URL is an open, unauthenticated admin console.**
-That is fine — but _only_ because the data behind it is a synthetic seed on a
-tmpfs sidecar, never real data. That's the one load-bearing assumption:
+That is fine — but _only_ because the data behind it is the synthetic seed
+on a tmpfs sidecar, or the trimmed sanitized snapshot named below. That's
+the one load-bearing assumption:
 
-- A preview may **only ever** be pointed at the deterministic synthetic seed.
-  Never a production, staging, or restored-from-real-data database — the
-  public auto-admin surface makes any real data in a preview immediately
-  world-readable and world-writable.
+- A preview may only be pointed at the deterministic synthetic seed or,
+  with the `preview-snapshot` label, at the published sanitized Prod
+  snapshot trimmed by `.github/preview/trim-snapshot.sql` (no attendance,
+  achievements, positions, Slack users or non-dev users). Never a
+  production, staging or other restored-from-real-data database: the
+  public auto-admin surface makes any data in a preview world-readable and
+  world-writable.
 - Previews carry no real secrets: `AUTH_SECRET`, `API_KEY`,
   `SUPER_ADMIN_API_KEY`, etc. are placeholders in the service templates. The
   only live credential in the whole stack is the referrer-locked browser Maps

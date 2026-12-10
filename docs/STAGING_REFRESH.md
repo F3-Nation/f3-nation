@@ -540,10 +540,10 @@ SET NULL` would do; the summary gives the count) and keeps the old
    dumps. Only the obfuscated dump may outlive the run.
 
 The seed for per-PR preview databases (`.github/workflows/preview-env.yml`)
-currently uses the synthetic local seed (`packages/db/src/local-seed.ts`).
-Once this pipeline is approved and running, the preview seed switches from
-synthetic data to this pipeline's obfuscated output, giving previews
-production-shaped data with zero PII.
+is the synthetic local seed (`packages/db/src/local-seed.ts`). A PR that also
+carries the `preview-snapshot` label gets this pipeline's published snapshot
+instead, trimmed by `.github/preview/trim-snapshot.sql`, with the local seed
+added on top.
 
 ## Running the obfuscator by hand
 
@@ -901,5 +901,5 @@ above). Legacy `auth.user` /
 2026-07-10 and 2026-09-22 runs checked their constraints by hand, and their
 columns are in the snapshot as they were on 2026-10-07.
 
-The preview-environment seed still uses the synthetic local seed; switching
-it to this pipeline's output is a separate change.
+The preview-environment seed uses the synthetic local seed unless the PR
+carries the `preview-snapshot` label (see `docs/CI_PIPELINE.md`).

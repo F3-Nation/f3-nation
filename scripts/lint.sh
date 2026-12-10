@@ -34,6 +34,7 @@ release_steps_section_status=0
 pr_watch_status=0
 review_watch_status=0
 infra_scripts_status=0
+preview_db_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
@@ -76,6 +77,7 @@ bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
 bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
+bash .github/preview/build-preview-db.test.sh || preview_db_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -187,6 +189,10 @@ fi
 
 if [ "$infra_scripts_status" -ne 0 ]; then
   exit "$infra_scripts_status"
+fi
+
+if [ "$preview_db_status" -ne 0 ]; then
+  exit "$preview_db_status"
 fi
 
 if [ "$github_scripts_status" -ne 0 ]; then

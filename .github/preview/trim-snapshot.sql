@@ -29,5 +29,19 @@ BEGIN
     EXECUTE format('TRUNCATE public_history.%I', t);
   END LOOP;
 END $$;
+DO $$
+DECLARE n bigint; t text;
+BEGIN
+  SELECT count(*) INTO n FROM users WHERE email NOT LIKE 'dev-%@f3local.dev';
+  IF n > 0 THEN RAISE EXCEPTION 'trim-snapshot: % non-dev users left', n; END IF;
+  SELECT count(*) INTO n FROM (
+    SELECT 1 FROM positions_x_orgs_x_users UNION ALL SELECT 1 FROM attendance
+    UNION ALL SELECT 1 FROM achievements_x_users UNION ALL SELECT 1 FROM expansions_x_users
+    UNION ALL SELECT 1 FROM slack_users UNION ALL SELECT 1 FROM auth_accounts) s;
+  IF n > 0 THEN RAISE EXCEPTION 'trim-snapshot: % person-linked rows left', n; END IF;
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public_history' LOOP
+    EXECUTE format('SELECT count(*) FROM public_history.%I', t) INTO n;
+    IF n > 0 THEN RAISE EXCEPTION 'trim-snapshot: public_history.% not empty', t; END IF;
+  END LOOP;
+END $$;
 COMMIT;
-VACUUM FULL;
