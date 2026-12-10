@@ -342,8 +342,6 @@ jobs:
         env:
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: echo "TURBO_SCM_BASE=${MERGE_GROUP_BASE_SHA}" >> "$GITHUB_ENV"
-      # Limit simultaneous type-aware ESLint processes to reduce peak memory
-      # when every workspace needs linting without cached results.
       # trim-snapshot.test.sh starts Postgres. The image is this repo's GHCR
       # mirror (Postgres 18.6), so the job does not pull Docker Hub.
       - name: Log in to GHCR
@@ -352,6 +350,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # Limit simultaneous type-aware ESLint processes to reduce peak memory
+      # when every workspace needs linting without cached results.
       - run: pnpm lint --concurrency=2 ${TURBO_RUN_ARGS:+"$TURBO_RUN_ARGS"}
         env:
           TRIM_SNAPSHOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449
