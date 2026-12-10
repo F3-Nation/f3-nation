@@ -190,13 +190,14 @@ def test_upload_producing_no_file_returns_none_and_logs():
     logger.error.assert_called_once()
 
 
-def test_upload_exception_returns_none_and_logs_traceback():
+def test_upload_exception_returns_none_and_logs_the_failure():
     logger = MagicMock()
     with patch.object(event_preblast, "upload_files_to_storage", side_effect=RuntimeError("storage down")):
         meta = event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), logger)
 
     assert meta is None
-    logger.exception.assert_called_once()
+    logger.log.assert_called_once()
+    logger.exception.assert_not_called()
 
 
 def _http_response(ok, content=b"img"):

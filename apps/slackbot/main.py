@@ -5,7 +5,6 @@ import os
 import re
 import threading
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Callable, Tuple
@@ -35,6 +34,7 @@ from utilities.helper_functions import (
     get_oauth_settings,
     get_region_record,
     get_request_type,
+    log_error_event,
     safe_get,
     update_local_region_records,
 )
@@ -77,10 +77,22 @@ def get_user_facing_error_message(exc: Exception) -> str:
 
 process_before_response = os.environ.get("PROCESS_BEFORE_RESPONSE", "false").lower() == "true"
 logging_level = logging.DEBUG if os.environ.get("LOG_LEVEL", "INFO").upper() == "DEBUG" else logging.INFO
+
+
+class _LocalFormatter(logging.Formatter):
+    """Plain local output plus the safe frame locations that `log_error_event` keeps only in `json_fields`."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        text = super().format(record)
+        stack = getattr(record, "json_fields", {}).get("error_stack")
+        return f"{text} error_stack={stack}" if stack else text
+
+
 if LOCAL_DEVELOPMENT:
     logger = logging.getLogger()
     logger.setLevel(logging_level)
     handler = logging.StreamHandler()
+    handler.setFormatter(_LocalFormatter())
     logger.addHandler(handler)
 else:
     handler = StructuredLogHandler()
@@ -197,7 +209,9 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             try:
                 region_record: SlackSettings = get_region_record(team_id, body, context, client, logger)
             except Exception as exc:
-                logger.warning(f"Error getting region record: {exc}")
+                log_error_event(
+                    logger, "slack.request.region_record_failed", exc, level=logging.WARNING, team_id=team_id
+                )
                 region_record = SlackSettings(team_id=safe_get(body, "team_id") or safe_get(body, "team", "id"))
             # time the call
             start_time = time.time()
@@ -217,14 +231,11 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             end_time = time.time()
             logger.info(f"Function {run_function.__name__} took {end_time - start_time:.2f} seconds to run.")
         except Exception as exc:
-            tb_str = "".join(traceback.format_exception(None, exc, exc.__traceback__))
             send_error_response(
                 body=body,
                 client=client,
                 error=get_user_facing_error_message(exc),
             )
-            if isinstance(exc, F3ApiError):
-                logger.error(f"F3 API detail: {exc.detail}")
             if isinstance(exc, StravaNotConnectedError):
                 logger.warning("strava.connection.not_found")
             elif isinstance(exc, SlackApiError):
@@ -235,7 +246,20 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                     exc.response.get("error"),
                 )
             else:
-                logger.error(tb_str)
+                # F3ApiError's free-text detail can echo request or response data, so only its status code is kept;
+                # status 0 is a network failure, identified by the class of the error it wraps.
+                api_status = {"status_code": exc.status_code} if isinstance(exc, F3ApiError) else {}
+                if isinstance(exc, F3ApiError) and exc.__cause__ is not None:
+                    api_status["cause_type"] = type(exc.__cause__).__name__
+                log_error_event(
+                    logger,
+                    "slack.request.handler_failed",
+                    exc,
+                    request_type=request_type,
+                    handler=getattr(run_function, "__name__", type(run_function).__name__),
+                    team_id=team_id,
+                    **api_status,
+                )
     else:
         ack()
         logger.warning(
