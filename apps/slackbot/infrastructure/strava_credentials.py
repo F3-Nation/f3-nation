@@ -11,6 +11,9 @@ from infrastructure.api_client.client import get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError, F3ApiNotFoundError
 
 _OWNERSHIP = "strava_ownership_conflict"
+# The API waits up to 10s for Strava, then writes. The shared client's 8s
+# default would drop a slow success after the OAuth state is already used.
+_API_TIMEOUT_SECONDS = 20.0
 
 
 class StravaOwnershipConflict(Exception):
@@ -49,6 +52,7 @@ def save_connection(user_id: int, code: str) -> bool:
         get_f3_api_client().post(
             "/v1/strava/connection",
             json={"userId": user_id, "code": code},
+            timeout=_API_TIMEOUT_SECONDS,
         )
     except F3ApiError as error:
         reason = _reason(error)
@@ -71,14 +75,21 @@ def save_connection(user_id: int, code: str) -> bool:
 def get_access_token(user_id: int) -> str | None:
     """A usable access token, or None when the member has no connection."""
     try:
-        body = get_f3_api_client().get(f"/v1/strava/access-token/{user_id}")
-    except F3ApiNotFoundError:
-        return None
+        body = get_f3_api_client().get(
+            f"/v1/strava/access-token/{user_id}",
+            timeout=_API_TIMEOUT_SECONDS,
+        )
+    except F3ApiNotFoundError as error:
+        if _reason(error) == "strava_not_connected":
+            return None
+        logging.error("strava.credentials.storage_failed operation=read user_id=%s status=404", user_id)
+        raise RuntimeError("Strava credential storage failed") from None
     except F3ApiError as error:
         logging.error(
-            "strava.credentials.storage_failed operation=read user_id=%s status=%s",
+            "strava.credentials.storage_failed operation=read user_id=%s status=%s reason=%s",
             user_id,
             error.status_code,
+            _reason(error),
         )
         raise RuntimeError("Strava credential storage failed") from None
     token = body.get("accessToken") if isinstance(body, dict) else None

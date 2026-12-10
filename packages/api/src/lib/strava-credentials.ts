@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 
 import type { AppDb } from "@acme/db/client";
-import { eq, schema, sql } from "@acme/db";
+import { and, eq, schema, sql } from "@acme/db";
 import { env } from "@acme/env";
 
 import * as logger from "../logger";
@@ -70,12 +70,16 @@ const parseBundle = (
   body: unknown,
   requireAthlete: boolean,
 ): StravaBundle | RefreshBundle => {
-  if (typeof body !== "object" || body === null) return providerFailed();
+  if (typeof body !== "object" || body === null) {
+    logger.logWarn("api.strava.provider_invalid_response", { field: "body" });
+    return providerFailed();
+  }
   const record = body as Record<string, unknown>;
   const accessToken = nonEmpty(record.access_token);
   const refreshToken = nonEmpty(record.refresh_token);
   const expiresAt = positiveInt(record.expires_at);
   if (!accessToken || !refreshToken || expiresAt === undefined) {
+    logger.logWarn("api.strava.provider_invalid_response", { field: "tokens" });
     return providerFailed();
   }
   if (!requireAthlete) {
@@ -86,7 +90,12 @@ const parseBundle = (
     typeof athlete === "object" && athlete !== null
       ? positiveInt((athlete as Record<string, unknown>).id)
       : undefined;
-  if (athleteId === undefined) return providerFailed();
+  if (athleteId === undefined) {
+    logger.logWarn("api.strava.provider_invalid_response", {
+      field: "athlete",
+    });
+    return providerFailed();
+  }
   return { accessToken, refreshToken, expiresAt, athleteId };
 };
 
@@ -117,6 +126,7 @@ const postForm = async (
   try {
     return (await response.json()) as unknown;
   } catch {
+    logger.logWarn("api.strava.provider_invalid_response", { field: "json" });
     return providerFailed();
   }
 };
@@ -165,9 +175,10 @@ const storageFailed = (
 };
 
 /**
- * Store the bundle Strava returned for `code`. The exchange runs before the
- * row lock: only the upsert waits, which is what lets a refresh already
- * holding the row finish before this write replaces it.
+ * Store the bundle Strava returned for `code`. The user is checked first so
+ * a bad id does not spend the one-time authorization code. A refresh that
+ * started earlier cannot overwrite this write: its update matches the
+ * refresh token it read, and a reconnect always stores a new one.
  */
 export const saveStravaConnectionFromCode = async ({
   db,
@@ -180,6 +191,14 @@ export const saveStravaConnectionFromCode = async ({
   code: string;
   exchange: StravaExchange;
 }): Promise<void> => {
+  const [user] = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .limit(1);
+  if (!user) {
+    throw new ORPCError("NOT_FOUND", { message: "F3 user was not found" });
+  }
   const bundle = await exchange(code);
   try {
     await db
@@ -229,41 +248,58 @@ export const getStravaAccessToken = async ({
   now: number;
   refresh: StravaRefresh;
 }): Promise<string> => {
+  const readRow = async () => {
+    const [row] = await db
+      .select({
+        accessToken: schema.userStravaCredentials.accessToken,
+        refreshToken: schema.userStravaCredentials.refreshToken,
+        expiresAt: schema.userStravaCredentials.expiresAt,
+      })
+      .from(schema.userStravaCredentials)
+      .where(eq(schema.userStravaCredentials.userId, userId))
+      .limit(1);
+    return row;
+  };
+
   try {
-    return await db.transaction(async (tx) => {
-      const [row] = await tx
-        .select({
-          accessToken: schema.userStravaCredentials.accessToken,
-          refreshToken: schema.userStravaCredentials.refreshToken,
-          expiresAt: schema.userStravaCredentials.expiresAt,
-        })
-        .from(schema.userStravaCredentials)
-        .where(eq(schema.userStravaCredentials.userId, userId))
-        .for("update")
-        .limit(1);
-      if (!row) {
-        logger.logInfo("api.strava.not_connected", { userId });
-        throw new ORPCError("NOT_FOUND", { message: "strava_not_connected" });
-      }
-      if (row.expiresAt > now) return row.accessToken;
-      const bundle = await refresh(row.refreshToken);
-      await tx
-        .update(schema.userStravaCredentials)
-        .set({
-          accessToken: bundle.accessToken,
-          refreshToken: bundle.refreshToken,
-          expiresAt: bundle.expiresAt,
-        })
-        .where(eq(schema.userStravaCredentials.userId, userId));
-      return bundle.accessToken;
-    });
+    const row = await readRow();
+    if (!row) {
+      logger.logInfo("api.strava.not_connected", { userId });
+      throw new ORPCError("NOT_FOUND", { message: "strava_not_connected" });
+    }
+    if (row.expiresAt > now) return row.accessToken;
+    const bundle = await refresh(row.refreshToken);
+    // Match the refresh token this call read. A reconnect, or a refresh that
+    // finished first, stored a different one and must not be overwritten.
+    const [written] = await db
+      .update(schema.userStravaCredentials)
+      .set({
+        accessToken: bundle.accessToken,
+        refreshToken: bundle.refreshToken,
+        expiresAt: bundle.expiresAt,
+      })
+      .where(
+        and(
+          eq(schema.userStravaCredentials.userId, userId),
+          eq(schema.userStravaCredentials.refreshToken, row.refreshToken),
+        ),
+      )
+      .returning({
+        accessToken: schema.userStravaCredentials.accessToken,
+      });
+    if (written) return written.accessToken;
+    const current = await readRow();
+    if (!current) {
+      throw new ORPCError("NOT_FOUND", { message: "strava_not_connected" });
+    }
+    return current.accessToken;
   } catch (error) {
     if (error instanceof ORPCError) throw error;
     return storageFailed(userId, "read", error);
   }
 };
 
-/** True when the credential table is not on the audit trigger. Tokens must not land in history. */
+/** Trigger rows for this table. Empty means the tokens are not copied into history. */
 export const stravaCredentialsAreAudited = (db: AppDb) =>
   db.execute(
     sql`SELECT tgname FROM pg_trigger WHERE tgname = 'zz_audit_user_strava_credentials'`,

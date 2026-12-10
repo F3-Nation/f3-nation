@@ -66,7 +66,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   // Granted only to API keys, never to people, and no other role includes it,
   // so `admin` never implies acting for users.
   act_for_users: [Permission.UsersActFor],
-  // Same shape as act_for_users: an API key on F3 Nation, never implied by admin.
+  // Granted only to API keys and only on F3 Nation, never to people. No other
+  // role includes it, so `admin` never implies it.
   strava_credentials: [Permission.StravaCredentials],
 };
 

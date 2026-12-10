@@ -41,8 +41,7 @@ declare -A SECRET_MAP=(
   [SLACK_TOKEN_ENCRYPTION_KEY]="slack-token-encryption-key"
   [F3_API_KEY]="f3-api-key"
   [MAP_REVALIDATION_KEY]="map-revalidation-key"
-  # Unused after the API owns token exchange and refresh. Kept so a rollback
-  # of this service can still talk to Strava until that API deploy is verified.
+  # Not read by the bot; kept so an older bot image can still reach Strava.
   [STRAVA_CLIENT_SECRET]="strava-client-secret"
   [EMAIL_SERVER]="email-server"
 )

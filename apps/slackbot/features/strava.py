@@ -338,7 +338,7 @@ def strava_exchange_token(request: Request) -> Response:
         logging.warning("slack.strava.token_exchange.failed")
         return _json_response(502, {"error": STRAVA_EXCHANGE_FAILED_MESSAGE})
     except ValueError:
-        logging.error("strava.exchange.invalid_provider_response")
+        logging.error("strava.exchange.api_client_unavailable")
         saved = False
     except RuntimeError:
         saved = False

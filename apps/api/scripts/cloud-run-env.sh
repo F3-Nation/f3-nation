@@ -224,16 +224,43 @@ for var in "${!PLAIN_VARS[@]}"; do
 done
 
 # Per-environment env vars (from env file, not secrets).
+# --update-env-vars never removes a key. STRAVA_CLIENT_ID is optional, so an
+# env file that drops it removes the value only when the service already has it.
+# Removing a name the service has never had makes gcloud reject the update.
+REMOVE_ENV_VARS=()
+service_env="$(gcloud run services describe "$SERVICE_NAME" \
+  --project "$PROJECT" \
+  --region "$REGION" \
+  --format='json(spec.template.spec.containers[0].env)' 2>/dev/null || true)"
+service_has_env() {
+  [[ "$service_env" == *"\"name\": \"$1\""* || "$service_env" == *"\"name\":\"$1\""* ]]
+}
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"
   echo " [$var] Setting to $value"
-  [[ -n "$value" ]] && UPDATE_ARGS+=("${var}=${value}")
+  if [[ -n "$value" ]]; then
+    UPDATE_ARGS+=("${var}=${value}")
+  elif [[ "$var" == "STRAVA_CLIENT_ID" ]] && service_has_env "$var"; then
+    REMOVE_ENV_VARS+=("$var")
+  fi
 done
 
-# Secret-backed env vars.
+# Secret-backed env vars. An unset Strava secret is not mapped: pointing Cloud
+# Run at a secret that was never created fails the update. Once the service
+# has the mapping, clearing the env file removes it.
 SECRET_ARGS=()
+REMOVE_SECRETS=()
 for var in "${!SECRET_MAP[@]}"; do
   secret_id="${SECRET_MAP[$var]}"
+  if [[ "$var" == "STRAVA_CLIENT_SECRET" && -z "${!var:-}" ]]; then
+    if service_has_env "$var"; then
+      echo " [$var] Unset. Removing it from the service."
+      REMOVE_SECRETS+=("$var")
+    else
+      echo " [$var] Unset. Not mapping a secret that does not exist yet."
+    fi
+    continue
+  fi
   echo " [$var] Mapping to secret $secret_id"
   SECRET_ARGS+=("${var}=${secret_id}:latest")
 done
@@ -244,11 +271,19 @@ done
 
 echo ""
 echo "Pushing updates to Cloud Run service $SERVICE_NAME in project $PROJECT."
+REMOVE_FLAGS=()
+if ((${#REMOVE_ENV_VARS[@]})); then
+  REMOVE_FLAGS+=(--remove-env-vars "$(IFS=,; echo "${REMOVE_ENV_VARS[*]}")")
+fi
+if ((${#REMOVE_SECRETS[@]})); then
+  REMOVE_FLAGS+=(--remove-secrets "$(IFS=,; echo "${REMOVE_SECRETS[*]}")")
+fi
 gcloud run services update "$SERVICE_NAME" \
   --project "$PROJECT" \
   --region "$REGION" \
   --update-env-vars "^::^$(printf '%s::' "${UPDATE_ARGS[@]}" | sed 's/::$//')" \
   --update-secrets "$(IFS=,; echo "${SECRET_ARGS[*]}")" \
+  "${REMOVE_FLAGS[@]}" \
   --quiet
 
 echo ""

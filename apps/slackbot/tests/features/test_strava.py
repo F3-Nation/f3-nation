@@ -492,6 +492,8 @@ def test_exchange_save_failure_returns_service_unavailable(mock_save, slack_user
     assert mock_save.call_args.args == (42, "synthetic-code")
     assert "synthetic" not in response.get_data(as_text=True)
     assert "synthetic" not in caplog.text
+    if isinstance(failure, ValueError):
+        assert "strava.exchange.api_client_unavailable" in caplog.text
 
 
 def test_exchange_token_without_code_uses_up_state(slack_user_store, strava_env):

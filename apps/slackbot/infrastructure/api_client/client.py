@@ -70,14 +70,25 @@ class F3ApiClient:
     # Public verb methods
     # ------------------------------------------------------------------
 
-    def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        return self._request("get", path, params=params)
+    def get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> Any:
+        return self._request("get", path, params=params, timeout=timeout)
 
-    def post(self, path: str, json: dict[str, Any] | None = None, acting_user_id: int | None = None) -> Any:
+    def post(
+        self,
+        path: str,
+        json: dict[str, Any] | None = None,
+        acting_user_id: int | None = None,
+        timeout: float | None = None,
+    ) -> Any:
         """``acting_user_id`` is the F3 id the bot links to the Slack user Slack
         authenticated on the request being handled; never an id a user typed
         or one read back from view metadata."""
-        return self._request("post", path, acting_user_id=acting_user_id, json=json)
+        return self._request("post", path, acting_user_id=acting_user_id, json=json, timeout=timeout)
 
     def put(self, path: str, json: dict[str, Any] | None = None) -> Any:
         return self._request("put", path, json=json)
@@ -95,13 +106,24 @@ class F3ApiClient:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _request(self, method: str, path: str, acting_user_id: int | None = None, **kwargs) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        acting_user_id: int | None = None,
+        timeout: float | None = None,
+        **kwargs,
+    ) -> Any:
         request_fn = getattr(self._session, method)
         if acting_user_id is not None and self._acts_for_users:
             kwargs["headers"] = {_ACTING_USER_HEADER: str(acting_user_id)}
         url = f"{self._base_url}{path}"
         try:
-            response = request_fn(url, timeout=self._timeout_seconds, **kwargs)
+            response = request_fn(
+                url,
+                timeout=self._timeout_seconds if timeout is None else timeout,
+                **kwargs,
+            )
         except requests.RequestException as exc:
             raise F3ApiError(0, f"Network error calling F3 API {method.upper()} {path}: {exc}") from exc
         return self._handle_response(response)

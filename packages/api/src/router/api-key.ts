@@ -51,12 +51,11 @@ const actForUsersOutputSchema = z.object({
   orgId: z.number().describe("Organization the grant is on"),
 });
 
-/** Only a nation admin may let a key act for users, or stop it. */
+/** Only a nation admin may change a key's act-for-users or Strava credentials grant. */
 const assertNationAdmin = (ctx: Context) => {
   if (!isNationAdminFromSession(ctx.session)) {
     throw new ORPCError("UNAUTHORIZED", {
-      message:
-        "Only an F3 Nation admin can change whether a key acts for users",
+      message: "Only an F3 Nation admin can change this API key grant",
     });
   }
 };

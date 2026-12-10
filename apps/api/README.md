@@ -68,7 +68,7 @@ No path that grants roles to people accepts this role.
 
 Storing and refreshing a member's Strava connection is a separate role, `strava_credentials`. It includes only the permission `strava.credentials`, so `admin` does not imply it. Only an F3 Nation admin, signed in with their own account, can grant or revoke it, and only on F3 Nation (org id 1). Nothing that grants roles to people accepts it. A signed-in session cannot call the endpoints, and neither can a request that names an acting user.
 
-The API reads `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`. When either is unset, the endpoints fail closed. Copy both from the Slack bot before switching the bot over, and grant the bot's key the role first. The bot keeps its own client id for the Strava authorize URL. Leave the bot's client secret in place until this API deploy is verified: the new bot does not read it, and a rollback of the bot image still can.
+The API uses `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` for token exchange and refresh. If either is unset, both credential endpoints refuse the request. The bot uses `STRAVA_CLIENT_ID` for its authorize URL and needs an API key with `strava_credentials` on F3 Nation.
 
 ```bash
 # Grant: the key may store and refresh Strava connections

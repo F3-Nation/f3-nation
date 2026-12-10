@@ -1,4 +1,4 @@
-import { ORPCError } from "@orpc/server";
+import { createRouterClient, ORPCError } from "@orpc/server";
 import { vi } from "vitest";
 
 const mockLimit = vi.hoisted(() => vi.fn());
@@ -12,6 +12,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 import type { Session } from "@acme/auth";
 import { and, eq, schema } from "@acme/db";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
+import { Client, Header } from "@acme/shared/common/enums";
 import {
   afterAll,
   afterEach,
@@ -32,6 +33,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
+import { router } from "../index";
 import * as stravaCredentials from "../lib/strava-credentials";
 
 const sessionWithStrava = (orgId: number, apiKey: boolean): Session => {
@@ -115,12 +117,22 @@ describe("Strava connection endpoints", () => {
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
-  it("refuses a key whose role is on a region", async () => {
-    await mockAuthWithSession(sessionWithStrava(regionId, true));
-    await expect(
-      createTestClient().strava.accessToken({ userId: 1 }),
-    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-  });
+  it.each(["save", "token"] as const)(
+    "refuses a key whose role is on a region (%s)",
+    async (endpoint) => {
+      await mockAuthWithSession(sessionWithStrava(regionId, true));
+      const client = createTestClient();
+      const call =
+        endpoint === "save"
+          ? client.strava.saveConnection({ userId: 1, code: "c" })
+          : client.strava.accessToken({ userId: 1 });
+      await expect(call).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(
+        stravaCredentials.saveStravaConnectionFromCode,
+      ).not.toHaveBeenCalled();
+      expect(stravaCredentials.getStravaAccessToken).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses a call made for another user", async () => {
     await mockAuthWithSession({
@@ -257,6 +269,54 @@ describe("Strava connection endpoints", () => {
       clientSecret: "synthetic-secret",
     });
   });
+
+  it("accepts a bearer key that holds the Strava role next to admin", async () => {
+    const [owner] = await db
+      .insert(schema.users)
+      .values({ email: `strava-bearer-${uniqueId()}@example.com` })
+      .returning({ id: schema.users.id });
+    if (!owner) throw new Error("owner insert failed");
+    const rawKey = `strava-bearer-${uniqueId()}`;
+    const [key] = await db
+      .insert(schema.apiKeys)
+      .values({ name: "strava bearer", ownerId: owner.id, key: rawKey })
+      .returning({ id: schema.apiKeys.id });
+    if (!key) throw new Error("key insert failed");
+    try {
+      const [adminRole] = await db
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, "admin"))
+        .limit(1);
+      if (!adminRole) throw new Error("admin role missing");
+      await db.insert(schema.rolesXApiKeysXOrg).values({
+        apiKeyId: key.id,
+        roleId: adminRole.id,
+        orgId: F3_NATION_ORG_ID,
+      });
+      await mockAuthWithSession(await createNationAdminSession());
+      await createTestClient().apiKey.grantStravaCredentials({
+        id: key.id,
+        orgId: F3_NATION_ORG_ID,
+      });
+
+      await mockAuthWithSession(null);
+      const client = createRouterClient(router, {
+        context: () => ({
+          reqHeaders: new Headers({
+            [Header.Client]: Client.ORPC,
+            [Header.Authorization]: `Bearer ${rawKey}`,
+          }),
+        }),
+      });
+      await expect(
+        client.strava.saveConnection({ userId: 12, code: "c" }),
+      ).resolves.toEqual({ userId: 12 });
+    } finally {
+      await cleanup.apiKey(key.id);
+      await cleanup.user(owner.id);
+    }
+  });
 });
 
 describe("granting the Strava role", () => {
@@ -360,6 +420,18 @@ describe("granting the Strava role", () => {
     ).resolves.toEqual({ apiKeyId, orgId: F3_NATION_ORG_ID });
     expect(await grants(apiKeyId)).toEqual([{ orgId: F3_NATION_ORG_ID }]);
 
+    const [adminRole] = await db
+      .select({ id: schema.roles.id })
+      .from(schema.roles)
+      .where(eq(schema.roles.name, "admin"))
+      .limit(1);
+    if (!adminRole) throw new Error("admin role missing");
+    await db.insert(schema.rolesXApiKeysXOrg).values({
+      apiKeyId,
+      roleId: adminRole.id,
+      orgId: F3_NATION_ORG_ID,
+    });
+
     await expect(
       client.apiKey.revokeStravaCredentials({
         id: apiKeyId,
@@ -367,6 +439,18 @@ describe("granting the Strava role", () => {
       }),
     ).resolves.toEqual({ apiKeyId, orgId: F3_NATION_ORG_ID, removed: true });
     expect(await grants(apiKeyId)).toEqual([]);
+    const [adminGrant] = await db
+      .select({ roleId: schema.rolesXApiKeysXOrg.roleId })
+      .from(schema.rolesXApiKeysXOrg)
+      .where(
+        and(
+          eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId),
+          eq(schema.rolesXApiKeysXOrg.roleId, adminRole.id),
+          eq(schema.rolesXApiKeysXOrg.orgId, F3_NATION_ORG_ID),
+        ),
+      )
+      .limit(1);
+    expect(adminGrant).toEqual({ roleId: adminRole.id });
   });
 
   it("refuses the role on a region", async () => {
@@ -389,6 +473,13 @@ describe("granting the Strava role", () => {
   });
 
   it("refuses a region admin", async () => {
+    const apiKeyId = await createKey();
+    await mockAuthWithSession(await createNationAdminSession());
+    await createTestClient().apiKey.grantStravaCredentials({
+      id: apiKeyId,
+      orgId: F3_NATION_ORG_ID,
+    });
+
     const session = await createAdminSession();
     const roles = [
       { orgId: regionId, orgName: "Region", roleName: "admin" as const },
@@ -398,12 +489,19 @@ describe("granting the Strava role", () => {
       roles,
       user: { ...session.user, roles },
     });
-    const apiKeyId = await createKey();
+    const client = createTestClient();
     await expect(
-      createTestClient().apiKey.grantStravaCredentials({
+      client.apiKey.revokeStravaCredentials({
         id: apiKeyId,
         orgId: F3_NATION_ORG_ID,
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      client.apiKey.grantStravaCredentials({
+        id: apiKeyId,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await grants(apiKeyId)).toEqual([{ orgId: F3_NATION_ORG_ID }]);
   });
 });

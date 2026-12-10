@@ -189,7 +189,7 @@ describe("Strava credential storage", () => {
     });
 
     await refreshStarted;
-    const saved = saveStravaConnectionFromCode({
+    await saveStravaConnectionFromCode({
       db,
       userId,
       code: "reconnect",
@@ -197,8 +197,7 @@ describe("Strava credential storage", () => {
     });
     releaseRefresh();
 
-    await expect(refreshed).resolves.toBe("synthetic-rotated-access");
-    await saved;
+    await expect(refreshed).resolves.toBe("synthetic-access-reconnected");
     const [row] = await rowFor(userId);
     expect(row).toMatchObject({
       athleteId: 35,
@@ -206,6 +205,140 @@ describe("Strava credential storage", () => {
       refreshToken: "synthetic-refresh-reconnected",
       expiresAt: 400,
     });
+  });
+
+  it("saves a refresh on that member only", async () => {
+    const userA = await insertUser();
+    const userB = await insertUser();
+    userIds.push(userA, userB);
+    await saveStravaConnectionFromCode({
+      db,
+      userId: userA,
+      code: "a",
+      exchange: exchangeOf(bundle("old", 35, 50)),
+    });
+    await saveStravaConnectionFromCode({
+      db,
+      userId: userB,
+      code: "b",
+      exchange: exchangeOf(bundle("live", 36, 500)),
+    });
+
+    const token = await getStravaAccessToken({
+      db,
+      userId: userA,
+      now: 100,
+      refresh: () =>
+        Promise.resolve({
+          accessToken: "synthetic-rotated-access",
+          refreshToken: "synthetic-rotated-refresh",
+          expiresAt: 500,
+        }),
+    });
+
+    expect(token).toBe("synthetic-rotated-access");
+    const [rowA] = await rowFor(userA);
+    const [rowB] = await rowFor(userB);
+    expect(rowA).toMatchObject({
+      accessToken: "synthetic-rotated-access",
+      refreshToken: "synthetic-rotated-refresh",
+      expiresAt: 500,
+    });
+    expect(rowB).toMatchObject({
+      accessToken: "synthetic-access-live",
+      refreshToken: "synthetic-refresh-live",
+      expiresAt: 500,
+    });
+  });
+
+  it("leaves the stored bundle when the refresh is refused", async () => {
+    const userId = await insertUser();
+    userIds.push(userId);
+    await saveStravaConnectionFromCode({
+      db,
+      userId,
+      code: "a",
+      exchange: exchangeOf(bundle("old", 35, 50)),
+    });
+
+    await expect(
+      getStravaAccessToken({
+        db,
+        userId,
+        now: 100,
+        refresh: () =>
+          Promise.reject(
+            new ORPCError("BAD_GATEWAY", { message: "strava_provider_failed" }),
+          ),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    const [row] = await rowFor(userId);
+    expect(row).toMatchObject({
+      accessToken: "synthetic-access-old",
+      refreshToken: "synthetic-refresh-old",
+      expiresAt: 50,
+    });
+  });
+
+  it("keeps one complete bundle when two refreshes overlap", async () => {
+    const userId = await insertUser();
+    userIds.push(userId);
+    await saveStravaConnectionFromCode({
+      db,
+      userId,
+      code: "a",
+      exchange: exchangeOf(bundle("old", 35, 50)),
+    });
+    const rotated = [
+      {
+        accessToken: "synthetic-access-first",
+        refreshToken: "synthetic-refresh-first",
+        expiresAt: 500,
+      },
+      {
+        accessToken: "synthetic-access-second",
+        refreshToken: "synthetic-refresh-second",
+        expiresAt: 600,
+      },
+    ] as const;
+    let calls = 0;
+    const refresh = () => {
+      const bundle = rotated[calls] ?? rotated[1];
+      calls += 1;
+      return Promise.resolve(bundle);
+    };
+
+    const [first, second] = await Promise.all([
+      getStravaAccessToken({ db, userId, now: 100, refresh }),
+      getStravaAccessToken({ db, userId, now: 100, refresh }),
+    ]);
+
+    const [row] = await rowFor(userId);
+    if (!row) throw new Error("refresh stored no row");
+    const stored = rotated.find((item) => item.accessToken === row.accessToken);
+    if (!stored) throw new Error("refresh stored a bundle it did not return");
+    expect(row).toMatchObject({
+      refreshToken: stored.refreshToken,
+      expiresAt: stored.expiresAt,
+    });
+    expect(first).toBe(row.accessToken);
+    expect(second).toBe(row.accessToken);
+  });
+
+  it("does not spend the code when the user does not exist", async () => {
+    const exchange = vi.fn(exchangeOf(bundle("missing", 35, 400)));
+    await expect(
+      saveStravaConnectionFromCode({
+        db,
+        userId: 2_000_000_000,
+        code: "auth-code",
+        exchange,
+      }),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "F3 user was not found",
+    });
+    expect(exchange).not.toHaveBeenCalled();
   });
 
   it("is not connected when the user has no row", async () => {
@@ -288,6 +421,32 @@ describe("Strava credential storage", () => {
     } catch (error) {
       expect(error).toMatchObject({ message: "strava_not_configured" });
     }
+  });
+
+  it("logs an invalid Strava body without the token values", async () => {
+    const warn = vi.spyOn(logger, "logWarn");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            access_token: "",
+            refresh_token: "synthetic-refresh-secret",
+            expires_at: 400,
+          }),
+        ),
+      ),
+    );
+
+    await expect(exchangeStravaCode("auth-code", CONFIG)).rejects.toMatchObject(
+      { code: "BAD_GATEWAY", message: "strava_provider_failed" },
+    );
+    expect(warn).toHaveBeenCalledWith("api.strava.provider_invalid_response", {
+      field: "tokens",
+    });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain("synthetic-refresh-secret");
+    expect(logged).not.toContain("auth-code");
   });
 
   it("exchanges a code into a stored bundle", async () => {
