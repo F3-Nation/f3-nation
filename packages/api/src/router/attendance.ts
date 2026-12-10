@@ -195,9 +195,9 @@ const PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key";
 const RETRIED_SQLSTATES = new Set(["40P01", "55P03"]);
 
 /**
- * How long createPlanned waits for any one lock. Kept below Postgres's
- * deadlock_timeout (1s by default) so that when a sign-up and another writer
- * wait on each other, the sign-up normally gives up first and retries.
+ * How long createPlanned waits for a row lock. A wait longer than this fails
+ * the attempt and is retried once, so a sign-up does not sit on a row another
+ * transaction is holding. Two timeouts fail the request.
  */
 const PLANNED_ATTENDANCE_LOCK_TIMEOUT = "500ms";
 
@@ -214,9 +214,9 @@ const PLANNED_ATTENDANCE_ATTEMPTS = 2;
  * a row another request has just written, then this transaction locks that
  * row FOR NO KEY UPDATE and sets the type on the locked row. The second
  * request waits there until the first commits, so the two never both insert.
- * The lock timeout is shorter than Postgres's deadlock check, and a timeout
- * or a deadlock is retried once. A row deleted between the insert and the
- * lock is retried once too.
+ * A lock wait past the timeout fails the attempt and is retried once, as is
+ * a deadlock. A row deleted between the insert and the lock is retried once
+ * too.
  */
 async function upsertPlannedAttendance(
   db: AppDb,
