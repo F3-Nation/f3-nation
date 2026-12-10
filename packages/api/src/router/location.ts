@@ -337,6 +337,10 @@ export const locationRouter = {
               .record(z.string(), z.unknown())
               .nullable()
               .describe("Location metadata"),
+            lastAnnualReview: z
+              .string()
+              .nullable()
+              .describe("Last annual review date"),
           })
           .nullable()
           .describe("The location"),
@@ -364,6 +368,7 @@ export const locationRouter = {
           addressZip: schema.locations.addressZip,
           addressCountry: schema.locations.addressCountry,
           meta: schema.locations.meta,
+          lastAnnualReview: schema.locations.lastAnnualReview,
         })
         .from(schema.locations)
         .where(eq(schema.locations.id, input.id))

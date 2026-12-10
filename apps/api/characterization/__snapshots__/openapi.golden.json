@@ -2059,6 +2059,867 @@
         }
       }
     },
+    "/v1/achievement": {
+      "post": {
+        "description": "Creates an achievement, or with id updates one: fields left out are unchanged, null clears description, imageUrl, autoCadence, autoThresholdType or autoThreshold, and {} clears autoFilters. Its org can't change. With auto-award on, the saved achievement needs a cadence, a threshold type and a threshold of at least 1. A new or changed imageUrl must be an http(s) URL\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.crupdate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "autoAward": {
+                    "description": "Whether the daily job awards it automatically",
+                    "type": "boolean"
+                  },
+                  "autoCadence": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "weekly",
+                          "monthly",
+                          "quarterly",
+                          "yearly",
+                          "lifetime"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Award period"
+                  },
+                  "autoFilters": {
+                    "additionalProperties": false,
+                    "description": "Event filters stored for the automatic award job, which decides how each key applies",
+                    "properties": {
+                      "exclude": {
+                        "description": "Clauses describing events to leave out",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "One filter clause; unknown keys are rejected",
+                          "properties": {
+                            "ao_org_id": {
+                              "description": "AO org id",
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "event_category": {
+                              "description": "Event categories: first_f, second_f, third_f",
+                              "items": {
+                                "enum": [
+                                  "first_f",
+                                  "second_f",
+                                  "third_f"
+                                ],
+                                "type": "string"
+                              },
+                              "maxItems": 3,
+                              "type": "array"
+                            },
+                            "event_tag_id": {
+                              "description": "Event tag ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "event_type_id": {
+                              "description": "Event type ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "first_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "1st F indicator: 1 or 0"
+                            },
+                            "second_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "2nd F indicator: 1 or 0"
+                            },
+                            "third_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "3rd F indicator: 1 or 0"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "maxItems": 20,
+                        "type": "array"
+                      },
+                      "include": {
+                        "description": "Clauses describing events to count",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "One filter clause; unknown keys are rejected",
+                          "properties": {
+                            "ao_org_id": {
+                              "description": "AO org id",
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "event_category": {
+                              "description": "Event categories: first_f, second_f, third_f",
+                              "items": {
+                                "enum": [
+                                  "first_f",
+                                  "second_f",
+                                  "third_f"
+                                ],
+                                "type": "string"
+                              },
+                              "maxItems": 3,
+                              "type": "array"
+                            },
+                            "event_tag_id": {
+                              "description": "Event tag ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "event_type_id": {
+                              "description": "Event type ids",
+                              "items": {
+                                "maximum": 2147483647,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "maxItems": 100,
+                              "type": "array"
+                            },
+                            "first_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "1st F indicator: 1 or 0"
+                            },
+                            "second_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "2nd F indicator: 1 or 0"
+                            },
+                            "third_f_ind": {
+                              "anyOf": [
+                                {
+                                  "const": 0
+                                },
+                                {
+                                  "const": 1
+                                }
+                              ],
+                              "description": "3rd F indicator: 1 or 0"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "maxItems": 20,
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "autoThreshold": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Metric value needed in one period to earn it"
+                  },
+                  "autoThresholdType": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "posts",
+                          "qs",
+                          "unique_aos",
+                          "posts_at_ao"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Metric counted"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "maxLength": 500,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Achievement description"
+                  },
+                  "id": {
+                    "description": "Achievement to update; omit to create",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "imageUrl": {
+                    "anyOf": [
+                      {
+                        "maxLength": 2048,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "URL of the achievement's image; a new or changed one must be http(s)"
+                  },
+                  "name": {
+                    "description": "Achievement name; required to create",
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "specificOrgId": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Active region the achievement belongs to, or null for nation-wide. Set on create only"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievement": {
+                      "properties": {
+                        "autoAward": {
+                          "description": "Whether the daily job awards it automatically",
+                          "type": "boolean"
+                        },
+                        "autoCadence": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "weekly",
+                                "monthly",
+                                "quarterly",
+                                "yearly",
+                                "lifetime"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                        },
+                        "autoFilters": {
+                          "anyOf": [
+                            {},
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Event filters stored for the automatic award job"
+                        },
+                        "autoThreshold": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric value needed in one period to earn it"
+                        },
+                        "autoThresholdType": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                        },
+                        "created": {
+                          "description": "When the achievement was created",
+                          "type": "string"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Achievement description"
+                        },
+                        "id": {
+                          "description": "Achievement id",
+                          "type": "number"
+                        },
+                        "imageUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "URL of the achievement's image"
+                        },
+                        "isActive": {
+                          "description": "False once the achievement is deleted",
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "description": "Achievement name",
+                          "type": "string"
+                        },
+                        "specificOrgId": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region the achievement belongs to; null for nation-wide"
+                        },
+                        "updated": {
+                          "description": "When the achievement was last changed",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "imageUrl",
+                        "specificOrgId",
+                        "isActive",
+                        "autoAward",
+                        "autoCadence",
+                        "autoThresholdType",
+                        "autoThreshold",
+                        "created",
+                        "updated"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "achievement"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Create or update an achievement",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/id/{id}": {
+      "delete": {
+        "description": "Soft delete: marks the achievement inactive and keeps the awards already given\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.delete",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievementId": {
+                      "description": "The achievement that was deleted",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "achievementId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Delete an achievement",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      },
+      "get": {
+        "description": "One achievement, active or deleted. For a nation-wide achievement, the permission on any org is enough\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.byId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievement": {
+                      "properties": {
+                        "autoAward": {
+                          "description": "Whether the daily job awards it automatically",
+                          "type": "boolean"
+                        },
+                        "autoCadence": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "weekly",
+                                "monthly",
+                                "quarterly",
+                                "yearly",
+                                "lifetime"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                        },
+                        "autoFilters": {
+                          "anyOf": [
+                            {},
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Event filters stored for the automatic award job"
+                        },
+                        "autoThreshold": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric value needed in one period to earn it"
+                        },
+                        "autoThresholdType": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                        },
+                        "created": {
+                          "description": "When the achievement was created",
+                          "type": "string"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Achievement description"
+                        },
+                        "id": {
+                          "description": "Achievement id",
+                          "type": "number"
+                        },
+                        "imageUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "URL of the achievement's image"
+                        },
+                        "isActive": {
+                          "description": "False once the achievement is deleted",
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "description": "Achievement name",
+                          "type": "string"
+                        },
+                        "specificOrgId": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Region the achievement belongs to; null for nation-wide"
+                        },
+                        "updated": {
+                          "description": "When the achievement was last changed",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "imageUrl",
+                        "specificOrgId",
+                        "isActive",
+                        "autoAward",
+                        "autoCadence",
+                        "autoThresholdType",
+                        "autoThreshold",
+                        "created",
+                        "updated"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "achievement"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get an achievement",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/org/{orgId}": {
+      "get": {
+        "description": "Active achievements of the org, plus nation-wide ones unless ignoreNationAchievements is true, ordered by name\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.byOrgId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "ignoreNationAchievements",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievements": {
+                      "description": "The org's achievements",
+                      "items": {
+                        "properties": {
+                          "autoAward": {
+                            "description": "Whether the daily job awards it automatically",
+                            "type": "boolean"
+                          },
+                          "autoCadence": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "weekly",
+                                  "monthly",
+                                  "quarterly",
+                                  "yearly",
+                                  "lifetime"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                          },
+                          "autoFilters": {
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Event filters stored for the automatic award job"
+                          },
+                          "autoThreshold": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric value needed in one period to earn it"
+                          },
+                          "autoThresholdType": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                          },
+                          "created": {
+                            "description": "When the achievement was created",
+                            "type": "string"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Achievement description"
+                          },
+                          "id": {
+                            "description": "Achievement id",
+                            "type": "number"
+                          },
+                          "imageUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "URL of the achievement's image"
+                          },
+                          "isActive": {
+                            "description": "False once the achievement is deleted",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "Achievement name",
+                            "type": "string"
+                          },
+                          "specificOrgId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Region the achievement belongs to; null for nation-wide"
+                          },
+                          "updated": {
+                            "description": "When the achievement was last changed",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "description",
+                          "imageUrl",
+                          "specificOrgId",
+                          "isActive",
+                          "autoAward",
+                          "autoCadence",
+                          "autoThresholdType",
+                          "autoThreshold",
+                          "created",
+                          "updated"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievements"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List an org's achievements",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/api-key": {
       "get": {
         "description": "Retrieve the API keys the caller can manage, with their metadata, owner information, role assignments, and status. Nation admins see every key; other admins see keys whose every organization they administer, plus keys they own. `canManage` is false on an owned key that holds roles beyond the caller's own; the owner may revoke it but not restore or purge it.",
@@ -4243,6 +5104,10 @@
                   "isPrivate": {
                     "type": "boolean"
                   },
+                  "lastAnnualReview": {
+                    "format": "date",
+                    "type": "string"
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -5415,7 +6280,7 @@
     },
     "/v1/event-instance/calendar-home-schedule": {
       "get": {
-        "description": "Get events for calendar home view with Q info and user attendance status",
+        "description": "Get events for calendar home view with Q info and user attendance status. Needs no credential. A caller with no session (no credential, or an API key holding no role) gets only active, non-private instances under active orgs, series and locations, and only their active event types under active orgs; `meta` is null and `userId` is ignored.",
         "operationId": "eventInstance.calendarHomeSchedule",
         "parameters": [
           {
@@ -5426,9 +6291,12 @@
             "allowReserved": true,
             "in": "query",
             "name": "userId",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "number"
+              "description": "User whose planned attendance sets userAttending and userIsQ and filters onlyUserEvents. Ignored for callers with no session (no credential, or an API key holding no role).",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5438,7 +6306,10 @@
             "name": "regionOrgId",
             "required": true,
             "schema": {
-              "type": "number"
+              "description": "Region whose AOs' events are listed when aoOrgIds is not given",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5449,9 +6320,13 @@
             "name": "aoOrgIds",
             "required": false,
             "schema": {
+              "description": "AO org IDs to list events for, in place of the region's AOs (at most 1000)",
               "items": {
-                "type": "number"
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
               },
+              "maxItems": 1000,
               "type": "array"
             },
             "style": "deepObject"
@@ -5463,6 +6338,8 @@
             "name": "startDate",
             "required": false,
             "schema": {
+              "description": "First date to list events from (YYYY-MM-DD); defaults to today (UTC)",
+              "format": "date",
               "type": "string"
             }
           },
@@ -5474,9 +6351,13 @@
             "name": "eventTypeIds",
             "required": false,
             "schema": {
+              "description": "Only events having at least one of these event types (at most 1000)",
               "items": {
-                "type": "number"
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
               },
+              "maxItems": 1000,
               "type": "array"
             },
             "style": "deepObject"
@@ -5496,7 +6377,8 @@
                   "type": "string"
                 }
               ],
-              "default": false
+              "default": false,
+              "description": "Only events with no planned Q or Co-Q"
             }
           },
           {
@@ -5514,7 +6396,8 @@
                   "type": "string"
                 }
               ],
-              "default": false
+              "default": false,
+              "description": "Only events the user has planned attendance at. Needs userId from a caller with a session; lists nothing for callers with no session."
             }
           },
           {
@@ -5525,7 +6408,10 @@
             "required": false,
             "schema": {
               "default": 45,
-              "type": "number"
+              "description": "Most events to return (at most 200)",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -5569,7 +6455,13 @@
                             "type": "number"
                           },
                           "meta": {
-                            "description": "Free-form event instance metadata (JSON), or null"
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Free-form event instance metadata (JSON), such as Slack channel settings. Null for callers with no session."
                           },
                           "name": {
                             "description": "Event instance name",
@@ -5599,7 +6491,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "F3 names of the planned Q and Co-Qs that have one, comma-separated; null if no planned Q or Co-Q has an F3 name"
+                            "description": "F3 names of the planned Q and Co-Qs, comma-separated, with \"Unnamed\" for one whose F3 name is missing or empty; null only when the event has no planned Q or Co-Q"
                           },
                           "seriesException": {
                             "anyOf": [
@@ -5655,11 +6547,11 @@
                             "description": "Start time (HHMM)"
                           },
                           "userAttending": {
-                            "description": "Whether the user has planned attendance",
+                            "description": "Whether the user has planned attendance. False for callers with no session.",
                             "type": "boolean"
                           },
                           "userIsQ": {
-                            "description": "Whether the user is a planned Q or Co-Q",
+                            "description": "Whether the user is a planned Q or Co-Q. False for callers with no session.",
                             "type": "boolean"
                           }
                         },
@@ -5694,6 +6586,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get calendar home schedule",
         "tags": [
           "event-instance"
@@ -8090,6 +8988,17 @@
                               "description": "Whether the event is private",
                               "type": "boolean"
                             },
+                            "lastAnnualReview": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Last annual review date"
+                            },
                             "location": {
                               "anyOf": [
                                 {
@@ -8192,6 +9101,7 @@
                             "created",
                             "meta",
                             "isPrivate",
+                            "lastAnnualReview",
                             "aos",
                             "regions",
                             "eventTypes",
@@ -8219,6 +9129,274 @@
         "summary": "Get event by ID",
         "tags": [
           "event"
+        ]
+      }
+    },
+    "/v1/last-reviewed": {
+      "get": {
+        "description": "Return the active orgs, locations and events not reviewed since the threshold date, with the review cycle's dates.",
+        "operationId": "lastReviewed.all",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "hideInactiveBranches",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": false,
+              "description": "Leave out rows whose owning org or any org above it is inactive"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "sortBy",
+            "schema": {
+              "default": "lastReviewed",
+              "description": "Sort key",
+              "enum": [
+                "name",
+                "type",
+                "owner",
+                "lastReviewed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "sortDir",
+            "schema": {
+              "default": "asc",
+              "description": "Sort direction",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "description": "Rows per page",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "description": "Rows to skip",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "rows": {
+                      "description": "Active rows due for annual review",
+                      "items": {
+                        "properties": {
+                          "entityType": {
+                            "description": "Kind of row",
+                            "enum": [
+                              "org",
+                              "location",
+                              "event"
+                            ],
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "ID of the org, location or event",
+                            "type": "number"
+                          },
+                          "inInactiveBranch": {
+                            "description": "True when the owning org or any org above it is inactive",
+                            "type": "boolean"
+                          },
+                          "isPrivate": {
+                            "description": "True for a private event, or a location with no active public event in an active branch; always false for orgs",
+                            "type": "boolean"
+                          },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date (YYYY-MM-DD); null if never reviewed"
+                          },
+                          "name": {
+                            "description": "Name of the org, location or event",
+                            "type": "string"
+                          },
+                          "orgType": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "ao",
+                                  "region",
+                                  "area",
+                                  "territory",
+                                  "sector",
+                                  "nation"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Org type for an org row; null for locations and events"
+                          },
+                          "ownerOrgId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Owning org: an org's parent, or a location's or event's org. Null for the nation"
+                          },
+                          "ownerOrgName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Owning org's name"
+                          }
+                        },
+                        "required": [
+                          "entityType",
+                          "id",
+                          "name",
+                          "orgType",
+                          "ownerOrgId",
+                          "ownerOrgName",
+                          "lastAnnualReview",
+                          "inInactiveBranch",
+                          "isPrivate"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "total": {
+                      "description": "Rows matching the filters, across all pages",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "rows",
+                    "total",
+                    "thresholdDate",
+                    "deactivationDate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List rows due for annual review",
+        "tags": [
+          "Last Reviewed"
         ]
       }
     },
@@ -8669,6 +9847,10 @@
                   },
                   "isActive": {
                     "type": "boolean"
+                  },
+                  "lastAnnualReview": {
+                    "format": "date",
+                    "type": "string"
                   },
                   "latitude": {
                     "anyOf": [
@@ -9133,6 +10315,17 @@
                               "description": "Whether the location is active",
                               "type": "boolean"
                             },
+                            "lastAnnualReview": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Last annual review date"
+                            },
                             "latitude": {
                               "anyOf": [
                                 {
@@ -9219,7 +10412,8 @@
                             "addressState",
                             "addressZip",
                             "addressCountry",
-                            "meta"
+                            "meta",
+                            "lastAnnualReview"
                           ],
                           "type": "object"
                         },
@@ -24969,6 +26163,10 @@
       "name": "Org Chart"
     },
     {
+      "description": "Orgs, locations and events due for annual review",
+      "name": "Last Reviewed"
+    },
+    {
       "description": "Health check endpoints",
       "name": "ping"
     },
@@ -25032,6 +26230,12 @@
       "name": "Org Chart",
       "tags": [
         "Org Chart"
+      ]
+    },
+    {
+      "name": "Last Reviewed",
+      "tags": [
+        "Last Reviewed"
       ]
     },
     {

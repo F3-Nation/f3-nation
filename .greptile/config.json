@@ -15,13 +15,13 @@
   "rules": [
     {
       "id": "authz",
-      "rule": "CC-AUTHZ and CC-PUBLIC: every read or write of a specific resource checks the caller against the fetched row's org (and the destination org on a move, except the source-admin home-region correction specified in docs/specs/admin-user-home-region.md); anonymous callers never reach private, inactive or personal data or an unbounded page. Compare with sibling procedures in the same router.",
+      "rule": "CC-AUTHZ and CC-PUBLIC: every read or write of a specific resource checks the caller against the fetched row's org (and the destination org on a move, except the source-admin home-region correction specified in docs/specs/admin-user-home-region.md); anonymous callers never reach private, inactive or personal data or an unbounded page. For lastReviewed.all, apply only the exception defined in packages/api/AGENTS.md under Authorization. Compare with sibling procedures in the same router.",
       "scope": ["packages/api/**", "apps/api/**"],
       "severity": "high"
     },
     {
       "id": "inactive-rows",
-      "rule": "KP-ACTIVE: responses an anonymous caller can reach exclude inactive rows and rows under an inactive ancestor org, whatever status filter is passed; signed-in callers keep the status filters their sibling procedures offer.",
+      "rule": "KP-ACTIVE: responses an anonymous caller can reach exclude inactive rows and rows under an inactive ancestor org, whatever status filter is passed; signed-in callers keep the status filters their sibling procedures offer. For lastReviewed.all, apply only the exception defined in packages/api/AGENTS.md under Authorization.",
       "scope": ["packages/api/**"],
       "severity": "high"
     },

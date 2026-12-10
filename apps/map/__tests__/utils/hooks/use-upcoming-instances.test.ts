@@ -9,10 +9,11 @@
  */
 
 import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface QueryResult {
   data?: unknown;
+  dataUpdatedAt?: number;
   isError?: boolean;
   isSuccess?: boolean;
   error?: Error | null;
@@ -21,7 +22,7 @@ interface QueryResult {
 const { captureException, queryCalls, queryResult } = vi.hoisted(() => {
   const queryCalls: Record<string, unknown>[] = [];
   const queryResult: { current: QueryResult } = {
-    current: { data: undefined, isError: false, error: null },
+    current: { data: undefined, dataUpdatedAt: 0, isError: false, error: null },
   };
   return { captureException: vi.fn(), queryCalls, queryResult };
 });
@@ -51,14 +52,28 @@ vi.mock("~/orpc/react", () => ({
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
 import { clearQueryErrorReport } from "~/utils/report-query-error";
 
+// The required cutoff, written out here rather than read from the hook
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = new Date("2026-12-01T12:00:00Z").getTime();
+
 describe("useUpcomingInstances", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ now: NOW });
     queryCalls.length = 0;
-    queryResult.current = { data: undefined, isError: false, error: null };
+    queryResult.current = {
+      data: undefined,
+      dataUpdatedAt: 0,
+      isError: false,
+      error: null,
+    };
     // Reports are deduped per query across renders, so start each test from a
     // recovered query.
     clearQueryErrorReport("map.upcoming_instances.fetch_failed");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("opts out of the app-wide throwOnError", () => {
@@ -155,6 +170,129 @@ describe("useUpcomingInstances", () => {
         isError: false,
         isSuccess: false,
         error: null,
+      };
+      renderHook(() => useUpcomingInstances());
+    }
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report a failed refresh of a list it already has", () => {
+    // A background refetch that fails keeps the earlier data, so the map
+    // still shows a recently loaded schedule: that is not a failed load.
+    const instances = [{ id: 1 }];
+    queryResult.current = {
+      data: instances,
+      dataUpdatedAt: NOW - 60 * 60 * 1000,
+      isError: true,
+      error: new Error("Could not reach the F3 Nation API"),
+    };
+
+    const { result } = renderHook(() => useUpcomingInstances());
+
+    expect(captureException).not.toHaveBeenCalled();
+    // What the callers see is unchanged: the kept list, and the failure.
+    expect(result.current).toEqual({ instances, isUnavailable: true });
+  });
+
+  it("does not report a failed refresh of a recently loaded empty list", () => {
+    queryResult.current = {
+      data: [],
+      dataUpdatedAt: NOW - 60 * 60 * 1000,
+      isError: true,
+      error: new Error("refresh"),
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed first load even when its timestamp is recent", () => {
+    // Pins the hasData half of the gate: with no list at all, a recent
+    // dataUpdatedAt must not suppress the report.
+    const error = new Error("first load");
+    queryResult.current = {
+      data: undefined,
+      dataUpdatedAt: NOW,
+      isError: true,
+      error,
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
+  });
+
+  it("reports a failed refresh once the kept list is more than a day old", () => {
+    // A tab left open for days is showing an old schedule, which is worth
+    // hearing about even though the map still has a list.
+    const error = new Error("Could not reach the F3 Nation API");
+    queryResult.current = {
+      data: [{ id: 1 }],
+      dataUpdatedAt: NOW - ONE_DAY_MS - 1,
+      isError: true,
+      error,
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
+  });
+
+  it("still skips a failed refresh of a list exactly a day old", () => {
+    queryResult.current = {
+      data: [{ id: 1 }],
+      dataUpdatedAt: NOW - ONE_DAY_MS,
+      isError: true,
+      error: new Error("refresh"),
+    };
+
+    renderHook(() => useUpcomingInstances());
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports once the kept list is gone", () => {
+    // TanStack never drops data from a mounted query on its own; this pins
+    // that the gate reads the current data, not the first render's.
+    queryResult.current = {
+      data: [{ id: 1 }],
+      dataUpdatedAt: NOW,
+      isError: true,
+      error: new Error("refresh"),
+    };
+    const { rerender } = renderHook(() => useUpcomingInstances());
+
+    const firstLoadError = new Error("first load");
+    queryResult.current = {
+      data: undefined,
+      isError: true,
+      error: firstLoadError,
+    };
+    rerender();
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(firstLoadError, {
+      event: "map.upcoming_instances.fetch_failed",
+    });
+  });
+
+  it("sends one report for failed retries of a stale list, each a new Error", () => {
+    // The refresh path from the same outage: the kept list is over a day old, so
+    // every failed retry passes the age gate with a new Error.
+    for (const attempt of ["1", "2", "3"]) {
+      queryResult.current = {
+        data: [{ id: 1 }],
+        dataUpdatedAt: NOW - ONE_DAY_MS - 1,
+        isError: true,
+        error: new Error(`attempt ${attempt}`),
       };
       renderHook(() => useUpcomingInstances());
     }

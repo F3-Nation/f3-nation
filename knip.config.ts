@@ -7,7 +7,6 @@ const tailwindLintDeps = ["tailwindcss"];
 const config: KnipConfig = {
   treatConfigHintsAsErrors: true,
   ignore: [
-    ".venv/**",
     "apps/**/src/lib/logging.ts",
     "apps/auth/src/lib/auth.ts",
     "packages/**/src/logger.ts",

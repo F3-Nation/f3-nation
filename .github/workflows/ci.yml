@@ -450,7 +450,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -477,6 +477,7 @@ jobs:
           tests/utilities/test_home_schedule_query_postgres.py
           tests/features/calendar/test_nearby_regions_postgres.py
           tests/features/calendar/test_calendar_home_view_postgres.py
+          tests/scripts/test_q_lineups_postgres.py
         env:
           SLACKBOT_POSTGRES_TESTS: "1"
           SLACKBOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449

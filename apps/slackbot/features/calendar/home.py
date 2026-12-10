@@ -20,9 +20,9 @@ from f3_data_models.models import (
     Series_Exception,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
 
 from application.preblast.service import PreblastService
 from features.backblast import build_backblast_form
@@ -43,7 +43,10 @@ from features.calendar.other_region_preblast import (
     open_other_region_preblast_form,
     user_label_in_workspace,
 )
+from infrastructure.api_client.exceptions import F3ApiError
+from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
+from utilities.builders import send_error_response
 from utilities.constants import (
     LEADER_ATTENDANCE_TYPES,
     MAX_CALENDAR_WEEKS,
@@ -51,7 +54,6 @@ from utilities.constants import (
     WEEK_SCHEDULE_LABELS,
 )
 from utilities.database.orm import SlackSettings
-from utilities.database.planned_q import is_second_planned_q
 from utilities.database.special_queries import (
     CalendarHomeQuery,
     calendar_scope_filter,
@@ -73,6 +75,7 @@ from utilities.helper_functions import (
     escape_mrkdwn,
     get_location_display_name,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
     sort_by_name,
@@ -933,8 +936,16 @@ def build_calendar_image_form(
             blocks.append(orm.SectionBlock(label="Some weeks are still generating and will appear here shortly."))
     else:
         blocks = [orm.SectionBlock(label="No calendar images available. Please wait for them to generate.")]
+    # The rest matches the region's calendar channel post, less its Open Full Calendar button: this view is opened
+    # from the calendar.
+    blocks.append(
+        orm.ActionsBlock(
+            elements=[orm.ButtonElement(label=":world_map: Nearby Special Events", action=actions.NEARBY_EVENTS_OPEN)]
+        )
+    )
     form = orm.BlockView(blocks=blocks)
-    form.post_modal(
+    # Pushed before the special events are read: that lookup can outlast the few seconds the trigger stays valid.
+    pushed = form.post_modal(
         client=client,
         trigger_id=safe_get(body, "trigger_id"),
         title_text="Calendar Images",
@@ -942,6 +953,32 @@ def build_calendar_image_form(
         new_or_add="add",
         submit_button_text="None",
     )
+    # The images are still worth showing when the special events can't be read.
+    try:
+        special_events = special_events_text(vars(region_record))
+    except Exception as e:
+        log_error_event(logger, "slack.calendar_images.view_special_events_failed", e, region_id=region_record.org_id)
+        return
+    view_id = safe_get(pushed, "view", "id")
+    if not special_events or not view_id:
+        return
+    form.add_block(orm.HeaderBlock(label=":tada: Special Events:"))
+    for section in mrkdwn_sections(special_events):
+        form.add_block(orm.SectionBlock(label=section))
+    try:
+        form.update_modal(
+            client=client,
+            view_id=view_id,
+            title_text="Calendar Images",
+            callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
+            submit_button_text="None",
+            # A rejected update must reach the dispatcher, which tells the reader.
+            raise_on_error=True,
+        )
+    except SlackApiError as e:
+        # The reader closed the view before the special events were added: nothing went wrong.
+        if safe_get(e.response, "error") != "not_found":
+            raise
 
 
 ASSIGN_Q_FORM = orm.BlockView(
@@ -979,9 +1016,10 @@ def build_assign_q_form(
     update_view_id: str = None,
 ):
     event_instance = DbManager.get(EventInstance, event_instance_id, joinedloads=[EventInstance.org])
+    # Planned leaders only: Assign Q saves planned attendance, so a backblast's leaders must not prefill it.
     attendance = DbManager.find_records(
         Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
+        filters=[Attendance.event_instance_id == event_instance_id, Attendance.is_planned],
         joinedloads=[Attendance.slack_users],
     )
 
@@ -1046,68 +1084,16 @@ def handle_assign_q_form(
     # Both pickers accept the same user; one picked in both is the Q, not also a Co-Q.
     co_qs_user_ids = [co_q_user_id for co_q_user_id in co_qs_user_ids if co_q_user_id != q_user_id]
 
-    # Existing attendance records
-    existing_attendance_records = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
-    )
-
-    # Delete existing Q / Co-Q attendance records entirely
-    q_changed = False
-    for ea in existing_attendance_records:
-        if ea.attendance_type in LEADER_ATTENDANCE_TYPES:
-            q_changed = True
-            DbManager.delete_records(
-                cls=Attendance,
-                filters=[Attendance.id == ea.id],
-            )
-
-    # Touch EventInstance.updated so calendar images are regenerated when Q changes
-    if q_changed or q_user_id or co_qs_user_ids:
-        DbManager.update_record(
-            EventInstance, event_instance_id, fields={"updated": datetime.datetime.now(datetime.timezone.utc)}
-        )
-
-    # Existing attendance records again (probably a better way to do this)
-    existing_attendance_records = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
-    )
-
-    if q_user_id:
-        if q_user_id in [ea.user_id for ea in existing_attendance_records]:
-            attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == q_user_id), None)
-            if attendance_record and attendance_record.attendance_type != Attendance_Type.q:
-                DbManager.update_record(
-                    Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.q}
-                )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=q_user_id,
-                    is_planned=True,
-                    attendance_type=Attendance_Type.q,
-                )
-            )
-
-    if co_qs_user_ids:
-        for co_q_user_id in co_qs_user_ids:
-            if co_q_user_id in [ea.user_id for ea in existing_attendance_records]:
-                attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == co_q_user_id), None)
-                if attendance_record and attendance_record.attendance_type != Attendance_Type.co_q:
-                    DbManager.update_record(
-                        Attendance, attendance_record.id, fields={Attendance.attendance_type: Attendance_Type.co_q}
-                    )
-            else:
-                DbManager.create_record(
-                    Attendance(
-                        event_instance_id=event_instance_id,
-                        user_id=co_q_user_id,
-                        is_planned=True,
-                        attendance_type=Attendance_Type.co_q,
-                    )
-                )
+    # One API call replaces the event's Q and Co-Qs; leaders not picked again stay as PAX. The API also moves the
+    # event's `updated` time, so its calendar image is regenerated.
+    try:
+        _build_attendance_service().assign_qs(event_instance_id, q_user_id, co_qs_user_ids)
+    except F3ApiError as error:
+        if error.status_code != 409:
+            raise
+        logger.warning(f"Calendar Home Assign Q on event instance {event_instance_id} refused: someone took Q")
+        send_error_response(body=body, client=client, error=ASSIGN_Q_TAKEN_TEXT)
+        return
 
     # Update the home view if needed
     update_view_id = safe_get(metadata, "update_view_id")
@@ -1146,58 +1132,40 @@ def handle_assign_q_form(
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
 OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
 Q_TAKEN_TEXT = "Someone has already taken this Q."
+ASSIGN_Q_TAKEN_TEXT = "Someone else took this Q while you were assigning it, so nothing was changed. Please try again."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
 
 
 def _take_q(event_instance_id: int, user_id: int) -> bool:
     """Make the user the event's planned Q. False, with nothing written, when someone else's Q was saved first."""
-    attendance_record = DbManager.find_records(
-        Attendance,
-        filters=[
-            Attendance.event_instance_id == event_instance_id,
-            Attendance.user_id == user_id,
-            Attendance.is_planned,
-        ],
-    )
     try:
-        if attendance_record:
-            if attendance_record[0].attendance_type != Attendance_Type.q:
-                DbManager.update_record(
-                    Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
-                )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=user_id,
-                    attendance_type=Attendance_Type.q,
-                    is_planned=True,
-                )
-            )
-    except IntegrityError as error:
-        if not is_second_planned_q(error):
+        _build_attendance_service().take_q(event_instance_id, user_id)
+    except F3ApiError as error:
+        if error.status_code != 409:
             raise
         return False
     return True
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
-    """Record the user's HC; False when they already have an attendance record for the event."""
-    try:
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user_id,
-                attendance_type=Attendance_Type.pax,
-                is_planned=True,
-            )
-        )
-        return True
-    except IntegrityError as e:
-        logger.warning(
-            f"User {user_id} already has an attendance record for event instance {event_instance_id}, ignoring HC: {e}"  # noqa
-        )
+    """Record the user's HC, acting as them when the bot may act for users; False, writing nothing, when they already
+    have a planned record."""
+    service = _build_attendance_service()
+    if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+        logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
         return False
+    try:
+        service.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+    except F3ApiError as error:
+        # The write may have been saved even though it failed here (a lost response, or the user's own simultaneous HC
+        # saved first). A saved record counts as signed up, so the views refresh; the preblast HC reply deduplicates.
+        if not any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+            raise
+        logger.warning(
+            f"HC by user {user_id} on event instance {event_instance_id} failed with status {error.status_code}, "
+            "but their record is saved; refreshing"
+        )
+    return True
 
 
 def _un_hc(event_instance_id: int, user_id: int) -> bool:

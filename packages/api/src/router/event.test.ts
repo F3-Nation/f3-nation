@@ -25,6 +25,7 @@ vi.mock("../lib/first-event-service", () => ({
 }));
 
 import { eq, inArray, schema, sql } from "@acme/db";
+import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { waitForEventRegionNotificationTasks } from "./event";
 import {
@@ -1607,6 +1608,164 @@ describe("Event Router", () => {
   });
 
   describe("crupdate", () => {
+    describe("lastAnnualReview", () => {
+      const createEditableSeries = async () => {
+        const region = await createTestRegion();
+        if (!region) throw new Error("test region not created");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("test AO not created");
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("test event type not created");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: ao.id, orgName: ao.name }),
+        );
+        const [series] = await db
+          .insert(schema.events)
+          .values({
+            name: `Review series ${uniqueId()}`,
+            orgId: ao.id,
+            locationId: null,
+            dayOfWeek: "monday",
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2020-01-06",
+            endDate: null,
+            recurrencePattern: "weekly",
+            recurrenceInterval: 1,
+            isActive: true,
+            highlight: false,
+            isPrivate: false,
+            lastAnnualReview: "2025-01-01",
+          })
+          .returning();
+        if (!series) throw new Error("test series not created");
+        createdEventIds.push(series.id);
+        return {
+          id: series.id,
+          name: series.name,
+          aoId: ao.id,
+          regionId: region.id,
+          locationId: null,
+          dayOfWeek: "monday" as const,
+          startTime: "0530",
+          endTime: "0615",
+          startDate: series.startDate,
+          endDate: null,
+          recurrencePattern: "weekly" as const,
+          recurrenceInterval: 1,
+          indexWithinInterval: null,
+          highlight: false,
+          isActive: true,
+          eventTypeIds: [eventType.id],
+          email: null,
+        };
+      };
+
+      const storedReview = async (id: number) => {
+        const [row] = await db
+          .select({ lastAnnualReview: schema.events.lastAnnualReview })
+          .from(schema.events)
+          .where(eq(schema.events.id, id));
+        return row?.lastAnnualReview;
+      };
+
+      it("stores an ISO date", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate({
+          ...input,
+          lastAnnualReview: "2026-06-01",
+        });
+
+        expect(await storedReview(input.id)).toBe("2026-06-01");
+      });
+
+      it.each([
+        ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
+        ["0000-01-01", "Last annual review year must be 0001 or later"],
+      ])(
+        "rejects %s with its own message and leaves the row unchanged",
+        async (lastAnnualReview, message) => {
+          const input = await createEditableSeries();
+
+          await expect(
+            createTestClient().event.crupdate({
+              ...input,
+              lastAnnualReview,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            cause: { issues: [expect.objectContaining({ message })] },
+          });
+
+          expect(await storedReview(input.id)).toBe("2025-01-01");
+        },
+      );
+
+      it("keeps the stored date when the field is omitted", async () => {
+        const input = await createEditableSeries();
+
+        await createTestClient().event.crupdate(input);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it("refuses null and leaves the stored date unchanged", async () => {
+        const input = await createEditableSeries();
+
+        await expect(
+          createTestClient().event.crupdate({
+            ...input,
+            // @ts-expect-error -- a review date can be replaced but never removed
+            lastAnnualReview: null,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [
+              expect.objectContaining({
+                message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+              }),
+            ],
+          },
+        });
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it("refuses an editor of another AO and leaves the stored date unchanged", async () => {
+        const input = await createEditableSeries();
+        const otherRegion = await createTestRegion();
+        if (!otherRegion) throw new Error("other region not created");
+        const otherAo = await createTestAO(otherRegion.id);
+        if (!otherAo) throw new Error("other AO not created");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: otherAo.id, orgName: otherAo.name }),
+        );
+
+        await expect(
+          createTestClient().event.crupdate({
+            ...input,
+            lastAnnualReview: "2026-06-01",
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
+      it.each(["a signed-in", "an anonymous"])(
+        "is returned by byId to %s caller",
+        async (caller) => {
+          const input = await createEditableSeries();
+          if (caller === "an anonymous") await mockAuthWithSession(null);
+
+          const result = await createTestClient().event.byId({ id: input.id });
+
+          expect(result.event?.lastAnnualReview).toBe("2025-01-01");
+        },
+      );
+    });
+
     it("soft deletes future instances without recreating them on deactivation", async () => {
       const region = await createTestRegion();
       if (!region) return;

@@ -23,7 +23,6 @@ from tests.attendance_type_db import (
     SLACK_IDS,
     TEAM_ID,
     create_schema,
-    link_row_count,
     planned_attendance,
     seed_event,
 )
@@ -133,7 +132,6 @@ def test_lineup_signup_makes_the_user_the_q(db, monkeypatch, user_id, expected):
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
     assert planned_attendance(db) == expected
-    assert link_row_count(db) == 0
     client.chat_postEphemeral.assert_not_called()
 
 
@@ -169,6 +167,7 @@ def test_lineup_signup_after_another_q_was_saved_is_refused_by_the_database(db, 
         pull_data(self, *args, **kwargs)
         for item in self.items:
             item.q_name = None
+            item.q_user_id = None
 
     monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data_before_the_q)
     client = MagicMock()

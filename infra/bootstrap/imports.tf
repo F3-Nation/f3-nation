@@ -1,0 +1,33 @@
+# Keep these imports so bootstrap can adopt live resources when rebuilding
+# empty state.
+
+import {
+  to = google_iam_workload_identity_pool.github_actions
+  id = "projects/f3-github/locations/global/workloadIdentityPools/github-actions"
+}
+
+import {
+  to = google_iam_workload_identity_pool_provider.github
+  id = "projects/f3-github/locations/global/workloadIdentityPools/github-actions/providers/github"
+}
+
+import {
+  to = google_storage_bucket.state
+  id = "f3-tofu-state"
+}
+
+import {
+  to = google_service_account.tofu_plan
+  id = "projects/f3-github/serviceAccounts/tofu-plan@f3-github.iam.gserviceaccount.com"
+}
+
+import {
+  to = module.project.google_project_iam_policy.this
+  id = "f3-github"
+}
+
+import {
+  for_each = local.adopted_services
+  to       = module.project.google_project_service.this[each.value]
+  id       = "${local.project_id}/${each.value}"
+}

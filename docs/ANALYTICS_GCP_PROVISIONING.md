@@ -76,8 +76,10 @@ Synthetic tests do not satisfy production gates.
 
 Review required APIs in `f3data` (`artifactregistry`, `cloudscheduler`, `iam`,
 `iamcredentials`, `logging`, `run`, `secretmanager`, `serviceusage`, `sqladmin`,
-`sts`, `storage`) and the WIF support APIs in `f3-github`. Enable a missing API
-only after the project owner approves. Check—not recreate—the shared
+`sts`, `storage`) and the WIF support APIs in `f3-github`, which are declared
+in [`infra/bootstrap/main.tf`](../infra/bootstrap/main.tf). Enable a missing
+`f3data` API only after the project owner approves; an `f3-github` API is
+added to that stack. Check—not recreate—the shared
 `github-actions` WIF pool and `github` provider. Check the `cloud-run-builds`
 Artifact Registry repository in `us-central1`; create it only if platform
 owners approve and it is confirmed absent. Never delete/recreate the repository.

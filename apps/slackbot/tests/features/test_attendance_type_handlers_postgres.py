@@ -18,6 +18,7 @@ from application.attendance.service import AttendanceService
 from features import backblast
 from features.calendar import event_preblast, home, nearby_events
 from infrastructure.api_client.attendance_repository import ApiAttendanceRepository
+from infrastructure.api_client.exceptions import F3ApiError
 from tests import postgres_fixture
 from tests.attendance_type_db import (
     CO_Q_USER,
@@ -27,7 +28,6 @@ from tests.attendance_type_db import (
     SLACK_IDS,
     TEAM_ID,
     create_schema,
-    link_row_count,
     planned_attendance,
     seed_event,
 )
@@ -104,7 +104,6 @@ def _form_settings(region_record):
     ids=["planned", "saved_backblast"],
 )
 def test_backblast_form_lists_attendees_typed_only_by_the_column(db, region_record, event_fields):
-    # The seeded records have no link rows, as every record the bot saves now.
     seed_event(db, start_date=date.today() - timedelta(days=1), **event_fields)
     client = MagicMock()
     body = {"user": {"id": SLACK_IDS[Q_USER]}, "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}]}
@@ -128,7 +127,6 @@ def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, regio
     backblast.build_backblast_form(body, MagicMock(), MagicMock(), {}, _form_settings(region_record))
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
-    assert link_row_count(db) == 0
 
 
 @pytest.mark.parametrize(("user_id", "listed"), [(Q_USER, True), (CO_Q_USER, True), (PAX_USER, False)])
@@ -192,33 +190,6 @@ def home_refresh():
         yield
 
 
-def test_home_take_q_makes_a_pax_the_q(db, region_record, home_refresh):
-    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
-
-    home.handle_home_event(_home_action(PAX_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
-
-    assert planned_attendance(db) == {PAX_USER: Attendance_Type.q}
-    assert link_row_count(db) == 0
-
-
-def test_home_take_q_without_a_record_signs_the_user_up_as_q(db, region_record, home_refresh):
-    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
-
-    home.handle_home_event(_home_action(Q_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
-
-    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
-    assert link_row_count(db) == 0
-
-
-def test_home_hc_signs_the_user_up_as_pax(db, region_record, home_refresh):
-    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
-
-    home.handle_home_event(_home_action(Q_USER, "HC"), MagicMock(), MagicMock(), {}, region_record)
-
-    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
-    assert link_row_count(db) == 0
-
-
 def _api_attendance_service(engine):
     """The real attendance service on an API client that reads the database and records any write it is asked for."""
     api = MagicMock()
@@ -232,7 +203,52 @@ def _api_attendance_service(engine):
         }
 
     api.get.side_effect = get
+    api.post.return_value = {"success": True, "attendanceId": 1}
     return api, AttendanceService(ApiAttendanceRepository(api))
+
+
+@pytest.fixture
+def api(db):
+    """The F3 API the Home tab's attendance service calls; it reads this database and writes nothing."""
+    api, service = _api_attendance_service(db)
+    with patch.object(home, "_build_attendance_service", return_value=service):
+        yield api
+
+
+@pytest.mark.parametrize("user_id", [PAX_USER, Q_USER])
+def test_home_take_q_asks_the_api_to_make_the_user_the_q(db, region_record, home_refresh, api, user_id):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
+
+    home.handle_home_event(_home_action(user_id, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
+
+    api.post.assert_called_once_with("/v1/attendance/take-q", json={"eventInstanceId": 100, "userId": user_id})
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax}
+
+
+def test_home_hc_asks_the_api_to_sign_the_user_up_as_themself(db, region_record, home_refresh, api):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
+
+    home.handle_home_event(_home_action(Q_USER, "HC"), MagicMock(), MagicMock(), {}, region_record)
+
+    api.post.assert_called_once_with(
+        "/v1/attendance",
+        json={"eventInstanceId": 100, "userId": Q_USER, "attendanceType": "pax"},
+        acting_user_id=Q_USER,
+    )
+
+
+@pytest.mark.parametrize("user_id", [Q_USER, CO_Q_USER, PAX_USER])
+def test_home_hc_by_a_user_already_signed_up_writes_nothing(db, region_record, home_refresh, api, user_id):
+    seed_event(db, start_date=date.today() + timedelta(days=1))
+
+    home.handle_home_event(_home_action(user_id, "HC"), MagicMock(), MagicMock(), {}, region_record)
+
+    api.post.assert_not_called()
+    assert planned_attendance(db) == {
+        Q_USER: Attendance_Type.q,
+        CO_Q_USER: Attendance_Type.co_q,
+        PAX_USER: Attendance_Type.pax,
+    }
 
 
 def test_home_un_hc_by_a_pax_removes_their_record_and_announces_it(db, region_record, home_refresh):
@@ -271,52 +287,38 @@ def test_home_un_hc_by_a_leader_keeps_their_record_and_announces_nothing(db, reg
     update_post.assert_not_called()
 
 
-def test_home_take_q_by_the_q_changes_nothing(db, region_record, home_refresh):
-    # A record seeded with link rows, as backfilled records have, must come through unchanged.
-    seed_event(db, start_date=date.today() + timedelta(days=1), with_links=True)
-
-    home.handle_home_event(_home_action(Q_USER, "Take Q"), MagicMock(), MagicMock(), {}, region_record)
-
-    assert planned_attendance(db) == {
-        Q_USER: Attendance_Type.q,
-        CO_Q_USER: Attendance_Type.co_q,
-        PAX_USER: Attendance_Type.pax,
-    }
-
-
-def test_home_take_q_after_another_q_was_saved_is_refused_by_the_database(db, region_record, home_refresh, monkeypatch):
-    # The pre-check runs before the other Q is saved; the one-planned-Q index refuses the write.
+def test_home_take_q_by_the_q_of_an_event_with_a_co_q_changes_nothing(db, region_record, home_refresh, api):
     seed_event(db, start_date=date.today() + timedelta(days=1))
-    monkeypatch.setattr(home, "has_other_planned_q", lambda _event_id, _user_id: False)
     client = MagicMock()
 
-    home.handle_home_event(_home_action(PAX_USER, "Take Q"), client, MagicMock(), {}, region_record)
+    home.handle_home_event(_home_action(Q_USER, "Take Q"), client, MagicMock(), {}, region_record)
 
-    assert planned_attendance(db) == {
-        Q_USER: Attendance_Type.q,
-        CO_Q_USER: Attendance_Type.co_q,
-        PAX_USER: Attendance_Type.pax,
-    }
+    api.post.assert_not_called()
+    assert home.Q_TAKEN_TEXT in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
+
+
+def test_home_take_q_the_api_refuses_as_taken_shows_the_taken_notice(db, region_record, home_refresh, api):
+    # The bot's pre-check finds no other leader; the API then finds another user's Q.
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False)
+    api.post.side_effect = F3ApiError(409, "Event already has a Q assigned")
+    client = MagicMock()
+
+    home.handle_home_event(_home_action(Q_USER, "Take Q"), client, MagicMock(), {}, region_record)
+
     assert home.Q_TAKEN_TEXT in json.dumps(client.views_push.call_args.kwargs["view"]["blocks"])
 
 
 @pytest.mark.parametrize(
     ("new_q", "new_co_qs", "expected"),
     [
-        # Old leaders' records are removed (and re-created only if newly assigned);
-        # an existing PAX record is kept and promoted in place if assigned.
-        (CO_Q_USER, [], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
-        (PAX_USER, [], {PAX_USER: Attendance_Type.q}),
-        (CO_Q_USER, [PAX_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.co_q}),
-        # A user picked as both Q and Co-Q is the Q, whether or not they already had a record.
-        (PAX_USER, [PAX_USER], {PAX_USER: Attendance_Type.q}),
-        (CO_Q_USER, [CO_Q_USER], {CO_Q_USER: Attendance_Type.q, PAX_USER: Attendance_Type.pax}),
+        (CO_Q_USER, [], {"qUserId": CO_Q_USER, "coQUserIds": []}),
+        (CO_Q_USER, [PAX_USER], {"qUserId": CO_Q_USER, "coQUserIds": [PAX_USER]}),
+        # A user picked as both Q and Co-Q is the Q.
+        (PAX_USER, [PAX_USER], {"qUserId": PAX_USER, "coQUserIds": []}),
     ],
 )
-@pytest.mark.parametrize("with_links", [False, True], ids=["column_only", "backfilled_links"])
-def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_q, new_co_qs, expected, with_links):
-    # A backfilled leader's link rows go with their record through the foreign key's ON DELETE CASCADE.
-    seed_event(db, start_date=date.today() + timedelta(days=1), with_links=with_links)
+def test_assign_q_asks_the_api_to_replace_the_leaders(db, region_record, api, new_q, new_co_qs, expected):
+    seed_event(db, start_date=date.today() + timedelta(days=1))
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
         "view": {
@@ -343,9 +345,12 @@ def test_assign_q_replaces_the_leaders_and_keeps_the_pax(db, region_record, new_
 
     home.handle_assign_q_form(body, MagicMock(), MagicMock(), {}, region_record)
 
-    assert planned_attendance(db) == expected
-    # Only the kept PAX record's own backfilled link row is left; nothing new is linked.
-    assert link_row_count(db) == (1 if with_links else 0)
+    api.put.assert_called_once_with("/v1/attendance/assign-q", json={"eventInstanceId": 100, **expected})
+    assert planned_attendance(db) == {
+        Q_USER: Attendance_Type.q,
+        CO_Q_USER: Attendance_Type.co_q,
+        PAX_USER: Attendance_Type.pax,
+    }
 
 
 def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
@@ -366,7 +371,6 @@ def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
         nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
-    assert link_row_count(db) == 0
 
 
 @pytest.mark.parametrize("user_id", [PAX_USER, Q_USER])
