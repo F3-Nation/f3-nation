@@ -16,6 +16,7 @@ vi.mock("~/utils/store/selected-item", () => ({ setSelectedItem: vi.fn() }));
 interface LocationWorkoutOptions {
   input: { locationId: number };
   enabled: boolean;
+  throwOnError?: boolean;
 }
 
 const h = vi.hoisted(() => ({
@@ -24,7 +25,11 @@ const h = vi.hoisted(() => ({
   locationWorkout: undefined as
     { location: { lat: number; lon: number } | null } | undefined,
   lookupFailed: false,
-  queryOptions: [] as { input: { locationId: number }; enabled: boolean }[],
+  queryOptions: [] as {
+    input: { locationId: number };
+    enabled: boolean;
+    throwOnError?: boolean;
+  }[],
   setView: vi.fn(),
   // Route setView to the real implementation (the map store + a fake map).
   useRealSetView: false,
@@ -113,8 +118,8 @@ describe("InitialLocationProvider initial zoom", () => {
 
 // Wichita: where the visitor last left the map (the remembered center).
 const WICHITA = { lat: 37.69, lng: -97.33 };
-// Christmas Convergence: standalone instance 2238431 at location 52667, which
-// eventsAndLocations (recurring workouts only) doesn't contain.
+// A standalone instance's location, which eventsAndLocations (recurring
+// workouts only) doesn't contain.
 const CHARLESTON = { lat: 32.78688, lon: -79.935692 };
 const SHARED_STANDALONE_LINK = "?locationId=52667&eventId=-2238431";
 
@@ -184,6 +189,7 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
     expect(h.queryOptions.at(-1)).toMatchObject({
       input: { locationId: 52667 },
       enabled: true,
+      throwOnError: false,
     });
     // The shared event stays selected and the GPS first jump stands down.
     expect(setSelectedItem).toHaveBeenCalledWith({
@@ -247,13 +253,14 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
   });
 
   it("centers a link after a failed lookup once the location arrives", () => {
-    // GPS denied: nothing else moves the map during the outage.
+    // GPS denied: nothing else moves the map during the outage. The link
+    // stays in control so a later success can still center.
     h.lookupFailed = true;
     const view = renderProvider(SHARED_STANDALONE_LINK);
     mapReady();
 
     expect(h.setView).not.toHaveBeenCalled();
-    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(true);
 
     h.lookupFailed = false;
     h.locationWorkout = { location: CHARLESTON };
@@ -294,6 +301,45 @@ describe("InitialLocationProvider shared event links (#1846)", () => {
       lat: 36.2,
       lng: -81.66,
       zoom: USER_LOCATION_ZOOM,
+      options: { onlyIfNotMovedMap: true },
+    });
+  });
+
+  it("uses the link's zoom when a stale link falls back to GPS", () => {
+    mapStore.setState({
+      userGpsLocation: { latitude: 36.2, longitude: -81.66 },
+    });
+    h.locationWorkout = { location: null };
+    renderProvider(`${SHARED_STANDALONE_LINK}&zoom=12`);
+    mapReady();
+
+    expect(h.setView).toHaveBeenCalledTimes(1);
+    expect(h.setView).toHaveBeenCalledWith({
+      lat: 36.2,
+      lng: -81.66,
+      zoom: 12,
+      options: { onlyIfNotMovedMap: true },
+    });
+  });
+
+  it("clears the query-param guard for a stale link when the map already exists", () => {
+    mapStore.setState({ map: {} as google.maps.Map });
+    h.locationWorkout = { location: null };
+    renderProvider(SHARED_STANDALONE_LINK);
+
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
+  });
+
+  it("centers a cached location when the map already exists at mount", () => {
+    mapStore.setState({ map: {} as google.maps.Map });
+    h.locationWorkout = { location: CHARLESTON };
+    renderProvider(SHARED_STANDALONE_LINK);
+
+    expect(h.setView).toHaveBeenCalledTimes(1);
+    expect(h.setView).toHaveBeenCalledWith({
+      lat: CHARLESTON.lat,
+      lng: CHARLESTON.lon,
+      zoom: CLOSE_ZOOM,
       options: { onlyIfNotMovedMap: true },
     });
   });
@@ -357,6 +403,48 @@ describe("InitialLocationProvider late lookup vs. the visitor (#1846)", () => {
       lng: CHARLESTON.lon,
     });
     expect(map.setZoom).toHaveBeenCalledWith(CLOSE_ZOOM);
+  });
+
+  it("keeps the looked-up center when the map already exists at mount", () => {
+    const map = fakeMap();
+    mapStore.setState({ map: map as unknown as google.maps.Map });
+    h.locationWorkout = { location: CHARLESTON };
+    renderProvider(SHARED_STANDALONE_LINK);
+
+    expect(map.setCenter).toHaveBeenCalledWith({
+      lat: CHARLESTON.lat,
+      lng: CHARLESTON.lon,
+    });
+    expect(mapStore.get("nearbyLocationCenter")).toMatchObject({
+      lat: CHARLESTON.lat,
+      lng: CHARLESTON.lon,
+    });
+  });
+
+  it("does not let a failed lookup jump to GPS before the location recovers", () => {
+    h.lookupFailed = true;
+    mapStore.setState({
+      userGpsLocation: { latitude: 36.2, longitude: -81.66 },
+    });
+    const map = fakeMap();
+    const view = renderProvider(SHARED_STANDALONE_LINK);
+    act(() => {
+      mapStore.setState({ map: map as unknown as google.maps.Map });
+    });
+
+    expect(map.setCenter).not.toHaveBeenCalled();
+    expect(mapStore.get("hasMovedMap")).toBe(false);
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(true);
+
+    h.lookupFailed = false;
+    h.locationWorkout = { location: CHARLESTON };
+    view.rerender(providerTree());
+
+    expect(map.setCenter).toHaveBeenCalledTimes(1);
+    expect(map.setCenter).toHaveBeenCalledWith({
+      lat: CHARLESTON.lat,
+      lng: CHARLESTON.lon,
+    });
   });
 
   it("doesn't pull the map back once the visitor has moved it", () => {

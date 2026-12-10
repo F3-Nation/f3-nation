@@ -19,6 +19,7 @@ import {
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 
 import { getQueryData, orpc, useQuery } from "~/orpc/react";
+import { reportQueryError } from "~/utils/report-query-error";
 import { setView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
 import { setSelectedItem } from "~/utils/store/selected-item";
@@ -71,7 +72,7 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
           : null;
 
     // eventsAndLocations only holds locations with recurring workouts, so a
-    // standalone event's location can be missing from it (#1846).
+    // standalone event's location can be missing from it.
     const needsLocationLookup =
       !queryParamCenter && queryLocationId != null && queryLocationId >= 0;
     // The link's zoom: street level unless the URL sets one.
@@ -108,61 +109,33 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
   const hasSyncedInitialMapState = useRef(false);
 
   // Same query (and cache entry) the details panel uses, so this adds no
-  // request: it covers every location a shared link can select.
-  const { data: lookedUpLocation, isError: lookupFailed } = useQuery(
+  // request: it covers every location a shared link can select. A failure
+  // has its own fallback, so it must not throw into the global error page
+  // and replace the map. Skipping that throw also skips its error capture.
+  const {
+    data: lookedUpLocation,
+    isError: lookupFailed,
+    error: lookupError,
+  } = useQuery(
     orpc.map.location.locationWorkout.queryOptions({
       input: { locationId: initialLocation.lookupLocationId ?? -1 },
       enabled: initialLocation.needsLocationLookup,
+      throwOnError: false,
     }),
   );
   const map = mapStore.use.map();
   const hasCenteredOnLookedUpLocation = useRef(false);
 
   useEffect(() => {
-    if (!initialLocation.needsLocationLookup) return;
-    if (hasCenteredOnLookedUpLocation.current) return;
-    const isStale = lookupFailed || lookedUpLocation?.location === null;
-    const location = lookedUpLocation?.location;
-    // Wait for the map too: setView retries only once if it isn't ready.
-    if ((!location && !isStale) || !map) return;
-    // Latch only once the lookup has a final answer. An outage sets
-    // `lookupFailed` and then succeeds on refetch; latching the failure
-    // would leave the map on the remembered city (GPS denied, nothing else
-    // moves it). A confirmed miss will not start returning a location.
-    if (location || !lookupFailed) {
-      hasCenteredOnLookedUpLocation.current = true;
-    }
-
-    if (location) {
-      setView({
-        lat: location.lat,
-        lng: location.lon,
-        zoom: initialLocation.linkZoom,
-        // Late data must not pull the map away from where the visitor went.
-        options: { onlyIfNotMovedMap: true },
-      });
-      return;
-    }
-
-    // Stale link, or a lookup that failed: nothing to center on yet, so the
-    // GPS first jump gets its turn. If GPS resolved while the lookup was in
-    // flight, it already stood down, so make that jump here. A failure does
-    // not latch, so a later success can still center.
-    mapStore.setState({ didSetQueryParamLocation: false });
-    const gps = mapStore.get("userGpsLocation");
-    if (gps) {
-      setView({
-        lat: gps.latitude,
-        lng: gps.longitude,
-        zoom: initialLocation.gpsZoom,
-        options: { onlyIfNotMovedMap: true },
-      });
-    }
-  }, [initialLocation, lookedUpLocation, lookupFailed, map]);
+    reportQueryError(lookupError, "map.location_workout.fetch_failed");
+  }, [lookupError]);
 
   // Sync the derived initial state into the external stores in an effect.
   // Writing to these stores during render updates other subscribed components
   // (e.g. the ancestor UserLocationProvider) mid-render, which React flags.
+  // Declared before the lookup effect: when the map and a cached lookup both
+  // exist at mount, this write has to land first or the lookup's center is
+  // overwritten in the same commit.
   useEffect(() => {
     // Once per mount: later URL changes mirror map state and must not re-select.
     if (hasSyncedInitialMapState.current) return;
@@ -185,6 +158,49 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
       });
     }
   }, [initialLocation, queryLocationId, queryEventId]);
+
+  useEffect(() => {
+    if (!initialLocation.needsLocationLookup) return;
+    if (hasCenteredOnLookedUpLocation.current) return;
+    const location = lookedUpLocation?.location;
+    // Wait for the map too: setView retries only once if it isn't ready.
+    if (!map) return;
+
+    if (location) {
+      // Latch only a final answer. An outage can succeed on refetch; latching
+      // the failure would leave the map on the remembered city.
+      hasCenteredOnLookedUpLocation.current = true;
+      setView({
+        lat: location.lat,
+        lng: location.lon,
+        zoom: initialLocation.linkZoom,
+        // Late data must not pull the map away from where the visitor went.
+        options: { onlyIfNotMovedMap: true },
+      });
+      return;
+    }
+
+    // A retryable error is not a miss. Jumping to GPS would mark the map
+    // moved, and the recovered location could not take the camera back.
+    // Still loading is the same: leave the shared link in control.
+    if (lookupFailed || lookedUpLocation === undefined) return;
+
+    // Confirmed miss: the request succeeded and the location is gone, so it
+    // will not start returning one. Hand the camera to the GPS first jump.
+    // If GPS resolved while the lookup was in flight, it already stood down,
+    // so make that jump here.
+    hasCenteredOnLookedUpLocation.current = true;
+    mapStore.setState({ didSetQueryParamLocation: false });
+    const gps = mapStore.get("userGpsLocation");
+    if (gps) {
+      setView({
+        lat: gps.latitude,
+        lng: gps.longitude,
+        zoom: initialLocation.gpsZoom,
+        options: { onlyIfNotMovedMap: true },
+      });
+    }
+  }, [initialLocation, lookedUpLocation, lookupFailed, map]);
 
   return (
     <InitialLocationContext.Provider
