@@ -10,10 +10,10 @@ const ADMIN_URL_BY_CHANNEL: Partial<
 };
 
 /**
- * Channels that warn, instead of erroring, when no admin URL is configured.
- * Local dev runs apps/admin and only lacks a configured URL. CI and per-PR
- * previews (`branch`) have no admin deployment. `logError` is bridged to
- * PostHog, so a missing URL on these channels must not be an error.
+ * Channels where a missing admin URL is not worth an error report: local dev
+ * and CI, where the URL is optional, and per-PR previews (`branch`), which
+ * deploy no admin app. `logError` is bridged to PostHog, so an error here would
+ * file an exception on every preview E2E run.
  */
 const CHANNELS_WITHOUT_ADMIN: ReadonlySet<typeof env.NEXT_PUBLIC_CHANNEL> =
   new Set(["local", "ci", "branch"]);

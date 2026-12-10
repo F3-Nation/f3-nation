@@ -206,8 +206,9 @@ deterministic.
   credential. The api only ever sees the public half via
   `/.well-known/jwks.json`. Every push redeploys api and auth together, so
   JWKS caches can't go stale across a key rotation.
-- All other env values are the same plainly-fake placeholders the api/map
-  previews use. `AUTH_SECRET` does **not** need to match between auth and
+- All other env values are the same plainly-fake placeholders the map
+  preview uses; the api preview differs only in sending mail to its Mailpit
+  sidecar. `AUTH_SECRET` does **not** need to match between auth and
   map/api (the auth↔api trust is asymmetric RS256, not shared-secret); map
   and api _do_ share it, as before, for the forwarded-cookie path.
 
