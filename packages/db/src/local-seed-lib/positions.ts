@@ -8,7 +8,8 @@ export async function seedPositions(db: AppDb): Promise<void> {
   //
   // Each position keeps a global row. Rows with an org id under the same name
   // are treated as old per-org copies: the first becomes the global row when
-  // none exists, and the rest are deleted (their assignments are not moved).
+  // none exists, and the rest are deleted. Assignments are not moved, so a
+  // copy someone holds makes the delete, and the seed, fail.
   // When the name has exactly one global row, that row's org type is kept
   // equal to POSITIONS. A name with several global rows is one the nation
   // defines once per org type, and those rows are left alone.
