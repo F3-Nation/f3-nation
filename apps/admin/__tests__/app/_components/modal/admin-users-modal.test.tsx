@@ -236,7 +236,9 @@ describe("AdminUsersModal", () => {
     expect(notice.compareDocumentPosition(name)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(notice.textContent).not.toContain("Manage Access");
+    expect(notice.textContent).toContain(
+      "The Manage Access button is available below.",
+    );
     expect(screen.getByRole("button", { name: "Manage Access" })).toBeTruthy();
     expect(
       screen.queryByText(/you do not have permission to edit this user/i),
@@ -250,7 +252,7 @@ describe("AdminUsersModal", () => {
 
     expect(
       await screen.findByText(
-        "Only nation admins and editors can edit the profile of a user with no home region.",
+        /only nation admins and editors can edit the profile of a user with no home region/i,
       ),
     ).toBeTruthy();
   });

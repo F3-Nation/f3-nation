@@ -308,6 +308,8 @@ export default function UserModal({
             {user?.homeRegionId == null
               ? "Only nation admins and editors can edit the profile of a user with no home region."
               : "Only admins and editors of this user's home region, or of an org above it, can edit their profile."}
+            {showManageAccess &&
+              " The Manage Access button is available below."}
           </DialogDescription>
         )}
 
