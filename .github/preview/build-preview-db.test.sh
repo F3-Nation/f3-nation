@@ -104,6 +104,11 @@ fi
 # only when -i is present and the SQL arrives on stdin.
 cat >"$tmp_dir/docker" <<'STUB'
 #!/usr/bin/env bash
+# EMPTY_CATALOG=1: a successful exec that prints no rows, so the capture
+# file stays empty. The build must fail on that, not only mention the check.
+if [[ "${EMPTY_CATALOG:-}" == "1" ]]; then
+  exit 0
+fi
 interactive=false
 for arg in "$@"; do
   if [[ "$arg" == "-i" ]]; then
@@ -141,11 +146,18 @@ else
   cat "$tmp_dir/catalog.err"
   failures=$((failures + 1))
 fi
-if [[ "$dump_fn" != *"[[ ! -s \"\$1\" ]]"* ]]; then
-  echo "FAIL: dump_catalog does not fail on an empty capture"
-  failures=$((failures + 1))
-else
+empty_file="$tmp_dir/empty-catalog.txt"
+set +e
+EMPTY_CATALOG=1 PATH="$tmp_dir:$PATH" bash "$tmp_dir/run-catalog.sh" "$empty_file" \
+  >"$tmp_dir/empty.out" 2>"$tmp_dir/empty.err"
+empty_code=$?
+set +e
+if [[ "$empty_code" -ne 0 ]] && grep -q "catalog capture is empty" "$tmp_dir/empty.err"; then
   echo "PASS: an empty catalog capture fails the build"
+else
+  echo "FAIL: an empty catalog capture did not fail the build (exit ${empty_code})"
+  cat "$tmp_dir/empty.err"
+  failures=$((failures + 1))
 fi
 
 if [[ "$failures" -ne 0 ]]; then
