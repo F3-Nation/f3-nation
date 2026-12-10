@@ -222,7 +222,10 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
   // turn to resolve their answered threads starts no earlier.
   let lastReviewerAnswer = null;
   for (const thread of threads) {
-    let asked = false;
+    // Only a thread's last 20 comments are read. When earlier ones are cut
+    // off, the author may have asked in them, so the first counted comment
+    // read is taken as an answer: that can only give the author more time.
+    let asked = thread.comments?.pageInfo?.hasPreviousPage === true;
     for (const comment of thread.comments?.nodes ?? []) {
       if (comment.author?.login === author) {
         lastAuthorActivity = maxTs(lastAuthorActivity, ts(comment.createdAt));
@@ -589,7 +592,7 @@ const PR_FIELDS = `
     }
   }
   reviewThreads(first: 100) {
-    nodes { isResolved comments(last: 20) { nodes {
+    nodes { isResolved comments(last: 20) { pageInfo { hasPreviousPage } nodes {
       createdAt authorAssociation author { login __typename } body
     } } }
   }

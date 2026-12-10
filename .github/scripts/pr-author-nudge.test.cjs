@@ -193,6 +193,28 @@ test("a reviewer's late answer starts the author's turn to resolve from then", (
   assert.equal(run(pr, 25.1).action, "nudge");
 });
 
+test("a thread with comments cut off counts its first reviewer comment as an answer", () => {
+  const truncated = (hasPreviousPage) => ({
+    isResolved: true,
+    comments: {
+      pageInfo: { hasPreviousPage },
+      nodes: [comment("andy", 20, undefined, "No, regions only.")],
+    },
+  });
+  const sinceFor = (hasPreviousPage) =>
+    summarize(
+      basePr({
+        reviewThreads: {
+          nodes: [answered("Fixed in abc1234.", 1), truncated(hasPreviousPage)],
+        },
+      }),
+      ["ci"],
+      null,
+    ).reasons.map((r) => [r.kind, r.since]);
+  assert.deepEqual(sinceFor(true), [["resolve", Date.parse(at(20))]]);
+  assert.deepEqual(sinceFor(false), [["resolve", Date.parse(at(1))]]);
+});
+
 test("a drive-by comment after the author's question doesn't count as an answer", () => {
   const asked = {
     isResolved: true,
