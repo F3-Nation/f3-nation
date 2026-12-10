@@ -111,20 +111,27 @@ data "github_repository_environments" "live" {
 }
 
 data "github_actions_environment_variables" "live" {
-  for_each = local.environments
+  for_each = local.live_environments
 
   name        = local.repository
   environment = each.key
 }
 
 data "github_repository_environment_deployment_policies" "live" {
-  for_each = local.environments
+  for_each = local.live_environments
 
   repository  = local.repository
   environment = each.key
 }
 
 locals {
+  # Declared environments that exist live. An environment added to the config
+  # has nothing to read until it is applied, and GitHub answers 404.
+  live_environments = {
+    for k, v in local.environments : k => v
+    if contains([for e in data.github_repository_environments.live.environments : e.name], k)
+  }
+
   # Environments this root doesn't manage yet: other apps' (each app's own
   # adoption adds them to local.environments) and the release and docs
   # workflows'. Listing them keeps a new environment from going unnoticed.

@@ -2,7 +2,7 @@
 # of failing to create them. Variables added after adoption have no import.
 
 import {
-  for_each = local.environments
+  for_each = toset(["me-staging", "me-production", "tofu-plan"])
   to       = github_repository_environment.this[each.key]
   id       = "${local.repository}:${each.key}"
 }

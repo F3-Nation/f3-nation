@@ -129,14 +129,16 @@ jobs:
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       # The github root plans as the read-only "F3 Nation Tofu Plan" app. The token is
-      # limited to reading and is revoked when the job ends.
+      # limited to reading and is revoked when the job ends: GitHub puts reading
+      # environments and their deployment rules under Actions, and their
+      # variables under Environments.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         if: matrix.key == 'github'
         id: app-token
         with:
           app-id: ${{ vars.GH_APP_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          permission-administration: read
+          permission-actions: read
           permission-environments: read
 
       # infra/scripts/drift-plan.sh plans the root, classifies the plan and

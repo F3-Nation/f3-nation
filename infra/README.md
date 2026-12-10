@@ -158,10 +158,12 @@ The drift run plans both with read-only credentials, stored on the
 
 - **GitHub:** the "F3 Nation Tofu Plan" GitHub App, owned by the organization and
   installed only on this repository, with the repository permissions
-  **Administration** and **Environments** set to read-only and no webhook.
+  **Actions** and **Environments** set to read-only and no webhook.
   `github/` sets its App ID as the `GH_APP_ID` variable. A private key is the
   `GH_APP_PRIVATE_KEY` secret; delete the downloaded key once it's stored.
-  The run mints a token limited to those two reads.
+  The run mints a token limited to those two reads: GitHub puts reading
+  environments and their deployment rules under Actions, and their
+  variables under Environments.
 - **Cloudflare:** a custom API token with **Zone → DNS → Read** on the
   `f3nation.com` zone only, stored as the `CLOUDFLARE_API_TOKEN` secret.
 
