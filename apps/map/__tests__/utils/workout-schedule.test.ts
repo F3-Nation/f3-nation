@@ -679,6 +679,169 @@ describe("buildWorkoutIcs", () => {
     ).toBe(false);
   });
 
+  it("lists every-other fifth Saturday instead of counting calendar months", () => {
+    // Jan 30 2027 is a fifth Saturday. February through April have no fifth
+    // Saturday, so the schedule skips May 29 and next meets July 31. A
+    // monthly interval of 2 counts those empty months and lands on May 29.
+    const today = "2027-01-01";
+    const schedule = {
+      startDate: "2027-01-30",
+      endDate: "2028-01-31",
+      dayOfWeek: "saturday" as const,
+      recurrencePattern: "monthly" as const,
+      recurrenceInterval: 2,
+      indexWithinInterval: 5,
+    };
+    const expected = seriesScheduleDates(schedule, 4, today);
+    expect(expected).toContain("2027-01-30");
+    expect(expected).toContain("2027-07-31");
+    expect(expected).not.toContain("2027-05-29");
+
+    const ics = buildWorkoutIcs(
+      {
+        ...workout,
+        days: ["saturday"],
+        startTime: "0630",
+        endTime: "0730",
+        startDate: schedule.startDate,
+        endDate: schedule.endDate,
+        recurrencePattern: "monthly",
+        recurrenceInterval: 2,
+        indexWithinInterval: 5,
+        exceptions: [
+          change("2027-07-31", { closed: true }),
+          change("2028-01-29", { startTime: "0700", endTime: "0800" }),
+        ],
+      },
+      today,
+    );
+    const unfolded = ics.replaceAll("\r\n ", "");
+    expect(unfolded).not.toContain("RRULE:");
+    const main = unfolded.split("BEGIN:VEVENT")[1] ?? "";
+    const stamps = [...main.matchAll(/(?:DTSTART|RDATE):([0-9T,]+)/g)].flatMap(
+      (match) => (match[1] ?? "").split(","),
+    );
+    const excluded = new Set(
+      [...main.matchAll(/EXDATE:(\d{8})T/g)].map((match) => match[1]),
+    );
+    const dates = stamps
+      .map((stamp) => {
+        const day = stamp.slice(0, 8);
+        return `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+      })
+      .filter((date) => !excluded.has(date.replaceAll("-", "")))
+      .sort();
+    expect(dates).toEqual(expected.filter((date) => date !== "2027-07-31"));
+    expect(unfolded).toContain("EXDATE:20270731T063000");
+    expect(unfolded).toContain("RECURRENCE-ID:20280129T063000");
+    expect(unfolded).toContain("DTSTART:20280129T070000");
+  });
+
+  it("keeps a calendar button when a sibling series still meets", () => {
+    const today = "2026-12-10";
+    const ended = {
+      id: 1,
+      dayOfWeek: "saturday" as const,
+      startDate: "2026-11-07",
+      endDate: "2026-12-20",
+      recurrencePattern: "monthly" as const,
+      recurrenceInterval: 1,
+      indexWithinInterval: 1,
+    };
+    const weekly = {
+      id: 2,
+      dayOfWeek: "tuesday" as const,
+      startDate: "2026-11-03",
+      endDate: null,
+      recurrencePattern: "weekly" as const,
+      recurrenceInterval: 1,
+      indexWithinInterval: null,
+    };
+    expect(canScheduleCalendar([ended, weekly], today)).toBe(true);
+    const ics = buildWorkoutIcs(
+      [
+        {
+          ...workout,
+          id: 1,
+          days: ["saturday"],
+          startTime: "0630",
+          endTime: "0730",
+          startDate: ended.startDate,
+          endDate: ended.endDate,
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        },
+        {
+          ...workout,
+          id: 2,
+          days: ["tuesday"],
+          startTime: "0515",
+          endTime: "0600",
+          startDate: weekly.startDate,
+          endDate: null,
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+        },
+      ],
+      today,
+    );
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU");
+    expect(ics).not.toContain("FREQ=MONTHLY");
+    expect(ics).not.toContain("DTSTART:20261212");
+  });
+
+  it("keeps a moved meeting when the series has no regular dates left", () => {
+    const today = "2026-12-10";
+    const series = {
+      id: 12,
+      dayOfWeek: "saturday" as const,
+      startDate: "2026-11-07",
+      endDate: "2026-12-20",
+      recurrencePattern: "monthly" as const,
+      recurrenceInterval: 1,
+      indexWithinInterval: 1,
+    };
+    const ics = buildWorkoutIcs(
+      {
+        ...workout,
+        ...series,
+        days: ["saturday"],
+        startTime: "0630",
+        endTime: "0730",
+        location: "The Park",
+        exceptions: [
+          change("2026-12-13", {
+            startTime: "0700",
+            endTime: "0800",
+            location: "The Gym",
+            note: "Moved off Saturday",
+          }),
+        ],
+      },
+      today,
+    );
+    expect(ics).not.toContain("RRULE:");
+    expect(ics).toContain("DTSTART:20261213T070000");
+    expect(ics).toContain("DTEND:20261213T080000");
+    expect(ics).toContain("LOCATION:The Gym");
+    expect(ics).toContain("Moved off Saturday");
+    expect(ics).not.toContain("RECURRENCE-ID");
+    expect(ics).not.toContain("DTSTART:20261212");
+    expect(
+      canScheduleCalendar(
+        [{ ...series, exceptions: [{ date: "2026-12-13", closed: false }] }],
+        today,
+      ),
+    ).toBe(true);
+    expect(
+      canScheduleCalendar(
+        [{ ...series, exceptions: [{ date: "2026-12-13", closed: true }] }],
+        today,
+      ),
+    ).toBe(false);
+  });
+
   it("repeats every other week and on the first Saturday of the month", () => {
     const biweekly = lines(
       buildWorkoutIcs(

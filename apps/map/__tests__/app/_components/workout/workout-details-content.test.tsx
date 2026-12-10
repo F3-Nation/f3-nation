@@ -1460,6 +1460,115 @@ describe("WorkoutDetailsContent panel content", () => {
     }
   });
 
+  it("still offers a calendar when one banner series has ended and another meets", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T15:00:00Z"));
+    queryStates.set("upcomingInstances", { data: [] });
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        locationEvent({
+          id: 1,
+          name: "The Roost",
+          dayOfWeek: "saturday",
+          startTime: "0630",
+          endTime: "0730",
+          aoName: "The Roost",
+          startDate: "2026-11-07",
+          endDate: "2026-12-20",
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        }),
+        locationEvent({
+          id: 2,
+          name: "The Roost",
+          dayOfWeek: "tuesday",
+          startTime: "0515",
+          endTime: "0600",
+          aoName: "The Roost",
+          startDate: "2026-11-03",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+        }),
+      ]),
+    });
+    const blobs: Blob[] = [];
+    stubDownloadUrl((blob) => {
+      blobs.push(blob);
+      return "blob:ics";
+    }, vi.fn());
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      renderPanel(2);
+      fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+      const ics = (await blobs[0]?.text()) ?? "";
+      expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU");
+      expect(ics).not.toContain("FREQ=MONTHLY");
+    } finally {
+      vi.useRealTimers();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("downloads a moved meeting after the series has no dates left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T15:00:00Z"));
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          id: 80,
+          seriesId: 1,
+          startDate: "2026-12-13",
+          startTime: "0700",
+          endTime: "0800",
+          seriesException: "different-time",
+          locationId: 99,
+          fullAddress: "The Gym",
+        }),
+      ],
+    });
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        locationEvent({
+          id: 1,
+          name: "The Roost",
+          dayOfWeek: "saturday",
+          startTime: "0630",
+          endTime: "0730",
+          aoName: "The Roost",
+          startDate: "2026-11-07",
+          endDate: "2026-12-20",
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        }),
+      ]),
+    });
+    const blobs: Blob[] = [];
+    stubDownloadUrl((blob) => {
+      blobs.push(blob);
+      return "blob:ics";
+    }, vi.fn());
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      renderPanel(1);
+      fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+      const ics = (await blobs[0]?.text()) ?? "";
+      expect(ics).toContain("DTSTART:20261213T070000");
+      expect(ics).not.toContain("RRULE:");
+      expect(ics).not.toContain("DTSTART:20261212");
+    } finally {
+      vi.useRealTimers();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("offers no calendar file for a selected date that is closed", () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([roost(1, "tuesday"), roost(2, "thursday")]),

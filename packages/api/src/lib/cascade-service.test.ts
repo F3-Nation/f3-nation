@@ -1103,18 +1103,30 @@ describe("Cascade Service", () => {
         endDate: "2027-03-31",
       });
       await createEventInstancesForSeries(db, series, 1, "2026-12-01");
-      const today = new Date().toISOString().split("T")[0] ?? "";
+      // Thursday inside the fixture, with a meeting the day before and more
+      // after. The real clock would make this fail outside Dec 2026–Mar 2027.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-10T15:00:00Z"));
+      try {
+        const deletedCount = await deleteFutureInstancesForSeries(
+          db,
+          series.id,
+        );
 
-      const deletedCount = await deleteFutureInstancesForSeries(db, series.id);
-
-      expect(deletedCount).toBeGreaterThan(0);
-      const remaining = await db
-        .select()
-        .from(schema.eventInstances)
-        .where(eq(schema.eventInstances.seriesId, series.id));
-      expect(remaining.length).toBeGreaterThan(0);
-      for (const inst of remaining) {
-        expect(inst.startDate < today).toBe(true);
+        expect(deletedCount).toBeGreaterThan(0);
+        const remaining = await db
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.seriesId, series.id));
+        expect(remaining.map((inst) => inst.startDate)).toContain("2026-12-03");
+        expect(remaining.map((inst) => inst.startDate)).not.toContain(
+          "2026-12-10",
+        );
+        for (const inst of remaining) {
+          expect(inst.startDate < "2026-12-10").toBe(true);
+        }
+      } finally {
+        vi.useRealTimers();
       }
     });
   });

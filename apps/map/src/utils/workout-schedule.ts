@@ -305,9 +305,10 @@ function seriesNeedsScheduleAnchor(event: {
 }
 
 /**
- * False when a monthly or every-nth series has no start to count from, or
- * no dates left on or after `today`. The next weekday would be a workout
- * that never happens.
+ * True when the file would contain at least one meeting. A monthly or
+ * every-nth series with no dates left does not count, and it does not hide
+ * a sibling that still meets. A moved meeting still counts after the rule
+ * has run out.
  */
 export function canScheduleCalendar(
   events: readonly {
@@ -318,10 +319,15 @@ export function canScheduleCalendar(
     recurrencePattern?: EventCadence | null;
     recurrenceInterval?: number | null;
     indexWithinInterval?: number | null;
+    exceptions?: readonly { date: string; closed: boolean }[] | null;
   }[],
   today: string,
 ): boolean {
-  return events.every((event) => {
+  return events.some((event) => {
+    const moved = (event.exceptions ?? []).some(
+      (change) => !change.closed && change.date >= today,
+    );
+    if (moved) return true;
     if (!seriesNeedsScheduleAnchor(event)) return true;
     if (event.dayOfWeek == null || !event.startDate) return false;
     return (
@@ -414,6 +420,20 @@ const rrule = (workout: IcsWorkout) => {
 };
 
 /**
+ * A fifth weekday does not exist every month. An interval above 1 counts
+ * only months that have one, so a monthly RRULE (which counts every calendar
+ * month) lands on the wrong Saturdays. Those series list the dates
+ * `seriesScheduleDates` returns, the same four-year window as the cascade.
+ */
+function listsExplicitDates(workout: IcsWorkout): boolean {
+  return (
+    workout.recurrencePattern === "monthly" &&
+    workout.indexWithinInterval === 5 &&
+    (workout.recurrenceInterval ?? 1) > 1
+  );
+}
+
+/**
  * Dates the series really meets, on or after `today`. Null for a weekly
  * series (the next weekday is already a real date) and when a monthly or
  * every-nth series has no start to count from.
@@ -456,8 +476,9 @@ function anchoredScheduleDates(
 function workoutEvents(workout: IcsWorkout, today: string): string[] {
   const anchored = anchoredScheduleDates(workout, today);
   // An anchored series with nothing left must not fall through to the next
-  // weekday: that date is not one of its meetings.
-  if (anchored?.length === 0) return [];
+  // weekday: that date is not one of its meetings. A moved meeting on a
+  // later date is still a real workout, so it is written on its own.
+  const ruleExhausted = anchored?.length === 0;
 
   const startMinutes = minutes(workout.startTime);
   const endMinutes = endMinutesOf(startMinutes, workout.endTime, 60);
@@ -474,7 +495,7 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     first = parseDate(earliest);
   } else if (workout.oneOff && workout.startDate) {
     first = parseDate(workout.startDate);
-  } else if (workout.days.length) {
+  } else if (!ruleExhausted && workout.days.length) {
     const wanted = new Set(workout.days.map(dayIndex));
     for (let i = 0; i < 7 && !wanted.has(first.getUTCDay()); i++) {
       first = new Date(first.getTime() + 86_400_000);
@@ -498,45 +519,59 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     `URL:${workout.url}`,
   ];
 
-  const lines = [
-    "BEGIN:VEVENT",
-    uid,
-    dtstamp,
-    `DTSTART:${stamp(first, startMinutes)}`,
-    `DTEND:${stamp(first, endMinutes)}`,
-  ];
+  const lines: string[] = [];
   const repeats = !workout.oneOff && workout.days.length > 0;
   const anchoredDates = anchored?.length ? new Set(anchored) : null;
   // Only dates the rule produces can be excluded or moved; anything else
   // would add a stray date or be ignored. For a monthly or every-nth series
-  // that is the schedule itself, not every matching weekday.
+  // that is the schedule itself, not every matching weekday. An exhausted
+  // rule has no occurrence left to override.
   const onRule = (date: string) =>
-    anchoredDates
+    !ruleExhausted &&
+    (anchoredDates
       ? anchoredDates.has(date)
       : repeats &&
         date >= isoDate(first) &&
         (!workout.endDate || date <= workout.endDate) &&
-        workout.days.some((d) => dayIndex(d) === parseDate(date).getUTCDay());
-  if (repeats) {
-    lines.push(rrule(workout));
-  }
+        workout.days.some((d) => dayIndex(d) === parseDate(date).getUTCDay()));
   const exceptions = repeats
     ? [...(workout.exceptions ?? [])].sort((a, b) =>
         a.date.localeCompare(b.date),
       )
     : [];
-  for (const change of exceptions) {
-    // A floating EXDATE must match the occurrence's start time exactly.
-    if (change.closed && onRule(change.date)) {
-      lines.push(`EXDATE:${stamp(parseDate(change.date), startMinutes)}`);
+  if (!ruleExhausted) {
+    lines.push(
+      "BEGIN:VEVENT",
+      uid,
+      dtstamp,
+      `DTSTART:${stamp(first, startMinutes)}`,
+      `DTEND:${stamp(first, endMinutes)}`,
+    );
+    if (repeats && listsExplicitDates(workout) && anchored?.length) {
+      const rest = anchored.filter((date) => date !== isoDate(first));
+      if (rest.length > 0) {
+        lines.push(
+          `RDATE:${rest.map((date) => stamp(parseDate(date), startMinutes)).join(",")}`,
+        );
+      }
+    } else if (repeats) {
+      lines.push(rrule(workout));
     }
+    for (const change of exceptions) {
+      // A floating EXDATE must match the occurrence's start time exactly.
+      if (change.closed && onRule(change.date)) {
+        lines.push(`EXDATE:${stamp(parseDate(change.date), startMinutes)}`);
+      }
+    }
+    lines.push(...details(workout.location, null), "END:VEVENT");
   }
-  lines.push(...details(workout.location, null), "END:VEVENT");
 
   const length = endMinutes - startMinutes;
   for (const change of exceptions) {
-    // A closure off the rule has no occurrence to remove.
+    // A closure off the rule has no occurrence to remove. Once the rule
+    // itself is gone, only a later open change is still a meeting.
     if (change.closed) continue;
+    if (ruleExhausted && change.date < today) continue;
     const day = parseDate(change.date);
     const newStart = validTime(change.startTime)
       ? minutes(change.startTime)
