@@ -185,6 +185,48 @@ describe("Status Router", () => {
     );
   });
 
+  it("aborts a contract poll that has not answered after 5s and maps it to unreachable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const healthSignals: AbortSignal[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string | URL | Request, init?: RequestInit) => {
+          if (!getUrl(input).includes("/health")) {
+            return Promise.resolve(buildSlackOkResponse());
+          }
+          const signal = init?.signal;
+          if (!signal) throw new Error("status polls must pass a signal");
+          healthSignals.push(signal);
+          // A hung upstream: settles only when the poll aborts it.
+          return new Promise<Response>((_resolve, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          });
+        }),
+      );
+
+      const pending = createTestClient().status();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(healthSignals.map((s) => s.aborted)).toEqual([false]);
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await pending;
+
+      expect(healthSignals.map((s) => s.aborted)).toEqual([true]);
+      expect(
+        result.results.find((entry) => entry.target.id === "me"),
+      ).toMatchObject({
+        ok: false,
+        source: "contract",
+        status: "down",
+        reason: "unreachable",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("maps contract invalid_json and emits warning log", async () => {
     vi.stubGlobal(
       "fetch",

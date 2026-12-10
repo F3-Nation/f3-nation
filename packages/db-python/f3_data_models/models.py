@@ -25,6 +25,7 @@ from sqlalchemy import (
     func,
     inspect,
 )
+from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -203,9 +204,6 @@ class Attendance_Type(enum.Enum):
     Enum representing the capacity in which a user attends an event instance.
 
     Stored as one value per attendance record in `attendance.attendance_type`.
-    While the `attendance_x_attendance_types` link table still exists, a
-    database trigger derives the value from it, taking the highest by the
-    precedence q, then co_q, then pax.
 
     Attributes:
         pax: a regular attendee (the Slack bot's "HC")
@@ -797,6 +795,7 @@ class Location(Base):
         address_zip (Optional[str]): The ZIP code of the location.
         address_country (Optional[str]): The country of the location.
         meta (Optional[Dict[str, Any]]): Additional metadata for the location.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
     """  # noqa: E501
@@ -818,6 +817,7 @@ class Location(Base):
     address_zip: Mapped[Optional[str]]
     address_country: Mapped[Optional[str]]
     meta: Mapped[Optional[Dict[str, Any]]]
+    last_annual_review: Mapped[Optional[date]]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
 
@@ -855,6 +855,7 @@ class Event(Base):
         fng_count (Optional[int]): The number of first-time participants.
         is_private (bool): Whether the event is private (won't be shown on maps, etc.). Default is False.
         meta (Optional[Dict[str, Any]]): Additional metadata for the event.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
 
@@ -887,6 +888,7 @@ class Event(Base):
     index_within_interval: Mapped[Optional[int]]
     is_private: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     meta: Mapped[Optional[Dict[str, Any]]]
+    last_annual_review: Mapped[Optional[date]]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
 
@@ -1028,43 +1030,6 @@ class EventInstance(Base):
     )
 
 
-class AttendanceType(Base):
-    """
-    Model representing an attendance type. Basic types are 1='PAX', 2='Q', 3='Co-Q'
-
-    Attributes:
-        type (str): The type of attendance.
-        description (Optional[str]): A description of the attendance type.
-    """  # noqa: E501
-
-    __tablename__ = "attendance_types"
-
-    id: Mapped[intpk]
-    type: Mapped[str]
-    description: Mapped[Optional[str]]
-    created: Mapped[dt_create]
-    updated: Mapped[dt_update]
-
-
-class Attendance_x_AttendanceType(Base):
-    """
-    Model representing the association between attendance and attendance types.
-
-    Attributes:
-        attendance_id (int): The ID of the associated attendance.
-        attendance_type_id (int): The ID of the associated attendance type.
-
-        attendance (Attendance): The associated attendance.
-    """  # noqa: E501
-
-    __tablename__ = "attendance_x_attendance_types"
-
-    attendance_id: Mapped[int] = mapped_column(ForeignKey("attendance.id", onupdate="CASCADE"), primary_key=True)
-    attendance_type_id: Mapped[int] = mapped_column(ForeignKey("attendance_types.id"), primary_key=True)
-
-    attendance: Mapped["Attendance"] = relationship(back_populates="attendance_x_attendance_types")
-
-
 class User(Base):
     """
     Model representing a user.
@@ -1178,6 +1143,11 @@ class SlackUser(Base):
     updated: Mapped[dt_update]
 
 
+# The unique index that allows one planned Q per event instance. A write that would give an event a second
+# planned Q fails with an IntegrityError naming it.
+PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key"
+
+
 class Attendance(Base):
     """
     Model representing an attendance record.
@@ -1187,9 +1157,7 @@ class Attendance(Base):
         event_instance_id (int): The ID of the associated event instance.
         user_id (Optional[int]): The ID of the associated user.
         is_planned (bool): Whether this is planned attendance (True) vs actual attendance (False).
-        attendance_type (Attendance_Type): The record's single type. While the attendance types link table
-            exists, a database trigger derives it from the link rows and overwrites it whenever they change,
-            so a writer that sets this column must also write the matching link rows.
+        attendance_type (Attendance_Type): The record's single type.
         meta (Optional[Dict[str, Any]]): Additional metadata for the attendance.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
@@ -1197,8 +1165,6 @@ class Attendance(Base):
         event_instance (EventInstance): The associated event instance.
         user (User): The associated user.
         slack_users (Optional[List[SlackUser]]): The associated Slack Users for this User (a User can be in multiple SlackSpaces).
-        attendance_x_attendance_types (List[Attendance_x_AttendanceType]): The association between the attendance and attendance types.
-        attendance_types (List[AttendanceType]): The associated attendance types.
     """  # noqa: E501
 
     __tablename__ = "attendance"
@@ -1207,6 +1173,13 @@ class Attendance(Base):
         Index("idx_attendance_event_instance_id", "event_instance_id"),
         Index("idx_attendance_user_id", "user_id"),
         Index("idx_attendance_is_planned", "is_planned"),
+        # One planned Q per event instance; actual attendance may record several Qs.
+        Index(
+            PLANNED_Q_INDEX,
+            "event_instance_id",
+            unique=True,
+            postgresql_where=sql_text("is_planned AND attendance_type = 'q'::attendance_type"),
+        ),
     )
 
     id: Mapped[intpk]
@@ -1222,15 +1195,6 @@ class Attendance(Base):
     user: Mapped[User] = relationship(innerjoin=True, cascade="expunge", viewonly=True)
     slack_users: Mapped[Optional[List[SlackUser]]] = relationship(
         innerjoin=False, cascade="expunge", secondary="users", viewonly=True
-    )
-    attendance_x_attendance_types: Mapped[List[Attendance_x_AttendanceType]] = relationship(
-        back_populates="attendance", passive_deletes=True, cascade="all, delete-orphan"
-    )
-    attendance_types: Mapped[List[AttendanceType]] = relationship(
-        secondary="attendance_x_attendance_types",
-        innerjoin=True,
-        cascade="expunge",
-        viewonly=True,
     )
 
 

@@ -342,6 +342,7 @@ original recommendation is preserved below for the reasoning trail only:
   `locationWorkout` latency threshold. Prod projects only.
 - Error-tracker alert rules per app (new-issue + regression) — **in
   PostHog** (originally written for Sentry) — routed to the team's Slack.
+  What is configured and how to tune it: [`ALERTING.md`](ALERTING.md).
 - Bring `admin` up to baseline: `instrumentation.ts`, **PostHog** (not
   Sentry — Owner Decision), OTel wiring (reusing the phase 1 module).
 - Tune sampling based on observed phase 1–2 volume (see §5).
@@ -404,12 +405,12 @@ blockAllMedia: false` in `apps/map/src/instrumentation-client.ts` means
 [`AGENTS.md`](../AGENTS.md) says never `console.*`. Four sites in this
 workstream break that rule on purpose:
 
-| Site                                                                                          | Why                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/observability/src/index.ts` (`captureException` catch)                              | This function _is_ the logger's `errorReporter` target. `logError` here re-enters it — infinite recursion.                                                                                                                       |
-| `packages/observability/src/posthog-exporter.ts` (export-failure catch)                       | Same pipeline, one layer down: the exporter's own failure cannot be reported through the exporter.                                                                                                                               |
-| `apps/map/src/lib/report-client-error.ts` (report-failure catch)                              | Browser-only, called from map's error boundaries, the last stop for the error. `@acme/logger` is pino — it does not run here, so there is no approved alternative.                                                               |
-| `packages/observability/src/browser.ts` (`initErrorReporting` and `captureException` catches) | The admin/auth/me/homepage browser reporter: init runs at page load, capture is meant for error boundaries. Same reason as the map's: no browser logger, and the failure must not break the page or escape into the fallback UI. |
+| Site                                                                                          | Why                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/observability/src/index.ts` (`captureException` catch)                              | This function _is_ the logger's `errorReporter` target. `logError` here re-enters it — infinite recursion.                                                                                                             |
+| `packages/observability/src/posthog-exporter.ts` (export-failure catch)                       | Same pipeline, one layer down: the exporter's own failure cannot be reported through the exporter.                                                                                                                     |
+| `apps/map/src/lib/report-client-error.ts` (report-failure catch)                              | Browser-only, called from map's error boundaries, the last stop for the error. `@acme/logger` is pino — it does not run here, so there is no approved alternative.                                                     |
+| `packages/observability/src/browser.ts` (`initErrorReporting` and `captureException` catches) | The shared browser error reporter: init runs at page load, capture is meant for error boundaries. Same reason as the map's: no browser logger, and the failure must not break the page or escape into the fallback UI. |
 
 Each is wrapped so the secondary failure can never escape, and each carries a
 comment naming this section.

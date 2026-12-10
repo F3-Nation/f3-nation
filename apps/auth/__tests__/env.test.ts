@@ -42,4 +42,31 @@ describe("env skipValidation", () => {
     vi.stubEnv("API_KEY", "");
     await expect(importEnv()).rejects.toThrow();
   });
+
+  it.each([undefined, "", "staging", "typo-channel"])(
+    "does not reject startup when F3_CHANNEL is %j",
+    async (channel) => {
+      vi.stubEnv("CI", "");
+      vi.stubEnv("SKIP_ENV_VALIDATION", "");
+      vi.stubEnv("API_KEY", "test-api-key");
+      vi.stubEnv("AUTH_JWT_PRIVATE_KEY", "test-jwt-key");
+      vi.stubEnv("AUTH_SECRET", "test-auth-secret");
+      vi.stubEnv("DATABASE_HOST", "localhost");
+      vi.stubEnv("DATABASE_USER", "user");
+      vi.stubEnv("DATABASE_PASSWORD", "pass");
+      vi.stubEnv("DATABASE_NAME", "db");
+      vi.stubEnv("EMAIL_FROM", "noreply@example.com");
+      vi.stubEnv("EMAIL_SERVER", "smtp://localhost:1025");
+      vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:3001");
+      vi.stubEnv("NEXT_PUBLIC_AUTH_URL", "http://localhost:3004");
+      if (channel === undefined) {
+        delete process.env.F3_CHANNEL;
+      } else {
+        vi.stubEnv("F3_CHANNEL", channel);
+      }
+
+      const loaded = await importEnv();
+      expect(loaded.F3_CHANNEL).toBe(channel);
+    },
+  );
 });

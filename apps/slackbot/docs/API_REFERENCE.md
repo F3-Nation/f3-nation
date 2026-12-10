@@ -43,7 +43,10 @@ request, and reads its configuration from the environment:
   it. Only endpoints that opt in accept an acting user; the API refuses the
   header elsewhere with `ACTING_USER_NOT_ALLOWED`. The acting user is always the F3 user linked to the Slack user Slack
   authenticated on the request, never an id typed or read from view
-  metadata.
+  metadata. Personal endpoints such as `/v1/me/profile`, which the profile form
+  saves through, refuse the bot's key on its own: they work only with this on
+  and the key's act-for-users grant on F3 Nation. Lookups such as
+  `/v1/me/regions` accept the bot's key without an acting user.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
@@ -58,6 +61,17 @@ A list request without `pageIndex` or `pageSize` returns only the first page,
 not every matching row. When the bot needs every row, use `fetch_all_pages`
 in [`pagination.py`](../infrastructure/api_client/pagination.py), whose page
 size must stay equal to the API's maximum.
+
+### Writes under the bot's own key
+
+A call without an acting user runs with the bot key's rights, which reach
+every region. Before such a write changes a region's record, the bot checks
+that the record is active and belongs to the workspace's region, and refuses
+the write when the workspace has no region, as the achievement handlers in
+[`features/achievements.py`](../features/achievements.py) do. The API still
+validates the fields. When it refuses a save with a 400, those handlers show
+the user the API's message if it gives one and reports no field issues, and a
+general save error otherwise.
 
 ## Running against a local API
 

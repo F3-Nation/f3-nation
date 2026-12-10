@@ -19,11 +19,6 @@ def _parse_attendance_type(raw: dict) -> Attendance_Type:
     return next((t for t in _TYPE_PRECEDENCE if t.value in linked_ids), Attendance_Type.pax)
 
 
-def _type_ids(*attendance_types: Attendance_Type) -> list[int]:
-    """Type ids for the attendance write endpoints, which still take ids until they accept a named type."""
-    return sorted({t.value for t in attendance_types})
-
-
 def _parse_attendance(raw: dict) -> AttendanceData:
     user_raw = raw.get("user") or {}
     return AttendanceData(
@@ -52,22 +47,13 @@ class ApiAttendanceRepository:
     def _find_planned(self, event_instance_id: int, user_id: int) -> AttendanceData | None:
         return next((a for a in self.get_planned_for_event_instance(event_instance_id) if a.user_id == user_id), None)
 
-    def _update_types(self, attendance: AttendanceData, type_ids: list[int]) -> AttendanceData:
-        """Writes the record's type links. Adding or removing PAX never changes which type the record reads as."""
-        result = self._client.patch(
-            f"/v1/attendance/{attendance.id}/types",
-            json={"attendanceTypeIds": type_ids},
-        )
-        raw = (result or {}).get("attendance") or (result or {}).get("result")
-        return _parse_attendance(raw) if raw else attendance.model_copy()
-
     def _create_planned(
         self, event_instance_id: int, user_id: int, acting_user_id: int | None = None
     ) -> AttendanceData:
         payload = {
             "eventInstanceId": event_instance_id,
             "userId": user_id,
-            "attendanceTypeIds": _type_ids(Attendance_Type.pax),
+            "attendanceType": Attendance_Type.pax.name,
         }
         if acting_user_id is None:
             result = self._client.post("/v1/attendance", json=payload)
@@ -85,21 +71,21 @@ class ApiAttendanceRepository:
         )
 
     def add_hc(self, event_instance_id: int, user_id: int, acting_user_id: int | None = None) -> AttendanceData:
+        """HC the user. A user who already has a planned record, as a PAX, Q or Co-Q, keeps it unchanged."""
         existing = self._find_planned(event_instance_id, user_id)
-        if existing is None:
-            return self._create_planned(event_instance_id, user_id, acting_user_id=acting_user_id)
-        # Updating types doesn't accept an acting user yet, so it runs under
-        # the bot's own access.
-        return self._update_types(existing, _type_ids(Attendance_Type.pax, existing.attendance_type))
+        if existing is not None:
+            return existing
+        return self._create_planned(event_instance_id, user_id, acting_user_id=acting_user_id)
 
     def remove_hc(self, event_instance_id: int, user_id: int) -> AttendanceData | None:
+        """Delete a PAX's planned record. A Q or Co-Q keeps theirs: stepping down is Take myself off Q."""
         existing = self._find_planned(event_instance_id, user_id)
         if existing is None:
             return None
-        if existing.attendance_type == Attendance_Type.pax:
-            self._client.delete(f"/v1/attendance/event-instance/{event_instance_id}/user/{user_id}")
-            return None
-        return self._update_types(existing, _type_ids(existing.attendance_type))
+        if existing.attendance_type != Attendance_Type.pax:
+            return existing
+        self._client.delete(f"/v1/attendance/event-instance/{event_instance_id}/user/{user_id}")
+        return None
 
     def take_q(self, event_instance_id: int, user_id: int) -> AttendanceData:
         result = self._client.post(

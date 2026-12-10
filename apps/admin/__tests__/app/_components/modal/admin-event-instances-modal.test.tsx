@@ -37,6 +37,7 @@ const { toastMock, crupdateMutateAsync, instanceState, refDataState } =
     refDataState: {
       available: true,
       series: null as Record<string, unknown>[] | null,
+      locations: null as Record<string, unknown>[] | null,
     },
   }));
 
@@ -180,7 +181,8 @@ vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
     if (!refDataState.available) return { data: undefined };
     if (key === "org.all.everyRegion") return { data: REGIONS };
     if (key === "org.all.everyAo") return { data: AOS };
-    if (key === "location.all.everyActive") return { data: LOCATIONS };
+    if (key === "location.all.everyActive")
+      return { data: refDataState.locations ?? LOCATIONS };
     if (key === "eventType.all.everyMatching") return { data: EVENT_TYPES };
     if (key === "event.all.everyMatching") {
       return { data: refDataState.series ?? SERIES };
@@ -373,6 +375,7 @@ describe("AdminEventInstancesModal", () => {
     instanceState.current = null;
     refDataState.available = true;
     refDataState.series = null;
+    refDataState.locations = null;
   });
 
   describe("reset on load", () => {
@@ -689,6 +692,112 @@ describe("AdminEventInstancesModal", () => {
       save();
 
       expect(await saved()).toMatchObject({ locationId: 12 });
+    });
+
+    it("distinguishes repeated location names by address and submits the selected ID", async () => {
+      refDataState.locations = [
+        {
+          id: 11,
+          regionId: 3,
+          locationName: "Hornet",
+          addressStreet: "100 Park Road",
+          addressStreet2: "North entrance",
+          addressCity: "Wichita",
+          addressState: "KS",
+          addressZip: "67202",
+          addressCountry: "US",
+        },
+        {
+          id: 12,
+          regionId: 3,
+          locationName: "Hornet",
+          addressStreet: "200 School Road",
+          addressCity: "Wichita",
+        },
+      ];
+      renderEditing();
+      await loaded();
+
+      expect(
+        screen.getByTestId("option-Select a location-11").textContent,
+      ).toBe("Hornet · 100 Park Road, North entrance, Wichita, KS, 67202, US");
+      expect(
+        screen.getByTestId("option-Select a location-12").textContent,
+      ).toBe("Hornet · 200 School Road, Wichita");
+      selectOption("Select a location", 12);
+      save();
+      expect(await saved()).toMatchObject({ locationId: 12 });
+    });
+
+    it("uses location IDs when addresses are missing or identical", async () => {
+      refDataState.locations = [
+        { id: 11, regionId: 3, locationName: "Hornet", addressStreet: "   " },
+        { id: 12, regionId: 3, locationName: "Hornet" },
+        { id: 13, regionId: 3, locationName: "Park", addressCity: "Wichita" },
+        {
+          id: 14,
+          regionId: 3,
+          locationName: " park ",
+          addressCity: " Wichita ",
+        },
+      ];
+      renderEditing();
+      await loaded();
+
+      expect(
+        screen.getByTestId("option-Select a location-11").textContent,
+      ).toBe("Hornet · ID 11");
+      expect(
+        screen.getByTestId("option-Select a location-12").textContent,
+      ).toBe("Hornet · ID 12");
+      expect(
+        screen.getByTestId("option-Select a location-13").textContent,
+      ).toBe("Park · Wichita · ID 13");
+      expect(
+        screen.getByTestId("option-Select a location-14").textContent,
+      ).toBe("park · Wichita · ID 14");
+      expect(offeredOptions("Select a location")).toHaveLength(4);
+    });
+
+    it("keeps generated ID labels distinct from literal address text", async () => {
+      refDataState.locations = [
+        { id: 11, regionId: 3, locationName: "Hornet", addressCity: "Wichita" },
+        { id: 12, regionId: 3, locationName: "Hornet", addressCity: "Wichita" },
+        {
+          id: 13,
+          regionId: 3,
+          locationName: "Hornet",
+          addressCity: "Wichita · ID 11",
+        },
+      ];
+      renderEditing();
+      await loaded();
+
+      expect(
+        screen.getByTestId("option-Select a location-11").textContent,
+      ).toBe("Hornet · Wichita · ID 11 · ID 11");
+      expect(
+        screen.getByTestId("option-Select a location-12").textContent,
+      ).toBe("Hornet · Wichita · ID 12");
+      expect(
+        screen.getByTestId("option-Select a location-13").textContent,
+      ).toBe("Hornet · Wichita · ID 11");
+    });
+
+    it("labels unnamed locations by their address or ID", async () => {
+      refDataState.locations = [
+        { id: 11, regionId: 3, locationName: "", addressCity: "Wichita" },
+        { id: 12, regionId: 3, locationName: "   " },
+      ];
+      renderEditing();
+      await loaded();
+
+      expect(
+        screen.getByTestId("option-Select a location-11").textContent,
+      ).toBe("Location · Wichita");
+      expect(
+        screen.getByTestId("option-Select a location-12").textContent,
+      ).toBe("Location · ID 12");
     });
 
     it("clears the location without disturbing the region", async () => {

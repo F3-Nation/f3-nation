@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { ORPCError } from "@orpc/client";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth/server";
 import { getMyProfile, updateMyProfile } from "@/lib/api/client";
@@ -33,6 +34,8 @@ const profileUpdateSchema = z.strictObject({
   start_date_override: z.string().max(50).optional(),
   brought_by: z.number().int().positive().nullable().optional(),
 });
+
+const API_REFUSAL_STATUSES = new Set([400, 404, 409]);
 
 const EDITABLE_FIELDS = new Set([
   "f3Name",
@@ -132,6 +135,15 @@ export async function PATCH(request: NextRequest) {
   } catch (err) {
     if (err instanceof Error && err.message.includes("NEXT_REDIRECT"))
       throw err;
+
+    // A refusal the API explains (bad input, missing region, concurrent change)
+    // goes back to the member as-is; it is not a server failure.
+    if (err instanceof ORPCError && API_REFUSAL_STATUSES.has(err.status)) {
+      return NextResponse.json(
+        { error: err.message || "Failed to update profile" },
+        { status: err.status },
+      );
+    }
 
     logError(
       "me.profile_api.update_failed",

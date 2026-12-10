@@ -94,8 +94,14 @@ class ApiAoRepository:
         slack_channel_id: str | None,
         default_location_id: int | None,
         logo_url: str | None = None,
+        clear_description: bool = False,
+        meta_updates: dict | None = None,
     ) -> None:
-        """Update an existing AO (crupdate POST — all required fields must be sent)."""
+        """Update an existing AO (crupdate POST — all required fields must be sent).
+
+        The API replaces ``meta`` whole, so changing any key re-sends the AO's current ``meta`` with
+        ``slack_channel_id`` and ``meta_updates`` applied; a ``meta_updates`` key set to None is removed.
+        """
         payload: dict = {
             "id": ao_id,
             "name": name,
@@ -108,12 +114,22 @@ class ApiAoRepository:
             "instagram": "",
             "phone": "",
         }
-        if slack_channel_id is not None:
+        if slack_channel_id is not None or meta_updates:
             current = self.get_by_id(ao_id)
-            meta = current.meta.copy() if current and current.meta else {}
-            meta["slack_channel_id"] = slack_channel_id
+            if current is None:
+                raise F3ApiNotFoundError(404, f"AO {ao_id} not found")
+            meta = dict(current.meta or {})
+            if slack_channel_id is not None:
+                meta["slack_channel_id"] = slack_channel_id
+            for key, value in (meta_updates or {}).items():
+                if value is None:
+                    meta.pop(key, None)
+                else:
+                    meta[key] = value
             payload["meta"] = meta
-        if description is not None:
+        if clear_description:
+            payload["description"] = None
+        elif description is not None:
             payload["description"] = description
         if default_location_id is not None:
             payload["defaultLocationId"] = default_location_id

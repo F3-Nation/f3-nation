@@ -1,3 +1,6 @@
+import { lockHomeRegion } from "../../lib/lock-home-region";
+import { getPgError } from "../../lib/user";
+import { logError } from "../../logger";
 import {
   rejectStravaMetadata,
   stripStravaMetadata,
@@ -236,6 +239,7 @@ export const meRouter = {
    * Only whitelisted fields can be changed. Roles cannot be self-assigned.
    */
   updateProfile: personalUserProcedure
+    .meta({ actsForUser: true })
     .input(profileUpdateSchema)
     .route({
       method: "PATCH",
@@ -243,7 +247,10 @@ export const meRouter = {
       tags: ["Me"],
       summary: "Update own profile",
       description:
-        "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile.",
+        "Update the authenticated user's profile fields. Only whitelisted fields are accepted. Returns the full updated profile. " +
+        "A changed, non-null homeRegionId must be an active region whose ancestors are all active: a missing org returns NOT_FOUND, " +
+        "any other org returns BAD_REQUEST, and a hierarchy change during the save returns CONFLICT; the whole update is then rejected. " +
+        "An unchanged homeRegionId is not re-checked. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
     })
     .output(
       z.object({
@@ -272,14 +279,47 @@ export const meRouter = {
 
       // Only update if there's something to set
       if (Object.keys(updateSet).length > 0) {
-        const result = await ctx.db
-          .update(schema.users)
-          .set(updateSet)
-          .where(eq(schema.users.id, userId))
-          .returning({ id: schema.users.id });
-
-        if (result.length === 0) {
-          throw new ORPCError("NOT_FOUND", { message: "User not found" });
+        try {
+          await ctx.db.transaction(async (tx) => {
+            const transactionDb = tx as unknown as AppDb;
+            const [existing] = await transactionDb
+              .select({ homeRegionId: schema.users.homeRegionId })
+              .from(schema.users)
+              .where(eq(schema.users.id, userId))
+              .for("update");
+            if (!existing) {
+              throw new ORPCError("NOT_FOUND", { message: "User not found" });
+            }
+            // An unchanged region skips validation, so a member homed in a
+            // region that has since gone inactive can still save the rest.
+            const newHomeRegionId = directFields.homeRegionId;
+            if (
+              newHomeRegionId != null &&
+              newHomeRegionId !== existing.homeRegionId
+            ) {
+              await lockHomeRegion(transactionDb, newHomeRegionId);
+            }
+            await transactionDb
+              .update(schema.users)
+              .set(updateSet)
+              .where(eq(schema.users.id, userId));
+          });
+        } catch (error) {
+          if (error instanceof ORPCError) throw error;
+          if (["40P01", "55P03"].includes(getPgError(error)?.code ?? "")) {
+            throw new ORPCError("CONFLICT", {
+              message:
+                "The profile or home region changed concurrently. Reload and try again.",
+            });
+          }
+          // The raw error carries the bound profile values, so only its SQLSTATE is logged.
+          logError("api.me.update_profile_tx_failed", {
+            userId,
+            code: getPgError(error)?.code,
+          });
+          throw new ORPCError("INTERNAL_SERVER_ERROR", {
+            message: "Unable to save profile",
+          });
         }
       }
 
