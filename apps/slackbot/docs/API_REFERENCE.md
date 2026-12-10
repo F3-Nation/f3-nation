@@ -82,6 +82,21 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+### Backblasts
+
+The bot saves backblasts through `saveBackblast`. For scheduled events, it
+requests `captureWeather` before saving and before any Slack post. Both calls
+are in [`features/backblast.py`](../features/backblast.py). What each stores is in
+[Saving a backblast](../../../docs/specs/backblast-save.md) and
+[Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
+
+- Weather is best effort: any failed capture call posts the backblast without
+  a weather line.
+- A save that fails is either refused or of unknown outcome. A 4xx is a
+  refusal: nothing was stored, so a new post is taken down and the Q is given
+  the API's reason. No answer or a 5xx may have committed, so the post stays
+  and the Q is told to check the event before trying again.
+
 ## Running against a local API
 
 `pnpm local:setup` creates `apps/slackbot/.env` from

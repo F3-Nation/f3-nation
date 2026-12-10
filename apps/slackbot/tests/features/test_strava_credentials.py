@@ -28,7 +28,7 @@ def test_save_posts_the_code_and_logs_no_token(get_client, caplog):
     client.post.assert_called_once_with(
         "/v1/strava/connection",
         json={"userId": 12, "code": "auth-code"},
-        timeout=20.0,
+        timeout_seconds=20.0,
     )
     assert "auth-code" not in caplog.text
 
@@ -104,7 +104,7 @@ def test_get_returns_only_the_access_token(get_client, caplog):
     }
 
     assert get_access_token(12) == "synthetic-access"
-    get_client.return_value.get.assert_called_once_with("/v1/strava/access-token/12", timeout=20.0)
+    get_client.return_value.get.assert_called_once_with("/v1/strava/access-token/12", timeout_seconds=20.0)
     assert "synthetic-refresh" not in caplog.text
 
 

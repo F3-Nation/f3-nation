@@ -52,7 +52,7 @@ def save_connection(user_id: int, code: str) -> bool:
         get_f3_api_client().post(
             "/v1/strava/connection",
             json={"userId": user_id, "code": code},
-            timeout=_API_TIMEOUT_SECONDS,
+            timeout_seconds=_API_TIMEOUT_SECONDS,
         )
     except F3ApiError as error:
         reason = _reason(error)
@@ -78,7 +78,7 @@ def get_access_token(user_id: int) -> str | None:
     try:
         body = get_f3_api_client().get(
             f"/v1/strava/access-token/{user_id}",
-            timeout=_API_TIMEOUT_SECONDS,
+            timeout_seconds=_API_TIMEOUT_SECONDS,
         )
     except F3ApiNotFoundError as error:
         if _reason(error) == "strava_not_connected":
