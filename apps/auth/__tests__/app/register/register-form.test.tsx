@@ -14,8 +14,9 @@ import { renderToString } from "react-dom/server";
 
 import RegisterForm from "~/app/register/register-form";
 
-const { router, searchParams, signIn, emailOtp } = vi.hoisted(() => ({
+const { router, assign, searchParams, signIn, emailOtp } = vi.hoisted(() => ({
   router: { push: vi.fn() },
+  assign: vi.fn(),
   searchParams: new URLSearchParams(),
   signIn: vi.fn(),
   emailOtp: vi.fn(),
@@ -66,6 +67,10 @@ function registrationForm() {
 beforeEach(() => {
   vi.clearAllMocks();
   router.push.mockReset();
+  assign.mockReset();
+  // The OAuth continuation is a full navigation (window.location.assign);
+  // router.push is left for in-app routes such as /login.
+  vi.stubGlobal("location", { origin: window.location.origin, assign });
   sessionStorage.clear();
   for (const key of [...searchParams.keys()]) searchParams.delete(key);
   searchParams.set("email", email);
@@ -125,7 +130,7 @@ describe("registration", { timeout: 20_000 }, () => {
       change(/First Name/, "First");
       change(/Last Name/, "PAX");
       await act(async () => submit());
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback);
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback);
       searchParams.set("callbackUrl", "/account");
       await act(async () =>
         view.rerender(<RegisterForm useBetterAuth={useBetterAuth} />),
@@ -169,7 +174,7 @@ describe("registration", { timeout: 20_000 }, () => {
         }),
       });
       expect(useBetterAuth ? emailOtp : signIn).toHaveBeenCalledTimes(2);
-      expect(router.push).toHaveBeenLastCalledWith("/account");
+      expect(assign).toHaveBeenLastCalledWith("/account");
     },
   );
 
@@ -380,6 +385,7 @@ describe("registration", { timeout: 20_000 }, () => {
       expect(signIn).not.toHaveBeenCalled();
       expect(emailOtp).not.toHaveBeenCalled();
       expect(router.push).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
       expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -393,7 +399,7 @@ describe("registration", { timeout: 20_000 }, () => {
 
       resolveRegistration(Response.json({ success: true }));
       await waitFor(() =>
-        expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+        expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
       );
       if (useBetterAuth) {
         expect(emailOtp).toHaveBeenCalledExactlyOnceWith({ email, otp: code });
@@ -441,11 +447,12 @@ describe("registration", { timeout: 20_000 }, () => {
       act(() => registrationForm().requestSubmit());
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(router.push).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
 
       await act(async () => {
         resolveSignIn({ error: null });
       });
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback);
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback);
     },
   );
 
@@ -459,7 +466,7 @@ describe("registration", { timeout: 20_000 }, () => {
           const button = screen.getByRole("button", { name: "Create Account" });
           await act(async () => submit());
 
-          expect(router.push).toHaveBeenCalledExactlyOnceWith(callback);
+          expect(assign).toHaveBeenCalledExactlyOnceWith(callback);
           await act(async () => {
             if (method === "click") fireEvent.click(button);
             else registrationForm().requestSubmit();
@@ -469,7 +476,7 @@ describe("registration", { timeout: 20_000 }, () => {
             fetchMock.mock.calls.filter(([url]) => url === "/api/register"),
           ).toHaveLength(1);
           expect(useBetterAuth ? emailOtp : signIn).toHaveBeenCalledTimes(1);
-          expect(router.push).toHaveBeenCalledExactlyOnceWith(callback);
+          expect(assign).toHaveBeenCalledExactlyOnceWith(callback);
           expect(button).toHaveProperty("disabled", true);
         },
       );
@@ -480,7 +487,7 @@ describe("registration", { timeout: 20_000 }, () => {
     "offers sign-in recovery if navigation throws after account creation (Better Auth: %s)",
     async (useBetterAuth) => {
       await fillForm(useBetterAuth);
-      router.push.mockImplementationOnce(() => {
+      assign.mockImplementationOnce(() => {
         throw new Error("Navigation failed");
       });
       await act(async () => submit());
@@ -516,12 +523,23 @@ describe("registration", { timeout: 20_000 }, () => {
   ])("uses a safe destination for a %s", async (_name, input, destination) => {
     if (input === null) searchParams.delete("callbackUrl");
     else searchParams.set("callbackUrl", input);
-    vi.stubGlobal("location", { origin: "https://auth.example.test" });
+    vi.stubGlobal("location", { origin: "https://auth.example.test", assign });
     await fillForm();
     submit();
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(destination),
+      expect(assign).toHaveBeenCalledExactlyOnceWith(destination),
     );
+  });
+
+  it("continues the OAuth flow with a full-page navigation, not router.push", async () => {
+    await fillForm();
+    submit();
+    // router.push would follow the authorize redirect to the client app's
+    // origin as an RSC fetch, which fails CORS (#2036).
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
+    );
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it.each(["email", "code"])(
@@ -562,7 +580,7 @@ describe("registration", { timeout: 20_000 }, () => {
     submit();
 
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/register", {
       method: "POST",
@@ -612,7 +630,7 @@ describe("registration", { timeout: 20_000 }, () => {
     vi.useRealTimers();
     submit();
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
@@ -636,7 +654,7 @@ describe("registration", { timeout: 20_000 }, () => {
     await fillForm();
     submit();
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
     );
   });
 
@@ -659,6 +677,7 @@ describe("registration", { timeout: 20_000 }, () => {
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/regions");
     expect(signIn).not.toHaveBeenCalled();
     expect(router.push).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -683,10 +702,11 @@ describe("registration", { timeout: 20_000 }, () => {
     expect(signIn).not.toHaveBeenCalled();
     expect(emailOtp).not.toHaveBeenCalled();
     expect(router.push).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
     submit();
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
     );
     expect(screen.queryByText(error)).toBeNull();
   });
@@ -706,13 +726,14 @@ describe("registration", { timeout: 20_000 }, () => {
       expect(signIn).not.toHaveBeenCalled();
       expect(emailOtp).not.toHaveBeenCalled();
       expect(router.push).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
       expect(
         screen.queryByRole("button", { name: "Sign in again" }),
       ).toBeNull();
 
       submit();
       await waitFor(() =>
-        expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+        expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
       );
       expect(fetchMock).toHaveBeenCalledTimes(3);
     },
@@ -730,6 +751,7 @@ describe("registration", { timeout: 20_000 }, () => {
         "Your account was created, but we couldn't sign you in. Please sign in again to continue.";
       expect(await screen.findByText(error)).toBeDefined();
       expect(router.push).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
       expect(
         screen.getByRole("button", { name: "Create Account" }),
       ).toHaveProperty("disabled", true);
@@ -834,7 +856,7 @@ describe("registration", { timeout: 20_000 }, () => {
       render(<RegisterForm useBetterAuth={false} />);
     });
     submit();
-    await waitFor(() => expect(router.push).toHaveBeenLastCalledWith(callback));
+    await waitFor(() => expect(assign).toHaveBeenLastCalledWith(callback));
     expect(
       fetchMock.mock.calls.filter(([url]) => url === "/api/register"),
     ).toHaveLength(2);
@@ -868,7 +890,7 @@ describe("registration", { timeout: 20_000 }, () => {
     expect(screen.getByLabelText(/First Name/)).toHaveProperty("value", "Test");
     submit();
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledExactlyOnceWith(callback),
+      expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
     );
     expect(sessionStorage.getItem("f3-register-draft")).toBeNull();
   });
@@ -901,6 +923,7 @@ describe("registration", { timeout: 20_000 }, () => {
       submit();
       expect(await screen.findByText(error)).toBeDefined();
       expect(router.push).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
       expect(
         screen.getByRole("button", { name: "Create Account" }),
       ).toHaveProperty("disabled", true);
