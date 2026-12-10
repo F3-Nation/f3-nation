@@ -6284,6 +6284,204 @@
         ]
       }
     },
+    "/v1/event-instance/backblast": {
+      "post": {
+        "description": "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "operationId": "eventInstance.saveBackblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "backblast": {
+                    "description": "The backblast as plain text",
+                    "type": "string"
+                  },
+                  "backblastRich": {
+                    "description": "The backblast as Slack Block Kit blocks",
+                    "items": {
+                      "additionalProperties": {},
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "backblastTs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Slack timestamp of the posted backblast, or null when it isn't posted"
+                  },
+                  "coQUserIds": {
+                    "description": "The Co-Qs",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
+                  "eventInstanceId": {
+                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "eventTypeId": {
+                    "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "fngCount": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Total FNGs"
+                  },
+                  "locationId": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The event's location. Omit to leave it unchanged; null clears it."
+                  },
+                  "meta": {
+                    "additionalProperties": {},
+                    "description": "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "name": {
+                    "description": "The backblast title",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "orgId": {
+                    "description": "The event's AO (or other org)",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "paxCount": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Total PAX"
+                  },
+                  "paxUserIds": {
+                    "description": "Everyone else who attended. Someone also listed as Q or Co-Q keeps that type.",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
+                  "qUserId": {
+                    "description": "The Q",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "startDate": {
+                    "description": "The event's date, YYYY-MM-DD",
+                    "format": "date",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "orgId",
+                  "startDate",
+                  "name",
+                  "backblast",
+                  "backblastRich",
+                  "backblastTs",
+                  "paxCount",
+                  "fngCount",
+                  "meta",
+                  "qUserId",
+                  "coQUserIds",
+                  "paxUserIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "eventInstanceId": {
+                      "description": "The saved event instance, created when none was sent",
+                      "type": "number"
+                    },
+                    "meta": {
+                      "additionalProperties": {},
+                      "description": "The event's `meta` as saved",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "eventInstanceId",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Save a backblast",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
     "/v1/event-instance/calendar-home-schedule": {
       "get": {
         "description": "Get events for calendar home view with Q info and user attendance status. Needs no credential. A caller with no session (no credential, or an API key holding no role) gets only active, non-private instances under active orgs, series and locations, and only their active event types under active orgs; `meta` is null and `userId` is ignored.",
@@ -6698,6 +6896,82 @@
           }
         },
         "summary": "Get event instance by ID",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/id/{id}/weather": {
+      "post": {
+        "description": "Returns the event's stored weather reading, or looks one up once (National Weather Service, falling back to Open-Meteo) at its location and start time and stores it in `meta.weather`. A stored reading is never replaced. Returns null, storing nothing, when there is nothing to store yet: the event has no location or start time (or an invalid one), the location has no coordinates, the workout hasn't started, or a weather source failed without answering and no other source had a reading. A later call tries again. Waits at most 8 seconds for the weather sources.",
+        "operationId": "eventInstance.captureWeather",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The event instance",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "locationId": {
+                    "description": "Where to look up the weather, when it differs from the event's stored location",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "weather": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The stored reading: `status` is `captured` (with `source`, `observed_at` and `temperature_f`, plus `feels_like_f` and other conditions when the source reported them) or `unavailable`. Null when there is nothing to store yet."
+                    }
+                  },
+                  "required": [
+                    "weather"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Capture an event's weather",
         "tags": [
           "event-instance"
         ]
