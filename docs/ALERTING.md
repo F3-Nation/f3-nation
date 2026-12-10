@@ -13,9 +13,10 @@ browser errors are not.
 2. Open the issue from the alert's **View Issue** button and decide:
    - **Real and new:** open a GitHub issue (or fix it) and link it in the thread.
    - **Already known:** link the existing issue in the thread.
-   - **Noise:** say why in the thread, then change PostHog so it stops (for
-     example, a suppression rule for an error we can't fix) or raise the
-     threshold, as described below.
+   - **Noise:** say why in the thread. Accepting it means an entry in
+     [`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md), approved in a PR, before any
+     suppression rule or suppressed status is applied. Raising a spike
+     threshold is described below.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
 
@@ -70,7 +71,10 @@ project. Reopened and new-issue alerts filter on `environment = prod`.
 filterable on exception properties such as `environment` (at most it carries
 one sample exception's), and a filter there could drop real spikes. In practice non-production environments almost never cross the
 threshold, because previews and staging see little traffic. If that changes,
-add a PostHog suppression rule that drops `environment = branch` exceptions.
+don't add a suppression rule for `environment = branch`: those rules match
+only exception type and message, so they can't select an environment. Noise
+that is accepted anyway is recorded in
+[`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md).
 
 ### Why not every new issue
 
