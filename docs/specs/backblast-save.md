@@ -1,0 +1,127 @@
+# Saving a backblast
+
+> Human designer: Moneyball (@evanpetzoldt)
+
+## 1. Summary
+
+When a Q posts, edits or saves a backblast to send later, everything it records
+about the workout is saved in one step that either fully succeeds or changes
+nothing: the event instance's details, its event type, and who attended in what
+role (Q, Co-Q or PAX). A backblast for a workout that wasn't on the calendar (an
+unscheduled backblast) creates the event in the same step. The F3 API owns this
+save, so the Slack app and any later app apply the same rules.
+
+## 2. Context & links
+
+- Apps affected: `packages/api`, `apps/slackbot`
+- Key code:
+  - [`packages/api/src/lib/backblast.ts`](../../packages/api/src/lib/backblast.ts):
+    the save and the weather capture behind `eventInstance.saveBackblast`
+    (`POST /v1/event-instance/backblast`) and `eventInstance.captureWeather`
+    (`POST /v1/event-instance/id/{id}/weather`)
+  - [`apps/slackbot/features/backblast.py`](../../apps/slackbot/features/backblast.py):
+    `handle_backblast_post`, which builds the message, posts it and calls the
+    API
+- Related: [Backblast weather and Gloom Misery Index](slackbot-backblast-weather.md)
+  covers the weather reading and the GMI.
+
+### What a save writes
+
+- On the event instance: date, org, name, backblast text, its Slack blocks,
+  the posted message's timestamp (null until posted), PAX and FNG counts,
+  `meta`, and `is_active = true`. The location changes only when the save
+  sends one; "Save and send later" leaves it alone.
+- The event type link is replaced by the one sent; with none sent it is left
+  alone.
+- Actual (not planned) attendance is replaced as a whole. Each attendee gets
+  one type, by precedence: the Q is `q`, Co-Qs are `co_q`, everyone else is
+  `pax`, so someone listed both as PAX and as Co-Q is saved as Co-Q. Planned
+  attendance (preblast sign-ups) is not touched.
+- `meta` is replaced by what the save sends, except `weather` and
+  `gloom_misery_index`, which the API sets: the stored reading is kept, and the
+  GMI is worked out from it and the PAX count.
+- An unscheduled backblast also creates the event instance (no start time,
+  public, not highlighted) and the Q's planned attendance as `q`.
+
+## 3. User stories
+
+- As a Q, I want my backblast saved completely or not at all, so a failure
+  never leaves the event with half its attendance.
+- As a Q, I want to be told when my backblast didn't save, so I can try again
+  rather than believe it worked.
+- As a developer of another F3 app, I want one endpoint that saves a backblast
+  with the same rules the Slack app uses.
+
+## 4. Acceptance criteria
+
+- **AC-1 — One transaction:** GIVEN a valid backblast, WHEN it is saved, THEN
+  the event instance, its event type and its actual attendance are all written,
+  and WHEN any part is refused, THEN none of them changes.
+- **AC-2 — Attendance types:** GIVEN a Q, Co-Qs and PAX that overlap, WHEN the
+  backblast is saved, THEN each person has one actual attendance record of the
+  highest type they were named with.
+- **AC-3 — Saving again:** GIVEN a saved backblast, WHEN it is saved again
+  (edited, or saved to send later twice), THEN the actual attendance is the new
+  list only.
+- **AC-4 — Unscheduled:** GIVEN no event instance, WHEN a backblast with an
+  event type is saved, THEN an event instance is created with the Q's planned
+  attendance, the event type and the actual attendance; without an event type
+  it is refused and nothing is created.
+- **AC-5 — Checked at save:** GIVEN a save, WHEN the event is missing or
+  inactive, THEN it is refused as not found; WHEN an attendee isn't an active
+  user, or a location or event type the save adds is inactive or outside the
+  event's region, or the event moves to an inactive org, THEN it is refused as
+  a bad request. A location or event type the event already has is not
+  re-checked.
+- **AC-6 — Weather keys:** GIVEN a save that sends `weather` or
+  `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
+  the API's, not the caller's.
+- **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
+  channel, WHEN it saves, THEN the posted message's Edit button carries the new
+  event's id.
+- **AC-8 — Slack, failure:** GIVEN the save fails after a new backblast was
+  posted, WHEN the API answers with an error, THEN the post is deleted and the
+  Q is told it wasn't saved (with the API's reason for a refusal); an edit that
+  fails leaves the message and tells the Q.
+
+## 5. Roles & authorization (RBAC)
+
+Both endpoints are `editorProcedure`s, checked with `checkHasRoleOnOrg` against
+the stored event's org (and the destination org when the save moves it). The
+Slack app calls as itself with its API key; who among Slack users may post or
+edit a backblast stays in the Slack app, as
+[ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md) describes.
+
+| Action                   | Allowed                                                                          | Explicitly denied                                   |
+| ------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Save a backblast         | Editors of the event's org or an ancestor (the Slack app's key in its regions)   | Editors of other orgs; callers without editor roles |
+| Move the event to an org | Editors of both the current and the destination org                              | Editors of only one of them                         |
+| Post or edit in Slack    | The Q, Co-Qs, region admins and Site Qs, as the Slack app's editing rules decide | Anyone those rules reject                           |
+
+## 6. Out of scope / non-goals
+
+- Where a backblast was cross-posted to other regions (`meta.downrange_posts`):
+  the Slack app records that itself after the save.
+- Calling the API on behalf of the member who posts.
+- Backblast email, which the Slack app sends after a successful save.
+
+## 7. Critical-path test cases
+
+- AC-1 with AC-5: a refused save leaves the event, event type and attendance
+  unchanged.
+- AC-2 and AC-3: a second save replaces the actual attendance and keeps planned
+  attendance.
+- AC-4 with AC-7: an unscheduled backblast creates its event and the posted
+  message can be edited.
+- AC-8: a failed save takes the new post down.
+
+## 8. Observability
+
+- `api.event_instance.save_backblast_failed` (error): an unexpected database
+  failure during the save, with the event and org ids.
+- `slack.backblast.save_failed` (error): the API refused or failed the save,
+  with the event id and HTTP status.
+- `slack.backblast.unsaved_post_delete_failed` (warning): the post of a failed
+  save couldn't be deleted.
+- `slack.backblast.edit_button_update_failed` (error): an unscheduled
+  backblast saved but its Edit button couldn't get the new event's id.

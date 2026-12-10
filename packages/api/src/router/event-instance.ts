@@ -28,6 +28,7 @@ import {
 } from "@acme/shared/app/functions";
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
+import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
@@ -1077,6 +1078,110 @@ export const eventInstanceRouter = {
 
       return result;
     }),
+
+  saveBackblast: editorProcedure
+    .input(
+      z.object({
+        eventInstanceId: dbIdSchema
+          .optional()
+          .describe(
+            "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+          ),
+        orgId: dbIdSchema.describe("The event's AO (or other org)"),
+        startDate: z.iso.date().describe("The event's date, YYYY-MM-DD"),
+        name: z.string().trim().min(1).describe("The backblast title"),
+        locationId: dbIdSchema
+          .nullish()
+          .describe(
+            "The event's location. Omit to leave it unchanged; null clears it.",
+          ),
+        eventTypeId: dbIdSchema
+          .optional()
+          .describe(
+            "The event's event type, replacing any it has. Omit to leave it unchanged.",
+          ),
+        backblast: z.string().describe("The backblast as plain text"),
+        backblastRich: z
+          .array(z.record(z.string(), z.unknown()))
+          .describe("The backblast as Slack Block Kit blocks"),
+        backblastTs: z
+          .number()
+          .nullable()
+          .describe(
+            "Slack timestamp of the posted backblast, or null when it isn't posted",
+          ),
+        paxCount: z.number().int().min(0).nullable().describe("Total PAX"),
+        fngCount: z.number().int().min(0).nullable().describe("Total FNGs"),
+        meta: z
+          .record(z.string(), z.unknown())
+          .describe(
+            "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+          ),
+        qUserId: dbIdSchema.describe("The Q"),
+        coQUserIds: z
+          .array(dbIdSchema)
+          .max(MAX_FILTER_IDS)
+          .describe("The Co-Qs"),
+        paxUserIds: z
+          .array(dbIdSchema)
+          .max(MAX_FILTER_IDS)
+          .describe(
+            "Everyone else who attended. Someone also listed as Q or Co-Q keeps that type.",
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/backblast",
+      tags: ["event-instance"],
+      summary: "Save a backblast",
+      description:
+        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+    })
+    .output(
+      z.object({
+        eventInstanceId: z
+          .number()
+          .describe("The saved event instance, created when none was sent"),
+        meta: z
+          .record(z.string(), z.unknown())
+          .describe("The event's `meta` as saved"),
+      }),
+    )
+    .handler(({ context: ctx, input }) => saveBackblast(ctx, input)),
+
+  captureWeather: editorProcedure
+    .input(
+      z.object({
+        id: dbIdSchema.describe("The event instance"),
+        locationId: dbIdSchema
+          .optional()
+          .describe(
+            "Where to look up the weather, when it differs from the event's stored location",
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/weather",
+      tags: ["event-instance"],
+      summary: "Capture an event's weather",
+      description:
+        "Returns the event's stored weather reading, or looks one up once (National Weather Service, falling back to Open-Meteo) at its location and start time and stores it in `meta.weather`. A stored reading is never replaced. Returns null, storing nothing, when the event has no start time, the location has no coordinates, the workout hasn't started, or no weather source answered; a later call tries again. Waits at most 8 seconds for the weather sources.",
+    })
+    .output(
+      z.object({
+        weather: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .describe(
+            "The stored reading: `status` is `captured` (with `source`, `observed_at`, `temperature_f`, `feels_like_f` and other conditions) or `unavailable`. Null when there is nothing to store yet.",
+          ),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => ({
+      weather: await captureEventWeather(ctx, input),
+    })),
 
   delete: editorProcedure
     .input(z.object({ id: z.coerce.number() }))
