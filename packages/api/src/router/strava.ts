@@ -6,7 +6,7 @@ import { Permission } from "@acme/shared/app/permissions";
 
 import { actingUserNotAllowed } from "../acting-user";
 import * as stravaCredentials from "../lib/strava-credentials";
-import { logError } from "../logger";
+import * as logger from "../logger";
 import { permissionProcedure } from "../shared";
 
 const userIdSchema = z.coerce
@@ -38,7 +38,7 @@ const stravaKeyProcedure = permissionProcedure(
 
 const rethrowOrWrap = (userId: number, error: unknown): never => {
   if (error instanceof ORPCError) throw error;
-  logError("api.strava.unexpected", {
+  logger.logError("api.strava.unexpected", {
     userId,
     errorClass: error instanceof Error ? error.name : "unknown",
   });

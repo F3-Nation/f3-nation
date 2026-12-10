@@ -3779,7 +3779,7 @@
               "schema": {
                 "properties": {
                   "orgId": {
-                    "description": "The organization the key may act for users at or under",
+                    "description": "F3 Nation organization ID; no other organization is accepted",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -3850,7 +3850,7 @@
             "name": "orgId",
             "required": true,
             "schema": {
-              "description": "The organization the key may act for users at or under",
+              "description": "F3 Nation organization ID; no other organization is accepted",
               "maximum": 2147483647,
               "minimum": 1,
               "type": "integer"

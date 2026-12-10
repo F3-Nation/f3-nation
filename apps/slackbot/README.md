@@ -218,6 +218,11 @@ One tag deploys two runtimes:
 - Main service (both stages via reusable workflow): `f3-slackbot`
 - Scripts job (both stages via reusable workflow): `f3-slackbot-scripts`
 
+Strava connect uses `STRAVA_CLIENT_ID` on the bot to build the authorize URL.
+Exchange and refresh run on the API, which holds `STRAVA_CLIENT_SECRET`. The
+bot's API key needs `strava_credentials` on F3 Nation, and those calls send no
+acting user. See `docs/API_REFERENCE.md`.
+
 ### Flow
 
 1. Push `slackbot@X.Y.Z` tag

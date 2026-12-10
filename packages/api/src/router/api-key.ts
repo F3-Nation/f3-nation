@@ -46,6 +46,13 @@ const actForUsersSchema = z.object({
   ),
 });
 
+const stravaGrantSchema = z.object({
+  id: idSchema.describe("The unique identifier of the API key"),
+  orgId: idSchema.describe(
+    "F3 Nation organization ID; no other organization is accepted",
+  ),
+});
+
 const actForUsersOutputSchema = z.object({
   apiKeyId: z.number().describe("API key ID"),
   orgId: z.number().describe("Organization the grant is on"),
@@ -700,7 +707,7 @@ export const apiKeyRouter = {
       };
     }),
   grantStravaCredentials: userSessionAdminProcedure
-    .input(actForUsersSchema)
+    .input(stravaGrantSchema)
     .route({
       method: "POST",
       path: "/{id}/strava-credentials",
@@ -785,7 +792,7 @@ export const apiKeyRouter = {
       return { apiKeyId: input.id, orgId: input.orgId };
     }),
   revokeStravaCredentials: userSessionAdminProcedure
-    .input(actForUsersSchema)
+    .input(stravaGrantSchema)
     .route({
       method: "DELETE",
       path: "/{id}/strava-credentials/{orgId}",

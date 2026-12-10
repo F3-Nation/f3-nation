@@ -34,6 +34,7 @@ import {
   uniqueId,
 } from "../__tests__/test-utils";
 import { router } from "../index";
+import * as logger from "../logger";
 import * as stravaCredentials from "../lib/strava-credentials";
 
 const sessionWithStrava = (orgId: number, apiKey: boolean): Session => {
@@ -203,6 +204,7 @@ describe("Strava connection endpoints", () => {
       stravaCredentials,
       "saveStravaConnectionFromCode",
     ).mockRejectedValue(new Error("synthetic-secret-boom"));
+    const errorLog = vi.spyOn(logger, "logError");
     await mockAuthWithSession(sessionWithStrava(F3_NATION_ORG_ID, true));
 
     await expect(
@@ -214,6 +216,9 @@ describe("Strava connection endpoints", () => {
       code: "INTERNAL_SERVER_ERROR",
       message: "Strava credential storage failed",
     });
+    const logged = JSON.stringify(errorLog.mock.calls);
+    expect(logged).not.toContain("synthetic-secret-boom");
+    expect(logged).not.toContain("synthetic-secret-code");
   });
 
   it("exchanges the code with the client the router just read", async () => {
