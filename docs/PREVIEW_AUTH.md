@@ -9,7 +9,7 @@ Each `preview`-labeled PR now deploys three Cloud Run services:
 | Service       | App         | Notes                                                               |
 | ------------- | ----------- | ------------------------------------------------------------------- |
 | `pr-<n>-map`  | `apps/map`  | Own NextAuth (`packages/auth`) on its own host                      |
-| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar                                  |
+| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar + Mailpit sidecar                |
 | `pr-<n>-auth` | `apps/auth` | SSO / OIDC server + its **own copy** of the seeded Postgres sidecar |
 
 ## The cookie question, answered
@@ -207,8 +207,9 @@ deterministic.
   credential. The api only ever sees the public half via
   `/.well-known/jwks.json`. Every push redeploys api and auth together, so
   JWKS caches can't go stale across a key rotation.
-- All other env values are the same plainly-fake placeholders the api/map
-  previews use. `AUTH_SECRET` does **not** need to match between auth and
+- All other env values are the same plainly-fake placeholders the map
+  preview uses; the api preview differs only in sending mail to its Mailpit
+  sidecar. `AUTH_SECRET` does **not** need to match between auth and
   map/api (the auth↔api trust is asymmetric RS256, not shared-secret); map
   and api _do_ share it, as before, for the forwarded-cookie path.
 
@@ -249,9 +250,12 @@ the one load-bearing assumption:
   ids) are identical, but runtime writes diverge: a user registered through
   the auth preview's UI exists in whichever DBs the code paths write to, not
   magically in both. E2E should stick to seeded users.
-- **No email delivery.** `EMAIL_SERVER` is fake; any flow that _sends_ an
-  email (new-user MFA send, magic links for arbitrary addresses) fails in
-  previews. Use the fixture code `424242` with the seeded dev users.
+- **No email delivery.** On the auth and map previews `EMAIL_SERVER` is fake;
+  any flow that _sends_ an email there (new-user MFA send, magic links for
+  arbitrary addresses) fails. Use the fixture code `424242` with the seeded
+  dev users. The api preview instead sends to a Mailpit sidecar on
+  `localhost:1025`, so its request and region-in-a-box emails succeed
+  but go nowhere; Mailpit's UI is not exposed.
 - **`NODE_ENV=production` semantics** in the auth image: session cookie is
   `__session` (Secure, SameSite=Lax), and the `/api/verify-email` rate limit
   (10/min/IP) is active — irrelevant when using the fixture-code recipe.
