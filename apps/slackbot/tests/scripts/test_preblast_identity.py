@@ -1,6 +1,6 @@
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -40,6 +40,7 @@ def query_data(monkeypatch):
             Column("parent_id", Integer),
             Column("name", String),
             Column("meta", JSON),
+            Column("is_active", Boolean),
         ),
         "EventInstance": Table(
             "event_instances",
@@ -70,6 +71,7 @@ def query_data(monkeypatch):
             Column("user_id", Integer),
             Column("created", DateTime),
             Column("attendance_type", Enum(Attendance_Type), default=Attendance_Type.pax),
+            Column("is_planned", Boolean, default=True),
         ),
         "User": Table(
             "users",
@@ -136,7 +138,7 @@ def query_data(monkeypatch):
     session.add_all(
         [
             models["Org"](id=100, name="Synthetic Region"),
-            models["Org"](id=10, parent_id=100, name="Synthetic AO", meta={"slack_channel_id": "C_AO"}),
+            models["Org"](id=10, parent_id=100, name="Synthetic AO", meta={"slack_channel_id": "C_AO"}, is_active=True),
             models["EventInstance"](
                 id=1,
                 org_id=10,
@@ -312,10 +314,21 @@ def test_queries_preserve_two_event_types_after_identity_selection(query_data, m
     ]
 
 
+def _serve_lineup_records(query_data, monkeypatch):
+    """Answer the lineup job's Slack space and AO lookups from the test database."""
+    models = query_data.models
+    spaces = query_data.session.query(models.SlackSpace).all()
+    aos = query_data.session.query(models.Org).filter(models.Org.parent_id.isnot(None)).all()
+    monkeypatch.setattr(
+        q_lineups.DbManager,
+        "find_records",
+        lambda cls, *args, **kwargs: spaces if cls is q_lineups.SlackSpace else aos,
+    )
+
+
 def test_lineup_sends_one_entry_with_selected_name_and_avatar(query_data, monkeypatch):
     add_identities(query_data, {}, {"id": 11, "slack_id": "U_OLDER", "slack_updated": 100})
-    spaces = query_data.session.query(query_data.models.SlackSpace).all()
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: spaces)
+    _serve_lineup_records(query_data, monkeypatch)
     send = Mock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
 
@@ -480,14 +493,42 @@ def test_queries_keep_first_q_attendance_selection(query_data, module):
     assert items[0].q_name == ("Selected Slack Q" if module is preblast_reminders else "Synthetic F3 Q")
 
 
+def test_two_week_lineup_queries_events_in_both_weeks(query_data, monkeypatch):
+    add_identities(query_data, {}, {"id": 11})
+    models = query_data.models
+    query_data.session.query(models.SlackSpace).update({"settings": {**query_data.settings, "send_q_lineups_weeks": 2}})
+    query_data.session.add_all(
+        [
+            models.EventInstance(
+                id=2,
+                org_id=10,
+                start_date=EVENT_DATE + timedelta(days=7),
+                start_time="0530",
+                is_active=True,
+                meta={},
+            ),
+            models.EventType_x_EventInstance(event_instance_id=2, event_type_id=1),
+        ]
+    )
+    query_data.session.commit()
+    _serve_lineup_records(query_data, monkeypatch)
+    send = Mock()
+    monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
+
+    q_lineups.send_lineups(force=True)
+
+    _org, blocks, _settings, start, end = send.call_args.args
+    assert (start, end) == (EVENT_DATE, date(2026, 11, 22))
+    assert sum("Bootcamp" in block.get("text", {}).get("text", "") for block in blocks) == 2
+
+
 def test_lineup_disabled_region_sends_nothing(query_data, monkeypatch):
     add_identities(query_data, {}, {"id": 11})
     query_data.session.query(query_data.models.SlackSpace).update(
         {"settings": {**query_data.settings, "send_q_lineups": False}}
     )
     query_data.session.commit()
-    spaces = query_data.session.query(query_data.models.SlackSpace).all()
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: spaces)
+    _serve_lineup_records(query_data, monkeypatch)
     send = Mock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", send)
 
@@ -512,3 +553,98 @@ def test_automatic_preblast_all_option_preserves_open_q_event(query_data, monkey
     send.assert_called_once()
     assert send.call_args.kwargs["event_instance_id"] == 1
     assert send.call_args.kwargs["region_record"].team_id == "T_DESTINATION"
+
+
+@pytest.mark.parametrize(
+    "has_q,attendance,q_f3_name,preblast,sent",
+    [
+        (True, {}, "Synthetic F3 Q", {}, False),
+        (True, {}, None, {}, False),
+        (True, {"attendance_type": Attendance_Type.co_q}, "Synthetic F3 Q", {}, False),
+        (True, {"attendance_type": Attendance_Type.pax}, "Synthetic F3 Q", {}, True),
+        (True, {"is_planned": False}, "Synthetic F3 Q", {}, True),
+        (False, {}, None, {}, True),
+        (True, {}, "Synthetic F3 Q", {"preblast": "The Q's own preblast"}, True),
+        (True, {}, "Synthetic F3 Q", {"preblast_rich": {"type": "rich_text", "elements": []}}, True),
+    ],
+    ids=[
+        "q-without-preblast",
+        "q-without-f3-name",
+        "co-q-only",
+        "hc-only-no-leader",
+        "only-actual-q-attendance",
+        "no-q",
+        "q-scheduled-preblast",
+        "q-scheduled-rich-text-preblast",
+    ],
+)
+def test_automatic_preblast_no_q_only_option_sends_only_for_open_q_or_scheduled_preblast(
+    query_data, monkeypatch, has_q, attendance, q_f3_name, preblast, sent
+):
+    add_identities(query_data, {}, {"id": 11})
+    query_data.session.query(query_data.models.User).filter_by(id=1).update({"f3_name": q_f3_name})
+    if attendance:
+        query_data.session.query(query_data.models.Attendance).update(attendance)
+    if preblast:
+        query_data.session.query(query_data.models.EventInstance).update(preblast)
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": "no_q_only"}}
+    )
+    if not has_q:
+        query_data.session.query(query_data.models.Attendance).delete()
+    query_data.session.commit()
+    send = Mock()
+    monkeypatch.setattr(auto_preblast_send.event_preblast, "send_preblast", send)
+    monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
+
+    auto_preblast_send.send_automated_preblasts(force=True)
+
+    assert [call.kwargs["event_instance_id"] for call in send.call_args_list] == ([1] if sent else [])
+
+
+def test_automatic_preblast_no_q_only_option_judges_each_event_by_its_own_leaders(query_data, monkeypatch):
+    add_identities(query_data, {}, {"id": 11})
+    query_data.session.add_all(
+        [
+            query_data.models.EventInstance(
+                id=2, org_id=10, start_date=EVENT_DATE, start_time="0600", is_active=True, meta={}
+            ),
+            query_data.models.EventType_x_EventInstance(event_instance_id=2, event_type_id=1),
+        ]
+    )
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": "no_q_only"}}
+    )
+    query_data.session.commit()
+    send = Mock()
+    monkeypatch.setattr(auto_preblast_send.event_preblast, "send_preblast", send)
+    monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
+
+    auto_preblast_send.send_automated_preblasts(force=True)
+
+    assert [call.kwargs["event_instance_id"] for call in send.call_args_list] == [2]
+
+
+@pytest.mark.parametrize(
+    "option,attendance,promises_preblast",
+    [("q_only", {}, True), ("no_q_only", {}, False), ("no_q_only", {"is_planned": False}, True)],
+    ids=["q-only", "no-q-only-planned-q", "no-q-only-unplanned-q"],
+)
+def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
+    query_data, monkeypatch, option, attendance, promises_preblast
+):
+    add_identities(query_data, {})
+    if attendance:
+        query_data.session.query(query_data.models.Attendance).update(attendance)
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": option}}
+    )
+    query_data.session.commit()
+    client = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lambda *args, **kwargs: client)
+
+    preblast_reminders.send_preblast_reminders(force=True)
+
+    client.chat_postMessage.assert_called_once()
+    text = client.chat_postMessage.call_args.kwargs["text"]
+    assert ("I'll still send one out on your behalf" in text) is promises_preblast

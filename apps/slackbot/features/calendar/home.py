@@ -20,6 +20,7 @@ from f3_data_models.models import (
     Series_Exception,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
 
@@ -43,6 +44,7 @@ from features.calendar.other_region_preblast import (
     user_label_in_workspace,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
 from utilities.builders import send_error_response
 from utilities.constants import (
@@ -73,6 +75,7 @@ from utilities.helper_functions import (
     escape_mrkdwn,
     get_location_display_name,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
     sort_by_name,
@@ -933,8 +936,16 @@ def build_calendar_image_form(
             blocks.append(orm.SectionBlock(label="Some weeks are still generating and will appear here shortly."))
     else:
         blocks = [orm.SectionBlock(label="No calendar images available. Please wait for them to generate.")]
+    # The rest matches the region's calendar channel post, less its Open Full Calendar button: this view is opened
+    # from the calendar.
+    blocks.append(
+        orm.ActionsBlock(
+            elements=[orm.ButtonElement(label=":world_map: Nearby Special Events", action=actions.NEARBY_EVENTS_OPEN)]
+        )
+    )
     form = orm.BlockView(blocks=blocks)
-    form.post_modal(
+    # Pushed before the special events are read: that lookup can outlast the few seconds the trigger stays valid.
+    pushed = form.post_modal(
         client=client,
         trigger_id=safe_get(body, "trigger_id"),
         title_text="Calendar Images",
@@ -942,6 +953,32 @@ def build_calendar_image_form(
         new_or_add="add",
         submit_button_text="None",
     )
+    # The images are still worth showing when the special events can't be read.
+    try:
+        special_events = special_events_text(vars(region_record))
+    except Exception as e:
+        log_error_event(logger, "slack.calendar_images.view_special_events_failed", e, region_id=region_record.org_id)
+        return
+    view_id = safe_get(pushed, "view", "id")
+    if not special_events or not view_id:
+        return
+    form.add_block(orm.HeaderBlock(label=":tada: Special Events:"))
+    for section in mrkdwn_sections(special_events):
+        form.add_block(orm.SectionBlock(label=section))
+    try:
+        form.update_modal(
+            client=client,
+            view_id=view_id,
+            title_text="Calendar Images",
+            callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
+            submit_button_text="None",
+            # A rejected update must reach the dispatcher, which tells the reader.
+            raise_on_error=True,
+        )
+    except SlackApiError as e:
+        # The reader closed the view before the special events were added: nothing went wrong.
+        if safe_get(e.response, "error") != "not_found":
+            raise
 
 
 ASSIGN_Q_FORM = orm.BlockView(

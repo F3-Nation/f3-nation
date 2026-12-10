@@ -98,7 +98,7 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
     )
 
 
-def _public_event():
+def public_event():
     """Neither the event nor its series is private. Private events are hidden from everyone outside their region."""
     return and_(
         EventInstance.is_private.is_(False),
@@ -128,7 +128,7 @@ def calendar_scope_filter(
     if region_ids is not None:
         filters.append(EventInstance.org_id.in_(_orgs_at_or_under(region_ids)))
     if home_region_id is not None:
-        filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, _public_event()))
+        filters.append(or_(EventInstance.org_id == home_region_id, Org.parent_id == home_region_id, public_event()))
     selections = []
     if ao_ids:
         selections.append(EventInstance.org_id.in_(_orgs_at_or_under(ao_ids)))
@@ -245,7 +245,7 @@ def get_event_region_id(event_instance_id: int) -> int | None:
     return row[0] if row[1] == Org_Type.region else row[2]
 
 
-def _open_to_other_regions():
+def open_to_other_regions():
     """The event, its org and its org's parent (when there is one) are active, it is not closed, and neither it nor
     its series is private."""
     org = aliased(Org)
@@ -253,7 +253,7 @@ def _open_to_other_regions():
     return and_(
         EventInstance.is_active.is_(True),
         or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
-        _public_event(),
+        public_event(),
         exists()
         .where(
             org.id == EventInstance.org_id,
@@ -268,11 +268,11 @@ def _open_to_other_regions():
 
 
 def is_event_open_to_other_regions(event_instance_id: int) -> bool:
-    """Whether members of other regions may act on an event: see `_open_to_other_regions`."""
+    """Whether members of other regions may act on an event: see `open_to_other_regions`."""
     with get_session() as session:
         return (
             session.scalar(
-                select(EventInstance.id).where(EventInstance.id == event_instance_id, _open_to_other_regions())
+                select(EventInstance.id).where(EventInstance.id == event_instance_id, open_to_other_regions())
             )
             is not None
         )
@@ -294,7 +294,7 @@ def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: 
             or_(
                 EventInstance.org_id == home_region_id,
                 EventInstance.org.has(Org.parent_id == home_region_id),
-                _open_to_other_regions(),
+                open_to_other_regions(),
             ),
         ],
     )
@@ -777,3 +777,20 @@ def missing_backblasts_query(
             )
         )
     return output
+
+
+def planned_leader_exists(attendance_model: Any, event_instance_model: Any):
+    """A select column: whether the event row has a planned Q or Co-Q, the leaders its posted preblast lists.
+
+    Takes the models so a caller's own (possibly substituted) classes are correlated with its query.
+    """
+    return (
+        select(attendance_model.id)
+        .where(
+            attendance_model.event_instance_id == event_instance_model.id,
+            attendance_model.is_planned.is_(True),
+            attendance_model.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+        )
+        .exists()
+        .label("has_planned_leader")
+    )
