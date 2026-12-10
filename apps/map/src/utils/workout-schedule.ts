@@ -82,7 +82,10 @@ export interface WorkoutGroup<E extends GroupableEvent = GroupableEvent> {
  * different dates after `today`, or repeat on a different cadence stay apart,
  * so one calendar rule never carries another day's bounds or a monthly
  * series' dates. Every-nth-week and every-nth-month series also stay apart
- * when they fall on different beats: one rule cannot carry both. A start on
+ * when they fall on different beats: one rule cannot carry both. Every-nth
+ * fifth-weekday series stay apart by id, because a month with no fifth
+ * weekday is not a beat and calendar-month parity would fold the two
+ * opposite series. A start on
  * or before `today` is ignored: every series has
  * one (its creation date), and past ones don't change what happens next.
  * Without `today` start dates are ignored. One-off instances (negative ids)
@@ -114,6 +117,13 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
             indexWithinInterval: event.indexWithinInterval ?? null,
           }) ?? `unanchored:${event.id}`)
         : null;
+    // Fifth weekdays skip months that do not have one, so two every-other
+    // fifth Saturdays can share a calendar-month beat and still meet on
+    // opposite dates. Each keeps its own anchor.
+    const ownFifthBeat =
+      pattern === "monthly" && event.indexWithinInterval === 5 && interval > 1
+        ? event.id
+        : null;
     const key =
       event.id < 0
         ? `instance:${event.id}`
@@ -129,6 +139,7 @@ export function groupLocationWorkouts<E extends GroupableEvent>(
             interval,
             pattern === "monthly" ? (event.indexWithinInterval ?? 1) : null,
             rhythm,
+            ownFifthBeat,
           ]);
     const existing = groups.get(key);
     if (existing) {
@@ -304,6 +315,16 @@ function seriesNeedsScheduleAnchor(event: {
   return pattern === "monthly" || interval > 1;
 }
 
+/** The next YYYY-MM-DD on or after `from` that falls on `day`. */
+function nextWeekday(from: string, day: DayOfWeek): string {
+  let date = parseDate(from);
+  const wanted = dayIndex(day);
+  for (let i = 0; i < 7 && date.getUTCDay() !== wanted; i++) {
+    date = new Date(date.getTime() + 86_400_000);
+  }
+  return isoDate(date);
+}
+
 /**
  * True when the file would contain at least one meeting. A monthly or
  * every-nth series with no dates left does not count, and it does not hide
@@ -328,7 +349,16 @@ export function canScheduleCalendar(
       (change) => !change.closed && change.date >= today,
     );
     if (moved) return true;
-    if (!seriesNeedsScheduleAnchor(event)) return true;
+    if (!seriesNeedsScheduleAnchor(event)) {
+      // An ordinary weekly series that ends before its next weekday has no
+      // meeting left. Writing that weekday would put DTSTART after the end.
+      if (event.id >= 0 && event.endDate && event.dayOfWeek != null) {
+        const from =
+          event.startDate && event.startDate > today ? event.startDate : today;
+        return nextWeekday(from, event.dayOfWeek) <= event.endDate;
+      }
+      return true;
+    }
     if (event.dayOfWeek == null || !event.startDate) return false;
     return (
       seriesScheduleDates(
@@ -478,7 +508,7 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
   // An anchored series with nothing left must not fall through to the next
   // weekday: that date is not one of its meetings. A moved meeting on a
   // later date is still a real workout, so it is written on its own.
-  const ruleExhausted = anchored?.length === 0;
+  const anchoredExhausted = anchored?.length === 0;
 
   const startMinutes = minutes(workout.startTime);
   const endMinutes = endMinutesOf(startMinutes, workout.endTime, 60);
@@ -495,7 +525,7 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     first = parseDate(earliest);
   } else if (workout.oneOff && workout.startDate) {
     first = parseDate(workout.startDate);
-  } else if (!ruleExhausted && workout.days.length) {
+  } else if (!anchoredExhausted && workout.days.length) {
     const wanted = new Set(workout.days.map(dayIndex));
     for (let i = 0; i < 7 && !wanted.has(first.getUTCDay()); i++) {
       first = new Date(first.getTime() + 86_400_000);
@@ -519,8 +549,15 @@ function workoutEvents(workout: IcsWorkout, today: string): string[] {
     `URL:${workout.url}`,
   ];
 
-  const lines: string[] = [];
   const repeats = !workout.oneOff && workout.days.length > 0;
+  // A weekly series can end on a day that is not one of its meetings. The
+  // next weekday is then after the end, and calendars would still import
+  // that DTSTART.
+  const pastEnd =
+    repeats && workout.endDate != null && isoDate(first) > workout.endDate;
+  const ruleExhausted = anchoredExhausted || pastEnd;
+
+  const lines: string[] = [];
   const anchoredDates = anchored?.length ? new Set(anchored) : null;
   // Only dates the rule produces can be excluded or moved; anything else
   // would add a stray date or be ignored. For a monthly or every-nth series

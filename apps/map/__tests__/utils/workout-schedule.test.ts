@@ -791,6 +791,172 @@ describe("buildWorkoutIcs", () => {
     expect(ics).not.toContain("DTSTART:20261212");
   });
 
+  it("does not export a weekly sibling whose next day is after it ends", () => {
+    // Thursday Dec 10. The weekly series' next Tuesday is Dec 15, and it
+    // ends Monday Dec 14, which is still ahead of today. The monthly sibling
+    // already held its last meeting. Neither belongs in the file.
+    const today = "2026-12-10";
+    const ended = {
+      id: 1,
+      dayOfWeek: "saturday" as const,
+      startDate: "2026-11-07",
+      endDate: "2026-12-20",
+      recurrencePattern: "monthly" as const,
+      recurrenceInterval: 1,
+      indexWithinInterval: 1,
+    };
+    const weekly = {
+      id: 2,
+      dayOfWeek: "tuesday" as const,
+      startDate: "2026-11-03",
+      endDate: "2026-12-14",
+      recurrencePattern: "weekly" as const,
+      recurrenceInterval: 1,
+      indexWithinInterval: null,
+    };
+    expect(canScheduleCalendar([ended, weekly], today)).toBe(false);
+    const ics = buildWorkoutIcs(
+      [
+        {
+          ...workout,
+          id: 1,
+          days: ["saturday"],
+          startTime: "0630",
+          endTime: "0730",
+          startDate: ended.startDate,
+          endDate: ended.endDate,
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        },
+        {
+          ...workout,
+          id: 2,
+          days: ["tuesday"],
+          startTime: "0515",
+          endTime: "0600",
+          startDate: weekly.startDate,
+          endDate: weekly.endDate,
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+        },
+      ],
+      today,
+    );
+    expect(ics).not.toContain("BEGIN:VEVENT");
+    expect(ics).not.toContain("DTSTART:20261215");
+    const stillMeets = buildWorkoutIcs(
+      {
+        ...workout,
+        id: 2,
+        days: ["tuesday"],
+        startDate: weekly.startDate,
+        endDate: "2026-12-15",
+        recurrencePattern: "weekly",
+        recurrenceInterval: 1,
+      },
+      today,
+    );
+    expect(stillMeets).toContain("DTSTART:20261215T051500");
+    expect(stillMeets).toContain("RRULE:FREQ=WEEKLY;BYDAY=TU");
+  });
+
+  it("exports both beats of alternating every-other fifth Saturdays", () => {
+    // Jan 30 and May 29 2027 are both fifth Saturdays, and both fall in an
+    // even calendar month. Once both starts are in the past, month parity
+    // folds them. They meet on opposite beats: January's series skips May 29,
+    // and May's series skips July 31.
+    const today = "2027-06-01";
+    const through = "2028-01-31";
+    const january = event({
+      id: 1,
+      dayOfWeek: "saturday",
+      startTime: "0630",
+      endTime: "0730",
+      startDate: "2027-01-30",
+      endDate: through,
+      recurrencePattern: "monthly",
+      recurrenceInterval: 2,
+      indexWithinInterval: 5,
+    });
+    const may = event({
+      id: 2,
+      dayOfWeek: "saturday",
+      startTime: "0630",
+      endTime: "0730",
+      startDate: "2027-05-29",
+      endDate: through,
+      recurrencePattern: "monthly",
+      recurrenceInterval: 2,
+      indexWithinInterval: 5,
+    });
+    const groups = groupLocationWorkouts([january, may], today);
+    expect(groups).toHaveLength(2);
+    const ics = buildWorkoutIcs(
+      groups.map((group) => {
+        const first = group.events[0];
+        if (!first?.startDate) throw new Error("expected a series start");
+        return {
+          id: group.id,
+          name: group.name,
+          days: group.days,
+          startTime: group.startTime ?? "0630",
+          endTime: group.endTime,
+          startDate: first.startDate,
+          endDate: group.endDate,
+          oneOff: false,
+          location: null,
+          description: "Free and open to all men.",
+          url: "https://map.f3nation.com/?locationId=3",
+          recurrencePattern: first.recurrencePattern ?? "monthly",
+          recurrenceInterval: first.recurrenceInterval,
+          indexWithinInterval: first.indexWithinInterval,
+          dayStarts: group.events.flatMap((item) =>
+            item.dayOfWeek && item.startDate
+              ? [
+                  {
+                    day: item.dayOfWeek,
+                    startDate: item.startDate,
+                    endDate: item.endDate,
+                  },
+                ]
+              : [],
+          ),
+        };
+      }),
+      today,
+    );
+    const unfolded = ics.replaceAll("\r\n ", "");
+    const dates = [...unfolded.matchAll(/(?:DTSTART|RDATE):([0-9T,]+)/g)]
+      .flatMap((match) => (match[1] ?? "").split(","))
+      .map((stamp) => {
+        const day = stamp.slice(0, 8);
+        return `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+      })
+      .sort();
+    const expected = [january, may]
+      .flatMap((item) => {
+        if (!item.dayOfWeek || !item.startDate) return [];
+        return seriesScheduleDates(
+          {
+            startDate: item.startDate,
+            endDate: item.endDate ?? null,
+            dayOfWeek: item.dayOfWeek,
+            recurrencePattern: item.recurrencePattern ?? null,
+            recurrenceInterval: item.recurrenceInterval ?? null,
+            indexWithinInterval: item.indexWithinInterval ?? null,
+          },
+          4,
+          today,
+        );
+      })
+      .sort();
+    expect(expected).toEqual(
+      expect.arrayContaining(["2027-07-31", "2027-10-30", "2028-01-29"]),
+    );
+    expect(dates).toEqual(expected);
+  });
+
   it("keeps a moved meeting when the series has no regular dates left", () => {
     const today = "2026-12-10";
     const series = {
