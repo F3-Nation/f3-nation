@@ -73,9 +73,9 @@ export const moveAOLocsToNewRegion = async (
   // while that workout waits on a row this move updates. A workout or series
   // written onto the venue while the move runs can leave the venue inactive.
   // Its upcoming workouts then drop off the public calendar, which filters
-  // out inactive venues (event-instance.ts:215). Reactivating the venue
-  // recovers them. The full fix is a writer-side guard, tracked in
-  // https://github.com/F3-Nation/f3-nation/issues/2082.
+  // out inactive venues (publicInstanceFilter in router/event-instance.ts).
+  // Reactivating the venue recovers them. The full fix is a guard on the
+  // writers that put a workout or series onto a venue.
   const locationIdsToLock = [
     ...new Set([
       ...aoEventsLocationIds,
@@ -210,9 +210,9 @@ const isLocationReferenced = async (
   // the KEY SHARE deadlock. A workout or series written onto the venue while
   // the move runs can leave the venue inactive. Its upcoming workouts then
   // drop off the public calendar, which filters out inactive venues
-  // (event-instance.ts:215). Reactivating the venue recovers them. The full
-  // fix is a writer-side guard, tracked in
-  // https://github.com/F3-Nation/f3-nation/issues/2082.
+  // (publicInstanceFilter in router/event-instance.ts). Reactivating the
+  // venue recovers them. The full fix is a guard on the writers that put a
+  // workout or series onto a venue.
   const [event] = await ctx.db
     .select({ id: schema.events.id })
     .from(schema.events)
