@@ -75,9 +75,9 @@ general save error otherwise.
 
 ### Backblasts
 
-A backblast is saved by one call to `saveBackblast`, after the post, and its
-weather comes from `captureWeather` before the post, both in
-[`features/backblast.py`](../features/backblast.py). What each stores is in
+The bot saves backblasts through `saveBackblast`. For scheduled events, it
+requests `captureWeather` before saving and before any Slack post. Both calls
+are in [`features/backblast.py`](../features/backblast.py). What each stores is in
 [Saving a backblast](../../../docs/specs/backblast-save.md) and
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 

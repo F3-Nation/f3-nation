@@ -294,6 +294,7 @@ export async function saveBackblast(
             meta: schema.eventInstances.meta,
             isActive: schema.eventInstances.isActive,
             orgId: schema.eventInstances.orgId,
+            locationId: schema.eventInstances.locationId,
           })
           .from(schema.eventInstances)
           .where(eq(schema.eventInstances.id, input.eventInstanceId))
@@ -305,12 +306,31 @@ export async function saveBackblast(
             message: "Event instance not found",
           });
         }
-        // The checks above authorized against the org read before the lock;
-        // an event moved since then must be saved again against its new org.
-        if (locked.orgId !== existing?.orgId) {
+        // The checks above authorized against the org, and validated the
+        // location and event types, read before the lock. An event changed
+        // since then must be saved again against what it is now.
+        const lockedEventTypeIds = (
+          await tx
+            .select({ id: schema.eventInstancesXEventTypes.eventTypeId })
+            .from(schema.eventInstancesXEventTypes)
+            .where(
+              eq(
+                schema.eventInstancesXEventTypes.eventInstanceId,
+                input.eventInstanceId,
+              ),
+            )
+        ).map(({ id }) => id);
+        const sameTypes =
+          lockedEventTypeIds.length === linkedEventTypeIds.length &&
+          lockedEventTypeIds.every((id) => linkedEventTypeIds.includes(id));
+        if (
+          locked.orgId !== existing?.orgId ||
+          locked.locationId !== existing.locationId ||
+          !sameTypes
+        ) {
           throw new ORPCError("CONFLICT", {
             message:
-              "The event was moved while the backblast was being saved; try again",
+              "The event was changed while the backblast was being saved; try again",
           });
         }
         storedMeta = locked.meta;

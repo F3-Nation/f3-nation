@@ -25,7 +25,8 @@ from f3_data_models.models import (
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
-from sqlalchemy import or_
+from sqlalchemy import case, literal, or_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import func
 
 from features import connect
@@ -858,6 +859,22 @@ def capture_backblast_weather(event_instance_id: int, location_id: int | None, l
     return safe_get(response, "weather")
 
 
+def record_downrange_posts(event_instance_id: int, posts: list[dict]) -> None:
+    """Set the event's `meta.downrange_posts` alone, in one statement.
+
+    The rest of `meta` is left as the database holds it, so a key stored after the
+    backblast's save (a weather reading) is never overwritten. A `meta` that isn't an
+    object starts as an empty one.
+    """
+    meta = EventInstance.meta
+    current = case((func.jsonb_typeof(meta) == "object", meta), else_=literal({}, JSONB))
+    DbManager.update_record(
+        EventInstance,
+        event_instance_id,
+        fields={EventInstance.meta: current.op("||", return_type=JSONB)(literal({"downrange_posts": posts}, JSONB))},
+    )
+
+
 def save_backblast(fields: dict) -> dict:
     """Save a backblast through the API in one transaction.
 
@@ -1550,12 +1567,7 @@ COUNT: {count}
                 time.sleep(1)
 
         if new_dr_posts:
-            # Read again so keys stored since the save (a weather reading) are kept.
-            current = DbManager.get(EventInstance, event_instance_id)
-            stored_meta = safe_get(current, "meta")
-            updated_meta = dict(stored_meta) if isinstance(stored_meta, dict) else dict(saved["meta"])
-            updated_meta["downrange_posts"] = new_dr_posts
-            DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.meta: updated_meta})
+            record_downrange_posts(event_instance_id, new_dr_posts)
 
 
 def handle_backblast_edit_button(

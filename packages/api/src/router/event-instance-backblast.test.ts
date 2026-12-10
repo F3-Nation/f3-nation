@@ -892,20 +892,39 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it.each<[string, "moved" | "deleted", string]>([
+    it.each<[string, "moved" | "deleted" | "relocated" | "retyped", string]>([
       ["moved to another AO", "moved", "CONFLICT"],
       ["deleted", "deleted", "NOT_FOUND"],
+      ["given another location", "relocated", "CONFLICT"],
+      ["given another event type", "retyped", "CONFLICT"],
     ])(
       "refuses a save whose event was %s after it was authorized",
       async (_label, change, code) => {
         const s = await scheduledSetup();
         await addAttendance(s.event.id, s.pax.id, "pax", false);
         const otherAO = await createAO(s.region.id);
+        const otherLocation = await createLocation(s.region.id);
         afterAuthorization.run = async () => {
+          if (change === "retyped") {
+            await db
+              .update(schema.eventInstancesXEventTypes)
+              .set({ eventTypeId: s.newType.id })
+              .where(
+                eq(
+                  schema.eventInstancesXEventTypes.eventInstanceId,
+                  s.event.id,
+                ),
+              );
+            return;
+          }
           await db
             .update(schema.eventInstances)
             .set(
-              change === "moved" ? { orgId: otherAO.id } : { isActive: false },
+              {
+                moved: { orgId: otherAO.id },
+                deleted: { isActive: false },
+                relocated: { locationId: otherLocation.id },
+              }[change],
             )
             .where(eq(schema.eventInstances.id, s.event.id));
         };
@@ -917,12 +936,41 @@ describe("Event Instance backblast procedures", () => {
 
         const row = await eventInstanceRow(s.event.id);
         expect(row.backblast).toBeNull();
-        expect(row.isActive).toBe(change === "moved");
+        expect(row.isActive).toBe(change !== "deleted");
         expect(await attendanceOf(s.event.id)).toEqual([
           { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
         ]);
       },
     );
+
+    it("re-checks a kept event type on its own when the event moves to another region", async () => {
+      const s = await scheduledSetup();
+      const regionType = await createEventType({ specificOrgId: s.region.id });
+      const event = await createEventInstance(s.ao.id, {
+        locationId: null,
+        eventTypeId: regionType.id,
+      });
+      const other = await createRegionWithAO();
+      await mockAuthWithSession({
+        ...createEditorSession({ orgId: s.region.id, orgName: s.region.name }),
+        roles: [
+          { orgId: s.region.id, orgName: s.region.name, roleName: "editor" },
+          {
+            orgId: other.region.id,
+            orgName: other.region.name,
+            roleName: "editor",
+          },
+        ],
+      });
+
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, { eventInstanceId: event.id, orgId: other.ao.id }),
+        ),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await eventInstanceRow(event.id)).orgId).toBe(s.ao.id);
+      expect(await eventTypeIdsOf(event.id)).toEqual([regionType.id]);
+    });
 
     it("refuses an unscheduled backblast without an event type and creates nothing", async () => {
       const s = await scheduledSetup();

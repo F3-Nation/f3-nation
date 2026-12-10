@@ -647,12 +647,13 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         assert "gloom_misery_index" not in text and "GMI" not in text
 
 
-def test_downrange_posts_are_recorded_on_top_of_the_stored_meta(
+def test_downrange_posts_are_recorded_through_the_single_key_write(
     region_record, submission_body, posting_context, monkeypatch
 ):
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
-    saved_meta = {"Custom": "value", "weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 6}
+    record = MagicMock()
+    monkeypatch.setattr("features.backblast.record_downrange_posts", record)
 
     _post_downrange_backblast(
         submission_body,
@@ -660,39 +661,14 @@ def test_downrange_posts_are_recorded_on_top_of_the_stored_meta(
         region_record,
         monkeypatch,
         lambda team_id: downrange_client,
-        meta=dict(saved_meta),
-        saved_meta=saved_meta,
+        meta={},
     )
 
-    [update] = posting_context.db_manager.update_record.call_args_list
-    meta = update.kwargs["fields"][EventInstance.meta]
-    assert {key: meta[key] for key in saved_meta} == saved_meta
-    assert [post["team_id"] for post in meta["downrange_posts"]] == ["T_FIRST", "T_SECOND"]
-
-
-def test_downrange_posts_keep_a_reading_stored_after_the_save(
-    region_record, submission_body, posting_context, monkeypatch
-):
-    downrange_client = MagicMock()
-    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
-    # The event as read when the downrange posts are recorded: a capture stored a
-    # reading after the save answered without one.
-    stored = {"Custom": "value", "weather": dict(CAPTURED_WEATHER)}
-
-    _post_downrange_backblast(
-        submission_body,
-        posting_context,
-        region_record,
-        monkeypatch,
-        lambda team_id: downrange_client,
-        meta=stored,
-        saved_meta={"Custom": "value"},
-    )
-
-    [update] = posting_context.db_manager.update_record.call_args_list
-    meta = update.kwargs["fields"][EventInstance.meta]
-    assert meta["weather"] == CAPTURED_WEATHER
-    assert meta["Custom"] == "value"
+    record.assert_called_once()
+    event_instance_id, posts = record.call_args.args
+    assert event_instance_id == 42
+    assert [post["team_id"] for post in posts] == ["T_FIRST", "T_SECOND"]
+    posting_context.db_manager.update_record.assert_not_called()
 
 
 def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
