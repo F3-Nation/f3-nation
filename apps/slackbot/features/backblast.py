@@ -1,5 +1,6 @@
 import copy
 import json
+import logging
 import os
 import time
 from collections import defaultdict
@@ -50,6 +51,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     get_pax,
     get_user,
+    log_error_event,
     parse_rich_block,
     remove_keys_from_dict,
     replace_rich_text_user_channel,
@@ -435,7 +437,32 @@ def handle_missing_backblasts_overflow(
             EventInstance, event_instance_id, joinedloads=[EventInstance.org, EventInstance.event_types]
         )
         if event_record.series_exception == Series_Exception.closed:
-            # Closed after this list was drawn: there's no backblast to chase (#1888). Redraw without it.
+            # Closed after this list was drawn: there's no backblast to chase (#1888).
+            # Tell the admin and redraw without the row. A silent redraw looks like Notify Q did nothing.
+            log_error_event(
+                logger,
+                "slack.missing_backblasts.notify_skipped_closed",
+                RuntimeError("closed"),
+                level=logging.WARNING,
+                event_id=event_instance_id,
+                team_id=region_record.team_id,
+                org_id=event_record.org_id,
+            )
+            if slack_user_id:
+                try:
+                    client.chat_postMessage(
+                        channel=slack_user_id,
+                        text="That event was closed, so no reminder was sent.",
+                    )
+                except Exception as notice_error:
+                    log_error_event(
+                        logger,
+                        "slack.missing_backblasts.notify_skip_notice_failed",
+                        notice_error,
+                        event_id=event_instance_id,
+                        team_id=region_record.team_id,
+                        org_id=event_record.org_id,
+                    )
             build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id)
             return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"

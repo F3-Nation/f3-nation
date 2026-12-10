@@ -8,10 +8,17 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-import pytest
-from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_EventInstance, Org
+import logging
 
-from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
+import pytest
+from f3_data_models.models import Attendance_Type, EventInstance, EventType_x_EventInstance, Org, Series_Exception
+
+from features.backblast import (
+    backblast_middleware,
+    build_backblast_form,
+    handle_backblast_post,
+    handle_missing_backblasts_overflow,
+)
 from utilities.slack import actions, forms
 
 
@@ -642,3 +649,47 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
     elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
     assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
     assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]
+
+
+def test_notify_q_on_an_event_closed_since_the_list_tells_the_admin_and_logs_the_skip(caplog):
+    """Redrawing alone leaves Notify Q looking like it did nothing. Dropping the DM or the log fails this."""
+    event = SimpleNamespace(
+        id=100,
+        org_id=11,
+        series_exception=Series_Exception.closed,
+        org=SimpleNamespace(name="AO"),
+        start_date=datetime.date(2026, 12, 1),
+        event_types=[],
+    )
+    client = MagicMock()
+    logger = logging.getLogger("tests.missing_backblast_closed")
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Notify Q"},
+            }
+        ],
+    }
+
+    with (
+        patch("features.backblast.DbManager.get", return_value=event),
+        patch("features.backblast.build_missing_backblasts_form") as redraw,
+        caplog.at_level(logging.WARNING, logger="tests.missing_backblast_closed"),
+    ):
+        handle_missing_backblasts_overflow(body, client, logger, {}, SimpleNamespace(team_id="T123", org_id=1))
+
+    client.chat_postMessage.assert_called_once_with(
+        channel="U_ADMIN",
+        text="That event was closed, so no reminder was sent.",
+    )
+    redraw.assert_called_once()
+    (record,) = [r for r in caplog.records if "notify_skipped_closed" in r.getMessage()]
+    assert record.json_fields["event"] == "slack.missing_backblasts.notify_skipped_closed"
+    assert (record.json_fields["event_id"], record.json_fields["team_id"], record.json_fields["org_id"]) == (
+        100,
+        "T123",
+        11,
+    )

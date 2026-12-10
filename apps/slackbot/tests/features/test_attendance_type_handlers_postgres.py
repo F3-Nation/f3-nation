@@ -131,9 +131,10 @@ def test_missing_backblasts_modal_leaves_out_a_closed_event(db, region_record):
 
 
 def test_missing_backblast_notify_q_does_not_message_the_q_of_an_event_closed_since(db, region_record):
-    """A list drawn before the event was closed still has its row; Notify Q sends nothing and redraws."""
+    """A list drawn before the event was closed still has its row. Notify Q tells the admin and redraws."""
     seed_event(db, start_date=date.today() - timedelta(days=1), series_exception=Series_Exception.closed)
     client = MagicMock()
+    logger = MagicMock()
     body = {
         "user": {"id": SLACK_IDS[PAX_USER]},
         "view": {"id": "V1"},
@@ -146,9 +147,14 @@ def test_missing_backblast_notify_q_does_not_message_the_q_of_an_event_closed_si
     }
 
     with patch.object(backblast, "build_missing_backblasts_form") as redraw:
-        backblast.handle_missing_backblasts_overflow(body, client, MagicMock(), {}, region_record)
+        backblast.handle_missing_backblasts_overflow(body, client, logger, {}, region_record)
 
-    client.chat_postMessage.assert_not_called()
+    client.chat_postMessage.assert_called_once()
+    assert client.chat_postMessage.call_args.kwargs["channel"] == SLACK_IDS[PAX_USER]
+    assert "closed" in client.chat_postMessage.call_args.kwargs["text"].lower()
+    logged = logger.log.call_args.args[2]
+    assert "slack.missing_backblasts.notify_skipped_closed" in logged
+    assert "event_id=100" in logged
     redraw.assert_called_once()
 
 
