@@ -71,7 +71,7 @@ import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 const NO_LOCATION = "__no_location__";
 
-const EventInsertForm = EventInsertSchema.extend({
+const EventInsertForm = EventInsertSchema.omit({ meta: true }).extend({
   startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
     error: "Start time must be in 24hr format (HH:mm)",
   }),
@@ -196,9 +196,6 @@ export default function AdminWorkoutsModal({
       regionId: event?.regions[0]?.regionId ?? undefined,
       aoId: event?.aos[0]?.aoId ?? undefined,
       eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
-      meta: {
-        mapSeed: !!event?.meta?.mapSeed,
-      },
       description: event?.description ?? "",
       isPrivate: event?.isPrivate ?? false,
       lastAnnualReview: event?.lastAnnualReview ?? undefined,
@@ -282,6 +279,8 @@ export default function AdminWorkoutsModal({
     const { lastAnnualReview, ...eventFields } = data;
     await crupdateEvent.mutateAsync({
       ...eventFields,
+      // The form does not edit metadata. Keep the stored value on updates.
+      ...(!isEditing && { meta: { mapSeed: false } }),
       // Sent only when edited, so saving other fields never writes back a
       // review date someone else has since moved.
       ...(lastAnnualReview !== event?.lastAnnualReview && {
