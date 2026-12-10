@@ -310,6 +310,35 @@ describe("AO region move keeps the AO's default location", () => {
     return series.locationId;
   };
 
+  const backendPid = async (tx: Pick<typeof db, "execute">) => {
+    const [row] = await tx.execute<{ pid: number }>(
+      sql`SELECT pg_backend_pid() AS pid`,
+    );
+    if (!row) throw new Error("pg_backend_pid returned no row");
+    return row.pid;
+  };
+
+  /** Waits until some other session is blocked by a lock `blockerPid` holds. */
+  const waitForLockWait = async (blockerPid: number) => {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const rows = await db.execute(
+        sql`SELECT 1 FROM pg_stat_activity WHERE ${blockerPid}::int = ANY(pg_blocking_pids(pid))`,
+      );
+      if (rows.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`No session waited on a lock held by ${blockerPid}`);
+  };
+
+  const instanceLocationOf = async (instanceId: number) => {
+    const [row] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, instanceId));
+    return row?.locationId;
+  };
+
   it("handleMoveAOToDifferentRegion points the default at the series' copied location", async () => {
     const { source, destination } = await createRegions();
     const ao = await createAoIn(source.id);
@@ -832,6 +861,108 @@ describe("AO region move keeps the AO's default location", () => {
     await move;
     expect(outcome).toBe("moved");
   });
+
+  it("updateAO keeps a venue active when an uncommitted workout already references it", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    await createSeries(ao.id, location.id);
+
+    let releaseInsert!: () => void;
+    const insertReleased = new Promise<void>((resolve) => {
+      releaseInsert = resolve;
+    });
+    let markInserted!: () => void;
+    const inserted = new Promise<void>((resolve) => {
+      markInserted = resolve;
+    });
+    let blockerPid = 0;
+    const pendingWorkout = db.transaction(async (tx) => {
+      await tx.insert(schema.eventInstances).values({
+        name: `Uncommitted Workout ${uniqueId()}`,
+        orgId: ao.id,
+        locationId: location.id,
+        seriesId: null,
+        startDate: isoDateDaysFromNow(1),
+        isActive: true,
+        highlight: false,
+        isPrivate: false,
+      });
+      blockerPid = await backendPid(tx);
+      markInserted();
+      await insertReleased;
+    });
+
+    await inserted;
+    const move = updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    try {
+      await waitForLockWait(blockerPid);
+    } finally {
+      releaseInsert();
+      await Promise.all([pendingWorkout, move]);
+    }
+
+    expect((await locationById(location.id)).isActive).toBe(true);
+  }, 20_000);
+
+  it("updateAO leaves a workout on its venue when it transfers during the move", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const stayingAo = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    const series = await createSeries(movingAo.id, location.id);
+    const instance = await createInstanceAt({
+      aoId: movingAo.id,
+      locationId: location.id,
+      seriesId: series.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+
+    let transfer!: () => void;
+    const transferred = new Promise<void>((resolve) => {
+      transfer = resolve;
+    });
+    let markLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    let blockerPid = 0;
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, instance.id))
+        .for("update");
+      blockerPid = await backendPid(tx);
+      markLocked();
+      await transferred;
+      await tx
+        .update(schema.eventInstances)
+        .set({ orgId: stayingAo.id })
+        .where(eq(schema.eventInstances.id, instance.id));
+    });
+
+    await locked;
+    const move = updateAO(ctx, {
+      id: movingAo.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    try {
+      await waitForLockWait(blockerPid);
+    } finally {
+      transfer();
+      await Promise.all([holder, move]);
+    }
+
+    expect(await instanceLocationOf(instance.id)).toBe(location.id);
+    expect((await locationById(location.id)).isActive).toBe(true);
+    expect(await seriesLocationOf(series.id)).not.toBe(location.id);
+  }, 20_000);
 
   it("updateAO leaves a missing default location alone on a region move", async () => {
     const { source, destination } = await createRegions();

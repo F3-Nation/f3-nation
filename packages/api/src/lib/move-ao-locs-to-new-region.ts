@@ -71,7 +71,8 @@ export const moveAOLocsToNewRegion = async (
   // checking what still uses it. FOR NO KEY UPDATE still blocks another save
   // of this venue, and it does not block the KEY SHARE a workout takes when
   // its foreign key checks the venue. FOR UPDATE would, and the two waits
-  // deadlock when this transaction then updates that workout.
+  // deadlock when this transaction then updates that workout. An insert that
+  // has passed that check is caught by the SHARE lock in isLocationReferenced.
   const locationIdsToLock = [
     ...new Set([
       ...aoEventsLocationIds,
@@ -202,6 +203,12 @@ const isLocationReferenced = async (
   locationId: number,
   movingAoId: number,
 ) => {
+  // SHARE waits until an insert or update that already passed its foreign-key
+  // check commits, so this scan sees that workout. SHARE does not conflict
+  // with KEY SHARE, so a workout edit can still finish while this move holds
+  // the venue.
+  await ctx.db.execute(sql`LOCK TABLE ${schema.eventInstances} IN SHARE MODE`);
+
   const [event] = await ctx.db
     .select({ id: schema.events.id })
     .from(schema.events)

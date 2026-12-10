@@ -439,10 +439,22 @@ async function updateFutureInstancesInTransaction(
       sql`CASE WHEN ${follows} THEN ${value} ELSE ${instance[field]} END`;
   }
   if (Object.keys(update).length > 0) {
+    // The id list is a snapshot. Recheck series, date, and, when the caller
+    // scoped this to one AO, org on the locked row. A transfer that commits
+    // while this update waits then no longer matches, and keeps its venue.
     await db
       .update(schema.eventInstances)
       .set(update)
-      .where(inArray(schema.eventInstances.id, instanceIds));
+      .where(
+        and(
+          inArray(schema.eventInstances.id, instanceIds),
+          eq(schema.eventInstances.seriesId, series.id),
+          gte(schema.eventInstances.startDate, fromDate),
+          options?.onlyOrgId != null
+            ? eq(schema.eventInstances.orgId, options.onlyOrgId)
+            : undefined,
+        ),
+      );
   }
 
   // Update event types if provided
