@@ -225,7 +225,7 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 error=get_user_facing_error_message(exc),
             )
             if isinstance(exc, F3ApiError):
-                logger.error(f"F3 API detail: {exc.detail}")
+                logger.error(f"slack.f3_api.detail {exc.detail}")
             if isinstance(exc, StravaNotConnectedError):
                 logger.warning("strava.connection.not_found")
             elif isinstance(exc, SlackApiError):

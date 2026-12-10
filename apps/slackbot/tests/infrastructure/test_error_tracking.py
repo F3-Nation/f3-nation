@@ -698,3 +698,58 @@ def test_sigterm_with_default_handling_exits_so_finally_blocks_flush(enabled):
 
     assert exited.value.code == 128 + signal.SIGTERM
     assert client.flushes == [error_tracking.FLUSH_TIMEOUT_SECONDS]
+
+
+@pytest.fixture
+def gunicorn_logger(client):
+    handler = PostHogErrorHandler(client, "slackbot", "staging")
+    logger = logging.getLogger("gunicorn.error")
+    previous_handlers, previous_propagate, previous_level = logger.handlers[:], logger.propagate, logger.level
+    logger.handlers[:] = [handler]
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    yield logger
+    logger.handlers[:] = previous_handlers
+    logger.propagate = previous_propagate
+    logger.setLevel(previous_level)
+
+
+def test_gunicorn_failures_get_their_own_event_names(gunicorn_logger, client):
+    # The exact calls gunicorn's arbiter makes; the SIGKILL message is formatted before logging.
+    gunicorn_logger.error("Worker (pid:%s) was sent SIGKILL! Perhaps out of memory?" % 4821)
+    gunicorn_logger.error("Worker (pid:%s) exited with code %s.", 4822, 1)
+    gunicorn_logger.error("Worker (pid:%s) exited with code %s.", 9137, 3)
+    gunicorn_logger.critical("WORKER TIMEOUT (pid:%s)", 4823)
+    gunicorn_logger.error("Unhandled signal: %s", "SIGUSR2")
+
+    names = [kwargs["properties"]["$exception_fingerprint"] for _, kwargs in client.captures]
+    assert names == [
+        "gunicorn.worker.killed",
+        "gunicorn.worker.exited",
+        "gunicorn.worker.exited",
+        "gunicorn.worker.timeout",
+        "gunicorn.error.other",
+    ]
+    for exception, kwargs in client.captures:
+        assert isinstance(exception, LoggedError)
+        assert str(exception) == kwargs["properties"]["$exception_fingerprint"]
+        assert kwargs["properties"]["event"] == str(exception)
+    assert "SIGUSR2" not in str(client.captures[-1][0])
+
+
+def test_gunicorn_worker_exception_keeps_the_stack_under_a_fixed_name(gunicorn_logger, client):
+    try:
+        raise ImportError("cannot import name secret_marker")
+    except ImportError:
+        gunicorn_logger.exception("Exception in worker process")
+    exception, kwargs = client.captures[0]
+    assert str(exception) == "ImportError: gunicorn.worker.exception"
+    assert kwargs["properties"]["event"] == "gunicorn.worker.exception"
+    assert "$exception_fingerprint" not in kwargs["properties"]
+
+
+def test_f3_api_detail_is_reported_under_its_event_name(test_logger, client):
+    test_logger.error(f"slack.f3_api.detail {'Region 48291 not found for member 7'}")
+    exception, kwargs = client.captures[0]
+    assert str(exception) == "slack.f3_api.detail"
+    assert kwargs["properties"]["$exception_fingerprint"] == "slack.f3_api.detail"

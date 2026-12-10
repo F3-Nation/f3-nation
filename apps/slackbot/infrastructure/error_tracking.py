@@ -86,6 +86,19 @@ _SCRUBBERS: list[tuple[re.Pattern[str], str]] = [
 _FORWARDED_FIELDS = ("job", "error_type", "error_module", "handler", "error")
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 
+# gunicorn logs its own failures through one wrapper, so the call site is the
+# same line for every kind. Its message templates, with digits removed so pids
+# and exit codes don't matter, map to fixed event names; only the name is sent.
+_GUNICORN_LOGGER = "gunicorn.error"
+_GUNICORN_EVENTS = {
+    "WORKER TIMEOUT (pid:)": "gunicorn.worker.timeout",
+    "Worker (pid:) was sent SIGKILL! Perhaps out of memory?": "gunicorn.worker.killed",
+    "Worker (pid:) exited with code .": "gunicorn.worker.exited",
+    "Exception in worker process": "gunicorn.worker.exception",
+}
+_GUNICORN_OTHER = "gunicorn.error.other"
+_DIGITS = re.compile(r"\d+")
+
 _logger = logging.getLogger(__name__)
 _client: Posthog | None = None
 _sending = threading.local()
@@ -188,8 +201,21 @@ def _scrub_event(event: Any) -> Any:
     return event
 
 
+def _gunicorn_event(record: logging.LogRecord) -> str:
+    try:
+        template = _DIGITS.sub("", record.getMessage())
+    except Exception:
+        return _GUNICORN_OTHER
+    return _GUNICORN_EVENTS.get(template, _GUNICORN_OTHER)
+
+
 def event_name(record: logging.LogRecord) -> str | None:
-    """The record's dot-namespaced event name, from `json_fields` or the start of the message."""
+    """The record's dot-namespaced event name, from `json_fields` or the start of the message.
+
+    A `gunicorn.error` record gets a fixed name for its kind of failure instead.
+    """
+    if record.name == _GUNICORN_LOGGER:
+        return _gunicorn_event(record)
     json_fields = getattr(record, "json_fields", None)
     if isinstance(json_fields, dict):
         candidate = json_fields.get("event")

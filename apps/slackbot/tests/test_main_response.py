@@ -222,7 +222,7 @@ def test_slack_handler_failure_logs_only_sanitized_error_code():
     assert marker not in output
     assert "slack.com/api" not in output
     assert "Slack rejected modal" not in output
-    payload = json.loads(output)
+    payload = next(entry for entry in map(json.loads, output.splitlines()) if entry.get("severity") == "ERROR")
     assert payload["message"] == (
         "slack.api.handler_failed type=shortcut handler=failing_handler error=invalid_arguments"
     )
