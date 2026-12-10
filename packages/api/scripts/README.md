@@ -22,7 +22,8 @@ changes of each kind it would make. It only reads. For an active series:
   exception values were deliberate).
 - **Event types:** a date without a `series_exception` gets the series' set.
   Every exception date keeps its own, since an admin may have set them on
-  purpose.
+  purpose. Here the repair keeps more than the cascade: a series edit through
+  the API still gives exception dates the series' event types.
 - **New dates:** a series with no future dates (one created through a map
   request) gets four years of them, as series creation does, with the
   series' values, event types and tags.
