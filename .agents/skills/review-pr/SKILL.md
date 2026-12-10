@@ -16,9 +16,10 @@ the PR's current head, or the PR is merged or closed, or it stops for the review
 
 A Renovate dependency bump gets the local test only. A code review has little to say about it;
 whether the app still builds and works is the question, so the run skips the bots and the inline
-review (see [Renovate PRs](#renovate-prs)). A Release Please PR isn't reviewed at all: it holds
-generated release changes (changelogs, version bumps and a refreshed `uv.lock`) for work
-reviewed in its own PRs.
+review (see [Renovate PRs](#renovate-prs)). A Release Please PR isn't reviewed by this skill: it
+holds generated release changes (changelogs, version bumps and a refreshed `uv.lock`) for work
+reviewed in its own PRs, and a person checks its changelog before merging (see
+[the release process](../../../docs/RELEASE_PROCESS.md#3-review-and-merge-the-release-please-pr)).
 
 The reviewer decides by starting the run: everything the two skills post on the PR is approved
 by that. The run asks the reviewer only for what an agent can't do in their place (see
