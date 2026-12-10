@@ -25,7 +25,7 @@
 #                 GitHub hasn't worked out yet whether it has any
 #   resolve_needed every unresolved review thread ends with the author's closing
 #                 comment: the author has answered all of them, and only
-#                 resolving them is left
+#                 resolving them is left, which is the author's turn
 #   waiting       it is the author's turn: a review thread is unresolved, someone
 #                 requested changes on the head commit (a push since then answers
 #                 it), or the head is --head-not's and no person has edited the
@@ -69,7 +69,8 @@
 #
 # --no-bots marks every bot skipped, for a PR whose bot reviews the caller
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
-# returns on merged, closed, reply_needed, resolve_needed or ready. Both poll every --interval seconds
+# returns on merged, closed, reply_needed or ready, and waits through
+# resolve_needed like waiting. Both poll every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
@@ -320,8 +321,8 @@ while :; do
     misses=0
     state="${out%%$'\n'*}"
     case "$mode:$state" in
-      *:merged | *:closed | *:reply_needed | *:resolve_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
-      wait-bots:waiting | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
+      *:merged | *:closed | *:reply_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
+      wait-bots:waiting | wait-bots:resolve_needed | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"
     updated_epoch="$(jq -rn --arg t "$updated" '$t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601')"

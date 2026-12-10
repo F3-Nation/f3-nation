@@ -242,7 +242,8 @@ assert_eq "a thread the author hasn't answered keeps it the author's turn" "wait
 threads '[[false, "author", "Fixed in abc1234."], [false, "author", "**Not changed:** out of scope."], [false, "author", "Not changing this one."]]' >"$FX/threads"
 assert_eq "when the author closed every open thread with a reply form, only resolving them is left" \
   "resolve_needed|$ALL_DONE|  open_threads: 3|  changes_requested: none|  answered_threads: 3|  mergeable: MERGEABLE|exit=0" "$(run)"
-assert_eq "--wait ready returns when only resolving is left" "resolve_needed" "$(state --wait ready)"
+assert_eq "--wait ready keeps waiting while the author resolves answered threads" "timeout" "$(state --wait ready --timeout 0)"
+assert_eq "--wait bots returns when only resolving is left" "resolve_needed" "$(state --wait bots)"
 threads '[[false, "author", "accepted as is. Fixed in abc1234."], [false, "author", "  Suggested change not used; I moved the check."]]' >"$FX/threads"
 assert_eq "reply forms match whatever their case and leading space" "resolve_needed" "$(state)"
 # shellcheck disable=SC2016 # the backticks are the reply's Markdown.

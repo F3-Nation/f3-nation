@@ -198,9 +198,10 @@ When its `needs` is `description`, also pass `--edited-after <that test's time>`
 to the description is then the fix, with no push. The script returns `ready` once the bots are
 done, GitHub reports no merge conflicts, no review thread is unresolved, nobody has requested
 changes on the head commit, and the head isn't `--head-not`'s (or the description was edited).
-It returns `resolve_needed` instead when the author has answered every open thread with a
-closing reply (the script's header lists the shapes it counts) and only resolving them is left.
-Run it in the background as in Step 2.
+When the author has answered every open thread with a closing reply (the script's header lists
+the shapes it counts), only resolving them is left. Resolving is the author's job, so the wait
+goes on through that state (`resolve_needed`) as it does through `waiting`. Run it in the
+background as in Step 2.
 
 On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. When its
 `open_threads` isn't `0`, stop for the reviewer instead of waiting: Renovate won't resolve them.
@@ -209,16 +210,15 @@ on the bots, so only the PR's state, its feedback and `--head-not` hold the test
 
 ### What the wait returns
 
-| First line       | What to do                                                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `merged`         | Go to [Finish](#finish).                                                                                                        |
-| `closed`         | Go to [Finish](#finish).                                                                                                        |
-| `idle`           | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command.                                           |
-| `timeout`        | Only with `--timeout`: wait again.                                                                                              |
-| `reply_needed`   | The author answered every open thread; one reply asks the reviewer. [Stop for the reviewer](#stop-for-the-reviewer).            |
-| `resolve_needed` | The author closed every open thread with a reply; only resolving them is left. [Stop for the reviewer](#stop-for-the-reviewer). |
-| `ready`          | Go to [Step 5](#step-5-decide-the-next-check).                                                                                  |
-| exit 1           | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.                |
+| First line     | What to do                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `merged`       | Go to [Finish](#finish).                                                                                                                                                   |
+| `closed`       | Go to [Finish](#finish).                                                                                                                                                   |
+| `idle`         | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command; when `answered_threads` is `open_threads`, say the author still has to resolve them. |
+| `timeout`      | Only with `--timeout`: wait again.                                                                                                                                         |
+| `reply_needed` | The author answered every open thread; one reply asks the reviewer. [Stop for the reviewer](#stop-for-the-reviewer).                                                       |
+| `ready`        | Go to [Step 5](#step-5-decide-the-next-check).                                                                                                                             |
+| exit 1         | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.                                                           |
 
 ## Step 5: Decide the next check
 
@@ -306,9 +306,6 @@ Stop, say why in plain language, and wait for the reviewer, when:
   comment is the author's and isn't a closing reply, and mention the merge conflict when
   `mergeable` is `CONFLICTING`. The reviewer answers or resolves them, then says to go on, and
   the run waits again;
-- the author has closed every open thread with a reply (`resolve_needed`): link them and say only
-  resolving is left. The reviewer resolves the ones they accept, or replies in the others with
-  what's still missing, then says to go on, and the run waits again;
 - a Renovate PR has open review threads: link them, since only a reviewer will resolve them;
 - the local test is about to run a gated PR's code (a fork or an outside contributor): give the
   plan and the safety summary, and wait for the reviewer's go-ahead. When they say not to run
