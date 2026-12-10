@@ -206,7 +206,12 @@ into `event` or `ctx` — **or into a thrown `Error`'s message**. `err` is
 serialized (name, message, stack) and forwarded just like `ctx`; the logger
 has no way to tell a PII-carrying error message from a safe one, so the same
 discipline applies at the point you construct or rethrow an error as applies
-to `ctx`.
+to `ctx`. The one exception is a failed database query: the `err` serializer
+redacts Drizzle's bound params (and the values Postgres echoes back) anywhere
+in the cause chain, keeping the SQL text — see
+[`packages/logger/README.md`](../packages/logger/README.md#ctx-and-err-where-the-variable-data-goes).
+Even so, when a query binds personal data, prefer logging `{ id, code }` over
+the raw error.
 
 Log **identifiers, not personal data** — `{ userId }`, not `{ email }`;
 `Object.keys(updateSet)` (which fields changed), not the values themselves. When
