@@ -23,6 +23,17 @@ def test_hourly_runner_flushes_after_a_run(monkeypatch, runner, sweep_ok, code):
     assert runner == ["configure", "run", "flush"]
 
 
+def test_hourly_runner_lets_system_exit_through_without_logging(monkeypatch, runner, caplog):
+    def stop(**kwargs):
+        raise SystemExit(143)
+
+    monkeypatch.setattr(hourly_runner, "run_all_hourly_scripts", stop)
+    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit):
+        hourly_runner.main([])
+    assert runner == ["configure", "flush"]
+    assert not [record for record in caplog.records if record.getMessage() == "slack.hourly.runner_crashed"]
+
+
 def test_hourly_runner_flushes_when_the_run_raises(monkeypatch, runner, caplog):
     def explode(**kwargs):
         raise RuntimeError("boom")
@@ -76,7 +87,9 @@ class _RecordingClient:
 
 def test_configure_logging_keeps_the_posthog_handler_after_cloud_logging_setup(monkeypatch):
     root = logging.getLogger()
+    gunicorn_error = logging.getLogger("gunicorn.error")
     previous_handlers, previous_level = root.handlers[:], root.level
+    previous_gunicorn_handlers = gunicorn_error.handlers[:]
     previous_sigterm = signal.getsignal(signal.SIGTERM)
     monkeypatch.setattr(hourly_runner, "LOCAL_DEVELOPMENT", False)
     monkeypatch.setattr(error_tracking, "_client", None)
@@ -95,6 +108,7 @@ def test_configure_logging_keeps_the_posthog_handler_after_cloud_logging_setup(m
             if handler not in previous_handlers:
                 handler.close()
         root.handlers[:] = previous_handlers
+        gunicorn_error.handlers[:] = previous_gunicorn_handlers
         root.setLevel(previous_level)
         signal.signal(signal.SIGTERM, previous_sigterm)
 

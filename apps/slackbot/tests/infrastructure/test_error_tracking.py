@@ -82,6 +82,8 @@ def enabled(monkeypatch):
     """A clean root logger and module state, with reporting configured for staging."""
     root = logging.getLogger()
     previous_handlers = root.handlers[:]
+    gunicorn_error = logging.getLogger("gunicorn.error")
+    previous_gunicorn_handlers = gunicorn_error.handlers[:]
     previous_sigterm = signal.getsignal(signal.SIGTERM)
     monkeypatch.setattr(error_tracking, "_client", None)
     monkeypatch.setattr(error_tracking, "Posthog", RecordingClient)
@@ -90,6 +92,7 @@ def enabled(monkeypatch):
     monkeypatch.delenv("POSTHOG_HOST", raising=False)
     yield
     root.handlers[:] = previous_handlers
+    gunicorn_error.handlers[:] = previous_gunicorn_handlers
     signal.signal(signal.SIGTERM, previous_sigterm)
 
 
@@ -215,6 +218,52 @@ def test_unsafe_forwarded_field_is_dropped(test_logger, client):
         extra={"json_fields": {"event": "slack.hourly.job_failed", "job": "a b@example.invalid"}},
     )
     assert "job" not in client.captures[0][1]["properties"]
+
+
+def test_forwarded_field_that_scrub_would_change_is_dropped(test_logger, client):
+    test_logger.error(
+        "slack.thing.failed",
+        extra={"json_fields": {"event": "slack.thing.failed", "error": "U0123ABCDE"}},
+    )
+    properties = client.captures[0][1]["properties"]
+    assert "error" not in properties
+    assert "U0123ABCDE" not in repr(properties)
+
+
+def test_non_string_json_fields_are_not_forwarded(test_logger, client):
+    test_logger.error(
+        "slack.api.handler_failed",
+        extra={
+            "json_fields": {
+                "event": "slack.api.handler_failed",
+                "handler": "h",
+                "error": None,
+                "job": 7,
+            }
+        },
+    )
+    assert len(client.captures) == 1
+    properties = client.captures[0][1]["properties"]
+    assert properties["handler"] == "h"
+    assert "error" not in properties
+    assert "job" not in properties
+
+
+def test_safe_exception_keeps_implicit_context_as_a_type_name():
+    try:
+        raise KeyError("secret")
+    except KeyError:
+        try:
+            raise ValueError("other secret")
+        except ValueError as exc:
+            reported = error_tracking.safe_exception(exc)
+    context = reported.__context__
+    assert context is not None
+    assert type(context).__name__ == "KeyError"
+    assert reported.__suppress_context__ is False
+    for copy in (reported, context):
+        assert "secret" not in str(copy)
+        assert "other secret" not in str(copy)
 
 
 def test_posthog_exception_keeps_the_stack_when_exc_info_is_empty(client):

@@ -323,14 +323,15 @@ allowlisted constraint diagnostics for database errors.
 The service and the scripts job send log records at ERROR or above that reach
 the root logger to PostHog error tracking (`infrastructure/error_tracking.py`),
 with `app` (`slackbot` or `slackbot-scripts`) and `environment` (`prod` or
-`staging`). The service also sends the worker's `gunicorn.error` records.
-Gunicorn's own `WORKER TIMEOUT` is logged in the master process and is not
-included. Reporting is on only when `POSTHOG_KEY` is set and `SLACKBOT_ENV` is
-`staging` or `production`; local and test runs never send. Only the exception
-type, the dot-namespaced event name (or logger name), and short identifiers
-already on the record (`job`, `error_type`, `error_module`, `handler`,
-`error`) are sent, never the log message or exception text, and no person
-profile is created.
+`staging`). The service also sends `gunicorn.error` records from both the
+gunicorn worker and the master, such as a worker that times out, exits with an
+error or is killed. Reporting is on only when `POSTHOG_KEY` is set and
+`SLACKBOT_ENV` is `staging` or `production`; local and test runs never send.
+Only the exception type and its causes' and implicit context's type names, the
+stack trace (code locations, no variable values), the dot-namespaced event
+name (or logger name), and short identifiers already on the record (`job`,
+`error_type`, `error_module`, `handler`, `error`) are sent, never the log
+message or exception text, and no person profile is created.
 
 Turn it on by putting the project key (the JS apps' `NEXT_PUBLIC_POSTHOG_KEY`)
 in `.env.cloud-run.<env>` as `POSTHOG_KEY` and running

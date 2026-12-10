@@ -1,17 +1,19 @@
 """Send ERROR log records to PostHog error tracking.
 
 Slackbot already logs its failures; this module forwards records at ERROR or
-above that reach the root logger, and the service worker's `gunicorn.error`
-logger, to PostHog, so no call site changes. Cloud Logging output is
-untouched. The properties match what `@acme/observability` sends for the JS
+above that reach the root logger, and the service's `gunicorn.error` logger
+(worker and master), to PostHog, so no call site changes. Cloud Logging output
+is untouched. The properties match what `@acme/observability` sends for the JS
 apps (`environment` = `prod`/`staging`, plus the app name), so PostHog alerts
 and filters work across apps.
 
 It sends nothing unless `POSTHOG_KEY` is set and `SLACKBOT_ENV` is `staging` or
 `production`. No person data is sent: one fixed distinct id per app, no person
 profile, no code variables, and no free-form message or exception text.
-PostHog gets the event name and the exception type. Scrubbing still runs on
-each `$exception_list` value the SDK builds, as a backstop.
+PostHog gets the event name, the exception's, its causes', and its implicit
+context's type names with their stack traces, and a few allowlisted identifier
+fields. Scrubbing still runs on each `$exception_list` value the SDK builds,
+as a backstop.
 """
 
 from __future__ import annotations
@@ -107,8 +109,9 @@ def scrub(text: str) -> str:
 def _safe_type(cls: type[BaseException]) -> type[LoggedError]:
     """A LoggedError subclass with the original type's name and module.
 
-    PostHog groups on the exception type in the payload. A single LoggedError
-    class made a timeout and a connection failure on the same path one issue.
+    PostHog groups on the exception type in the payload. With one shared
+    LoggedError class, a timeout and a connection failure on the same path
+    would be one issue.
     Subclassing the original class would keep its ``__str__`` and attributes
     (a Slack response body, a SQL detail), so the stand-in is a LoggedError
     that only borrows the name.
@@ -128,15 +131,23 @@ def _safe_type(cls: type[BaseException]) -> type[LoggedError]:
 
 
 def _safe_copy(original: BaseException, label: str, seen: set[int]) -> BaseException:
-    """Same type name, traceback and cause chain, with a fixed label for the text."""
+    """Same type name and traceback, with a fixed label for the text.
+
+    The copy keeps the explicit cause, or the implicit context when that is
+    what Python would show. Each copy in the chain carries only a type name.
+    """
     reported = _safe_type(type(original))(label)
     reported.__traceback__ = original.__traceback__
-    # Implicit context can be an unrelated exception whose message we must not export.
-    reported.__suppress_context__ = True
+    # Each copy in the chain carries only a type name, so implicit context is
+    # as safe to export as an explicit cause.
+    reported.__suppress_context__ = original.__suppress_context__
     seen.add(id(original))
     cause = original.__cause__
     if isinstance(cause, BaseException) and id(cause) not in seen:
         reported.__cause__ = _safe_copy(cause, type(cause).__name__, seen)
+    context = original.__context__
+    if not original.__suppress_context__ and isinstance(context, BaseException) and id(context) not in seen:
+        reported.__context__ = _safe_copy(context, type(context).__name__, seen)
     return reported
 
 
@@ -154,8 +165,9 @@ def safe_exception(original: BaseException, event: str | None = None) -> BaseExc
 def reportable_exception(record: logging.LogRecord, original: BaseException | None) -> BaseException:
     """An exception safe to export: event name and type, never the message text.
 
-    The original traceback and cause chain are kept, under the original type
-    names, so PostHog can tell two failures on the same path apart. The
+    The original traceback is kept, and so is the cause or the implicit
+    context, under the original type names, so PostHog can tell two failures
+    on the same path apart. The
     message itself is not: a regex cannot tell a member id or a response body
     from an error code, and those show up in API and Slack failures.
     """
@@ -234,7 +246,7 @@ class PostHogErrorHandler(logging.Handler):
         if isinstance(json_fields, dict):
             for key in _FORWARDED_FIELDS:
                 value = json_fields.get(key)
-                if isinstance(value, str) and _SAFE_VALUE.fullmatch(value):
+                if isinstance(value, str) and _SAFE_VALUE.fullmatch(value) and scrub(value) == value:
                     properties[key] = value
 
         # A caller that shares this record with Cloud Logging leaves exc_info
@@ -331,9 +343,10 @@ def _attach_to_gunicorn_error(handler: PostHogErrorHandler) -> None:
     """Also listen on ``gunicorn.error``, which does not propagate to the root.
 
     ``Logger.setup`` only removes handlers it marked ``_gunicorn``, so a handler
-    added when the app is imported stays on the worker. The arbiter's
-    ``WORKER TIMEOUT`` is logged in the master process, which never imports the
-    app, so that one record is not reported.
+    added when the app is imported stays on ``gunicorn.error``. functions-framework
+    imports the app in the gunicorn master before it starts the arbiter, so the
+    master's own errors (a worker timing out, exiting or being killed) are
+    reported as well as the worker's.
     """
     gunicorn_error = logging.getLogger("gunicorn.error")
     if handler not in gunicorn_error.handlers:

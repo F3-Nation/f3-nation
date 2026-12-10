@@ -198,9 +198,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0 if sweep_ok else 1
     except Exception:
-        # A crash outside the per-job try blocks used to die on stderr only.
-        # SIGTERM becomes SystemExit and is not logged here: Cloud Run sends it
-        # on every shutdown, and an ERROR record would alert on a normal stop.
+        # Without this, a crash outside the per-job try blocks reaches only stderr.
+        # SIGTERM (a cancelled or timed-out task) arrives as SystemExit, which is
+        # not an Exception, so a stop Cloud Run asked for doesn't raise an alert.
         logger.exception("slack.hourly.runner_crashed")
         return 1
     finally:
