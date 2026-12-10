@@ -638,8 +638,8 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     });
   }
 
-  // editor and admin authorize ordinary reads. strava_credentials authorizes
-  // only the Strava endpoints. Any other role name on a key is ignored.
+  // editor and admin authorize what their permissions allow. strava_credentials
+  // authorizes only the Strava endpoints. Any other role name on a key is ignored.
   const authorizing = grants.filter(
     (grant) => grant.roleName === "editor" || grant.roleName === "admin",
   );

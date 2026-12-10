@@ -63,9 +63,10 @@ def save_connection(user_id: int, code: str) -> bool:
             logging.warning("strava.credentials.provider_failed user_id=%s", user_id)
             raise StravaProviderError("Strava could not complete the connection") from None
         logging.error(
-            "strava.credentials.storage_failed operation=save user_id=%s status=%s",
+            "strava.credentials.storage_failed operation=save user_id=%s status=%s reason=%s",
             user_id,
             error.status_code,
+            _reason(error),
         )
         raise RuntimeError("Strava credential storage failed") from None
     logging.info("strava.credentials.saved")

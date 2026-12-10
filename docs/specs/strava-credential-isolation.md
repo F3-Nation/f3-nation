@@ -39,8 +39,9 @@ workspaces and are never carried into sanitized database copies.
   Other database failures remain errors.
 - **AC-4** — The store enforces one row per F3 user and unique athlete ownership.
   Slack identity lookup includes both member and workspace before resolving
-  the F3 user. Refresh and reconnect updates serialize so an older refresh
-  cannot overwrite a completed reconnect. A connection attempt for an athlete
+  the F3 user. A refresh saves its new bundle only if the stored refresh
+  token is still the one it read, so an older refresh cannot overwrite a
+  completed reconnect or a newer refresh. A connection attempt for an athlete
   owned by another F3 profile returns HTTP 409 with a support message and leaves
   both profiles' existing credentials unchanged; it never transfers ownership.
 - **AC-5** — Backfill imports only missing user connections. Existing rows win
@@ -108,7 +109,7 @@ before cleanup can restore legacy keys after the transaction commits.
 ## 8. Critical-path test cases
 
 - Real API profile reads and rejected writes, including privileged and self paths.
-- Complete exchange/refresh, missing store, provider failure and serialized updates
+- Complete exchange/refresh, missing store, provider failure and overlapping refresh/reconnect updates
   using synthetic credentials.
 - Actual SQL backfill with a fresh reconnect, legacy-only connection, audit
   snapshots, repeat execution and complete rollback on failure.

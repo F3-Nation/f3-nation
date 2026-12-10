@@ -53,6 +53,40 @@ class F3ApiClientTest(unittest.TestCase):
             params={"pageSize": 1},
         )
 
+    def test_per_call_timeout_overrides_the_client_default(self):
+        with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
+            mock_session = MagicMock()
+            mock_session_cls.return_value = mock_session
+            mock_session.get.return_value = self._make_response(json_payload={"ok": True})
+            mock_session.post.return_value = self._make_response(json_payload={"ok": True})
+
+            with patch.dict(
+                os.environ,
+                {
+                    "F3_API_KEY": "test-key",
+                    "F3_API_BASE_URL": "http://api.local",
+                    "F3_API_TIMEOUT_SECONDS": "12.5",
+                },
+                clear=True,
+            ):
+                client = F3ApiClient()
+                client.get("/v1/x", timeout=20.0)
+                client.post("/v1/x", json={}, timeout=20.0)
+                mock_session.get.assert_called_once_with(
+                    "http://api.local/v1/x",
+                    timeout=20.0,
+                    params=None,
+                )
+                self.assertEqual(mock_session.post.call_args.kwargs["timeout"], 20.0)
+
+                mock_session.get.reset_mock()
+                client.get("/v1/x")
+                mock_session.get.assert_called_once_with(
+                    "http://api.local/v1/x",
+                    timeout=12.5,
+                    params=None,
+                )
+
     def test_invalid_timeout_falls_back_to_default(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
             mock_session = MagicMock()

@@ -202,6 +202,7 @@ export const saveStravaConnectionFromCode = async ({
     storageFailed(userId, "find_user", error);
   }
   if (!user) {
+    logger.logWarn("api.strava.user_missing", { userId });
     throw new ORPCError("NOT_FOUND", { message: "F3 user was not found" });
   }
   const bundle = await exchange(code);
@@ -280,11 +281,7 @@ export const getStravaAccessToken = async ({
       bundle = await refresh(row.refreshToken);
     } catch (error) {
       const current = await readRow();
-      if (
-        current &&
-        current.refreshToken !== row.refreshToken &&
-        current.expiresAt > now
-      ) {
+      if (current && current.expiresAt > now) {
         logger.logInfo("api.strava.refresh_recovered", { userId });
         return current.accessToken;
       }
@@ -309,8 +306,10 @@ export const getStravaAccessToken = async ({
         accessToken: schema.userStravaCredentials.accessToken,
       });
     if (written) return written.accessToken;
+    logger.logInfo("api.strava.refresh_superseded", { userId });
     const current = await readRow();
     if (!current) {
+      logger.logInfo("api.strava.not_connected", { userId });
       throw new ORPCError("NOT_FOUND", { message: "strava_not_connected" });
     }
     return current.accessToken;

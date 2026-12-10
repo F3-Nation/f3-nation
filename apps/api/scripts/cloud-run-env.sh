@@ -135,6 +135,22 @@ echo "Region:       $REGION"
 echo "Env file:     $(readlink -f "$ENV_FILE")"
 echo ""
 
+# A failed describe is not an empty environment. Treating it as empty would
+# skip removing an unset Strava setting and then print Done while it stays.
+# Read it before any secret is pushed, so a failed read leaves Secret Manager
+# unchanged.
+if ! service_env="$(gcloud run services describe "$SERVICE_NAME" \
+  --project "$PROJECT" \
+  --region "$REGION" \
+  --format='json(spec.template.spec.containers[0].env)')"; then
+  echo "ERROR: Could not read env vars on $SERVICE_NAME." >&2
+  echo "Not updating, so an unset Strava setting is not treated as one the service lacks." >&2
+  exit 1
+fi
+service_has_env() {
+  [[ "$service_env" == *"\"name\": \"$1\""* || "$service_env" == *"\"name\":\"$1\""* ]]
+}
+
 # ---------------------------------------------------------------------------
 # Push secrets to Secret Manager
 # ---------------------------------------------------------------------------
@@ -228,19 +244,6 @@ done
 # env file that drops it removes the value only when the service already has it.
 # Removing a name the service has never had makes gcloud reject the update.
 REMOVE_ENV_VARS=()
-# A failed describe is not an empty environment. Treating it as empty would
-# skip removing an unset Strava setting and then print Done while it stays.
-if ! service_env="$(gcloud run services describe "$SERVICE_NAME" \
-  --project "$PROJECT" \
-  --region "$REGION" \
-  --format='json(spec.template.spec.containers[0].env)')"; then
-  echo "ERROR: Could not read env vars on $SERVICE_NAME." >&2
-  echo "Not updating, so an unset Strava setting is not treated as one the service lacks." >&2
-  exit 1
-fi
-service_has_env() {
-  [[ "$service_env" == *"\"name\": \"$1\""* || "$service_env" == *"\"name\":\"$1\""* ]]
-}
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"
   echo " [$var] Setting to $value"

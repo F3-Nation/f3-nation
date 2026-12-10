@@ -199,6 +199,7 @@ describe("Strava credential storage", () => {
   });
 
   it("refreshes an expired token and lets a reconnect replace that row", async () => {
+    const info = vi.spyOn(logger, "logInfo");
     const userId = await insertUser();
     userIds.push(userId);
     await saveStravaConnectionFromCode({
@@ -243,6 +244,10 @@ describe("Strava credential storage", () => {
     releaseRefresh();
 
     await expect(refreshed).resolves.toBe("synthetic-access-reconnected");
+    expect(info).toHaveBeenCalledWith("api.strava.refresh_superseded", {
+      userId,
+    });
+    expect(JSON.stringify(info.mock.calls)).not.toContain("synthetic-");
     const [row] = await rowFor(userId);
     expect(row).toMatchObject({
       athleteId: 35,
@@ -371,6 +376,7 @@ describe("Strava credential storage", () => {
   });
 
   it("does not spend the code when the user does not exist", async () => {
+    const warn = vi.spyOn(logger, "logWarn");
     const exchange = vi.fn(exchangeOf(bundle("missing", 35, 400)));
     await expect(
       saveStravaConnectionFromCode({
@@ -384,6 +390,9 @@ describe("Strava credential storage", () => {
       message: "F3 user was not found",
     });
     expect(exchange).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("api.strava.user_missing", {
+      userId: 2_000_000_000,
+    });
   });
 
   it("is not connected when the user has no row", async () => {
@@ -657,6 +666,65 @@ describe("Strava credential storage", () => {
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(
       "synthetic-secret-read",
     );
+  });
+
+  it("uses a newer unexpired bundle that kept the same refresh token", async () => {
+    const first = storedBundle("old", 50);
+    const newer = {
+      accessToken: "synthetic-access-same-refresh",
+      refreshToken: first.refreshToken,
+      expiresAt: 500,
+    };
+    const fakeDb = {
+      select: selectSequence([[first], [newer]]),
+    } as unknown as AppDb;
+
+    await expect(
+      getStravaAccessToken({
+        db: fakeDb,
+        userId: 12,
+        now: 100,
+        refresh: () =>
+          Promise.reject(
+            new ORPCError("BAD_GATEWAY", { message: "strava_provider_failed" }),
+          ),
+      }),
+    ).resolves.toBe("synthetic-access-same-refresh");
+  });
+
+  it("logs a lost refresh when the stored row is gone", async () => {
+    const info = vi.spyOn(logger, "logInfo");
+    const fakeDb = {
+      select: selectSequence([[storedBundle("old", 50)], []]),
+      update: () => ({
+        set: () => ({
+          where: () => ({
+            returning: () => Promise.resolve([]),
+          }),
+        }),
+      }),
+    } as unknown as AppDb;
+
+    await expect(
+      getStravaAccessToken({
+        db: fakeDb,
+        userId: 12,
+        now: 100,
+        refresh: () =>
+          Promise.resolve({
+            accessToken: "synthetic-access-lost",
+            refreshToken: "synthetic-refresh-lost",
+            expiresAt: 500,
+          }),
+      }),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "strava_not_connected",
+    });
+    const logged = JSON.stringify(info.mock.calls);
+    expect(logged).toContain("api.strava.refresh_superseded");
+    expect(logged).toContain("api.strava.not_connected");
+    expect(logged).not.toContain("synthetic-");
   });
 
   it("uses a newer bundle when this refresh is refused", async () => {

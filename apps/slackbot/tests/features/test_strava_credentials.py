@@ -54,11 +54,14 @@ def test_save_maps_provider_failure_without_the_body(get_client, caplog):
 
 
 @patch("infrastructure.strava_credentials.get_f3_api_client")
-def test_save_other_failures_are_storage_errors(get_client):
+def test_save_other_failures_are_storage_errors(get_client, caplog):
+    caplog.set_level(logging.ERROR)
     get_client.return_value.post.side_effect = _error(500, "strava_not_configured")
 
     with pytest.raises(RuntimeError, match="storage failed"):
         save_connection(12, "auth-code")
+    assert "operation=save" in caplog.text
+    assert "reason=strava_not_configured" in caplog.text
 
 
 @pytest.mark.parametrize(
