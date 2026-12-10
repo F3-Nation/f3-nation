@@ -23,8 +23,11 @@ assert_eq() {
   fi
 }
 
+# grep reads a here-string, not a pipe. With pipefail, grep -q exiting early on
+# a match can kill printf with SIGPIPE on large output, which would turn a match
+# into a miss: a false FAIL here and a false PASS in assert_not_contains.
 assert_contains() {
-  if ! printf '%s' "$2" | grep -F -q -- "$3"; then
+  if ! grep -F -q -- "$3" <<<"$2"; then
     echo "FAIL: $1"
     echo "  missing: $3"
     failures=$((failures + 1))
@@ -34,7 +37,7 @@ assert_contains() {
 }
 
 assert_not_contains() {
-  if printf '%s' "$2" | grep -F -q -- "$3"; then
+  if grep -F -q -- "$3" <<<"$2"; then
     echo "FAIL: $1"
     echo "  unexpectedly found: $3"
     failures=$((failures + 1))
@@ -818,7 +821,9 @@ cdpath_dir="$(
     && env -i PATH="${safe_path}" CDPATH=. "$BASH" -c \
       '. scripts/monitoring/setup-prod-alerts.sh; printf "%s" "$script_dir"'
 )"
-assert_eq "CDPATH does not change script_dir" "$script_dir" "$cdpath_dir"
+# pwd -P on both sides, so a symlinked checkout path (macOS /tmp) still compares.
+assert_eq "CDPATH does not change script_dir" \
+  "$(cd "$script_dir" && pwd -P)" "$(cd "$cdpath_dir" 2>/dev/null && pwd -P)"
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} test(s) failed."
