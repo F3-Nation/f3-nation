@@ -225,7 +225,7 @@ Status values:
   is the error screen until they retry. Once the error boundaries reload the
   page once on their own, a `ChunkLoadError` still reported comes from a tab
   that recovered after the reload, unless the reload also failed. That tab
-  reports a second event in the same session.
+  reports the failed reload as a separate event.
 - **How our code handles it:** the map's route error boundary
   (`apps/map/src/app/error.tsx`) and root error boundary
   (`apps/map/src/app/global-error.tsx`) catch it and report it with
@@ -237,8 +237,10 @@ Status values:
   its exceptions are dropped while suppressed.
 - **Accepted:** not yet. **Waiting on** a single automatic reload in those
   boundaries. Don't suppress it before that ships: until then each event is
-  someone stuck on the error page. Before suppressing, confirm that a tab
-  whose reload fails reports that second event.
+  someone stuck on the error page. `suppressed` drops every `ChunkLoadError`,
+  including a second one from a tab whose reload failed, so choose it only
+  once a failed reload is reported as a separate event (a different exception
+  type or message, so it lands in another issue).
 - **Applied:** not yet.
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
   week and look for events that aren't within about a day of a map deploy (a
