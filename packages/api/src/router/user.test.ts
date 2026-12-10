@@ -2338,6 +2338,130 @@ describe("User Router", () => {
     });
   });
 
+  describe("crupdate database faults", () => {
+    // A Drizzle-shaped failure wrapping a Postgres check violation. Its
+    // message, params and the driver's `detail` all carry a profile value.
+    const PHONE = "555-0142";
+    const dbFault = () =>
+      Object.assign(
+        new Error(
+          `Failed query: insert into "users" ("phone") values ($1)\nparams: ${PHONE}`,
+          {
+            cause: Object.assign(new Error("check constraint violated"), {
+              name: "PostgresError",
+              code: "23514",
+              constraint_name: "users_phone_check",
+              table_name: "users",
+              detail: `Failing row contains (42, ${PHONE}).`,
+            }),
+          },
+        ),
+        { params: [PHONE] },
+      );
+
+    const signInAsNationAdmin = async () => {
+      const nation = await getOrCreateF3NationOrg();
+      const roles = [
+        {
+          orgId: nation.id,
+          orgName: "F3 Nation",
+          roleName: "admin" as const,
+        },
+      ];
+      await mockAuthWithSession({
+        id: 1,
+        email: "admin@example.com",
+        user: { id: "1", email: "admin@example.com", name: "Admin", roles },
+        roles,
+        expires: new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString(),
+      });
+      return nation;
+    };
+
+    const newUserInput = (orgId: number) => ({
+      email: `db-fault-${uniqueId()}@example.com`,
+      f3Name: "DbFault",
+      phone: PHONE,
+      roles: [{ orgId, roleName: "editor" as const }],
+    });
+
+    // Only the event and `{ userId, code }` reach the log: no error argument,
+    // so neither the query's params, its message, the driver's detail, nor
+    // the schema names on the error can.
+    const expectLoggedWithoutError = (event: string) => {
+      const calls = logError.mock.calls.filter(([name]) => name === event);
+      expect(calls).toEqual([
+        [
+          event,
+          {
+            userId: undefined,
+            code: "23514",
+          },
+        ],
+      ]);
+      expect(JSON.stringify(calls)).not.toContain(PHONE);
+    };
+
+    // ctx.db is the lazy `db` proxy, which forwards every access to the
+    // instance cached on globalThis.db outside production.
+    const realDb = () => {
+      const instance = globalThis.db;
+      if (!instance) throw new Error("db instance not initialised");
+      return instance;
+    };
+
+    it("logs only the id and SQLSTATE when the user insert fails", async () => {
+      const nation = await signInAsNationAdmin();
+      const instance = realDb();
+      const originalTransaction = instance.transaction.bind(instance);
+      const transactionSpy = vi
+        .spyOn(instance, "transaction")
+        .mockImplementationOnce((callback, config) =>
+          originalTransaction((tx) => {
+            // The users insert is the first insert in a new user's
+            // transaction.
+            vi.spyOn(tx, "insert").mockImplementationOnce(() => {
+              throw dbFault();
+            });
+            return callback(tx);
+          }, config),
+        );
+
+      try {
+        const error: unknown = await createTestClient()
+          .user.crupdate(newUserInput(nation.id))
+          .catch((e: unknown) => e);
+        expect(error).toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Unable to save user",
+        });
+        expectLoggedWithoutError("api.user.insert_failed");
+      } finally {
+        transactionSpy.mockRestore();
+      }
+    });
+
+    it("logs only the id and SQLSTATE when the transaction fails", async () => {
+      const nation = await signInAsNationAdmin();
+      const transactionSpy = vi
+        .spyOn(realDb(), "transaction")
+        .mockRejectedValueOnce(dbFault());
+
+      try {
+        const error: unknown = await createTestClient()
+          .user.crupdate(newUserInput(nation.id))
+          .catch((e: unknown) => e);
+        expect(error).toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Unable to save user",
+        });
+        expectLoggedWithoutError("api.user.crupdate_tx_failed");
+      } finally {
+        transactionSpy.mockRestore();
+      }
+    });
+  });
+
   describe("crupdate response PII", () => {
     const piiFields = [
       "email",

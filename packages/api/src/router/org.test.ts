@@ -665,6 +665,33 @@ describe("Org Router", () => {
 
       expect(result.org).toBeNull();
     });
+
+    it("returns the last annual review date to an anonymous caller from byId and all", async () => {
+      const tree = createOrgTree();
+      const nation = await getOrCreateF3NationOrg();
+      const region = await tree.create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      createdOrgIds.push(region.id);
+      await db
+        .update(schema.orgs)
+        .set({ lastAnnualReview: "2025-01-01" })
+        .where(eq(schema.orgs.id, region.id));
+      await mockAuthWithSession(null);
+      const client = createTestClient();
+
+      const byId = await client.org.byId({ id: region.id });
+      const all = await client.org.all({
+        orgTypes: ["region"],
+        searchTerm: region.name,
+      });
+
+      expect(byId.org?.lastAnnualReview).toBe("2025-01-01");
+      expect(all.orgs.find((org) => org.id === region.id)).toMatchObject({
+        lastAnnualReview: "2025-01-01",
+      });
+    });
   });
 
   describe("crupdate", () => {

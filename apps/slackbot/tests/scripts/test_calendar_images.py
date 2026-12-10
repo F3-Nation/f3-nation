@@ -1852,3 +1852,82 @@ def test_ao_group_label_uses_saved_description(calendar_generation, description,
     assert len(exports) == 1
     table = exports[0][1]
     assert table["AO\nLocation"].iloc[0] == expected_label
+
+
+def test_special_event_names_are_shown_as_typed_not_as_slack_markup(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    event = SimpleNamespace(
+        name="<!channel> Convergence",
+        start_date=today,
+        start_time="0600",
+        org=SimpleNamespace(name="<https://example.com|Home> AO"),
+        preblast_ts=None,
+    )
+
+    text = calendar_images.create_special_events_text([event], {"org_id": 1})
+
+    assert (
+        text
+        == "1. *&lt;!channel&gt; Convergence* - Wednesday, September 30 - 0600 @ &lt;https://example.com|Home&gt; AO\n"
+    )
+
+
+def test_a_workspace_without_a_region_lists_no_special_events(monkeypatch):
+    lookup = MagicMock(return_value=[SimpleNamespace(name="Nation Convergence")])
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lookup)
+
+    assert calendar_images.special_events_text({"org_id": None}) == ""
+    lookup.assert_not_called()
+
+
+def test_an_untimed_special_event_is_listed_after_the_timed_ones_that_day(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    org = SimpleNamespace(name="Synthetic AO")
+    untimed = SimpleNamespace(name="Untimed", start_date=today, start_time=None, org=org, preblast_ts=None)
+    blank = SimpleNamespace(name="Blank", start_date=today, start_time="", org=org, preblast_ts=None)
+    timed = SimpleNamespace(name="Timed", start_date=today, start_time="0600", org=org, preblast_ts=None)
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lambda **kwargs: [untimed, blank, timed])
+
+    lines = calendar_images.special_events_text({"org_id": 1}).splitlines()
+
+    assert [line.split("*")[1] for line in lines] == ["Timed", "Untimed", "Blank"]
+    assert lines[1] == "2. *Untimed* - Wednesday, September 30 - TBD @ Synthetic AO"
+    assert lines[2] == "3. *Blank* - Wednesday, September 30 - TBD @ Synthetic AO"
+
+
+def test_a_long_special_events_list_is_posted_in_sections_slack_accepts(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    org = SimpleNamespace(name="Synthetic AO")
+    # Escaping turns each `&` into five characters, so ten long names outgrow one section.
+    events = [
+        SimpleNamespace(name="&" * 300, start_date=today, start_time=f"06{i:02d}", org=org, preblast_ts=None)
+        for i in range(10)
+    ]
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lambda **kwargs: events)
+
+    blocks = [block.to_dict() for block in calendar_images.create_special_events_blocks({"org_id": 1})]
+
+    sections = [block["text"]["text"] for block in blocks[1:]]
+    assert blocks[0]["type"] == "header"
+    assert len(sections) > 1
+    assert all(len(text) <= 3000 for text in sections)
+    assert "".join(sections) == calendar_images.special_events_text({"org_id": 1})
+
+
+def test_one_very_long_special_event_still_fits_a_section(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    # Escaping turns each `&` into five characters.
+    event = SimpleNamespace(
+        name="&" * 600, start_date=today, start_time="0600", org=SimpleNamespace(name="&" * 600), preblast_ts=None
+    )
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lambda **kwargs: [event])
+
+    blocks = [block.to_dict() for block in calendar_images.create_special_events_blocks({"org_id": 1})]
+
+    assert [len(block["text"]["text"]) <= 3000 for block in blocks[1:]] == [True]
+    # A shortened name ends on a whole escape sequence and says it was cut.
+    assert "&amp;…*" in blocks[1]["text"]["text"]

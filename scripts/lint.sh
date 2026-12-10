@@ -32,10 +32,14 @@ wait_check_runs_status=0
 release_gc_deploy_status=0
 release_steps_section_status=0
 pr_watch_status=0
+review_watch_status=0
+infra_scripts_status=0
+preview_db_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
 node scripts/check-vitest-thresholds.mjs || vitest_thresholds_status=$?
+bash scripts/check-vitest-thresholds.test.sh || vitest_thresholds_status=$?
 node scripts/check-security-headers-coverage.mjs || security_headers_status=$?
 bash scripts/check-security-headers-coverage.test.sh || security_headers_status=$?
 node scripts/check-eslint-suppressions.mjs || eslint_suppressions_status=$?
@@ -55,6 +59,7 @@ bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_statu
 bash .agents/skills/release/scripts/check-filed-plans.test.sh || filed_plans_status=$?
 bash .agents/skills/release/scripts/find-release-pr.test.sh || find_release_pr_status=$?
 bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
+bash .agents/skills/review-pr/scripts/review-watch.test.sh || review_watch_status=$?
 bash scripts/lint-fix.test.sh || lint_fix_status=$?
 bash scripts/local-ports.test.sh || local_ports_status=$?
 node scripts/check-review-links.mjs || review_links_status=$?
@@ -68,6 +73,15 @@ bash scripts/check-dockerfile-global-installs.test.sh || dockerfile_installs_sta
 bash scripts/wait-for-check-runs.test.sh || wait_check_runs_status=$?
 bash scripts/deploy-analytics-release-gc.test.sh || release_gc_deploy_status=$?
 bash scripts/release-steps-section.test.sh || release_steps_section_status=$?
+bash infra/scripts/check.test.sh || infra_scripts_status=$?
+bash infra/scripts/release-apply.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-plan.test.sh || infra_scripts_status=$?
+bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
+bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
+bash .github/preview/build-preview-db.test.sh || preview_db_status=$?
+bash .github/preview/trim-snapshot.test.sh || preview_db_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -133,6 +147,10 @@ if [ "$pr_watch_status" -ne 0 ]; then
   exit "$pr_watch_status"
 fi
 
+if [ "$review_watch_status" -ne 0 ]; then
+  exit "$review_watch_status"
+fi
+
 if [ "$lint_fix_status" -ne 0 ]; then
   exit "$lint_fix_status"
 fi
@@ -171,6 +189,14 @@ fi
 
 if [ "$release_steps_section_status" -ne 0 ]; then
   exit "$release_steps_section_status"
+fi
+
+if [ "$infra_scripts_status" -ne 0 ]; then
+  exit "$infra_scripts_status"
+fi
+
+if [ "$preview_db_status" -ne 0 ]; then
+  exit "$preview_db_status"
 fi
 
 if [ "$github_scripts_status" -ne 0 ]; then

@@ -9,6 +9,8 @@
  * truncate and the restore are one transaction: a bad URL, a damaged archive,
  * a schema mismatch or a failing restore all leave the database as it was.
  */
+import { createHash } from "node:crypto";
+import { createReadStream, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm/sql";
 import pgConnectionString from "pg-connection-string";
 import { z } from "zod";
@@ -23,6 +25,34 @@ import { DISPOSABLE_MARKER, DISPOSABLE_REMEDY } from "./migrate-guards";
 
 export const SNAPSHOT_URL =
   "https://storage.googleapis.com/f3-public-images/dev-snapshots/f3-dev-snapshot.tar";
+
+/** sha256 of the published tar. A download that does not match is not unpacked. */
+export function pinnedSnapshotSha256(): string {
+  const raw =
+    readFileSync(new URL("./f3-dev-snapshot.sha256", import.meta.url), "utf8")
+      .trim()
+      .split(/\s+/)[0] ?? "";
+  if (!/^[a-f0-9]{64}$/.test(raw)) {
+    throw new Error("The pinned snapshot sha256 is not 64 hex characters.");
+  }
+  return raw;
+}
+
+/** Hex sha256 of a file. The loader checks a download against the pin before unpacking it. */
+export function sha256File(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  return new Promise((resolve, reject) => {
+    createReadStream(file)
+      .on("data", (chunk: Buffer) => {
+        hash.update(chunk);
+      })
+      .on("end", () => {
+        resolve(hash.digest("hex"));
+      })
+      .on("error", reject);
+  });
+}
+
 const CONTAINER = LOCAL_PG_CONTAINER;
 const PG_USER = "f3local";
 export const PG_DB = "f3nation";
@@ -424,6 +454,8 @@ export interface LoadDeps {
   rmTmp: (dir: string) => Promise<void>;
   fetchToFile: (url: URL, dest: string) => Promise<void>;
   copyFile: (src: string, dest: string) => Promise<void>;
+  /** Hex sha256 of a file. Used to pin the downloaded snapshot before unpack. */
+  sha256File: (path: string) => Promise<string>;
   readText: (path: string) => Promise<string>;
   tar: (args: string[]) => Promise<ProcResult>;
   docker: (args: string[], stdinFile?: string) => Promise<ProcResult>;
@@ -512,6 +544,15 @@ async function acquire(
       path: url.pathname,
     });
     await deps.fetchToFile(url, tarPath);
+  }
+  if (!args.file) {
+    const actual = await deps.sha256File(tarPath);
+    const expected = pinnedSnapshotSha256();
+    if (actual !== expected) {
+      throw new Error(
+        `Refusing to unpack the snapshot: sha256 ${actual} does not match the pinned ${expected}. The publish overwrites one object, so update packages/db/src/f3-dev-snapshot.sha256 in the same change. The steps are "Publishing a snapshot" in docs/STAGING_REFRESH.md.`,
+      );
+    }
   }
   const listing = await deps.tar(["-tvf", tarPath]);
   if (listing.code !== 0) {

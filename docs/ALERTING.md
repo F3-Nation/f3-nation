@@ -13,9 +13,10 @@ browser errors are not.
 2. Open the issue from the alert's **View Issue** button and decide:
    - **Real and new:** open a GitHub issue (or fix it) and link it in the thread.
    - **Already known:** link the existing issue in the thread.
-   - **Noise:** say why in the thread, then change PostHog so it stops (for
-     example, a suppression rule for an error we can't fix) or raise the
-     threshold, as described below.
+   - **Noise:** say why in the thread. Accepting it means an entry in
+     [`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md), approved in a PR, before any
+     suppression rule or suppressed status is applied. Raising a spike
+     threshold is described below.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
 
@@ -70,7 +71,10 @@ project. Reopened and new-issue alerts filter on `environment = prod`.
 filterable on exception properties such as `environment` (at most it carries
 one sample exception's), and a filter there could drop real spikes. In practice non-production environments almost never cross the
 threshold, because previews and staging see little traffic. If that changes,
-add a PostHog suppression rule that drops `environment = branch` exceptions.
+don't add a suppression rule for `environment = branch`: those rules match
+only exception type and message, so they can't select an environment. Noise
+that is accepted anyway is recorded in
+[`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md).
 
 ### Why not every new issue
 
@@ -90,10 +94,34 @@ it hit the limit.
 
 ## Changing the settings
 
-You need a PostHog **personal API key** with access to F3 Monorepo (Settings →
-Personal API keys; scopes: error tracking, hog functions, integrations,
-project and query, with write access to error tracking and hog functions).
-Export it as `POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
+Merging a change to
+[`scripts/posthog/alerts.config.json`](../scripts/posthog/alerts.config.json) or
+[`scripts/posthog/alerts.mjs`](../scripts/posthog/alerts.mjs) into `main` applies
+the config.
+[`.github/workflows/posthog-alerts.yml`](../.github/workflows/posthog-alerts.yml)
+runs `plan`, then `apply`, on that push. A run skips `plan` and `apply` only
+when `main` has a newer `alerts.config.json` or `alerts.mjs` than that
+commit, and the log carries a warning saying which file changed. This also
+happens when two alert changes merge close together: the earlier change's
+run is skipped and the later one applies. The same check runs
+again immediately before `apply` writes, so a newer alert file that lands
+during `plan` is not overwritten. If `main` moved for another reason, the run
+still applies, so an unrelated merge cannot leave the config unapplied. A change to the workflow file itself does not match the path
+filter; after one of those merges, run the workflow once with `workflow_dispatch`
+on `main`. Once a day the same workflow runs
+`plan --check` on its own concurrency group. When PostHog no longer matches
+the file, the run fails and opens or updates a GitHub issue
+(`PostHog alerts: live settings differ from scripts/posthog/`). A later clean
+run closes that issue.
+
+Running `apply` by hand is for emergencies only. It writes the config to
+production PostHog, so follow it with a PR the same day. Before a PR, run
+`backtest`, `plan`, and `plan --check`. `plan` shows what would change and
+writes nothing. You need a PostHog **personal API key** with
+access to F3 Monorepo (Settings → Personal API keys; scopes: error tracking,
+hog functions, integrations, project and query, with write access to error
+tracking and hog functions). Export it as `POSTHOG_CLI_API_KEY`, the variable
+`posthog-cli` also uses.
 
 ```bash
 # How often a setting would have alerted over the last 30 days. Flags try
@@ -101,14 +129,20 @@ Export it as `POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
 node scripts/posthog/alerts.mjs backtest --threshold 15 --multiplier 5 --snooze 60
 node scripts/posthog/alerts.mjs backtest --days 14
 
-# Edit scripts/posthog/alerts.config.json, then:
-node scripts/posthog/alerts.mjs plan    # shows what would change; changes nothing
-node scripts/posthog/alerts.mjs apply   # writes it to PostHog
-node scripts/posthog/alerts.mjs test    # posts a sample spiking alert to the channel
+# Edit scripts/posthog/alerts.config.json, then check before the PR.
+# `plan` and `plan --check` write nothing. That is the pre-PR check.
+node scripts/posthog/alerts.mjs plan          # shows what would change; changes nothing
+node scripts/posthog/alerts.mjs plan --check  # exits 2 when PostHog differs
+
+# Emergency only. This writes the config to production PostHog.
+# Follow it with a PR the same day. Merging to main is how a change
+# normally goes live.
+node scripts/posthog/alerts.mjs apply
+node scripts/posthog/alerts.mjs test          # posts a sample spiking alert to the channel
 ```
 
 Commit the config change in a PR with the backtest output, so the reason for
-the new value is recorded.
+the new value is recorded. The workflow never runs `test` or `backtest`.
 
 The backtest imitates PostHog's spike detector from exception history. It
 groups events by when they happened, while PostHog groups them by when they

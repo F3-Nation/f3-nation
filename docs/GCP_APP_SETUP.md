@@ -4,6 +4,8 @@ Run these steps once when wiring a new (or migrated) app into the GCP Cloud Run 
 
 The Workload Identity pool (`github-actions`) and provider (`github`) live in the shared **`f3-github`** GCP project and are reused by every app. You **do not** re-create them — only create new service accounts and bind them.
 
+An app with stacks under `apps/<app>/infra/` is set up and changed only through them: they declare everything this walkthrough creates in the app's projects, and its releases apply them. Build a new app's stacks on [`infra/modules/cloud-run-app`](../infra/modules/cloud-run-app/main.tf) as [`infra/AGENTS.md`](../infra/AGENTS.md) describes.
+
 ---
 
 ## 1. Set Your Variables
@@ -12,21 +14,21 @@ Fill these in and paste the whole block into your terminal. Every subsequent com
 
 ```bash
 # ── App identity ─────────────────────────────────────────────────────────────
-APP_NAME="me"                            # short identifier: me | map | api | auth | admin
-CLOUDRUN_SERVICE="f3-me"                 # Cloud Run service name (usually f3-$APP_NAME)
+APP_NAME="myapp"                         # short identifier: me | map | api | auth | admin
+CLOUDRUN_SERVICE="f3-myapp"              # Cloud Run service name (usually f3-$APP_NAME)
 GCP_REGION="us-central1"                 # GCP region for Cloud Run and Artifact Registry
 
 # ── GCP projects ─────────────────────────────────────────────────────────────
-GCP_STAGING_PROJECT="f3-me-app-staging"  # staging GCP project ID
-GCP_PROD_PROJECT="f3-me-app"             # production GCP project ID
+GCP_STAGING_PROJECT="f3-myapp-staging"   # staging GCP project ID
+GCP_PROD_PROJECT="f3-myapp"              # production GCP project ID
 
 # ── Custom domains ───────────────────────────────────────────────────────────
-STAGING_DOMAIN="staging.me.f3nation.com"
-PROD_DOMAIN="me.f3nation.com"
+STAGING_DOMAIN="staging.myapp.f3nation.com"
+PROD_DOMAIN="myapp.f3nation.com"
 
 # ── GitHub environments ───────────────────────────────────────────────────────
-GH_STAGING_ENV="${APP_NAME}-staging"     # e.g. me-staging
-GH_PROD_ENV="${APP_NAME}-production"     # e.g. me-production
+GH_STAGING_ENV="${APP_NAME}-staging"     # e.g. myapp-staging
+GH_PROD_ENV="${APP_NAME}-production"     # e.g. myapp-production
 
 # ── Derived — do not edit ────────────────────────────────────────────────────
 WIF_PROJECT="f3-github"
@@ -451,6 +453,8 @@ gh variable set WIF_SA       --env "$GH_STAGING_ENV" --repo "$GH_REPO" --body "$
 gh variable set WIF_SA       --env "$GH_PROD_ENV" --repo "$GH_REPO" --body "$PROD_SA"
 ```
 
+An app with stacks also sets `TOFU_APPLY_SA` on each environment, to the account its release applies that environment's stack as (see [`infra/AGENTS.md`](../infra/AGENTS.md)).
+
 ---
 
 ## 8. Push App Secrets to Cloud Run
@@ -499,7 +503,7 @@ In the Firebase Console for each project → **App Hosting** → select the back
 - [ ] Prod SA created, IAM roles granted (including cross-project AR read on staging), WIF binding to the production environment added
 - [ ] Cloud SQL IAM granted to deploy/runtime SAs if the app uses Cloud SQL
 - [ ] Storage bucket IAM granted to runtime SAs if the app uses Cloud Storage buckets or volume mounts (folder-scoped for public image uploads)
-- [ ] GitHub environment setup complete: staging limited to `main` and release tags, prod reviewer set, `WIF_SA` set on each environment
+- [ ] GitHub environment setup complete: staging limited to `main` and release tags, prod reviewer set, `WIF_SA` (and, for an app with stacks, `TOFU_APPLY_SA`) set on each environment
 - [ ] Cloud Run env vars pushed for staging and prod
 - [ ] Custom domains mapped and DNS updated
 - [ ] Firebase App Hosting disconnected (if applicable)

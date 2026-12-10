@@ -10,6 +10,9 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "@acme/ui/toast";
+import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
+
 import AdminLocationsModal from "~/app/_components/modal/admin-locations-modal";
 import type * as ModalStore from "~/utils/store/modal";
 
@@ -190,5 +193,94 @@ describe("AdminLocationsModal", () => {
         expect.anything(),
       ),
     );
+  });
+
+  describe("Last Annual Review", () => {
+    const reviewInput = () =>
+      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+    const mockLocationReview = (lastAnnualReview: string | null) =>
+      mocks.byId.mockResolvedValue({
+        location: {
+          id: 9,
+          locationName: "The Park",
+          regionId: 5,
+          latitude: 35,
+          longitude: -80,
+          addressCountry: "US",
+          isActive: true,
+          lastAnnualReview,
+        },
+      });
+    const loadLocation = async () => {
+      mount(9);
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText<HTMLSelectElement>("Select a country").value,
+        ).toBe("US"),
+      );
+    };
+    const save = () =>
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    it("shows the stored date and saves a new one", async () => {
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+      expect(reviewInput().value).toBe("2025-01-01");
+
+      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
+      save();
+
+      await waitFor(() =>
+        expect(mocks.save).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 9, lastAnnualReview: "2026-06-01" }),
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("leaves an untouched stored date out of the save", async () => {
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "The Park North" },
+      });
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]?.[0];
+      expect(sent).toMatchObject({ id: 9, name: "The Park North" });
+      expect(sent).not.toHaveProperty("lastAnnualReview");
+    });
+
+    it("refuses to save an emptied stored date", async () => {
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+
+      fireEvent.change(reviewInput(), { target: { value: "" } });
+      save();
+
+      expect(
+        await screen.findByText(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE),
+      ).toBeTruthy();
+      expect(toast.error).toHaveBeenCalledWith(
+        LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+      );
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
+    it("saves a never-reviewed location without a date", async () => {
+      mockLocationReview(null);
+      await loadLocation();
+      expect(reviewInput().value).toBe("");
+
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+        id: 9,
+        lastAnnualReview: undefined,
+      });
+    });
   });
 });

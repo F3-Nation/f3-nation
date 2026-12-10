@@ -10,11 +10,21 @@ const ADMIN_URL_BY_CHANNEL: Partial<
 };
 
 /**
+ * Channels where a missing admin URL is not worth an error report: local dev
+ * and CI, where the URL is optional, and per-PR previews (`branch`), which
+ * deploy no admin app. `logError` is bridged to PostHog, so an error here would
+ * file an exception on every preview E2E run.
+ */
+const CHANNELS_WITHOUT_ADMIN: ReadonlySet<typeof env.NEXT_PUBLIC_CHANNEL> =
+  new Set(["local", "ci", "branch"]);
+
+/**
  * Absolute URL of the admin app's requests page, for links in emails.
  *
  * Prefers `NEXT_PUBLIC_ADMIN_URL`, then falls back to the known admin host for
  * the deployment channel. A relative link is useless in an email, so when no
- * absolute URL can be built this logs an error and returns the bare path.
+ * absolute URL can be built this returns the bare path and logs an error, or
+ * only a warning when no admin URL is configured on local, CI, or preview.
  */
 export const getAdminRequestsUrl = (): string => {
   const channel = env.NEXT_PUBLIC_CHANNEL;
@@ -33,7 +43,11 @@ export const getAdminRequestsUrl = (): string => {
 
   const baseUrl = isAbsolute ? configured : ADMIN_URL_BY_CHANNEL[channel];
   if (!baseUrl) {
-    logError("api.admin_url.unresolved", { channel });
+    if (CHANNELS_WITHOUT_ADMIN.has(channel)) {
+      logWarn("api.admin_url.unresolved", { channel });
+    } else {
+      logError("api.admin_url.unresolved", { channel });
+    }
   }
 
   return `${baseUrl ?? ""}/requests`;
