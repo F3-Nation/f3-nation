@@ -206,52 +206,71 @@ if isinstance(error, dict):
         print("fail")
     sys.exit(0)
 name = doc.get("name") or ""
+# Success needs a finished operation that carries its result. A body that is
+# empty, or done without a response, does not show the project was added.
+if doc.get("done") is True:
+    print("ok" if isinstance(doc.get("response"), dict) else "fail")
+    sys.exit(0)
 # proto3 omits done when it is false. Poll until the field is explicitly true.
 # The name is written into the curl config next to the bearer token, so it
 # has to be an operation resource and nothing else.
-if doc.get("done") is not True and name:
-    if re.fullmatch(r"(locations/global/)?operations/[A-Za-z0-9._-]+", name):
-        print("poll " + name)
-    else:
-        print("fail")
+if name and re.fullmatch(r"(locations/global/)?operations/[A-Za-z0-9._-]+", name):
+    print("poll " + name)
 else:
-    print("ok")
+    print("fail")
 PY
 }
 
 # Writes the response body to last_body_file and the status to last_http_code.
-# The access token is passed to curl through a mode-600 config file and removed
-# before this function returns. It is never printed.
+# The access token reaches curl on stdin as a config line, so it is never on
+# argv, never in a file, and never printed. Shell tracing is paused while the
+# token is in a variable, so bash -x does not echo it either.
 monitoring_request() {
+  local restore_xtrace=0 rc=0
+  case "$-" in
+    *x*)
+      restore_xtrace=1
+      set +x
+      ;;
+  esac
+  monitoring_request_untraced "$@" || rc=$?
+  if [ "$restore_xtrace" -eq 1 ]; then
+    set -x
+  fi
+  return "$rc"
+}
+
+monitoring_request_untraced() {
   local method="$1" url="$2" data_file="${3:-}"
-  local token cfg http_code
+  local token http_code
   last_body_file="$(mktemp "${tmp_dir}/body.XXXXXX")"
-  cfg="$(mktemp "${tmp_dir}/curl.XXXXXX")"
   token="$(gcloud auth print-access-token | tr -d '\n\r')" || token=""
   if [ -z "$token" ]; then
-    rm -f "$cfg"
     echo "setup-prod-alerts: could not get a gcloud access token." >&2
     return 1
   fi
-  {
-    printf '%s\n' "silent" "show-error" 'proto = "=https"' "max-time = 60"
-    printf 'output = "%s"\n' "$last_body_file"
-    printf '%s\n' 'write-out = "%{http_code}"'
-    printf 'request = "%s"\n' "$method"
-    printf 'header = "Authorization: Bearer %s"\n' "$token"
-    printf '%s\n' 'header = "Content-Type: application/json"'
-    if [ -n "$data_file" ]; then
-      printf 'data-binary = "@%s"\n' "$data_file"
-    fi
-    printf 'url = "%s"\n' "$url"
-  } >"$cfg"
-  chmod 600 "$cfg"
-  unset token
-  http_code="$(curl --config "$cfg")" || {
-    rm -f "$cfg"
+  # -q has to come first: it stops curl reading the operator's ~/.curlrc,
+  # where an option such as fail would turn a 409 into an error. The file
+  # paths are arguments, not config values, so curl's config quoting never
+  # applies to TMPDIR.
+  set -- -q --config - --output "$last_body_file"
+  if [ -n "$data_file" ]; then
+    set -- "$@" --data-binary "@${data_file}"
+  fi
+  http_code="$(
+    {
+      printf '%s\n' "silent" "show-error" 'proto = "=https"' "max-time = 60"
+      printf '%s\n' 'write-out = "%{http_code}"'
+      printf 'request = "%s"\n' "$method"
+      printf 'header = "Authorization: Bearer %s"\n' "$token"
+      printf '%s\n' 'header = "Content-Type: application/json"'
+      printf 'url = "%s"\n' "$url"
+    } | curl "$@"
+  )" || {
+    unset token
     return 1
   }
-  rm -f "$cfg"
+  unset token
   last_http_code="$http_code"
 }
 
@@ -260,6 +279,11 @@ wait_operation() {
   while [ "$attempt" -lt 6 ]; do
     monitoring_request GET "https://monitoring.googleapis.com/v1/${name}" "" \
       || die "Could not read the metrics-scope operation."
+    if [ "$last_http_code" != "200" ]; then
+      echo "Reading the metrics-scope operation failed with HTTP ${last_http_code}." >&2
+      scrub <"$last_body_file" >&2
+      return 1
+    fi
     result="$(classify_body "$last_body_file")"
     case "$result" in
       ok) return 0 ;;
@@ -479,7 +503,9 @@ main() {
   fi
 }
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# An empty CDPATH keeps cd from printing the directory it found, which would end up
+# in script_dir.
+script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"

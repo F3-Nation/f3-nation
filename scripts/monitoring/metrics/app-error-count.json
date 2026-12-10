@@ -20,7 +20,7 @@
     ]
   },
   "labelExtractors": {
-    "event": "REGEXP_EXTRACT(jsonPayload.event, \"^([a-z0-9_]+(?:\\.[a-z0-9_]+)+)$\")",
-    "message_event": "REGEXP_EXTRACT(jsonPayload.message, \"^([a-z0-9_]+(?:\\.[a-z0-9_]+)+)\")"
+    "event": "REGEXP_EXTRACT(jsonPayload.event, \"^([a-z0-9_]+(?:[.][a-z0-9_]+)+)$\")",
+    "message_event": "REGEXP_EXTRACT(jsonPayload.message, \"^([a-z0-9_]+(?:[.][a-z0-9_]+)+)\")"
   }
 }

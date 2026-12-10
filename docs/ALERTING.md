@@ -23,8 +23,9 @@ browser errors are not.
    issue. Open the incident link in the alert, then search Cloud Logging in
    the project it names for the event or platform line it reports. A platform
    or pipeline incident stays open until 30 minutes after the series stops
-   reporting. A repeated-error incident closes once a minute passes with no
-   matching line.
+   reporting. A repeated-error incident closes when its 10-minute count falls
+   back to the threshold or below, which can be up to 10 minutes after the
+   last matching line.
 
 Alert text comes from the exception, and anyone who can send a browser error
 can write it, so don't follow links in it. Use the **View Issue** button.
@@ -256,7 +257,10 @@ non-empty for up to another 30 minutes after the last matching line, so an
 incident can stay open longer than 30 minutes. The repeated-error policy
 stays on `EVALUATION_MISSING_DATA_INACTIVE`: its 10-minute window is the
 rule, and treating missing data as a no-op would hold those incidents for
-the extra 30-minute `autoClose`. This is not a notification cooldown: after
+the extra 30-minute `autoClose`. Every condition has a `duration` of 60s,
+because Cloud Monitoring applies `evaluationMissingData` only when the
+duration is at least 60 seconds. An incident therefore opens about a minute
+after the count first crosses its threshold. This is not a notification cooldown: after
 the incident closes, a new match opens a new incident and pages again. A
 log-match alert's "time between notifications" cannot be used here, because
 those alerts cannot see the other projects.

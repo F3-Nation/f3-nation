@@ -35,7 +35,7 @@
         ],
         "comparison": "COMPARISON_GT",
         "thresholdValue": 29,
-        "duration": "0s",
+        "duration": "60s",
         "trigger": {
           "count": 1
         },
@@ -61,7 +61,7 @@
         ],
         "comparison": "COMPARISON_GT",
         "thresholdValue": 29,
-        "duration": "0s",
+        "duration": "60s",
         "trigger": {
           "count": 1
         },
@@ -87,7 +87,7 @@
         ],
         "comparison": "COMPARISON_GT",
         "thresholdValue": 4,
-        "duration": "0s",
+        "duration": "60s",
         "trigger": {
           "count": 1
         },
@@ -113,7 +113,7 @@
         ],
         "comparison": "COMPARISON_GT",
         "thresholdValue": 4,
-        "duration": "0s",
+        "duration": "60s",
         "trigger": {
           "count": 1
         },

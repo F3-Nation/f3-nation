@@ -3,7 +3,7 @@
 # Run directly: bash scripts/monitoring/setup-prod-alerts.test.sh
 set -uo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 script="${script_dir}/setup-prod-alerts.sh"
 # shellcheck source=scripts/monitoring/setup-prod-alerts.sh
 . "$script"
@@ -98,6 +98,31 @@ modes = {
 }
 if modes != {"EVALUATION_MISSING_DATA_INACTIVE"}:
     errors.append("repeated-app-error missing-data mode is %s" % modes)
+pairs = set()
+for condition in repeated["conditions"]:
+    filt = condition["conditionThreshold"]["filter"]
+    if 'project_id="f3-slackbot"' in filt:
+        scope = "slackbot"
+    elif 'project_id!="f3-slackbot"' in filt:
+        scope = "other"
+    else:
+        continue
+    kinds = [
+        kind
+        for kind in ("cloud_run_revision", "cloud_run_job")
+        if 'resource.type="%s"' % kind in filt
+    ]
+    if len(kinds) != 1:
+        errors.append("%s pins resource types %s" % (condition["displayName"], kinds))
+        continue
+    pairs.add((scope, kinds[0]))
+want_pairs = {
+    (scope, kind)
+    for scope in ("slackbot", "other")
+    for kind in ("cloud_run_revision", "cloud_run_job")
+}
+if pairs != want_pairs:
+    errors.append("repeated conditions cover %s, not %s" % (sorted(pairs), sorted(want_pairs)))
 comparisons = [
     condition["conditionThreshold"]["comparison"] for condition in repeated["conditions"]
 ]
@@ -130,8 +155,10 @@ def extractor_pattern(expr):
     return match.group(1)
 
 
-event_pattern = "[a-z0-9_]+(?:\\.[a-z0-9_]+)+"
+event_pattern = "[a-z0-9_]+(?:[.][a-z0-9_]+)+"
 for key in ("event", "message_event"):
+    if "\\" in metric["labelExtractors"][key]:
+        errors.append("%s extractor has a backslash escape the Logging parser can reject" % key)
     pattern = extractor_pattern(metric["labelExtractors"][key])
     if pattern is None:
         continue
@@ -144,6 +171,14 @@ for key in ("event", "message_event"):
     if event_pattern not in pattern:
         errors.append("%s regex is not the one-group digit pattern" % key)
 platform = json.loads((root / "metrics" / "cloudrun-platform-failure-count.json").read_text())
+for phrase in (
+    "The user provided container failed to start",
+    "Application exec likely failed",
+    "The instance was not started",
+    "the instance could not start successfully",
+):
+    if '"%s"' % phrase not in platform["filter"]:
+        errors.append("platform filter missing startup phrase: %s" % phrase)
 if "Memory limit of" not in platform["filter"]:
     errors.append("platform filter missing memory phrase")
 if 'Container called exit\\(([1-9][0-9]*)\\)' not in platform["filter"]:
@@ -167,6 +202,14 @@ for path in (root / "policies").glob("*.json"):
         errors.append("%s still uses COMPARISON_GE" % path.name)
     for condition in policy["conditions"]:
         threshold = condition["conditionThreshold"]
+        if "evaluationMissingData" in threshold:
+            duration = threshold.get("duration", "0s")
+            seconds = int(duration[:-1]) if re.fullmatch(r"[0-9]+s", duration) else -1
+            if seconds < 60:
+                errors.append(
+                    "%s %s sets evaluationMissingData with duration %s; it needs 60s or more"
+                    % (path.name, condition["displayName"], duration)
+                )
         for filt in re.findall(r'full_match\("([^"]*)"\)', threshold["filter"]):
             if "[a-z0-9_]+(?:\\.[a-z0-9_]+)+" not in filt:
                 errors.append("%s filter regex drops digits or captures twice" % path.name)
@@ -256,7 +299,15 @@ fi
 for arg in "$@"; do
   case "$arg" in
     --policy-from-file=*)
-      cp "${arg#--policy-from-file=}" "${STUB_DIR}/last-policy.json"
+      python3 - "${arg#--policy-from-file=}" "${STUB_DIR}" <<'PY' || exit 98
+import json, re, sys
+policy = json.load(open(sys.argv[1]))
+alert = (policy.get("userLabels") or {}).get("f3_alert") or ""
+if not re.fullmatch(r"[a-z_]+", alert):
+    sys.exit(1)
+with open("%s/policy-%s.json" % (sys.argv[2], alert), "w") as handle:
+    json.dump(policy, handle)
+PY
       ;;
   esac
 done
@@ -272,11 +323,26 @@ EOF
 
 cat >"${stub_bin}/curl" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"${STUB_DIR}/curl-argv.log"
+if [ "${1:-}" != "-q" ]; then
+  echo "curl-not-q-first" >>"${STUB_LOG}"
+fi
 config=""
+body_out=""
+data=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    -q) shift ;;
     --config)
       config="$2"
+      shift 2
+      ;;
+    --output)
+      body_out="$2"
+      shift 2
+      ;;
+    --data-binary)
+      data="${2#@}"
       shift 2
       ;;
     *)
@@ -285,24 +351,28 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-url="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$config")"
+if [ "$config" != "-" ]; then
+  echo "curl-config-not-stdin" >>"${STUB_LOG}"
+  exit 2
+fi
+config_text="$(cat)"
+url="$(printf '%s\n' "$config_text" | sed -n 's/^url = "\(.*\)"$/\1/p')"
 echo "curl $url" >>"${STUB_LOG}"
-if grep -q "Authorization: Bearer ya29.TESTTOKEN" "$config"; then
+if printf '%s\n' "$config_text" | grep -q "Authorization: Bearer ya29.TESTTOKEN"; then
   echo "auth-header-present" >>"${STUB_LOG}"
 fi
-data="$(sed -n 's/^data-binary = "@\(.*\)"$/\1/p' "$config")"
 if [ -n "$data" ]; then
   echo "data $(cat "$data")" >>"${STUB_LOG}"
 fi
-body_out="$(sed -n 's/^output = "\(.*\)"$/\1/p' "$config")"
+done_body='{"name":"operations/op0","done":true,"response":{"name":"locations/global/metricsScopes/f3data/projects/123"}}'
 code="${STUB_CURL_CODE:-200}"
 if printf '%s' "$url" | grep -q "/operations/"; then
   if [ -f "${STUB_DIR}/operation.json" ]; then
     cat "${STUB_DIR}/operation.json" >"$body_out"
   else
-    printf '%s' '{"done":true}' >"$body_out"
+    printf '%s' "$done_body" >"$body_out"
   fi
-  printf '%s' "200"
+  printf '%s' "${STUB_OP_CODE:-200}"
   exit 0
 fi
 if [ "$code" = "bad-name" ]; then
@@ -317,7 +387,7 @@ if [ "$code" = "poll" ]; then
   exit 0
 fi
 case "$code" in
-  200) printf '%s' '{"done":true}' >"$body_out" ;;
+  200) printf '%s' "$done_body" >"$body_out" ;;
   409) printf '%s' '{"error":{"code":409,"status":"ALREADY_EXISTS"}}' >"$body_out" ;;
   500) printf '%s' '{"error":{"message":"nope ya29.LEAKED"}}' >"$body_out" ;;
   *) printf '%s' '{}' >"$body_out" ;;
@@ -353,6 +423,8 @@ write_policies() {
 
 run_script() {
   : >"${work}/stub.log"
+  : >"${work}/curl-argv.log"
+  rm -f "${work}"/policy-*.json
   # env -i drops BASH_ENV, HOME, and any SDK bin a caller shell prepended.
   output="$(
     env -i \
@@ -368,7 +440,8 @@ run_script() {
       STUB_DRY_RUN="${STUB_DRY_RUN:-0}" \
       STUB_AUTH_STATUS="${STUB_AUTH_STATUS:-0}" \
       STUB_DESCRIBE_ERROR="${STUB_DESCRIBE_ERROR:-}" \
-      "$BASH" "$script" "$@" </dev/null 2>&1
+      STUB_OP_CODE="${STUB_OP_CODE:-200}" \
+      "$BASH" ${RUN_BASH_FLAGS:+"$RUN_BASH_FLAGS"} "$script" "$@" </dev/null 2>&1
   )"
   status="$?"
 }
@@ -431,9 +504,15 @@ omit_file="${work}/omit-done.json"
 printf '%s\n' '{"name":"operations/op1"}' >"$omit_file"
 omit_result="$(classify_body "$omit_file")"
 assert_eq "omitted done is polled" "poll operations/op1" "$omit_result"
+printf '%s\n' '{"name":"operations/op1","done":true,"response":{"name":"locations/global/metricsScopes/f3data/projects/1"}}' >"$omit_file"
+omit_result="$(classify_body "$omit_file")"
+assert_eq "done true with a response is finished" "ok" "$omit_result"
 printf '%s\n' '{"name":"operations/op1","done":true}' >"$omit_file"
 omit_result="$(classify_body "$omit_file")"
-assert_eq "done true is finished" "ok" "$omit_result"
+assert_eq "done true without a response is not success" "fail" "$omit_result"
+printf '%s\n' '{}' >"$omit_file"
+omit_result="$(classify_body "$omit_file")"
+assert_eq "empty body is not success" "fail" "$omit_result"
 printf '%s\n' '{"done":true,"error":{"code":6}}' >"$omit_file"
 omit_result="$(classify_body "$omit_file")"
 assert_eq "gRPC ALREADY_EXISTS is ok" "ok" "$omit_result"
@@ -492,16 +571,25 @@ assert_not_contains "scope add is not a short project name" "$(cat "${work}/stub
 assert_not_contains "output has no access token" "$output" "ya29.TESTTOKEN"
 assert_not_contains "output has no slack token" "$output" "xoxb-SECRETVALUE"
 assert_eq "every Monitoring request carries the bearer header" "7" "$(count_log "auth-header-present")"
-assert_eq "curl gets only --config, never the token on argv" "0" "$(count_log "curl-arg")"
-python3 - "${work}/last-policy.json" <<'PY'
+assert_eq "curl gets no unexpected arguments" "0" "$(count_log "curl-arg")"
+assert_eq "curl reads -q before any config" "0" "$(count_log "curl-not-q-first")"
+assert_not_contains "access token is never on curl argv" "$(cat "${work}/curl-argv.log")" "ya29."
+for alert in repeated_app_error cloudrun_platform_failure error_pipeline_down; do
+  python3 - "${work}/policy-${alert}.json" <<'PY'
 import json, sys
-policy = json.load(open(sys.argv[1]))
-assert policy["notificationChannels"] == [
-    "projects/f3data/notificationChannels/123456789"
-], policy["notificationChannels"]
+try:
+    policy = json.load(open(sys.argv[1]))
+except (OSError, ValueError) as error:
+    print("policy not captured: %s" % error)
+    sys.exit(1)
+want = ["projects/f3data/notificationChannels/123456789"]
+if policy.get("notificationChannels") != want:
+    print("channel is %s" % policy.get("notificationChannels"))
+    sys.exit(1)
 print("channel attached")
 PY
-assert_eq "applied policy carries the slack channel" "0" "$?"
+  assert_eq "${alert} policy carries the slack channel" "0" "$?"
+done
 
 # re-run updates in place and treats an existing scope membership as success
 write_policies '[
@@ -696,6 +784,41 @@ run_script
 assert_eq "operation timeout exits 1" "1" "$status"
 assert_contains "operation timeout is reported" "$output" "did not finish"
 rm -f "${work}/operation.json"
+
+# a poll that does not return HTTP 200 is a failure, even with a done body
+STUB_CURL_CODE=poll
+STUB_OP_CODE=503
+run_script
+assert_eq "operation poll HTTP 503 exits 1" "1" "$status"
+assert_contains "operation poll HTTP error is reported" "$output" "HTTP 503"
+STUB_OP_CODE=200
+
+# a POST that returns 200 with an empty body does not report the project added
+STUB_CURL_CODE=empty
+run_script
+assert_eq "empty scope response exits 1" "1" "$status"
+assert_not_contains "empty scope response is not reported as added" "$output" "metrics scope includes f3-api-app"
+STUB_CURL_CODE=200
+
+# bash -x does not echo the access token
+write_channels
+write_policies "[]"
+STUB_METRIC_EXISTS=0
+STUB_ALLOW_WRITES=1
+STUB_DRY_RUN=0
+RUN_BASH_FLAGS=-x run_script
+assert_eq "traced run exits 0" "0" "$status"
+assert_contains "traced run is really traced" "$output" "+ "
+assert_not_contains "traced run does not print the access token" "$output" "ya29.TESTTOKEN"
+
+# CDPATH does not leak into script_dir. The single quotes are for the inner shell.
+# shellcheck disable=SC2016
+cdpath_dir="$(
+  cd "${script_dir}/../.." \
+    && env -i PATH="${safe_path}" CDPATH=. "$BASH" -c \
+      '. scripts/monitoring/setup-prod-alerts.sh; printf "%s" "$script_dir"'
+)"
+assert_eq "CDPATH does not change script_dir" "$script_dir" "$cdpath_dir"
 
 if [ "$failures" -gt 0 ]; then
   echo "${failures} test(s) failed."
