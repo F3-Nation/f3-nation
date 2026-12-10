@@ -66,6 +66,9 @@ jobs:
       - name: Validate and test
         run: bash infra/scripts/check.sh
 
+      - name: Check that the drift run plans every root
+        run: bash infra/scripts/drift-roots.sh
+
   drift:
     # Forks inherit the schedule but have no credentials for F3's projects.
     if: >-
@@ -94,11 +97,15 @@ jobs:
               dir: apps/me/infra/production,
               released: true,
             }
+          - { key: github, dir: infra/github, released: false }
+          - { key: cloudflare, dir: infra/cloudflare, released: false }
     outputs:
       # One output per root: matrix jobs share outputs, so each writes its own key.
       bootstrap: ${{ steps.plan.outputs.bootstrap }}
       me_staging: ${{ steps.plan.outputs.me_staging }}
       me_production: ${{ steps.plan.outputs.me_production }}
+      github: ${{ steps.plan.outputs.github }}
+      cloudflare: ${{ steps.plan.outputs.cloudflare }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,6 +128,17 @@ jobs:
       # The untracked-API check lists APIs through gcloud.
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
+      # The github root plans as the read-only "F3 Nation Tofu Plan" app. The token is
+      # limited to reading and is revoked when the job ends.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        if: matrix.key == 'github'
+        id: app-token
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-administration: read
+          permission-environments: read
+
       # infra/scripts/drift-plan.sh plans the root, classifies the plan and
       # writes the run summary. The repository is public, and so are run
       # logs: it sends tofu's own output to /dev/null, since plan text prints
@@ -132,6 +150,9 @@ jobs:
           KEY: ${{ matrix.key }}
           DIR: ${{ matrix.dir }}
           RELEASED: ${{ matrix.released }}
+          # Each provider's credential reaches only the root that uses it.
+          GITHUB_TOKEN: ${{ matrix.key == 'github' && steps.app-token.outputs.token || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ matrix.key == 'cloudflare' && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: |
           set -uo pipefail
           # The step's shell runs with errexit, so the exit code is captured
@@ -161,7 +182,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           # Every root in the drift job's matrix, so one that died before
           # reporting a result still shows in the issue.
-          ROOTS: '["bootstrap", "me_staging", "me_production"]'
+          ROOTS: '["bootstrap", "me_staging", "me_production", "github", "cloudflare"]'
           RESULTS: ${{ toJSON(needs.drift.outputs) }}
           JOB_RESULT: ${{ needs.drift.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

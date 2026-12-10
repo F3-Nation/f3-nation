@@ -77,6 +77,7 @@ bash infra/scripts/drift-plan.test.sh || infra_scripts_status=$?
 bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-roots.test.sh || infra_scripts_status=$?
 bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then

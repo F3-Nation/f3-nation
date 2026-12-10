@@ -26,6 +26,8 @@ resources its stack declares. Any other project is not yet managed by tofu.
 | [`modules/project/`](modules/project/)                      | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
 | [`modules/cloud-run-app/`](modules/cloud-run-app/)          | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
 | `apps/<app>/infra/staging/`, `apps/<app>/infra/production/` | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
+| [`github/`](github/)                                        | This repository's GitHub Actions environments: reviewers, the branches and tags that may deploy, and their plain variables                                                                    | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| [`cloudflare/`](cloudflare/)                                | The `f3nation.com` zone's DNS records for the apps                                                                                                                                            | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -131,6 +133,39 @@ a secret moves it to `retained_secrets` in the same change, so a rollback or
 a deploy that fails partway can still start the revisions that mount it. It
 leaves that list when the secret itself is removed.
 
+## GitHub and Cloudflare
+
+`github/` and `cloudflare/` are applied by an owner, since they decide who
+may approve a deploy and where each domain points. Each adds an app's
+entries to one map: a new app's environments go in `github/`, its records in
+`cloudflare/`. Apply with your own credentials, from the stack's directory:
+
+```bash
+GITHUB_TOKEN="$(gh auth token)" tofu apply                   # github/, as a repository admin
+CLOUDFLARE_API_TOKEN=<token with DNS edit on the zone> tofu apply  # cloudflare/
+```
+
+An environment's secrets are added by hand
+(`gh secret set <name> --env <environment>`) and never reach state.
+
+The drift run plans both with read-only credentials, stored on the
+`tofu-plan` environment:
+
+- **GitHub:** the "F3 Nation Tofu Plan" GitHub App, owned by the organization and
+  installed only on this repository, with the repository permissions
+  **Administration** and **Environments** set to read-only and no webhook. Its
+  App ID is the `GH_APP_ID` variable and a private key the
+  `GH_APP_PRIVATE_KEY` secret; delete the downloaded key once it's stored.
+  The run mints a token limited to those two reads.
+- **Cloudflare:** a custom API token with **Zone → DNS → Read** on the
+  `f3nation.com` zone only, stored as the `CLOUDFLARE_API_TOKEN` secret.
+
+```bash
+gh variable set GH_APP_ID --env tofu-plan --body <app id>
+gh secret set GH_APP_PRIVATE_KEY --env tofu-plan < <key file>.pem
+gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan
+```
+
 ## IAM is authoritative
 
 Stacks set whole IAM policies (`google_project_iam_policy`,
@@ -211,11 +246,15 @@ and the project's APIs and IAM policy.
   [`scripts/secret-check.sh`](scripts/secret-check.sh) to fail on any block
   that would store a secret value in state, then runs `tofu validate` in every directory
   under `infra/` and `apps/*/infra/` and `tofu test` where there are tests,
-  with no credentials.
+  with no credentials, and
+  [`scripts/drift-roots.sh`](scripts/drift-roots.sh), which fails when a
+  stack isn't in the `drift` job or the drift issue's list.
 - **`drift`**, daily and on demand from `main`: plans each stack as
   `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
   `main`, with [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack
-  at the release it last applied, every other stack as on `main`.
+  at the release it last applied, every other stack as on `main`. `github/`
+  and `cloudflare/` plan with the read-only credentials in
+  [GitHub and Cloudflare](#github-and-cloudflare).
   [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each
   plan and writes the run summary, and the `drift-issue` job runs
   [`scripts/drift-issue.sh`](scripts/drift-issue.sh), which opens or comments

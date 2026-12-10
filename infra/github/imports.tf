@@ -1,0 +1,31 @@
+# Keep these imports so an empty state adopts the live environments instead
+# of failing to create them. Variables added after adoption have no import.
+
+import {
+  for_each = local.environments
+  to       = github_repository_environment.this[each.key]
+  id       = "${local.repository}:${each.key}"
+}
+
+locals {
+  adopted_deployment_rules = {
+    "me-staging/branch/main"    = 66274333
+    "me-staging/tag/me@*"       = 66274334
+    "me-production/branch/main" = 67483893
+    "me-production/tag/me@*"    = 67483896
+    "tofu-plan/branch/main"     = 70051834
+  }
+  adopted_variables = ["me-staging/WIF_SA", "me-production/WIF_SA", "tofu-plan/TOFU_PLAN_SA"]
+}
+
+import {
+  for_each = local.adopted_deployment_rules
+  to       = github_repository_environment_deployment_policy.this[each.key]
+  id       = "${local.repository}:${split("/", each.key)[0]}:${each.value}"
+}
+
+import {
+  for_each = toset(local.adopted_variables)
+  to       = github_actions_environment_variable.this[each.key]
+  id       = "${local.repository}:${replace(each.key, "/", ":")}"
+}

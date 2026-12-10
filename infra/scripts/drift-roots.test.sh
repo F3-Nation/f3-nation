@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Tests for drift-roots.sh: it passes when every root with a state backend
+# is planned by the drift run and reported in its issue, and names the root
+# or key that is missing otherwise. Modules, which have no backend, are
+# never required.
+# Run directly: bash infra/scripts/drift-roots.test.sh
+set -uo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+failures=0
+
+tmp_dir=""
+trap 'if [[ -n "$tmp_dir" ]]; then rm -rf "$tmp_dir"; fi' EXIT
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/drift-roots-test.XXXXXX")" || exit 1
+
+mkdir -p "$tmp_dir/infra/bootstrap" "$tmp_dir/infra/modules/m" "$tmp_dir/apps/a/infra/production" \
+  "$tmp_dir/apps/a/infra/production/.terraform/modules/x" "$tmp_dir/.github/workflows"
+printf 'terraform {\n  backend "gcs" {}\n}\n' >"$tmp_dir/infra/bootstrap/versions.tf"
+printf 'terraform {\n  backend "gcs" {}\n}\n' >"$tmp_dir/apps/a/infra/production/versions.tf"
+printf 'terraform {\n  backend "gcs" {}\n}\n' >"$tmp_dir/apps/a/infra/production/.terraform/modules/x/main.tf"
+printf 'variable "x" {}\n' >"$tmp_dir/infra/modules/m/main.tf"
+
+# Writes the workflow with the given matrix entries, output keys and ROOTS.
+workflow() {
+  cat >"$tmp_dir/.github/workflows/infra.yml" <<YAML
+jobs:
+  drift:
+    strategy:
+      matrix:
+        include:
+$1
+    outputs:
+$2
+  drift-issue:
+    steps:
+      - env:
+          ROOTS: '$3'
+YAML
+}
+
+matrix='          - { key: bootstrap, dir: infra/bootstrap, released: false }
+          - {
+              key: a_production,
+              dir: apps/a/infra/production,
+              released: true,
+            }'
+outputs='      bootstrap: ${{ steps.plan.outputs.bootstrap }}
+      a_production: ${{ steps.plan.outputs.a_production }}'
+roots='["bootstrap", "a_production"]'
+
+# Runs drift-roots.sh from $tmp_dir; sets $status and $out.
+run() {
+  status=0
+  out="$(cd "$tmp_dir" && bash "$script_dir/drift-roots.sh" 2>&1)" || status=$?
+}
+
+check() {
+  local name="$1" want_status="$2" want_text="$3"
+  if [[ "$status" != "$want_status" || "$out" != *"$want_text"* ]]; then
+    echo "FAIL: $name"
+    echo "  expected status $want_status and: $want_text"
+    echo "  actual status $status: $out"
+    failures=$((failures + 1))
+  else
+    echo "PASS: $name"
+  fi
+}
+
+workflow "$matrix" "$outputs" "$roots"
+run
+check "passes when every root is planned and reported" 0 ""
+
+workflow "          - { key: bootstrap, dir: infra/bootstrap, released: false }" "$outputs" "$roots"
+run
+check "names a root the drift run doesn't plan" 1 "apps/a/infra/production"
+
+workflow "$matrix" "      bootstrap: \${{ steps.plan.outputs.bootstrap }}" "$roots"
+run
+check "names a key missing from the job's outputs" 1 "a_production"
+
+workflow "$matrix" "$outputs" '["bootstrap"]'
+run
+check "names a key missing from the drift issue's ROOTS" 1 "a_production"
+
+workflow "$matrix" "$outputs" "$roots"
+mv "$tmp_dir/infra/bootstrap/versions.tf" "$tmp_dir/infra/bootstrap/v.bak"
+mv "$tmp_dir/apps/a/infra/production/versions.tf" "$tmp_dir/apps/a/infra/production/v.bak"
+run
+check "fails when it finds no root" 1 "no root"
+mv "$tmp_dir/infra/bootstrap/v.bak" "$tmp_dir/infra/bootstrap/versions.tf"
+mv "$tmp_dir/apps/a/infra/production/v.bak" "$tmp_dir/apps/a/infra/production/versions.tf"
+
+rm -f "$tmp_dir/.github/workflows/infra.yml"
+run
+check "fails when the workflow can't be read" 1 "infra.yml"
+
+if [[ "$failures" -gt 0 ]]; then
+  echo "$failures test(s) failed"
+  exit 1
+fi
