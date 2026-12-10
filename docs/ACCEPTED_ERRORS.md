@@ -220,8 +220,9 @@ Status values:
   `Failed to load chunk /_next/static/chunks/….js`, only seen on the map.
 - **Why it will be proposed:** a tab left open across a deploy asks for code
   chunks from the previous build, which no longer exist. What the person sees
-  is the error screen until they retry. A `ChunkLoadError` that remains after
-  a one-time reload is a tab that recovered.
+  is the error screen until they retry. Once the error boundaries reload the
+  page once on their own, each `ChunkLoadError` still reported comes from a
+  tab that then recovered.
 - **How our code handles it:** the map's route error boundary
   (`apps/map/src/app/error.tsx`) and root error boundary
   (`apps/map/src/app/global-error.tsx`) catch it and report it with
