@@ -339,8 +339,6 @@ export async function updateFutureInstances(
      * written and every date gets the series' types and tags.
      */
     fields?: InstanceSyncField[];
-    /** When set, dates owned by another org are left unchanged. */
-    onlyOrgId?: number;
   },
 ): Promise<number> {
   return db.transaction((tx) =>
@@ -372,9 +370,6 @@ async function updateFutureInstancesInTransaction(
       and(
         eq(schema.eventInstances.seriesId, series.id),
         gte(schema.eventInstances.startDate, fromDate),
-        options?.onlyOrgId != null
-          ? eq(schema.eventInstances.orgId, options.onlyOrgId)
-          : undefined,
       ),
     );
 
@@ -439,22 +434,10 @@ async function updateFutureInstancesInTransaction(
       sql`CASE WHEN ${follows} THEN ${value} ELSE ${instance[field]} END`;
   }
   if (Object.keys(update).length > 0) {
-    // The id list is a snapshot. Recheck series, date, and, when the caller
-    // scoped this to one AO, org on the locked row. A transfer that commits
-    // while this update waits then no longer matches, and keeps its venue.
     await db
       .update(schema.eventInstances)
       .set(update)
-      .where(
-        and(
-          inArray(schema.eventInstances.id, instanceIds),
-          eq(schema.eventInstances.seriesId, series.id),
-          gte(schema.eventInstances.startDate, fromDate),
-          options?.onlyOrgId != null
-            ? eq(schema.eventInstances.orgId, options.onlyOrgId)
-            : undefined,
-        ),
-      );
+      .where(inArray(schema.eventInstances.id, instanceIds));
   }
 
   // Update event types if provided
@@ -656,7 +639,6 @@ export function changedInstanceFields(
 export async function syncFutureInstancesAfterSeriesEdit(
   db: AppDb,
   before: SeriesSnapshot,
-  options?: { onlyOrgId?: number },
 ): Promise<void> {
   const after = await loadSeriesSnapshot(db, before.id);
   if (!after?.isActive || !after.dayOfWeek) return;
@@ -677,6 +659,5 @@ export async function syncFutureInstancesAfterSeriesEdit(
   await updateFutureInstances(db, after, undefined, {
     fields,
     previous: before,
-    onlyOrgId: options?.onlyOrgId,
   });
 }

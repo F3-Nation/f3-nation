@@ -1,16 +1,11 @@
 import { ORPCError } from "@orpc/server";
 
-import { and, eq, inArray, schema, sql } from "@acme/db";
+import { and, asc, eq, inArray, schema, sql } from "@acme/db";
 import { isTruthy } from "@acme/shared/common/functions";
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { logDebug, logWarn } from "../logger";
 import type { Context } from "../shared";
-import type { SeriesSnapshot } from "./cascade-service";
-import {
-  loadSeriesSnapshot,
-  syncFutureInstancesAfterSeriesEdit,
-} from "./cascade-service";
 
 /**
  * Moves the locations for an org to a new parent org
@@ -34,6 +29,13 @@ export const moveAOLocsToNewRegion = async (
     aoId: number;
     alsoLockLocationIds?: number[];
     /**
+     * False when the caller writes a different default location, or clears
+     * it, after the move. The move then leaves the old default alone instead
+     * of copying it. Defaults to true: an omitted or echoed default follows
+     * the AO.
+     */
+    keepDefaultLocation?: boolean;
+    /**
      * Set by a caller that already authorized the move. A missing session is
      * refused without this; it does not replace a session's role check.
      */
@@ -49,6 +51,7 @@ export const moveAOLocsToNewRegion = async (
     oldRegionId,
     newRegionId,
     alsoLockLocationIds = [],
+    keepDefaultLocation = true,
     internal = false,
   } = input;
 
@@ -141,16 +144,12 @@ export const moveAOLocsToNewRegion = async (
     // Re-point upcoming workouts in the same step as the series. Leaving them
     // on the old venue makes isLocationReferenced count the moving AO's own
     // future dates, so the venue stays active and the next workouts stay there.
-    const updatedEvents = await syncSeriesAroundLocationChange({
+    const updatedEvents = await moveSeriesToCopiedLocation({
       ctx,
       aoId,
       eventIds: eventIdsOnThisLocation,
-      apply: () =>
-        ctx.db
-          .update(schema.events)
-          .set({ locationId: newLocation.id })
-          .where(inArray(schema.events.id, eventIdsOnThisLocation))
-          .returning(),
+      fromLocationId: aoEventLocation.id,
+      toLocationId: newLocation.id,
     });
 
     logDebug("api.move_ao_locs.moved_events", {
@@ -188,6 +187,7 @@ export const moveAOLocsToNewRegion = async (
     newRegionId,
     copiedLocationIds,
     newLocationIds,
+    keepDefaultLocation,
     internal,
   });
 
@@ -269,9 +269,11 @@ const callerMayEditLocation = async ({
 };
 
 /**
- * Rejects adopting a location that is already switched off. Holds the location
- * row lock until the surrounding transaction ends, which is the same lock the
- * move takes before it switches a location off. NO KEY UPDATE matches that
+ * Rejects adopting a location that does not exist (NOT_FOUND) or is already
+ * switched off (BAD_REQUEST). The default column has no foreign key, so this
+ * is the only existence check. Holds the location row lock until the
+ * surrounding transaction ends, which is the same lock the move takes before
+ * it switches a location off. NO KEY UPDATE matches that
  * lock and leaves a workout's foreign-key check free to proceed.
  */
 export const assertDefaultLocationIsActive = async ({
@@ -286,7 +288,12 @@ export const assertDefaultLocationIsActive = async ({
     .from(schema.locations)
     .where(eq(schema.locations.id, locationId))
     .for("no key update");
-  if (location && !location.isActive) {
+  if (!location) {
+    throw new ORPCError("NOT_FOUND", {
+      message: "Default location not found",
+    });
+  }
+  if (!location.isActive) {
     throw new ORPCError("BAD_REQUEST", {
       message: "Cannot use an inactive location as an AO's default location",
     });
@@ -307,7 +314,9 @@ export const assertDefaultLocationIsActive = async ({
  * not change the source venue; switching it off does. A default that isn't in
  * the old region (for example a location owned by the AO itself), or is
  * already inactive, is left alone. A missing row is logged and left alone,
- * because the default column has no foreign key.
+ * because the default column has no foreign key. When the caller replaces or
+ * clears the default (keepDefaultLocation false), the old default is left
+ * alone too, and the caller's own value is written after the move.
  */
 const moveAODefaultLocation = async (
   ctx: Context,
@@ -317,6 +326,7 @@ const moveAODefaultLocation = async (
     newRegionId: number;
     copiedLocationIds: Map<number, number>;
     newLocationIds: number[];
+    keepDefaultLocation: boolean;
     internal: boolean;
   },
 ) => {
@@ -326,8 +336,10 @@ const moveAODefaultLocation = async (
     newRegionId,
     copiedLocationIds,
     newLocationIds,
+    keepDefaultLocation,
     internal,
   } = input;
+  if (!keepDefaultLocation) return;
 
   const [ao] = await ctx.db
     .select({ defaultLocationId: schema.orgs.defaultLocationId })
@@ -412,33 +424,53 @@ const moveAODefaultLocation = async (
 };
 
 /**
- * Same sequence as the move-to-location handlers' syncSeriesAround: lock each
- * series, apply the location change, then copy that change onto its current
- * and future workouts. Call inside the move's transaction.
+ * Points the moving AO's series at a venue's copy, and moves the AO's
+ * upcoming workouts of those series that are still at the old venue. A
+ * workout at another venue keeps it, with or without a series exception:
+ * the copy is the same place, not a new choice. Locks the series in id order
+ * with NO KEY UPDATE, which a workout write's foreign-key KEY SHARE check on
+ * the series does not wait for. The workout update rechecks series, AO,
+ * venue and date on each row it waits for, so a workout relinked, transferred
+ * or moved while the move runs is judged on its committed values. Call inside
+ * the move's transaction.
  */
-const syncSeriesAroundLocationChange = async <T>({
+const moveSeriesToCopiedLocation = async ({
   ctx,
   aoId,
   eventIds,
-  apply,
+  fromLocationId,
+  toLocationId,
 }: {
   ctx: Context;
   aoId: number;
   eventIds: number[];
-  apply: () => Promise<T>;
-}): Promise<T> => {
-  const before: SeriesSnapshot[] = [];
-  for (const eventId of [...eventIds].sort((a, b) => a - b)) {
-    const snapshot = await loadSeriesSnapshot(ctx.db, eventId, { lock: true });
-    if (snapshot) before.push(snapshot);
-  }
-  const result = await apply();
-  for (const snapshot of before) {
-    // A workout can point at this series after it was moved to an AO that
-    // stays behind. Only the moving AO's dates follow the venue.
-    await syncFutureInstancesAfterSeriesEdit(ctx.db, snapshot, {
-      onlyOrgId: aoId,
-    });
-  }
-  return result;
+  fromLocationId: number;
+  toLocationId: number;
+}) => {
+  if (eventIds.length === 0) return [];
+  await ctx.db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(inArray(schema.events.id, eventIds))
+    .orderBy(asc(schema.events.id))
+    .for("no key update");
+  const updatedEvents = await ctx.db
+    .update(schema.events)
+    .set({ locationId: toLocationId })
+    .where(inArray(schema.events.id, eventIds))
+    .returning();
+  // CURRENT_DATE matches isLocationReferenced, so every upcoming workout
+  // that would keep the old venue referenced moves with its series.
+  await ctx.db
+    .update(schema.eventInstances)
+    .set({ locationId: toLocationId })
+    .where(
+      and(
+        inArray(schema.eventInstances.seriesId, eventIds),
+        eq(schema.eventInstances.orgId, aoId),
+        eq(schema.eventInstances.locationId, fromLocationId),
+        sql`${schema.eventInstances.startDate} >= CURRENT_DATE`,
+      ),
+    );
+  return updatedEvents;
 };

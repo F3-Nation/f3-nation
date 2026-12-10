@@ -129,6 +129,10 @@ export const updateAO = async (
             typeof set.defaultLocationId === "number"
               ? [set.defaultLocationId]
               : [],
+          // A different or cleared default is written below; only an omitted
+          // or echoed one follows the AO.
+          keepDefaultLocation:
+            set.defaultLocationId === undefined || echoedStoredDefault,
           internal,
         });
         newLocationIds.push(...result.newLocationIds);

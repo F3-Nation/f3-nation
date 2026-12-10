@@ -1073,6 +1073,11 @@ export const orgRouter = {
                 input.defaultLocationId != null
                   ? [input.defaultLocationId]
                   : [],
+              // A different or cleared default is written by the upsert
+              // below; only an omitted or echoed one follows the AO.
+              keepDefaultLocation:
+                input.defaultLocationId === undefined ||
+                input.defaultLocationId === lockedOrg.defaultLocationId,
             },
           );
           // The move already pointed the AO's default location at its copy.
