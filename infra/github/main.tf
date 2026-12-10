@@ -108,8 +108,12 @@ resource "github_actions_environment_variable" "this" {
 # Untracked-resource checks: anything live that this root doesn't declare
 # warns in every plan and stays in the drift issue until it is added here.
 
-data "github_repository_environments" "live" {
-  repository = local.repository
+# The github_repository_environments data source requests the first page
+# again and again once a repository has more than one page of environments,
+# so the list is read from the API directly, 100 to a page; the check below
+# fails if there are ever more.
+data "github_rest_api" "environments" {
+  endpoint = "repos/F3-Nation/${local.repository}/environments?per_page=100"
 }
 
 data "github_actions_environment_variables" "live" {
@@ -127,11 +131,14 @@ data "github_repository_environment_deployment_policies" "live" {
 }
 
 locals {
+  live_environments_page = jsondecode(data.github_rest_api.environments.body)
+  live_environment_names = [for e in local.live_environments_page.environments : e.name]
+
   # Declared environments that exist live. An environment added to the config
   # has nothing to read until it is applied, and GitHub answers 404.
   live_environments = {
     for k, v in local.environments : k => v
-    if contains([for e in data.github_repository_environments.live.environments : e.name], k)
+    if contains(local.live_environment_names, k)
   }
 
   # Environments this root doesn't manage yet: other apps' (each app's own
@@ -147,7 +154,7 @@ locals {
   ]
 
   untracked_environments = sort(setsubtract(
-    [for e in data.github_repository_environments.live.environments : e.name],
+    local.live_environment_names,
     setunion(keys(local.environments), local.unmanaged_environments),
   ))
   untracked_environment_variables = sort(flatten([
@@ -161,6 +168,13 @@ locals {
       if !contains(lower(p.type) == "tag" ? local.environments[env].tags : local.environments[env].branches, p.pattern)
     ]
   ]))
+}
+
+check "environments_listed" {
+  assert {
+    condition     = local.live_environments_page.total_count <= length(local.live_environment_names)
+    error_message = "${local.repository} has ${local.live_environments_page.total_count} environments but only ${length(local.live_environment_names)} were read, so untracked_environments missed some. Read every page in data.github_rest_api.environments."
+  }
 }
 
 check "untracked_environments" {

@@ -67,7 +67,7 @@ outputs="$(awk '
   job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
   job && /^    outputs:/ { out = 1; next }
   out && /^    [A-Za-z0-9_-]+:/ { out = 0 }
-  out && job && !/^ *#/ { print }
+  out && job && !/^ *#/ { sub(/^ */, ""); print }
 ' "${workflow}")"
 # The drift-issue job's ROOTS, one per line.
 issue_roots="$(awk '
@@ -85,7 +85,7 @@ while IFS= read -r root; do
 done <<<"${roots}"
 
 while IFS= read -r key; do
-  if ! grep -Fq "${key}: \${{ steps.plan.outputs.${key} }}" <<<"${outputs}"; then
+  if ! grep -Fxq "${key}: \${{ steps.plan.outputs.${key} }}" <<<"${outputs}"; then
     echo "::error::${key} isn't in the drift job's outputs in ${workflow}"
     missing=1
   fi

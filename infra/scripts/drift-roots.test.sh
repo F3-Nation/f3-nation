@@ -125,6 +125,11 @@ workflow "$matrix" "      bootstrap: \${{ steps.plan.outputs.bootstrap }}
 run
 check "doesn't count a commented-out output" 1 "a_production isn't in the drift job's outputs"
 
+workflow "$matrix" "      not_bootstrap: \${{ steps.plan.outputs.bootstrap }}
+      a_production: \${{ steps.plan.outputs.a_production }}" "$roots"
+run
+check "matches the whole output key" 1 "bootstrap isn't in the drift job's outputs"
+
 workflow "$matrix" "$outputs" '["bootstrap"]'
 printf '  other:\n    steps:\n      - env:\n          ROOTS: %s\n' "'[\"bootstrap\", \"a_production\"]'" \
   >>"$tmp_dir/.github/workflows/infra.yml"
