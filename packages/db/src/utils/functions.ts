@@ -166,19 +166,14 @@ export const getDbUrl = () => {
       "DATABASE_URL is not defined (or TEST_DATABASE_URL when NODE_ENV=test)",
     );
   const databaseName = getDatabaseNameFromUri(databaseUrl);
-  // SSL is off. No pooler sits in front of Postgres any more, so nothing
-  // requires that; it stays off because turning SSL on changes how every
-  // connection is made (Cloud SQL socket, proxy, local) and must ship as its
-  // own tested change. The Cloud SQL connector already encrypts the socket.
+  // SSL is off. Turning it on changes how every connection is made (Cloud SQL
+  // socket, proxy, local) and must ship as its own tested change. The Cloud
+  // SQL connector already encrypts the socket.
   const useSsl = false; //  isProduction || (databaseName?.includes("_prod") ?? false);
   return { databaseUrl, useSsl, databaseName };
 };
 
-/**
- * Idle timeout (s) for TCP connections: local Postgres, tests and the Cloud
- * SQL proxy, where reopening a connection is cheap. The name is left over from
- * a TCP connection pooler that no longer sits in front of production.
- */
+/** Idle timeout (s) for TCP connections, where reopening is cheap. */
 export const IDLE_TIMEOUT_POOLER_S = 20;
 /**
  * Idle timeout (s) over the Cloud SQL socket, where every reopen is a new
@@ -209,8 +204,8 @@ export const poolOptions = (hostOptions: { host?: string }) => ({
     ? IDLE_TIMEOUT_SOCKET_S
     : IDLE_TIMEOUT_POOLER_S,
   connect_timeout: 10,
-  // Not required: no transaction-pooling PgBouncer sits in front of the
-  // database any more. Kept as is. This flag gates every prepared statement
+  // Keep preparation disabled; enabling it requires validating named queries.
+  // This flag gates every prepared statement
   // on the client. Drizzle's unnamed queries stay unprepared either way, but
   // on the default, Drizzle queries built with `.prepare(name)` and
   // tagged-template calls on the raw client would start preparing, so find

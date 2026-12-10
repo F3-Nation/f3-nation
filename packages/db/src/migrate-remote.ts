@@ -516,7 +516,7 @@ export async function migrateRemote(target: RemoteEnvironment): Promise<void> {
     ...hostOptions,
     max: 1,
     connect_timeout: 15,
-    // Same as the shared client (poolOptions); no pooler requires it.
+    // Keep preparation disabled; enabling it requires separate validation.
     prepare: false,
     onnotice: () => undefined,
     connection: {
