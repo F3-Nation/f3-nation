@@ -204,9 +204,11 @@ Status values:
 - **Decided by:** not yet.
 - **Mechanism:** chosen when it's proposed, from the volume left after the
   retry: a sampled rule (issue active) if it's still high, otherwise status
-  `suppressed` with a re-check date. `suppressed` drops every exception, so
-  choose it only once the retry reports its own failure as a separate event:
-  a map that stays broken after the retry must still be seen.
+  `suppressed` with a re-check date. `suppressed` drops every exception in
+  the issue, and PostHog may group a failed retry into the same issue, so
+  choose `suppressed` only after confirming in PostHog that a failed retry
+  appears in a different, active issue: a map that stays broken after the
+  retry must still be seen.
 - **Accepted:** not yet. **Waiting on** the retry. Don't hide it before that
   ships: until then each event is a person looking at a half-rendered map.
 - **Applied:** not yet.
@@ -239,8 +241,10 @@ Status values:
   boundaries. Don't suppress it before that ships: until then each event is
   someone stuck on the error page. `suppressed` drops every `ChunkLoadError`,
   including a second one from a tab whose reload failed, so choose it only
-  once a failed reload is reported as a separate event (a different exception
-  type or message, so it lands in another issue).
+  once a failed reload is reported as a separate event. A different type or
+  message is not enough on its own, because PostHog also groups by stack
+  trace and fingerprint: confirm in PostHog that the failed reload appears in
+  a different, active issue before applying suppression.
 - **Applied:** not yet.
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
   week and look for events that aren't within about a day of a map deploy (a
