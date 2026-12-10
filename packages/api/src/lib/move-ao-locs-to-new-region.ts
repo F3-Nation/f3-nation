@@ -68,8 +68,10 @@ export const moveAOLocsToNewRegion = async (
     .from(schema.orgs)
     .where(eq(schema.orgs.id, aoId));
   // Lock every location this move might switch off, lowest id first, before
-  // checking what still uses it. Saving a default takes the same row lock, so
-  // another AO cannot point at the location between the check and the switch-off.
+  // checking what still uses it. FOR NO KEY UPDATE still blocks another save
+  // of this venue, and it does not block the KEY SHARE a workout takes when
+  // its foreign key checks the venue. FOR UPDATE would, and the two waits
+  // deadlock when this transaction then updates that workout.
   const locationIdsToLock = [
     ...new Set([
       ...aoEventsLocationIds,
@@ -84,7 +86,7 @@ export const moveAOLocsToNewRegion = async (
       .select({ id: schema.locations.id })
       .from(schema.locations)
       .where(eq(schema.locations.id, locationId))
-      .for("update");
+      .for("no key update");
   }
 
   const aoEventsLocations = aoEventsLocationIds.length
@@ -137,6 +139,7 @@ export const moveAOLocsToNewRegion = async (
     // future dates, so the venue stays active and the next workouts stay there.
     const updatedEvents = await syncSeriesAroundLocationChange({
       ctx,
+      aoId,
       eventIds: eventIdsOnThisLocation,
       apply: () =>
         ctx.db
@@ -257,7 +260,8 @@ const callerMayEditLocation = async ({
 /**
  * Rejects adopting a location that is already switched off. Holds the location
  * row lock until the surrounding transaction ends, which is the same lock the
- * move takes before it switches a location off.
+ * move takes before it switches a location off. NO KEY UPDATE matches that
+ * lock and leaves a workout's foreign-key check free to proceed.
  */
 export const assertDefaultLocationIsActive = async ({
   ctx,
@@ -270,7 +274,7 @@ export const assertDefaultLocationIsActive = async ({
     .select({ isActive: schema.locations.isActive })
     .from(schema.locations)
     .where(eq(schema.locations.id, locationId))
-    .for("update");
+    .for("no key update");
   if (location && !location.isActive) {
     throw new ORPCError("BAD_REQUEST", {
       message: "Cannot use an inactive location as an AO's default location",
@@ -328,7 +332,7 @@ const moveAODefaultLocation = async (
       .select()
       .from(schema.locations)
       .where(eq(schema.locations.id, oldDefaultLocationId))
-      .for("update");
+      .for("no key update");
 
     if (!defaultLocation) {
       logWarn("api.move_ao_locs.default_location_missing", {
@@ -403,10 +407,12 @@ const moveAODefaultLocation = async (
  */
 const syncSeriesAroundLocationChange = async <T>({
   ctx,
+  aoId,
   eventIds,
   apply,
 }: {
   ctx: Context;
+  aoId: number;
   eventIds: number[];
   apply: () => Promise<T>;
 }): Promise<T> => {
@@ -417,7 +423,11 @@ const syncSeriesAroundLocationChange = async <T>({
   }
   const result = await apply();
   for (const snapshot of before) {
-    await syncFutureInstancesAfterSeriesEdit(ctx.db, snapshot);
+    // A workout can point at this series after it was moved to an AO that
+    // stays behind. Only the moving AO's dates follow the venue.
+    await syncFutureInstancesAfterSeriesEdit(ctx.db, snapshot, {
+      onlyOrgId: aoId,
+    });
   }
   return result;
 };

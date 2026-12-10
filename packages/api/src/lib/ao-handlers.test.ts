@@ -9,7 +9,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { and, eq, inArray, schema } from "@acme/db";
+import { and, eq, inArray, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import { TEST_SECTOR_ORG_ID } from "@acme/shared/app/constants";
 import { afterAll, describe, expect, it } from "vitest";
@@ -614,6 +614,7 @@ describe("AO region move keeps the AO's default location", () => {
     const movingAo = await createAoIn(source.id);
     const location = await createLocationIn(source.id);
     const series = await createSeries(movingAo.id, location.id);
+    const otherSeries = await createSeries(movingAo.id, location.id);
     await setDefaultLocation(movingAo.id, location.id);
     const instance = await createInstanceAt({
       aoId: movingAo.id,
@@ -621,11 +622,18 @@ describe("AO region move keeps the AO's default location", () => {
       seriesId: series.id,
       startDate: isoDateDaysFromNow(1),
     });
+    const otherInstance = await createInstanceAt({
+      aoId: movingAo.id,
+      locationId: location.id,
+      seriesId: otherSeries.id,
+      startDate: isoDateDaysFromNow(2),
+    });
 
     await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
 
     const seriesLocationId = await seriesLocationOf(series.id);
     expect(seriesLocationId).not.toBe(location.id);
+    expect(await seriesLocationOf(otherSeries.id)).toBe(seriesLocationId);
     expect(await defaultLocationOf(movingAo.id)).toBe(seriesLocationId);
     expect((await locationById(seriesLocationId)).orgId).toBe(destination.id);
     const [moved] = await db
@@ -633,6 +641,11 @@ describe("AO region move keeps the AO's default location", () => {
       .from(schema.eventInstances)
       .where(eq(schema.eventInstances.id, instance.id));
     expect(moved?.locationId).toBe(seriesLocationId);
+    const [otherMoved] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, otherInstance.id));
+    expect(otherMoved?.locationId).toBe(seriesLocationId);
     expect((await locationById(location.id)).isActive).toBe(false);
   });
 
@@ -708,6 +721,133 @@ describe("AO region move keeps the AO's default location", () => {
     expect(newDefaultId).not.toBe(defaultOnly.id);
     expect((await locationById(newDefaultId)).orgId).toBe(destination.id);
     expect((await locationById(defaultOnly.id)).isActive).toBe(true);
+  });
+
+  it("updateAO keeps a move when the caller echoes an inactive default the series uses", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    await db
+      .update(schema.locations)
+      .set({ isActive: false })
+      .where(eq(schema.locations.id, location.id));
+    const series = await createSeries(ao.id, location.id);
+    await setDefaultLocation(ao.id, location.id);
+
+    const updated = await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      defaultLocationId: location.id,
+      internal: true,
+    });
+
+    const seriesLocationId = await seriesLocationOf(series.id);
+    expect(seriesLocationId).not.toBe(location.id);
+    expect(updated.parentId).toBe(destination.id);
+    expect(await defaultLocationOf(ao.id)).toBe(seriesLocationId);
+    expect(await locationById(seriesLocationId)).toMatchObject({
+      orgId: destination.id,
+      isActive: false,
+    });
+  });
+
+  it("updateAO leaves a staying AO's workout in place when it shares the moving series", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const stayingAo = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    const series = await createSeries(movingAo.id, location.id);
+    await setDefaultLocation(movingAo.id, location.id);
+    const movingInstance = await createInstanceAt({
+      aoId: movingAo.id,
+      locationId: location.id,
+      seriesId: series.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+    const stayingInstance = await createInstanceAt({
+      aoId: stayingAo.id,
+      locationId: location.id,
+      seriesId: series.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+
+    await updateAO(ctx, {
+      id: movingAo.id,
+      parentId: destination.id,
+      internal: true,
+    });
+
+    const seriesLocationId = await seriesLocationOf(series.id);
+    const locationsOf = async (instanceId: number) => {
+      const [row] = await db
+        .select({ locationId: schema.eventInstances.locationId })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, instanceId));
+      return row?.locationId;
+    };
+    expect(await locationsOf(movingInstance.id)).toBe(seriesLocationId);
+    expect(await locationsOf(stayingInstance.id)).toBe(location.id);
+    expect((await locationById(location.id)).isActive).toBe(true);
+  });
+
+  it("updateAO moves while a workout edit holds a key share on the venue", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    await createSeries(ao.id, location.id);
+
+    let releaseKeyShare!: () => void;
+    const keyShareReleased = new Promise<void>((resolve) => {
+      releaseKeyShare = resolve;
+    });
+    let markKeyShareHeld!: () => void;
+    const keyShareHeld = new Promise<void>((resolve) => {
+      markKeyShareHeld = resolve;
+    });
+    const keyShare = db.transaction(async (tx) => {
+      await tx.execute(sql`
+        SELECT ${schema.locations.id}
+        FROM ${schema.locations}
+        WHERE ${schema.locations.id} = ${location.id}
+        FOR KEY SHARE
+      `);
+      markKeyShareHeld();
+      await keyShareReleased;
+    });
+
+    await keyShareHeld;
+    const move = updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    const outcome = await Promise.race([
+      move.then(() => "moved" as const),
+      new Promise<"blocked">((resolve) => {
+        setTimeout(() => resolve("blocked"), 750);
+      }),
+    ]);
+    releaseKeyShare();
+    await keyShare;
+    await move;
+    expect(outcome).toBe("moved");
+  });
+
+  it("updateAO leaves a missing default location alone on a region move", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    await createSeries(ao.id, location.id);
+    await setDefaultLocation(ao.id, 2_000_000_000 + ao.id);
+
+    const updated = await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      internal: true,
+    });
+
+    expect(updated.parentId).toBe(destination.id);
+    expect(await defaultLocationOf(ao.id)).toBe(2_000_000_000 + ao.id);
   });
 
   it("updateAO rejects adopting an inactive location as a new default", async () => {

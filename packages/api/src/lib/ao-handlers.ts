@@ -111,6 +111,11 @@ export const updateAO = async (
     }
 
     const newLocationIds: number[] = [];
+    // Captured before the move rewrites an echoed default to its copy. The
+    // copy of an inactive venue is inactive too, and that is not a new choice.
+    const echoedStoredDefault =
+      typeof set.defaultLocationId === "number" &&
+      set.defaultLocationId === ao.defaultLocationId;
 
     if (params.parentId != null && params.parentId !== ao.parentId) {
       await assertValidParentType(txCtx.db, params.parentId, "ao");
@@ -141,7 +146,8 @@ export const updateAO = async (
 
     if (
       typeof set.defaultLocationId === "number" &&
-      set.defaultLocationId !== ao.defaultLocationId
+      set.defaultLocationId !== ao.defaultLocationId &&
+      !echoedStoredDefault
     ) {
       await assertDefaultLocationIsActive({
         ctx: txCtx,

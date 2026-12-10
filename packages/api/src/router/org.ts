@@ -1091,10 +1091,17 @@ export const orgRouter = {
           }
         }
 
+        // An echoed current default is the same choice after it is remapped
+        // to its copy, including when that copy stays inactive. A different
+        // id is a new selection and still has to be an active venue.
+        const echoedStoredDefault =
+          input.defaultLocationId != null &&
+          input.defaultLocationId === lockedOrg.defaultLocationId;
         const nextDefaultLocationId = orgToCrupdate.defaultLocationId;
         if (
           typeof nextDefaultLocationId === "number" &&
-          nextDefaultLocationId !== lockedOrg.defaultLocationId
+          nextDefaultLocationId !== lockedOrg.defaultLocationId &&
+          !echoedStoredDefault
         ) {
           await assertDefaultLocationIsActive({
             ctx: { ...ctx, db: tx as unknown as AppDb },
