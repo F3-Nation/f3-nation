@@ -757,6 +757,28 @@ export const WorkoutDetailsContent = ({
               group.id < 0
                 ? locationInstances.find((i) => i.id === -group.id)
                 : undefined;
+            // Date the card's tag the way the banner does, so a single closed
+            // date doesn't read as a workout that has stopped meeting. A
+            // one-off already shows its own date above, so it keeps the bare
+            // label.
+            const notice =
+              group.id < 0
+                ? undefined
+                : group.events
+                    .map((e) =>
+                      findNextExceptionNotice(e, upcomingInstancesData),
+                    )
+                    .filter((n) => n != null)
+                    .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
+            const statusText = notice
+              ? statusTagText({
+                  status: notice.status,
+                  kind: "instance",
+                  date: notice.startDate,
+                  startTime: notice.overrideStartTime,
+                  closedThrough: null,
+                })
+              : statusLabel(status);
             const when = [
               instance
                 ? formatTagDate(instance.startDate)
@@ -819,7 +841,7 @@ export const WorkoutDetailsContent = ({
                 ) : null}
                 {status ? (
                   <span className="mt-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-                    {statusLabel(status)}
+                    {statusText}
                   </span>
                 ) : null}
               </button>

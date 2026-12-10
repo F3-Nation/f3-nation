@@ -976,6 +976,34 @@ describe("WorkoutDetailsContent panel content", () => {
     expect(screen.getByText("1 upcoming change")).toBeTruthy();
   });
 
+  it("dates a closure on another workout's card, not a bare Closed", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T12:00:00"));
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([roost(1, "tuesday"), havoc]),
+    });
+    // Havoc is closed on one Saturday and meets the rest.
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          id: 60,
+          seriesId: 3,
+          startDate: "2026-11-21",
+          startTime: "0600",
+          endTime: "0700",
+          name: "Havoc",
+        }),
+      ],
+    });
+
+    renderPanel(1);
+
+    const card = screen.getByTestId("workout-3");
+    expect(card.textContent).toContain("Closed Sat Nov 21");
+    expect(card.textContent).not.toMatch(/Closed$/);
+    expect(screen.getByTestId("workout-1").textContent).not.toContain("Closed");
+  });
+
   it("switches the panel to another workout here when it is picked", () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([roost(1, "tuesday"), havoc]),
