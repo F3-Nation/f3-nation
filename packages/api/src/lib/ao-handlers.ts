@@ -6,7 +6,10 @@ import { removeUndefinedFromObject } from "@acme/shared/common/functions";
 
 import { assertValidParentType } from "../assert-valid-parent-type";
 import type { Context } from "../shared";
-import { moveAOLocsToNewRegion } from "./move-ao-locs-to-new-region";
+import {
+  assertDefaultLocationIsActive,
+  moveAOLocsToNewRegion,
+} from "./move-ao-locs-to-new-region";
 
 /**
  * Creates a new AO using the provided data
@@ -106,6 +109,10 @@ export const updateAO = async (
           aoId: ao.id,
           oldRegionId: ao.parentId,
           newRegionId: params.parentId,
+          alsoLockLocationIds:
+            typeof set.defaultLocationId === "number"
+              ? [set.defaultLocationId]
+              : [],
         });
         newLocationIds.push(...result.newLocationIds);
         // The move already pointed the AO's default at its copy. A caller
@@ -118,6 +125,16 @@ export const updateAO = async (
           set.defaultLocationId = copiedDefaultLocationId;
         }
       }
+    }
+
+    if (
+      typeof set.defaultLocationId === "number" &&
+      set.defaultLocationId !== ao.defaultLocationId
+    ) {
+      await assertDefaultLocationIsActive({
+        ctx: txCtx,
+        locationId: set.defaultLocationId,
+      });
     }
 
     const [updatedAO] = await txCtx.db

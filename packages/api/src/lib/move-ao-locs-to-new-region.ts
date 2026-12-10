@@ -1,9 +1,10 @@
 import { ORPCError } from "@orpc/server";
 
-import { eq, inArray, schema } from "@acme/db";
+import { and, eq, inArray, schema, sql } from "@acme/db";
 import { isTruthy } from "@acme/shared/common/functions";
 
-import { logDebug } from "../logger";
+import { checkHasRoleOnOrg } from "../check-has-role-on-org";
+import { logDebug, logWarn } from "../logger";
 import type { Context } from "../shared";
 
 /**
@@ -14,7 +15,7 @@ import type { Context } from "../shared";
  * We need to make a copy of the locations for AO 1's Event 1 and Event 2 to the new region
  * We need to move the Events to the new location
  * We need to delete the old locations if no events exist on it
- * We need to point AO 1's default location at its copy (copying it too if no event uses it)
+ * We need to point AO 1's default location at its copy (copying it too if none of AO 1's events use it)
  *
  * Example 2
  * Region 1 moves from Area 1 to Area 2
@@ -26,13 +27,14 @@ export const moveAOLocsToNewRegion = async (
     oldRegionId: number;
     newRegionId: number;
     aoId: number;
+    alsoLockLocationIds?: number[];
   },
 ) => {
   const newLocationIds: number[] = [];
   // Old location id -> its copy in the new region.
   const copiedLocationIds = new Map<number, number>();
   logDebug("api.move_ao_locs.start", { input });
-  const { aoId, oldRegionId, newRegionId } = input;
+  const { aoId, oldRegionId, newRegionId, alsoLockLocationIds = [] } = input;
 
   const aoEvents = await ctx.db
     .select()
@@ -44,6 +46,30 @@ export const moveAOLocsToNewRegion = async (
   const aoEventsLocationIds = aoEvents
     .map((e) => e.locationId)
     .filter(isTruthy);
+
+  const [aoForLock] = await ctx.db
+    .select({ defaultLocationId: schema.orgs.defaultLocationId })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, aoId));
+  // Lock every location this move might switch off, lowest id first, before
+  // checking what still uses it. Saving a default takes the same row lock, so
+  // another AO cannot point at the location between the check and the switch-off.
+  const locationIdsToLock = [
+    ...new Set([
+      ...aoEventsLocationIds,
+      ...alsoLockLocationIds,
+      ...(aoForLock?.defaultLocationId != null
+        ? [aoForLock.defaultLocationId]
+        : []),
+    ]),
+  ].sort((a, b) => a - b);
+  for (const locationId of locationIdsToLock) {
+    await ctx.db
+      .select({ id: schema.locations.id })
+      .from(schema.locations)
+      .where(eq(schema.locations.id, locationId))
+      .for("update");
+  }
 
   const aoEventsLocations = aoEventsLocationIds.length
     ? await ctx.db
@@ -112,8 +138,8 @@ export const moveAOLocsToNewRegion = async (
     });
 
     if (!stillReferenced) {
-      // 1c. Delete the old location if no other event uses it and no other
-      // org has it as its default location (#1920)
+      // Switch the old location off when no event, upcoming workout, or other
+      // org default still uses it.
       await ctx.db
         .update(schema.locations)
         .set({ isActive: false })
@@ -137,9 +163,11 @@ export const moveAOLocsToNewRegion = async (
 };
 
 /**
- * Whether anything besides the moving AO still uses a location: an event, or
- * another org's default location. The moving AO's own default is excluded
- * because the move re-points it at the copy.
+ * Whether anything besides the moving AO still uses a location: an event, an
+ * upcoming workout (including a one-off or a single date moved onto this
+ * venue), or another org's default location. The moving AO's own default is
+ * excluded because the move re-points it at the copy. Past workouts do not
+ * count: switching the venue off must not hide a workout that is still ahead.
  */
 const isLocationReferenced = async (
   ctx: Context,
@@ -153,6 +181,19 @@ const isLocationReferenced = async (
     .limit(1);
   if (event) return true;
 
+  const [upcomingInstance] = await ctx.db
+    .select({ id: schema.eventInstances.id })
+    .from(schema.eventInstances)
+    .where(
+      and(
+        eq(schema.eventInstances.locationId, locationId),
+        eq(schema.eventInstances.isActive, true),
+        sql`${schema.eventInstances.startDate} >= CURRENT_DATE`,
+      ),
+    )
+    .limit(1);
+  if (upcomingInstance) return true;
+
   // At most the moving AO plus one other org decides the answer.
   const orgsUsingAsDefault = await ctx.db
     .select({ id: schema.orgs.id })
@@ -163,17 +204,67 @@ const isLocationReferenced = async (
 };
 
 /**
+ * True when this caller may switch off a location owned by `orgId`.
+ * A session-less caller is an internal handler that already authorized the
+ * move. An HTTP caller must be an editor of the location's region; editor on
+ * the AO alone is not enough, because the venue belongs to the region.
+ */
+const callerMayEditLocation = async ({
+  ctx,
+  orgId,
+}: {
+  ctx: Context;
+  orgId: number;
+}) => {
+  if (!ctx.session) return true;
+  const result = await checkHasRoleOnOrg({
+    orgId,
+    session: ctx.session,
+    db: ctx.db,
+    roleName: "editor",
+  });
+  return result.success;
+};
+
+/**
+ * Rejects adopting a location that is already switched off. Holds the location
+ * row lock until the surrounding transaction ends, which is the same lock the
+ * move takes before it switches a location off.
+ */
+export const assertDefaultLocationIsActive = async ({
+  ctx,
+  locationId,
+}: {
+  ctx: Context;
+  locationId: number;
+}) => {
+  const [location] = await ctx.db
+    .select({ isActive: schema.locations.isActive })
+    .from(schema.locations)
+    .where(eq(schema.locations.id, locationId))
+    .for("update");
+  if (location && !location.isActive) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: "Cannot use an inactive location as an AO's default location",
+    });
+  }
+};
+
+/**
  * Points the AO's default location at its copy in the new region, the way
  * handleMoveAOToNewLocation / handleMoveAOToDifferentLocation keep it in sync
  * with the events. Without this the default keeps pointing at the old
- * region's location, which the loop above deactivates once no event uses it,
- * and the Slackbot and Admin forms pre-fill that switched-off location. (#1920)
+ * region's location, which the loop above deactivates once nothing else uses
+ * it, and the Slackbot and Admin forms pre-fill that switched-off location.
  *
- * A default no event uses wasn't copied above; copy it here so those forms
- * keep pre-filling the AO's place, then deactivate the original unless an
- * event or another org's default still uses it. A default that isn't in the
- * old region (e.g. a location owned by the AO itself), or is already inactive,
- * is left alone.
+ * A default none of the AO's events use wasn't copied above; copy it here so those forms
+ * keep pre-filling the AO's place. The original stays active when an event,
+ * an upcoming workout, or another org's default still uses it, and when the
+ * caller cannot edit the location's region. Copying into the destination does
+ * not change the source venue; switching it off does. A default that isn't in
+ * the old region (for example a location owned by the AO itself), or is
+ * already inactive, is left alone. A missing row is logged and left alone,
+ * because the default column has no foreign key.
  */
 const moveAODefaultLocation = async (
   ctx: Context,
@@ -201,13 +292,21 @@ const moveAODefaultLocation = async (
     const [defaultLocation] = await ctx.db
       .select()
       .from(schema.locations)
-      .where(eq(schema.locations.id, oldDefaultLocationId));
+      .where(eq(schema.locations.id, oldDefaultLocationId))
+      .for("update");
 
-    if (defaultLocation?.orgId !== oldRegionId || !defaultLocation.isActive) {
+    if (!defaultLocation) {
+      logWarn("api.move_ao_locs.default_location_missing", {
+        aoId,
+        defaultLocationId: oldDefaultLocationId,
+      });
+      return;
+    }
+    if (defaultLocation.orgId !== oldRegionId || !defaultLocation.isActive) {
       logDebug("api.move_ao_locs.default_location_skipped", {
         aoId,
         defaultLocationId: oldDefaultLocationId,
-        isActive: defaultLocation?.isActive,
+        isActive: defaultLocation.isActive,
       });
       return;
     }
@@ -226,13 +325,25 @@ const moveAODefaultLocation = async (
     copiedLocationIds.set(oldDefaultLocationId, newLocation.id);
     newDefaultLocationId = newLocation.id;
 
-    if (!(await isLocationReferenced(ctx, oldDefaultLocationId, aoId))) {
+    const mayEditLocation = await callerMayEditLocation({
+      ctx,
+      orgId: defaultLocation.orgId,
+    });
+    if (
+      mayEditLocation &&
+      !(await isLocationReferenced(ctx, oldDefaultLocationId, aoId))
+    ) {
       await ctx.db
         .update(schema.locations)
         .set({ isActive: false })
         .where(eq(schema.locations.id, oldDefaultLocationId));
       logDebug("api.move_ao_locs.deleted_location", {
         oldLocationId: oldDefaultLocationId,
+      });
+    } else if (!mayEditLocation) {
+      logDebug("api.move_ao_locs.default_location_kept_active", {
+        aoId,
+        defaultLocationId: oldDefaultLocationId,
       });
     }
   }

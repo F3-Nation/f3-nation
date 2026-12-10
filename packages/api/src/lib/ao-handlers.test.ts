@@ -1,6 +1,6 @@
 /**
  * Tests for createAO / updateAO parent-type validation, and for the AO's
- * default location following an AO region move (#1920)
+ * default location following an AO region move
  *
  * These tests require:
  * - TEST_DATABASE_URL environment variable to be set
@@ -130,12 +130,15 @@ describe("createAO / updateAO parent-type validation", () => {
   });
 });
 
-describe("AO region move keeps the AO's default location (#1920)", () => {
+describe("AO region move keeps the AO's default location", () => {
   const regionIds: number[] = [];
   const aoIds: number[] = [];
 
   afterAll(async () => {
     if (aoIds.length > 0) {
+      await db
+        .delete(schema.eventInstances)
+        .where(inArray(schema.eventInstances.orgId, aoIds));
       await db
         .update(schema.orgs)
         .set({ defaultLocationId: null })
@@ -147,12 +150,19 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
         .delete(schema.locations)
         .where(inArray(schema.locations.orgId, regionIds));
     }
+    const cleanupErrors: unknown[] = [];
     for (const orgId of [...aoIds.reverse(), ...regionIds.reverse()]) {
       try {
         await cleanup.org(orgId);
-      } catch {
-        // Ignore errors during cleanup
+      } catch (error) {
+        cleanupErrors.push(error);
       }
+    }
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(
+        cleanupErrors,
+        "Failed to clean up fixture organizations",
+      );
     }
   });
 
@@ -244,6 +254,38 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
       .from(schema.orgs)
       .where(eq(schema.orgs.id, orgId));
     return org?.defaultLocationId ?? null;
+  };
+
+  const isoDateDaysFromNow = (days: number) => {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+
+  const createInstanceAt = async ({
+    aoId,
+    locationId,
+    startDate,
+  }: {
+    aoId: number;
+    locationId: number;
+    startDate: string;
+  }) => {
+    const [instance] = await db
+      .insert(schema.eventInstances)
+      .values({
+        name: `Default Move Instance ${uniqueId()}`,
+        orgId: aoId,
+        locationId,
+        seriesId: null,
+        startDate,
+        isActive: true,
+        highlight: false,
+        isPrivate: false,
+      })
+      .returning();
+    if (!instance) throw new Error("Failed to create event instance");
+    return instance;
   };
 
   const locationById = async (locationId: number) => {
@@ -512,5 +554,118 @@ describe("AO region move keeps the AO's default location (#1920)", () => {
       orgId: source.id,
       isActive: true,
     });
+  });
+
+  it("updateAO swaps an echoed default that no series uses for its copy", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const defaultOnly = await createLocationIn(source.id);
+    await createSeries(ao.id, seriesLocation.id);
+    await setDefaultLocation(ao.id, defaultOnly.id);
+
+    await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      defaultLocationId: defaultOnly.id,
+    });
+
+    const newDefaultId = await defaultLocationOf(ao.id);
+    if (newDefaultId == null) throw new Error("AO lost its default location");
+    expect(newDefaultId).not.toBe(defaultOnly.id);
+    expect(await locationById(newDefaultId)).toMatchObject({
+      orgId: destination.id,
+      isActive: true,
+    });
+    expect((await locationById(defaultOnly.id)).isActive).toBe(false);
+  });
+
+  it("updateAO keeps a default the caller already points at in the destination", async () => {
+    const { source, destination } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    await createSeries(ao.id, seriesLocation.id);
+    await setDefaultLocation(ao.id, seriesLocation.id);
+    const destinationLocation = await createLocationIn(destination.id);
+
+    await updateAO(ctx, {
+      id: ao.id,
+      parentId: destination.id,
+      defaultLocationId: destinationLocation.id,
+    });
+
+    expect(await defaultLocationOf(ao.id)).toBe(destinationLocation.id);
+    expect(await locationById(destinationLocation.id)).toMatchObject({
+      orgId: destination.id,
+      isActive: true,
+    });
+  });
+
+  it("updateAO keeps a default location active while an upcoming workout uses it", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const stayingAo = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const defaultOnly = await createLocationIn(source.id);
+    await createSeries(movingAo.id, seriesLocation.id);
+    await setDefaultLocation(movingAo.id, defaultOnly.id);
+    const instance = await createInstanceAt({
+      aoId: stayingAo.id,
+      locationId: defaultOnly.id,
+      startDate: isoDateDaysFromNow(1),
+    });
+
+    await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
+
+    const newDefaultId = await defaultLocationOf(movingAo.id);
+    if (newDefaultId == null) throw new Error("AO lost its default location");
+    expect(newDefaultId).not.toBe(defaultOnly.id);
+    expect(await locationById(newDefaultId)).toMatchObject({
+      orgId: destination.id,
+      isActive: true,
+    });
+    expect(await locationById(defaultOnly.id)).toMatchObject({
+      orgId: source.id,
+      isActive: true,
+    });
+    const [kept] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, instance.id));
+    expect(kept?.locationId).toBe(defaultOnly.id);
+  });
+
+  it("updateAO still switches off a default that only a past workout uses", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const stayingAo = await createAoIn(source.id);
+    const seriesLocation = await createLocationIn(source.id);
+    const defaultOnly = await createLocationIn(source.id);
+    await createSeries(movingAo.id, seriesLocation.id);
+    await setDefaultLocation(movingAo.id, defaultOnly.id);
+    await createInstanceAt({
+      aoId: stayingAo.id,
+      locationId: defaultOnly.id,
+      startDate: isoDateDaysFromNow(-30),
+    });
+
+    await updateAO(ctx, { id: movingAo.id, parentId: destination.id });
+
+    expect((await locationById(defaultOnly.id)).isActive).toBe(false);
+  });
+
+  it("updateAO rejects adopting an inactive location as a new default", async () => {
+    const { source } = await createRegions();
+    const ao = await createAoIn(source.id);
+    const inactive = await createLocationIn(source.id);
+    await db
+      .update(schema.locations)
+      .set({ isActive: false })
+      .where(eq(schema.locations.id, inactive.id));
+
+    await expect(
+      updateAO(ctx, { id: ao.id, defaultLocationId: inactive.id }),
+    ).rejects.toThrow(/inactive location/);
+    expect(await defaultLocationOf(ao.id)).toBeNull();
   });
 });

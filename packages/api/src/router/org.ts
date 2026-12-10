@@ -36,7 +36,10 @@ import { getEditableOrgIdsForUser } from "../get-editable-org-ids";
 import { getSessionRoles } from "../get-session-roles";
 import { getSortingColumns } from "../get-sorting-columns";
 import { logError } from "../logger";
-import { moveAOLocsToNewRegion } from "../lib/move-ao-locs-to-new-region";
+import {
+  assertDefaultLocationIsActive,
+  moveAOLocsToNewRegion,
+} from "../lib/move-ao-locs-to-new-region";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import { notifyMapDataChange } from "../lib/webhook-events";
 import { orgAndAncestorsAreActive } from "../org-activity";
@@ -1066,11 +1069,15 @@ export const orgRouter = {
               oldRegionId: lockedOrg.parentId,
               newRegionId: destinationParentOrgId,
               aoId: lockedOrg.id,
+              alsoLockLocationIds:
+                input.defaultLocationId != null
+                  ? [input.defaultLocationId]
+                  : [],
             },
           );
           // The move already pointed the AO's default location at its copy.
           // The Admin edit form sends the old default back with the new
-          // parent, so swap it for the copy rather than undo the move. (#1920)
+          // parent, so swap it for the copy rather than undo the move.
           const copiedDefaultLocationId =
             input.defaultLocationId != null
               ? copiedLocationIds.get(input.defaultLocationId)
@@ -1082,6 +1089,17 @@ export const orgRouter = {
               defaultLocationId: copiedDefaultLocationId,
             };
           }
+        }
+
+        const nextDefaultLocationId = orgToCrupdate.defaultLocationId;
+        if (
+          typeof nextDefaultLocationId === "number" &&
+          nextDefaultLocationId !== lockedOrg.defaultLocationId
+        ) {
+          await assertDefaultLocationIsActive({
+            ctx: { ...ctx, db: tx as unknown as AppDb },
+            locationId: nextDefaultLocationId,
+          });
         }
 
         const [updatedOrg] = await tx
