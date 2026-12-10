@@ -2112,11 +2112,11 @@ def test_a_saved_view_drops_regions_and_selections_no_longer_in_scope(monkeypatc
 
 
 def _no_type_in_scope(_scope, aos, locations, _types, *_grouped):
-    """`selections_in_scope` when every selected event type was deleted."""
+    """`selections_in_scope` when it drops every selected event type."""
     return aos, locations, []
 
 
-def test_a_saved_view_whose_only_type_was_deleted_shows_every_type(monkeypatch):
+def test_a_saved_view_whose_types_are_all_dropped_shows_every_type(monkeypatch):
     monkeypatch.setattr(home, "selections_in_scope", _no_type_in_scope)
 
     view, schedule_query = _render([], saved_view={actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["4"]}, update_view_id=None)
@@ -2126,7 +2126,7 @@ def test_a_saved_view_whose_only_type_was_deleted_shows_every_type(monkeypatch):
     assert json.loads(view["private_metadata"])["filters"] == {}
 
 
-def test_a_deleted_type_selected_on_screen_is_not_an_initial_option(monkeypatch):
+def test_a_dropped_type_selected_on_screen_is_not_an_initial_option(monkeypatch):
     monkeypatch.setattr(home, "selections_in_scope", _no_type_in_scope)
     body = _filter_body(
         {actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["4"]}, action_id=actions.CALENDAR_HOME_EVENT_TYPE_FILTER
