@@ -60,6 +60,8 @@ class SlackSettings:
     send_q_lineups_channel: Optional[str] = None
     send_q_lineups_day: Optional[int] = None
     send_q_lineups_hour_cst: Optional[int] = None
+    send_q_lineups_unfilled_only: Optional[bool] = None  # One Per AO only
+    send_q_lineups_weeks: Optional[int] = None  # One Per AO only; None counts as 1
     migration_date: Optional[str] = None
     reporting_region_leaderboard_enabled: Optional[bool] = None
     reporting_region_channel: Optional[str] = None

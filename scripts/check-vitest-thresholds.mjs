@@ -79,7 +79,19 @@ function problems(path) {
       (metric) => !new RegExp(`\\b${metric}\\s*:\\s*\\d`).test(block),
     );
     if (missing.length) {
-      found.push(`thresholds block has no number for ${missing.join(", ")}`);
+      // Vitest skips an omitted metric when enforcing thresholds. Auto-update
+      // compares a missing number to 100, so it never writes one. An empty
+      // block therefore sets no floor at all.
+      found.push(
+        `thresholds block has no number for ${missing.join(", ")}: restore ` +
+          `any number removed from an existing config (see \`git log -p -- ${path}\`); ` +
+          "for a new workspace, set each to 0, make sure the block has " +
+          "`autoUpdate: true`, run this workspace's " +
+          "`pnpm test` once to raise them to the measured coverage, and " +
+          "commit the result. A metric that never had a number, on any " +
+          "workspace, starts at 0 the same way; do not lower a number that " +
+          "is still there",
+      );
     }
     if (!HAS_AUTO_UPDATE.test(block)) {
       found.push("thresholds block lacks `autoUpdate: true`");

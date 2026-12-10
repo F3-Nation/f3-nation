@@ -217,4 +217,12 @@ describe("PostHogExceptionExporter", () => {
     await exporter.shutdown();
     expect(shutdownMock).toHaveBeenCalledOnce();
   });
+
+  it("has no backlog to flush", async () => {
+    const exporter = new PostHogExceptionExporter({
+      apiKey: "test-key",
+      environment: "ci",
+    });
+    await expect(exporter.forceFlush()).resolves.toBeUndefined();
+  });
 });

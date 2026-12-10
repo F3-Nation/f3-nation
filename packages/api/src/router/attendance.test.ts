@@ -1581,6 +1581,42 @@ describe("Attendance Router", () => {
       }
     });
 
+    // Calendar images are regenerated for events whose `updated` moved.
+    it("should move the event instance's updated time", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      const eventInstance = await createTestEventInstance(ao!.id);
+      const qUser = await createTestUser();
+      if (!eventInstance || !qUser) throw new Error("Expected test data");
+      // A trigger stamps `updated` on every write, so the test reads it
+      // rather than setting it.
+      const readUpdated = async () => {
+        const [row] = await db
+          .select({ updated: schema.eventInstances.updated })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, eventInstance.id));
+        return row!.updated;
+      };
+      const before = await readUpdated();
+
+      await createTestClient().attendance.assignQAndCoQs({
+        eventInstanceId: eventInstance.id,
+        qUserId: qUser.id,
+      });
+
+      expect(await readUpdated()).not.toEqual(before);
+      const [qAttendance] = await db
+        .select({ id: schema.attendance.id })
+        .from(schema.attendance)
+        .where(
+          and(
+            eq(schema.attendance.eventInstanceId, eventInstance.id),
+            eq(schema.attendance.userId, qUser.id),
+          ),
+        );
+      createdAttendanceIds.push(qAttendance!.id);
+    });
+
     it("should reject assigning Q and Co-Qs without editor role", async () => {
       const { ao } = await createTestAO();
       if (!ao) return;
@@ -2599,6 +2635,13 @@ describe("Attendance Router", () => {
       const eventInstanceId = await setUpEvent();
       const holder = await newUserId();
       const assigned = await newUserId();
+      const coQ = await newUserId();
+      await db.insert(schema.attendance).values({
+        eventInstanceId,
+        userId: coQ,
+        isPlanned: true,
+        attendanceType: "co_q",
+      });
 
       const outcome = await qCommittedDuring(eventInstanceId, holder, () =>
         createTestClient().attendance.assignQAndCoQs({
@@ -2615,6 +2658,10 @@ describe("Attendance Router", () => {
       });
       expect(await plannedQHolders(eventInstanceId)).toEqual([holder]);
       expect(await plannedRecordOf(eventInstanceId, assigned)).toBeUndefined();
+      // The refused assignment would have demoted the Co-Q; it is rolled back.
+      expect(await plannedRecordOf(eventInstanceId, coQ)).toMatchObject({
+        attendanceType: "co_q",
+      });
     });
 
     // Fails the endpoint's transaction with `error` and returns how takeQ settled.

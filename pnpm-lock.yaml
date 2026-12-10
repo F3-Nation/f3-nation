@@ -1537,6 +1537,9 @@ importers:
       '@acme/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@acme/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@acme/shared':
         specifier: workspace:*
         version: link:../../packages/shared

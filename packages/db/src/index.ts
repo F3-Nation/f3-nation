@@ -1,4 +1,5 @@
 import {
+  achievements,
   apiKeys,
   attendance,
   authAccounts,
@@ -39,6 +40,7 @@ import {
 } from "../drizzle/schema";
 
 export const schema = {
+  achievements,
   attendance,
   apiKeys,
   authAccounts,
