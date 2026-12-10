@@ -89,10 +89,10 @@ job's refreshed image references and posting timestamp from being saved.
   an event with no start time shows `TBD` and is listed after that day's timed
   events; a list longer than one Slack section allows is split between whole
   lines; and a workspace with no region gets no Special Events header or list.
-- **AC-13** — GIVEN a highlighted event inside the display window whose series
-  exception is closed WHEN a calendar post or Calendar Images is built THEN the
-  event is left out of the list, as Nearby Special Events leaves it out; an
-  event with a different-time exception or none is still listed.
+- **AC-13** - GIVEN an upcoming highlighted event WHEN a calendar post or
+  Calendar Images selects its Special Events THEN a closed series exception
+  excludes the event. Other series exceptions and an unset exception leave it
+  eligible, subject to the usual list rules.
 
 ## 5. Roles & authorization (RBAC)
 

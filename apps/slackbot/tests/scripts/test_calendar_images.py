@@ -1894,7 +1894,7 @@ def test_special_events_query_leaves_out_closed_events(monkeypatch):
     # The != arm keeps a different-time instance eligible, and the NULL arm keeps an unset exception eligible.
     closed_filter = "event_instances.series_exception IS NULL OR event_instances.series_exception != 'closed'"
     exception_filters = [condition for condition in conditions if "series_exception" in condition]
-    # Exactly this one filter: a second series_exception filter would silently drop different-time rows.
+    # A separate NULL-only filter would exclude different-time events.
     assert exception_filters == [closed_filter]
 
 
