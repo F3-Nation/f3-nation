@@ -1,3 +1,4 @@
+import json
 import logging
 import signal
 
@@ -7,6 +8,27 @@ from sqlalchemy.exc import StatementError
 
 from infrastructure import error_tracking
 from infrastructure.error_tracking import LoggedError, PostHogErrorHandler
+
+_FRAME_SOURCE_KEYS = ("pre_context", "context_line", "post_context")
+
+
+def serialized_event_without_source(event: dict) -> str:
+    """The captured event as JSON, without each frame's source lines.
+
+    Those lines are the file around the raise. A marker that lives in this
+    test would show up there even when the payload itself is clean.
+    """
+    copied = json.loads(json.dumps(event))
+    for entry in (copied.get("properties") or {}).get("$exception_list") or []:
+        if not isinstance(entry, dict):
+            continue
+        frames = ((entry.get("stacktrace") or {}).get("frames")) or []
+        for frame in frames:
+            if isinstance(frame, dict):
+                for key in _FRAME_SOURCE_KEYS:
+                    frame.pop(key, None)
+    return json.dumps(copied)
+
 
 ALLOWED_PROPERTIES = {
     "app",
@@ -332,6 +354,9 @@ def test_real_sdk_events_carry_only_type_and_event_name(error, secret, kept):
     assert secret not in values
     assert "slack.thing.failed" in values
     assert kept not in values
+    payload = serialized_event_without_source(recorded[0])
+    assert secret not in payload
+    assert kept not in payload
     assert properties["$process_person_profile"] is False
     assert recorded[0]["distinct_id"] == "slackbot"
 
@@ -402,8 +427,67 @@ def test_real_sdk_keeps_distinct_types_and_drops_exception_text():
     assert "timed out talking" not in values
     assert "connection reset" not in values
     for event in recorded:
+        payload = serialized_event_without_source(event)
+        assert "48291" not in payload
+        assert "secret@example.invalid" not in payload
+        assert "timed out talking" not in payload
+        assert "connection reset" not in payload
         for entry in event["properties"]["$exception_list"]:
             assert entry["stacktrace"]["frames"]
+
+
+def test_real_sdk_event_hides_markers_outside_the_exception_value():
+    """A bump that starts sending locals, notes, context or group members fails here.
+
+    The markers are not emails or tokens, so the scrubber would not hide them
+    if they reached the event. Source lines are stripped first: the markers
+    are written in this file, and each frame quotes that source.
+    """
+    local_marker = "marker-local-7c1e"
+    note_marker = "marker-note-7c1e"
+    context_marker = "marker-context-7c1e"
+    group_marker = "marker-group-7c1e"
+    message_marker = "marker-message-7c1e"
+    extra_marker = "marker-extra-7c1e"
+    markers = (local_marker, note_marker, context_marker, group_marker, message_marker, extra_marker)
+
+    def raise_planted():
+        held = local_marker
+        member = RuntimeError(group_marker)
+        group = ExceptionGroup(message_marker, [member])
+        group.add_note(note_marker)
+        # Set directly so the raise is not inside an except (ruff B904) and
+        # the context stays implicit: no __cause__.
+        group.__context__ = RuntimeError(context_marker)
+        if held != local_marker:
+            raise RuntimeError(held)
+        raise group
+
+    recorded = []
+
+    def record_and_drop(event):
+        recorded.append(error_tracking._scrub_event(event))
+        return None
+
+    client = error_tracking.build_client("phc_synthetic", send=False, sync_mode=True, before_send=record_and_drop)
+    logger = logging.getLogger("tests.error_tracking.planted_markers")
+    handler = PostHogErrorHandler(client, "slackbot", "staging")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        try:
+            raise_planted()
+        except ExceptionGroup:
+            logger.exception("slack.thing.failed", extra={"leaked": extra_marker})
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = True
+
+    assert len(recorded) == 1
+    payload = serialized_event_without_source(recorded[0])
+    for marker in markers:
+        assert marker not in payload
+    assert "slack.thing.failed" in payload
 
 
 def test_send_failure_does_not_raise_and_is_logged_below_error(caplog):
