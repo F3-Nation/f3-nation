@@ -156,15 +156,21 @@ mv "$tmp_dir/infra/bootstrap/v.bak" "$tmp_dir/infra/bootstrap/versions.tf"
 mv "$tmp_dir/apps/a/infra/production/v.bak" "$tmp_dir/apps/a/infra/production/versions.tf"
 
 workflow "$matrix" "$outputs" "$roots"
-printf 'variable "y" {}\n' >"$tmp_dir/infra/bootstrap/unreadable.tf"
-chmod 000 "$tmp_dir/infra/bootstrap/unreadable.tf"
-if [[ -r "$tmp_dir/infra/bootstrap/unreadable.tf" ]]; then
-  echo "PASS: fails when a file can't be read (skipped: running as root)"
-else
-  run
-  check "fails when a file can't be read" 1 "couldn't read every file"
-fi
-rm -f "$tmp_dir/infra/bootstrap/unreadable.tf"
+# A grep that finds the files but then fails, as it does on a file it can't
+# read. chmod can't make a file unreadable to root, so the error is faked.
+mkdir -p "$tmp_dir/bin"
+real_grep="$(command -v grep)"
+cat >"$tmp_dir/bin/grep" <<STUB
+#!/usr/bin/env bash
+"$real_grep" "\$@"
+status=\$?
+if [[ "\$1" == -rlE ]]; then exit 2; fi
+exit "\$status"
+STUB
+chmod +x "$tmp_dir/bin/grep"
+status=0
+out="$(cd "$tmp_dir" && PATH="$tmp_dir/bin:$PATH" bash "$script_dir/drift-roots.sh" 2>&1)" || status=$?
+check "fails when grep can't read every file" 1 "couldn't read every file"
 
 rm -f "$tmp_dir/.github/workflows/infra.yml"
 run
