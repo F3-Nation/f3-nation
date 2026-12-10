@@ -42,21 +42,35 @@ jobs:
     timeout-minutes: 10
     environment: posthog-production
     steps:
-      # The branch tip, not the SHA this run was started for. Re-running an
-      # old failed apply checks this out again, so it writes the current
-      # config instead of the older one. Refusing a mismatched SHA would
-      # skip the apply when an unrelated commit landed on main: the path
-      # filter would not start a replacement run.
+      # This run's commit, not whatever main has moved on to. The next step
+      # skips plan and apply when this commit is no longer the tip, so
+      # re-running an old push cannot write that older config.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: main
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
 
+      - name: Skip apply unless this commit is still the tip of main
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          tip="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
+          if [ "$tip" = "$RUN_SHA" ]; then
+            echo "apply=true" >>"$GITHUB_OUTPUT"
+            echo "This run is the tip of main; applying." >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "apply=false" >>"$GITHUB_OUTPUT"
+            echo "Skipping apply: this run is ${RUN_SHA}, but origin/main is ${tip}. Re-running it would write the older alert config." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Plan
+        if: steps.gate.outputs.apply == 'true'
         env:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: |
@@ -64,6 +78,7 @@ jobs:
           node scripts/posthog/alerts.mjs plan | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Apply
+        if: steps.gate.outputs.apply == 'true'
         env:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: node scripts/posthog/alerts.mjs apply
