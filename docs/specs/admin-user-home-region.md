@@ -93,10 +93,6 @@ the correction event records who made the change.
   home region remains visible even when it is no longer eligible for a new
   assignment, preserving unchanged-value edits. The warning must not claim
   that callers with other qualifying permissions necessarily lose access.
-  When profile fields are locked, their visible values remain selectable and
-  copyable: text inputs are read-only and muted, and Status is plain muted
-  text. The ID stays disabled. An existing member's email remains read-only for regional admins
-  even when they can edit the other fields; existing PII visibility rules apply.
 - **AC-8** — GIVEN the member's home region changes after the exception is
   authorized but before its write, WHEN the stale request attempts to save,
   THEN it receives `CONFLICT` without overwriting the newer home region or
@@ -120,6 +116,13 @@ the correction event records who made the change.
   a human or API-key session, THEN no member notification is sent or queued,
   including through Slack or email. The attribution event required by AC-9
   is still emitted.
+- **AC-12** — GIVEN a caller viewing an existing member in the Admin Users
+  form whose profile they cannot edit, THEN the profile fields' values remain
+  selectable and copyable: text inputs are read-only and muted, Status is
+  plain muted text, and the ID stays disabled. An existing member's email is
+  read-only for anyone but a nation admin, including on their own profile,
+  even when the caller can edit the other fields; existing PII visibility
+  rules apply.
 
 ### Member preference and notification policy
 
@@ -186,7 +189,7 @@ requirement.
   match the proposed move.
 - Preserve the existing source-only editor denial regression.
 - Locked profile inputs remain focusable and read-only, Status has no picker,
-  and authorized edits still save. A regional admin can copy a visible email
+  and authorized edits still save. A caller who is not a nation admin can copy a visible email
   without being able to edit it.
 - For both human administrators and API keys with qualifying roles, verify
   otherwise valid corrections succeed for members with the nudge opt-out set

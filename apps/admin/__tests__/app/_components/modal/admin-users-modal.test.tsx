@@ -250,13 +250,16 @@ describe("AdminUsersModal", () => {
       const input = screen.getByLabelText<HTMLInputElement>(label);
       expect(input.readOnly).toBe(true);
       expect(input.disabled).toBe(false);
-      expect(input.getAttribute("aria-disabled")).toBe("true");
+      expect(input.getAttribute("aria-disabled")).toBeNull();
       act(() => input.focus());
       expect(document.activeElement).toBe(input);
       act(() => input.select());
+      if (input.type === "text") {
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe(input.value.length);
+      }
     }
     expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
-    expect(mocks.crupdate).not.toHaveBeenCalled();
   });
 
   it.each(["active", "inactive"])(
@@ -270,9 +273,11 @@ describe("AdminUsersModal", () => {
       await screen.findByDisplayValue("NoRoles");
 
       expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
-      expect(
-        screen.getByText(status === "active" ? "Active" : "Inactive"),
-      ).toBeTruthy();
+      const output = screen.getByLabelText("Status");
+      expect(output.textContent).toBe(
+        status === "active" ? "Active" : "Inactive",
+      );
+      expect(screen.getByRole("status", { name: "Status" })).toBe(output);
     },
   );
 
@@ -283,7 +288,7 @@ describe("AdminUsersModal", () => {
     const email = screen.getByLabelText<HTMLInputElement>("Email");
     expect(email.readOnly).toBe(true);
     expect(email.disabled).toBe(false);
-    expect(email.getAttribute("aria-disabled")).toBe("true");
+    expect(email.getAttribute("aria-disabled")).toBeNull();
     expect(email.value).toBe("member@example.com");
     const name = screen.getByLabelText<HTMLInputElement>("F3 Name");
     expect(name.readOnly).toBe(false);

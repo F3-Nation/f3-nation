@@ -2,14 +2,8 @@
 
 import { UserPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import {
-  
-  useCallback,
-  useEffect,
-  useMemo,
-  useState
-} from "react";
-import type {ComponentProps} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ComponentProps } from "react";
 import { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
@@ -92,7 +86,6 @@ function ProfileInput({
     <Input
       {...props}
       readOnly={locked}
-      aria-disabled={locked}
       className={cn(
         locked && "cursor-text bg-muted text-muted-foreground",
         className,
@@ -547,9 +540,9 @@ export default function UserModal({
                       <FormLabel>Status</FormLabel>
                       {!canEditUser ? (
                         <FormControl>
-                          <div className="flex h-9 w-full cursor-text items-center rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground">
+                          <output className="flex h-9 w-full cursor-text items-center rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground">
                             {field.value === "active" ? "Active" : "Inactive"}
-                          </div>
+                          </output>
                         </FormControl>
                       ) : (
                         <Select
