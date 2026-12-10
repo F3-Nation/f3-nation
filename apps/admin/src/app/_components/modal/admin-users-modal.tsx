@@ -303,12 +303,11 @@ export default function UserModal({
           </DialogTitle>
         </DialogHeader>
 
-        {data.id != null && !canEditUser && (
+        {accessibleOrgs && !canEditUser && (
           <DialogDescription className="rounded-md border border-border bg-muted px-3 py-2 text-foreground">
-            Only admins and editors of this user's home region can edit their
-            profile.
-            {showManageAccess &&
-              " You can still change their roles with Manage Access."}
+            {user?.homeRegionId == null
+              ? "Only nation admins and editors can edit the profile of a user with no home region."
+              : "Only admins and editors of this user's home region, or of an org above it, can edit their profile."}
           </DialogDescription>
         )}
 

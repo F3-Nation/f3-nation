@@ -20,6 +20,7 @@ import { createQueryClient } from "~/orpc/query-client";
 const mocks = vi.hoisted(() => ({
   byId: vi.fn<(input: unknown) => Promise<unknown>>(),
   orgAll: vi.fn(),
+  orgAccessible: vi.fn<() => Promise<unknown>>(),
   realPicker: false,
   refresh: vi.fn(),
   invalidateQueries: vi.fn(),
@@ -74,14 +75,7 @@ vi.mock("~/orpc/react", async () => ({
 vi.mock("~/orpc/client", () => ({
   client: {
     org: {
-      accessible: () =>
-        Promise.resolve({
-          orgs: [
-            { id: 10, name: "Source", roles: ["admin"] },
-            { id: 30, name: "Competing region", roles: ["admin"] },
-          ],
-          total: 2,
-        }),
+      accessible: mocks.orgAccessible,
       all: mocks.orgAll,
     },
   },
@@ -143,6 +137,13 @@ describe("AdminUsersModal", () => {
     mocks.invalidateQueries.mockClear();
     vi.mocked(toast.error).mockClear();
     mocks.byId.mockReset();
+    mocks.orgAccessible.mockReset().mockResolvedValue({
+      orgs: [
+        { id: 10, name: "Source", roles: ["admin"] },
+        { id: 30, name: "Competing region", roles: ["admin"] },
+      ],
+      total: 2,
+    });
     mocks.orgAll.mockReset().mockResolvedValue({
       orgs: [
         { id: 10, name: "Source" },
@@ -220,7 +221,7 @@ describe("AdminUsersModal", () => {
     expect(screen.queryByPlaceholderText("Email")).toBeNull();
   });
 
-  it("explains a locked profile above the fields and points to Manage Access", async () => {
+  it("explains who can edit a locked profile above the fields", async () => {
     mocks.byId.mockResolvedValue({
       user: { ...roleLessUser, homeRegionId: 20 },
       includePii: false,
@@ -229,15 +230,54 @@ describe("AdminUsersModal", () => {
     render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
 
     const name = await screen.findByDisplayValue("NoRoles");
-    const notice = screen.getByText(/only admins and editors.*can edit/i);
+    const notice = await screen.findByText(
+      /home region, or of an org above it, can edit their profile/i,
+    );
     expect(notice.compareDocumentPosition(name)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(notice.textContent).toContain("Manage Access");
+    expect(notice.textContent).not.toContain("Manage Access");
     expect(screen.getByRole("button", { name: "Manage Access" })).toBeTruthy();
     expect(
       screen.queryByText(/you do not have permission to edit this user/i),
     ).toBeNull();
+  });
+
+  it("explains who can edit a locked profile with no home region", async () => {
+    mocks.byId.mockResolvedValue({ user: roleLessUser, includePii: false });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+
+    expect(
+      await screen.findByText(
+        "Only nation admins and editors can edit the profile of a user with no home region.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("waits for organization access before explaining why a profile is locked", async () => {
+    let resolveAccess!: (value: unknown) => void;
+    const access = new Promise((resolve) => {
+      resolveAccess = resolve;
+    });
+    mocks.orgAccessible.mockReturnValue(access);
+    mocks.byId.mockResolvedValue({
+      user: { ...roleLessUser, homeRegionId: 20 },
+      includePii: false,
+    });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+
+    await screen.findByDisplayValue("NoRoles");
+    expect(screen.queryByText(/only admins and editors.*can edit/i)).toBeNull();
+
+    await act(async () => {
+      resolveAccess({ orgs: [], total: 0 });
+      await access;
+    });
+    expect(
+      await screen.findByText(/only admins and editors.*can edit/i),
+    ).toBeTruthy();
   });
 
   const loadMember = async () => {
