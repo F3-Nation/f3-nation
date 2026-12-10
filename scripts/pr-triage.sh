@@ -416,8 +416,9 @@ classify='
       # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
       | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
       # The report'"'"'s tables, read as Markdown renders them: a delimiter row, the header row
-      # just above it, then each following line with a pipe. Rows may be indented and outer
-      # pipes are optional. An escaped pipe is cell text, not a column break.
+      # just above it, then each following line up to a blank one, since a line without a pipe
+      # still renders as a one-cell row. Rows may be indented and outer pipes are optional. An
+      # escaped pipe is cell text, not a column break.
       | ([$lastLocalBody | split("\n")[] | gsub("^\\s+|\\s+$"; "") | split("\\|") | join("\u0001")])
         as $reportLines
       | (def cells: (if startswith("|") then .[1:] else . end)
@@ -428,7 +429,7 @@ classify='
               and ($reportLines[$d] | cells | all(.[]; test("^:?-+:?$")))
               and ($reportLines[$d - 1] | contains("|")))
           | $reportLines[$d + 1:] as $after
-          | (first(range($after | length) as $k | select($after[$k] | contains("|") | not) | $k)
+          | (first(range($after | length) as $k | select($after[$k] == "") | $k)
               // ($after | length)) as $n
           | {header: ($reportLines[$d - 1] | cells), from: ($d - 1), to: ($d + 1 + $n),
              rows: [$after[:$n][] | cells]}]) as $tables

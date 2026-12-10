@@ -413,6 +413,10 @@ jq -n '
       | edited_after_report),
     (pr(116; "failed with a skipped row and the description, then edited"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_review("⏭️ Skipped")] | edited_after_report),
+    (pr(119; "failed on the description, a pipe-less line, then a failed row, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\nSee below.\n| 2 | Sign-out | ❌ Failed | |\n")]
+      | edited_after_report),
     (pr(118; "held on unknown conflict status with a description mismatch, then edited"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_verdict(
           "⏸️ **Can'"'"'t recommend yet:** couldn'"'"'t check for conflicts.";
@@ -626,6 +630,8 @@ assert_eq "a mismatch named only in a Notes cell still waits on a push after a d
   "local test asked for changes; waiting on a push" "$(note_of 117)"
 assert_eq "a ⏸️ hold with a description mismatch still waits on the local test after an edit" \
   "LOCAL" "$(bucket_of 118)"
+assert_eq "a failed row after a pipe-less line in the same table still waits on a push" \
+  "local test asked for changes; waiting on a push" "$(note_of 119)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
