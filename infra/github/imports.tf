@@ -15,7 +15,7 @@ locals {
     "me-production/tag/me@*"    = 67483896
     "tofu-plan/branch/main"     = 70051834
   }
-  adopted_variables = ["me-staging/WIF_SA", "me-production/WIF_SA", "tofu-plan/TOFU_PLAN_SA"]
+  adopted_variables = ["me-staging/WIF_SA", "me-production/WIF_SA", "tofu-plan/TOFU_PLAN_SA", "tofu-plan/GH_APP_ID"]
 }
 
 import {

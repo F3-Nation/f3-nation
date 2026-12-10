@@ -34,8 +34,9 @@ locals {
         TOFU_APPLY_SA = "tofu-me-production@f3-github.iam.gserviceaccount.com"
       }
     }
-    # The daily drift run plans as this environment's account. Its GitHub
-    # App ID, installation ID and keys are set by hand with the app's secrets.
+    # The daily drift run plans as this environment's account, and reads the
+    # "F3 Nation Tofu Plan" app's private key and the Cloudflare read token
+    # from secrets set by hand (infra/README.md).
     "tofu-plan" = {
       reviewers         = []
       can_admins_bypass = true
@@ -43,6 +44,7 @@ locals {
       tags              = []
       variables = {
         TOFU_PLAN_SA = "tofu-plan@f3-github.iam.gserviceaccount.com"
+        GH_APP_ID    = "6144110"
       }
     }
   }
@@ -99,4 +101,76 @@ resource "github_actions_environment_variable" "this" {
   environment   = github_repository_environment.this[each.value.environment].environment
   variable_name = each.value.name
   value         = each.value.value
+}
+
+# Untracked-resource checks: anything live that this root doesn't declare
+# warns in every plan and stays in the drift issue until it is added here.
+
+data "github_repository_environments" "live" {
+  repository = local.repository
+}
+
+data "github_actions_environment_variables" "live" {
+  for_each = local.environments
+
+  name        = local.repository
+  environment = each.key
+}
+
+data "github_repository_environment_deployment_policies" "live" {
+  for_each = local.environments
+
+  repository  = local.repository
+  environment = each.key
+}
+
+locals {
+  # Environments this root doesn't manage yet: other apps' (each app's own
+  # adoption adds them to local.environments) and the release and docs
+  # workflows'. Listing them keeps a new environment from going unnoticed.
+  unmanaged_environments = [
+    "admin-production", "admin-staging", "analytics-nonprod", "analytics-production",
+    "api-production", "api-staging", "auth-production", "auth-staging",
+    "auth3-production", "auth3-staging", "copilot", "github-pages",
+    "map-production", "map-staging", "region-pages-production", "region-pages-staging",
+    "release-plan", "release-please", "slackbot-production", "slackbot-staging",
+    "staging-refresh",
+  ]
+
+  untracked_environments = sort(setsubtract(
+    [for e in data.github_repository_environments.live.environments : e.name],
+    setunion(keys(local.environments), local.unmanaged_environments),
+  ))
+  untracked_environment_variables = sort(flatten([
+    for env, d in data.github_actions_environment_variables.live : [
+      for v in d.variables : "${env}/${v.name}" if !contains(keys(local.environments[env].variables), v.name)
+    ]
+  ]))
+  untracked_deployment_rules = sort(flatten([
+    for env, d in data.github_repository_environment_deployment_policies.live : [
+      for p in d.policies : "${env}/${lower(p.type)}/${p.pattern}"
+      if !contains(lower(p.type) == "tag" ? local.environments[env].tags : local.environments[env].branches, p.pattern)
+    ]
+  ]))
+}
+
+check "untracked_environments" {
+  assert {
+    condition     = length(local.untracked_environments) == 0
+    error_message = "Environments in ${local.repository} not in this root: ${join(", ", local.untracked_environments)}. Add each to local.environments or delete it."
+  }
+}
+
+check "untracked_environment_variables" {
+  assert {
+    condition     = length(local.untracked_environment_variables) == 0
+    error_message = "Environment variables not in this root: ${join(", ", local.untracked_environment_variables)}. Add each to its environment's variables or delete it."
+  }
+}
+
+check "untracked_deployment_rules" {
+  assert {
+    condition     = length(local.untracked_deployment_rules) == 0
+    error_message = "Deployment branch and tag rules not in this root: ${join(", ", local.untracked_deployment_rules)}. Add each to its environment or delete it."
+  }
 }

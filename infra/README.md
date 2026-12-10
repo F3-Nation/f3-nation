@@ -148,20 +148,24 @@ CLOUDFLARE_API_TOKEN=<token with DNS edit on the zone> tofu apply  # cloudflare/
 An environment's secrets are added by hand
 (`gh secret set <name> --env <environment>`) and never reach state.
 
+Every plan of `github/` also lists the repository's live environments, and
+each declared environment's variables and deployment rules, and warns about
+any it doesn't declare. Environments it doesn't manage yet are listed in its
+`unmanaged_environments`.
+
 The drift run plans both with read-only credentials, stored on the
 `tofu-plan` environment:
 
 - **GitHub:** the "F3 Nation Tofu Plan" GitHub App, owned by the organization and
   installed only on this repository, with the repository permissions
-  **Administration** and **Environments** set to read-only and no webhook. Its
-  App ID is the `GH_APP_ID` variable and a private key the
+  **Administration** and **Environments** set to read-only and no webhook.
+  `github/` sets its App ID as the `GH_APP_ID` variable. A private key is the
   `GH_APP_PRIVATE_KEY` secret; delete the downloaded key once it's stored.
   The run mints a token limited to those two reads.
 - **Cloudflare:** a custom API token with **Zone → DNS → Read** on the
   `f3nation.com` zone only, stored as the `CLOUDFLARE_API_TOKEN` secret.
 
 ```bash
-gh variable set GH_APP_ID --env tofu-plan --body <app id>
 gh secret set GH_APP_PRIVATE_KEY --env tofu-plan < <key file>.pem
 gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan
 ```
@@ -246,9 +250,9 @@ and the project's APIs and IAM policy.
   [`scripts/secret-check.sh`](scripts/secret-check.sh) to fail on any block
   that would store a secret value in state, then runs `tofu validate` in every directory
   under `infra/` and `apps/*/infra/` and `tofu test` where there are tests,
-  with no credentials, and
-  [`scripts/drift-roots.sh`](scripts/drift-roots.sh), which fails when a
-  stack isn't in the `drift` job or the drift issue's list.
+  with no credentials. Then
+  [`scripts/drift-roots.sh`](scripts/drift-roots.sh) fails when a stack
+  isn't in the `drift` job's matrix or outputs, or in the drift issue's list.
 - **`drift`**, daily and on demand from `main`: plans each stack as
   `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
   `main`, with [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack

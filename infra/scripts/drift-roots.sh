@@ -26,10 +26,25 @@ if [[ -z "${roots}" ]]; then
   exit 1
 fi
 
+# The drift job's matrix entries, without comment lines: from its `include:`
+# to the job's `outputs:`.
+matrix="$(awk '
+  /^  drift:/ { job = 1; next }
+  job && /^  [A-Za-z0-9_-]+:/ { job = 0 }
+  job && /^ *include:/ { inc = 1; next }
+  inc && /^ *outputs:/ { inc = 0 }
+  inc && !/^ *#/ { print }
+' "${workflow}")"
+keys="$(grep -oE 'key: *"?[A-Za-z0-9_]+' <<<"${matrix}" | sed -E 's/key: *"?//')"
+matrix_dirs="$(grep -oE 'dir: *"?[^",} ]+' <<<"${matrix}" | sed -E 's/dir: *"?//')"
+if [[ -z "${keys}" || "$(wc -l <<<"${keys}")" != "$(wc -l <<<"${matrix_dirs}")" ]]; then
+  echo "::error::can't read the drift job's matrix in ${workflow}: every entry needs a key and a dir"
+  exit 1
+fi
+
 missing=0
 while IFS= read -r root; do
-  [[ -z "${root}" ]] && continue
-  if ! grep -Eq "dir: ${root}([,} ]|\$)" "${workflow}"; then
+  if ! grep -Fxq -- "${root}" <<<"${matrix_dirs}"; then
     echo "::error::${root} isn't in the drift job's matrix in ${workflow}"
     missing=1
   fi
@@ -37,7 +52,6 @@ done <<<"${roots}"
 
 roots_line="$(grep -E '^[[:space:]]*ROOTS:' "${workflow}")"
 while IFS= read -r key; do
-  [[ -z "${key}" ]] && continue
   if ! grep -Fq "${key}: \${{ steps.plan.outputs.${key} }}" "${workflow}"; then
     echo "::error::${key} isn't in the drift job's outputs in ${workflow}"
     missing=1
@@ -46,6 +60,6 @@ while IFS= read -r key; do
     echo "::error::${key} isn't in the drift issue's ROOTS in ${workflow}"
     missing=1
   fi
-done <<<"$(grep -oE 'key: [A-Za-z0-9_]+' "${workflow}" | cut -d' ' -f2)"
+done <<<"${keys}"
 
 exit "${missing}"

@@ -82,6 +82,46 @@ workflow "$matrix" "$outputs" '["bootstrap"]'
 run
 check "names a key missing from the drift issue's ROOTS" 1 "a_production"
 
+workflow "$matrix
+          - { key: \"extra\", dir: infra/bootstrap, released: false }" "$outputs" "$roots"
+run
+check "reads a quoted key" 1 "extra isn't in the drift job's outputs"
+
+workflow "          - { key: bootstrap, dir: infra/bootstrap, released: false }
+          # - { key: a_production, dir: apps/a/infra/production, released: true }" \
+  "$outputs" "$roots"
+run
+check "doesn't count a commented-out entry" 1 "apps/a/infra/production isn't"
+
+workflow "$matrix
+          - { key: broken, released: false }" "$outputs" "$roots"
+run
+check "fails on an entry with no dir" 1 "every entry needs a key and a dir"
+
+workflow "$matrix" "$outputs
+  other:
+    steps:
+      - with:
+          key: cache_key" "$roots"
+run
+check "ignores a key outside the drift matrix" 0 ""
+
+workflow "$matrix" "$outputs
+  other:
+    strategy:
+      matrix:
+        include:
+          - { key: other_key, dir: infra/bootstrap }" "$roots"
+run
+check "ignores another job's matrix" 0 ""
+
+mkdir -p "$tmp_dir/apps/a/infra/prod"
+printf 'terraform {\n  backend "gcs" {}\n}\n' >"$tmp_dir/apps/a/infra/prod/versions.tf"
+workflow "$matrix" "$outputs" "$roots"
+run
+check "doesn't count a longer dir with the same prefix as the root" 1 "apps/a/infra/prod isn't"
+rm -rf "$tmp_dir/apps/a/infra/prod"
+
 workflow "$matrix" "$outputs" "$roots"
 mv "$tmp_dir/infra/bootstrap/versions.tf" "$tmp_dir/infra/bootstrap/v.bak"
 mv "$tmp_dir/apps/a/infra/production/versions.tf" "$tmp_dir/apps/a/infra/production/v.bak"
