@@ -9,6 +9,11 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sql="${script_dir}/trim-snapshot.sql"
 failures=0
 container="trim-snapshot-test-$$"
+check_out=""
+# ci.yml pins this digest. It is the Postgres 18.6 mirror of
+# postgres:18.6-trixie, not a Docker Hub pull. TRIM_SNAPSHOT_POSTGRES_IMAGE
+# overrides it, the same way the other Postgres tests override their image.
+postgres_image="${TRIM_SNAPSHOT_POSTGRES_IMAGE:-ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "FAIL: docker is required"
@@ -43,13 +48,17 @@ done
 
 cleanup() {
   docker rm -f "$container" >/dev/null 2>&1 || true
+  if [[ -n "$check_out" ]]; then
+    rm -f "$check_out"
+  fi
 }
 trap cleanup EXIT
+check_out="$(mktemp)"
 
 docker run -d --name "$container" \
   -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_PASSWORD=postgres \
-  postgres:18.0 >/dev/null
+  "$postgres_image" >/dev/null
 
 for _ in $(seq 1 30); do
   if docker exec "$container" pg_isready -U postgres >/dev/null 2>&1; then
@@ -69,12 +78,12 @@ run_check() {
 for table in update_requests user_strava_credentials slack_spaces expansions_x_users; do
   docker exec "$container" psql -U postgres -d postgres -q -c \
     "DROP TABLE IF EXISTS ${table}; CREATE TABLE ${table} (id int); INSERT INTO ${table} VALUES (1);"
-  if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >/tmp/trim-check.out 2>&1; then
+  if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >"$check_out" 2>&1; then
     echo "FAIL: a row in ${table} was allowed"
     failures=$((failures + 1))
-  elif ! grep -q "not on the allowlist" /tmp/trim-check.out; then
+  elif ! grep -q "not on the allowlist" "$check_out"; then
     echo "FAIL: ${table} failed for a different reason"
-    cat /tmp/trim-check.out
+    cat "$check_out"
     failures=$((failures + 1))
   else
     echo "PASS: a row in ${table} is rejected"
@@ -84,22 +93,22 @@ done
 
 docker exec "$container" psql -U postgres -d postgres -q -c \
   "DROP TABLE IF EXISTS orgs; CREATE TABLE orgs (id int); INSERT INTO orgs VALUES (1);"
-if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >/tmp/trim-check.out 2>&1; then
+if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >"$check_out" 2>&1; then
   echo "PASS: an allowlisted table may keep rows"
 else
   echo "FAIL: public.orgs was rejected"
-  cat /tmp/trim-check.out
+  cat "$check_out"
   failures=$((failures + 1))
 fi
 
 docker exec "$container" psql -U postgres -d postgres -q -c \
   "CREATE SCHEMA extra; CREATE TABLE extra.secret (id int);"
-if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >/tmp/trim-check.out 2>&1; then
+if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >"$check_out" 2>&1; then
   echo "FAIL: an extra schema was allowed"
   failures=$((failures + 1))
-elif ! grep -q "not created by migrations" /tmp/trim-check.out; then
+elif ! grep -q "not created by migrations" "$check_out"; then
   echo "FAIL: extra schema failed for a different reason"
-  cat /tmp/trim-check.out
+  cat "$check_out"
   failures=$((failures + 1))
 else
   echo "PASS: a schema migrations do not create is rejected"
@@ -119,7 +128,7 @@ INSERT INTO roles_x_api_keys_x_org (api_key_id, role_id, org_id) VALUES (10, 1, 
 INSERT INTO roles_x_users_x_org (user_id, role_id, org_id) VALUES (1, 1, 1), (2, 1, 1);
 SQL
 
-if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$people" "$dev_users" | run_check >/tmp/trim-check.out 2>&1; then
+if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$people" "$dev_users" | run_check >"$check_out" 2>&1; then
   left="$(docker exec "$container" psql -U postgres -d postgres -At -c \
     "SELECT count(*) FROM users WHERE email IS NULL OR email NOT LIKE 'dev-%@f3local.dev'")"
   keys="$(docker exec "$container" psql -U postgres -d postgres -At -c \
@@ -134,18 +143,18 @@ if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$people" "$dev_users" | run_check >/tmp/t
   fi
 else
   echo "FAIL: trimming an api key owner errored"
-  cat /tmp/trim-check.out
+  cat "$check_out"
   failures=$((failures + 1))
 fi
 
 docker exec "$container" psql -U postgres -d postgres -q -c \
   "INSERT INTO users (id, email) VALUES (3, 'left-behind@example.com');"
-if printf 'BEGIN;\n%s\nCOMMIT;\n' "$dev_users" | run_check >/tmp/trim-check.out 2>&1; then
+if printf 'BEGIN;\n%s\nCOMMIT;\n' "$dev_users" | run_check >"$check_out" 2>&1; then
   echo "FAIL: a leftover non-dev user was allowed"
   failures=$((failures + 1))
-elif ! grep -q "non-dev users remain" /tmp/trim-check.out; then
+elif ! grep -q "non-dev users remain" "$check_out"; then
   echo "FAIL: leftover non-dev user failed for a different reason"
-  cat /tmp/trim-check.out
+  cat "$check_out"
   failures=$((failures + 1))
 else
   echo "PASS: a leftover non-dev user fails the build"
