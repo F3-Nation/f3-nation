@@ -1,4 +1,5 @@
 import logging
+import signal
 
 import pytest
 
@@ -22,14 +23,20 @@ def test_hourly_runner_flushes_after_a_run(monkeypatch, runner, sweep_ok, code):
     assert runner == ["configure", "run", "flush"]
 
 
-def test_hourly_runner_flushes_when_the_run_raises(monkeypatch, runner):
+def test_hourly_runner_flushes_when_the_run_raises(monkeypatch, runner, caplog):
     def explode(**kwargs):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(hourly_runner, "run_all_hourly_scripts", explode)
-    with pytest.raises(RuntimeError):
-        hourly_runner.main([])
+    with caplog.at_level(logging.ERROR):
+        assert hourly_runner.main([]) == 1
     assert runner == ["configure", "flush"]
+    crashed = [record for record in caplog.records if record.getMessage() == "slack.hourly.runner_crashed"]
+    assert len(crashed) == 1
+    assert crashed[0].levelno == logging.ERROR
+    assert crashed[0].exc_info is not None
+    assert crashed[0].exc_info[0] is RuntimeError
+    assert "boom" not in crashed[0].getMessage()
 
 
 def test_hourly_runner_passes_arguments(monkeypatch, runner):
@@ -39,10 +46,9 @@ def test_hourly_runner_passes_arguments(monkeypatch, runner):
     assert seen == {"force": True, "run_reporting": False, "reporting_org_id": 7}
 
 
-@pytest.mark.parametrize("local", [False, True])
-def test_configure_logging_attaches_the_posthog_handler_as_scripts(monkeypatch, local):
+def test_configure_logging_calls_install_in_local_dev(monkeypatch):
     calls = []
-    monkeypatch.setattr(hourly_runner, "LOCAL_DEVELOPMENT", local)
+    monkeypatch.setattr(hourly_runner, "LOCAL_DEVELOPMENT", True)
     monkeypatch.setattr(hourly_runner, "install_error_tracking", lambda app: calls.append(app))
     root = logging.getLogger()
     previous_handlers, previous_level = root.handlers[:], root.level
@@ -55,6 +61,42 @@ def test_configure_logging_attaches_the_posthog_handler_as_scripts(monkeypatch, 
         root.handlers[:] = previous_handlers
         root.setLevel(previous_level)
     assert calls == ["slackbot-scripts"]
+
+
+class _RecordingClient:
+    def __init__(self, *args, **kwargs):
+        self.captures = []
+
+    def capture_exception(self, exception, **kwargs):
+        self.captures.append((exception, kwargs))
+
+    def flush(self, timeout_seconds=None):
+        return None
+
+
+def test_configure_logging_keeps_the_posthog_handler_after_cloud_logging_setup(monkeypatch):
+    root = logging.getLogger()
+    previous_handlers, previous_level = root.handlers[:], root.level
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(hourly_runner, "LOCAL_DEVELOPMENT", False)
+    monkeypatch.setattr(error_tracking, "_client", None)
+    monkeypatch.setattr(error_tracking, "_sigterm_handler", None)
+    monkeypatch.setattr(error_tracking, "Posthog", _RecordingClient)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_synthetic")
+    monkeypatch.setenv("SLACKBOT_ENV", "staging")
+    try:
+        hourly_runner.configure_logging()
+        assert any(
+            isinstance(handler, error_tracking.PostHogErrorHandler) and handler.app == "slackbot-scripts"
+            for handler in root.handlers
+        )
+    finally:
+        for handler in root.handlers:
+            if handler not in previous_handlers:
+                handler.close()
+        root.handlers[:] = previous_handlers
+        root.setLevel(previous_level)
+        signal.signal(signal.SIGTERM, previous_sigterm)
 
 
 def test_runner_uses_the_shared_flush():

@@ -229,11 +229,25 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             if isinstance(exc, StravaNotConnectedError):
                 logger.warning("strava.connection.not_found")
             elif isinstance(exc, SlackApiError):
+                handler_name = getattr(run_function, "__name__", type(run_function).__name__)
+                response = getattr(exc, "response", None)
+                slack_code = response.get("error") if response is not None else None
+                # The message stays the same for Cloud Logging. json_fields and
+                # exc_info are what PostHog keeps: the handler, the Slack error
+                # code, and the stack. The response body is not forwarded.
                 logger.error(
                     "slack.api.handler_failed type=%s handler=%s error=%s",
                     request_type,
-                    getattr(run_function, "__name__", type(run_function).__name__),
-                    exc.response.get("error"),
+                    handler_name,
+                    slack_code,
+                    exc_info=exc,
+                    extra={
+                        "json_fields": {
+                            "event": "slack.api.handler_failed",
+                            "handler": handler_name,
+                            "error": slack_code,
+                        }
+                    },
                 )
             else:
                 # exc_info keeps the full traceback in Cloud Logging and gives PostHog the real stack.

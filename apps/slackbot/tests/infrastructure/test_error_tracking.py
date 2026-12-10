@@ -14,6 +14,11 @@ ALLOWED_PROPERTIES = {
     "environment",
     "logger",
     "event",
+    "job",
+    "error_type",
+    "error_module",
+    "handler",
+    "error",
     "$exception_fingerprint",
     "$process_person_profile",
 }
@@ -139,6 +144,7 @@ def test_exception_without_event_name_is_grouped_by_posthog(test_logger, client)
     except ValueError:
         test_logger.exception("Error building preblast form")
     assert "$exception_fingerprint" not in client.captures[0][1]["properties"]
+    assert str(client.captures[0][0]) == "ValueError: tests.error_tracking"
 
 
 @pytest.mark.parametrize(
@@ -155,6 +161,38 @@ def test_exception_without_event_name_is_grouped_by_posthog(test_logger, client)
 def test_ordinary_messages_have_no_event_name(test_logger, client, message):
     test_logger.error(message)
     assert "event" not in client.captures[0][1]["properties"]
+
+
+def test_file_suffix_in_json_fields_event_falls_back_to_the_message(test_logger, client):
+    test_logger.error("slack.thing.failed", extra={"json_fields": {"event": "main.py"}})
+    assert client.captures[0][1]["properties"]["event"] == "slack.thing.failed"
+
+
+def test_safe_json_fields_are_forwarded_and_free_text_is_not(test_logger, client):
+    test_logger.error(
+        "slack.hourly.job_failed",
+        extra={
+            "json_fields": {
+                "event": "slack.hourly.job_failed",
+                "job": "auto_preblast_send",
+                "error_type": "ValueError",
+                "user": "U012ABCDEF9",
+            }
+        },
+    )
+    properties = client.captures[0][1]["properties"]
+    assert properties["job"] == "auto_preblast_send"
+    assert properties["error_type"] == "ValueError"
+    assert "user" not in properties
+    assert "U012ABCDEF9" not in repr(client.captures[0][1])
+
+
+def test_unsafe_forwarded_field_is_dropped(test_logger, client):
+    test_logger.error(
+        "slack.hourly.job_failed",
+        extra={"json_fields": {"event": "slack.hourly.job_failed", "job": "a b@example.invalid"}},
+    )
+    assert "job" not in client.captures[0][1]["properties"]
 
 
 def test_properties_carry_app_and_environment_and_no_person_data(test_logger, client):
@@ -235,7 +273,7 @@ class ErrorWithDetail(Exception):
         (ErrorWithDetail({"error": "bad", "email": "member@example.invalid"}), "member@example.invalid", "bad"),
     ],
 )
-def test_real_sdk_events_have_scrubbed_exception_values(error, secret, kept):
+def test_real_sdk_events_carry_only_type_and_event_name(error, secret, kept):
     recorded = []
 
     def record_and_drop(event):
@@ -265,6 +303,76 @@ def test_real_sdk_events_have_scrubbed_exception_values(error, secret, kept):
     assert kept not in values
     assert properties["$process_person_profile"] is False
     assert recorded[0]["distinct_id"] == "slackbot"
+
+
+def test_before_send_scrubs_exception_list_values():
+    event = {
+        "properties": {
+            "$exception_list": [
+                {"type": "X", "value": "lookup failed for member@example.invalid"},
+                {"type": "Y", "value": None},
+                "not-a-dict",
+            ]
+        }
+    }
+    result = error_tracking._scrub_event(event)
+    assert result is event
+    assert result["properties"]["$exception_list"][0]["value"] == "lookup failed for <email>"
+
+
+def test_real_sdk_keeps_distinct_types_and_drops_exception_text():
+    class ApiTimeout(Exception):
+        pass
+
+    class ConnectionFailure(Exception):
+        pass
+
+    def wrapped(cause_type, text):
+        try:
+            raise cause_type(text)
+        except cause_type as cause:
+            raise RuntimeError("outer member 48291 secret@example.invalid") from cause
+
+    recorded = []
+
+    def record_and_drop(event):
+        recorded.append(error_tracking._scrub_event(event))
+        return None
+
+    client = error_tracking.build_client("phc_synthetic", send=False, sync_mode=True, before_send=record_and_drop)
+    logger = logging.getLogger("tests.error_tracking.distinct_types")
+    handler = PostHogErrorHandler(client, "slackbot", "staging")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        for cause_type, text in (
+            (ApiTimeout, "timed out talking to member 48291"),
+            (ConnectionFailure, "connection reset for secret@example.invalid"),
+        ):
+            try:
+                wrapped(cause_type, text)
+            except RuntimeError:
+                logger.exception("slack.api.call_failed")
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = True
+
+    assert len(recorded) == 2
+    first_types = [entry["type"] for entry in recorded[0]["properties"]["$exception_list"]]
+    second_types = [entry["type"] for entry in recorded[1]["properties"]["$exception_list"]]
+    assert "RuntimeError" in first_types
+    assert "ApiTimeout" in first_types
+    assert "ConnectionFailure" in second_types
+    assert "ApiTimeout" not in second_types
+    assert "LoggedError" not in first_types
+    values = " ".join(entry["value"] for event in recorded for entry in event["properties"]["$exception_list"])
+    assert "48291" not in values
+    assert "secret@example.invalid" not in values
+    assert "timed out talking" not in values
+    assert "connection reset" not in values
+    for event in recorded:
+        for entry in event["properties"]["$exception_list"]:
+            assert entry["stacktrace"]["frames"]
 
 
 def test_send_failure_does_not_raise_and_is_logged_below_error(caplog):
@@ -376,6 +484,28 @@ def test_flush_uses_a_timeout_and_never_raises(enabled, monkeypatch):
 
     monkeypatch.setattr(client, "flush", broken_flush)
     error_tracking.flush_error_tracking()
+
+
+def test_sigterm_that_was_ignored_stays_ignored(enabled):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    error_tracking.install_error_tracking(app="slackbot")
+    signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+
+def test_gunicorn_error_logger_reaches_the_handler_when_it_does_not_propagate(enabled):
+    gunicorn_error = logging.getLogger("gunicorn.error")
+    previous_handlers = gunicorn_error.handlers[:]
+    previous_propagate = gunicorn_error.propagate
+    gunicorn_error.handlers[:] = []
+    gunicorn_error.propagate = False
+    try:
+        handler = error_tracking.install_error_tracking(app="slackbot")
+        gunicorn_error.error("Error handling request")
+        assert handler in gunicorn_error.handlers
+        assert len(handler.client.captures) == 1
+    finally:
+        gunicorn_error.handlers[:] = previous_handlers
+        gunicorn_error.propagate = previous_propagate
 
 
 def test_sigterm_calls_the_previous_handler_without_flushing_in_the_handler(enabled):

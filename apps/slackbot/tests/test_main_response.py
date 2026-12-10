@@ -198,6 +198,14 @@ def test_slack_handler_failure_logs_only_sanitized_error_code():
         "shortcut",
         "MagicMock",
         "invalid_arguments",
+        exc_info=slack_error,
+        extra={
+            "json_fields": {
+                "event": "slack.api.handler_failed",
+                "handler": "MagicMock",
+                "error": "invalid_arguments",
+            }
+        },
     )
     logged_values = " ".join(str(value) for call in logger.error.call_args_list for value in call.args)
     assert "SECRET_EVENT_NAME" not in logged_values

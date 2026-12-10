@@ -42,3 +42,36 @@ def test_failed_handler_is_logged_with_its_exception_and_an_event_name():
     logger.error.assert_called_once_with(
         "slack.handler.failed type=%s handler=%s", "shortcut", "failing_handler", exc_info=error
     )
+
+
+def test_slack_api_error_is_logged_with_handler_code_and_stack():
+    from slack_sdk.errors import SlackApiError
+
+    slack_error = SlackApiError("request failed", {"error": "channel_not_found", "real_name": "Synthetic Name"})
+
+    def failing_handler(**kwargs):
+        raise slack_error
+
+    body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T_TEST"}}
+    logger = MagicMock()
+    with (
+        patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (failing_handler, False, False)}}),
+        patch("main.get_region_record", return_value=MagicMock()),
+        patch("main.send_error_response"),
+    ):
+        main.main_response(body, logger, MagicMock(), MagicMock(), {})
+
+    logger.error.assert_called_once_with(
+        "slack.api.handler_failed type=%s handler=%s error=%s",
+        "shortcut",
+        "failing_handler",
+        "channel_not_found",
+        exc_info=slack_error,
+        extra={
+            "json_fields": {
+                "event": "slack.api.handler_failed",
+                "handler": "failing_handler",
+                "error": "channel_not_found",
+            }
+        },
+    )

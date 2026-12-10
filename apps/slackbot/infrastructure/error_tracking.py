@@ -1,16 +1,17 @@
 """Send ERROR log records to PostHog error tracking.
 
-Slackbot already logs its failures; this module forwards every record at ERROR
-or above to PostHog through one root-logger handler, so no call site changes.
-Cloud Logging output is untouched. The properties match what
-`@acme/observability` sends for the JS apps (`environment` = `prod`/`staging`,
-plus the app name), so PostHog alerts and filters work across apps.
+Slackbot already logs its failures; this module forwards records at ERROR or
+above that reach the root logger, and the service worker's `gunicorn.error`
+logger, to PostHog, so no call site changes. Cloud Logging output is
+untouched. The properties match what `@acme/observability` sends for the JS
+apps (`environment` = `prod`/`staging`, plus the app name), so PostHog alerts
+and filters work across apps.
 
 It sends nothing unless `POSTHOG_KEY` is set and `SLACKBOT_ENV` is `staging` or
 `production`. No person data is sent: one fixed distinct id per app, no person
 profile, no code variables, and no free-form message or exception text.
 PostHog gets the event name and the exception type. Scrubbing still runs on
-anything the SDK attaches, as a backstop.
+each `$exception_list` value the SDK builds, as a backstop.
 """
 
 from __future__ import annotations
@@ -78,10 +79,18 @@ _SCRUBBERS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[UW](?=[A-Z0-9]*\d)[A-Z0-9]{8,}\b"), "<slack_user>"),
 ]
 
+# Structured fields already logged as identifiers. Free text and anything else
+# in json_fields stays in Cloud Logging.
+_FORWARDED_FIELDS = ("job", "error_type", "error_module", "handler", "error")
+_SAFE_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
 _logger = logging.getLogger(__name__)
 _client: Posthog | None = None
 _sending = threading.local()
 _sigterm_handler: Callable[[int, FrameType | None], None] | None = None
+# One stand-in class per original type, so a burst of errors doesn't allocate
+# a new class each time. The name is what PostHog groups on.
+_safe_types: dict[tuple[str, str], type[LoggedError]] = {}
 
 
 class LoggedError(Exception):
@@ -95,22 +104,55 @@ def scrub(text: str) -> str:
     return text
 
 
+def _safe_type(cls: type[BaseException]) -> type[LoggedError]:
+    """A LoggedError subclass with the original type's name and module.
+
+    PostHog groups on the exception type in the payload. A single LoggedError
+    class made a timeout and a connection failure on the same path one issue.
+    Subclassing the original class would keep its ``__str__`` and attributes
+    (a Slack response body, a SQL detail), so the stand-in is a LoggedError
+    that only borrows the name.
+    """
+    # PostHog reads __qualname__. A nested class's qualname is the whole
+    # function path, which is not the type an alert should show.
+    key = (cls.__module__, cls.__name__)
+    cached = _safe_types.get(key)
+    if cached is None:
+        cached = type(
+            cls.__name__,
+            (LoggedError,),
+            {"__module__": cls.__module__, "__qualname__": cls.__name__},
+        )
+        _safe_types[key] = cached
+    return cached
+
+
+def _safe_copy(original: BaseException, label: str, seen: set[int]) -> BaseException:
+    """Same type name, traceback and cause chain, with a fixed label for the text."""
+    reported = _safe_type(type(original))(label)
+    reported.__traceback__ = original.__traceback__
+    # Implicit context can be an unrelated exception whose message we must not export.
+    reported.__suppress_context__ = True
+    seen.add(id(original))
+    cause = original.__cause__
+    if isinstance(cause, BaseException) and id(cause) not in seen:
+        reported.__cause__ = _safe_copy(cause, type(cause).__name__, seen)
+    return reported
+
+
 def reportable_exception(record: logging.LogRecord, original: BaseException | None) -> BaseException:
     """An exception safe to export: event name and type, never the message text.
 
-    The original traceback is kept so PostHog can still group by stack. The
+    The original traceback and cause chain are kept, under the original type
+    names, so PostHog can tell two failures on the same path apart. The
     message itself is not: a regex cannot tell a member id or a response body
     from an error code, and those show up in API and Slack failures.
     """
     event = event_name(record)
     if original is None:
-        label = event or "logged error"
-    else:
-        label = f"{type(original).__name__}: {event or record.name}"
-    reported = LoggedError(label)
-    if original is not None:
-        reported.__traceback__ = original.__traceback__
-    return reported
+        return LoggedError(event or "logged error")
+    label = f"{type(original).__name__}: {event or record.name}"
+    return _safe_copy(original, label, set())
 
 
 def _scrub_event(event: Any) -> Any:
@@ -178,6 +220,12 @@ class PostHogErrorHandler(logging.Handler):
         }
         if event:
             properties["event"] = event
+        json_fields = getattr(record, "json_fields", None)
+        if isinstance(json_fields, dict):
+            for key in _FORWARDED_FIELDS:
+                value = json_fields.get(key)
+                if isinstance(value, str) and _SAFE_VALUE.fullmatch(value):
+                    properties[key] = value
 
         exc_info = record.exc_info
         original = exc_info[1] if exc_info and exc_info[1] is not None else None
@@ -234,11 +282,13 @@ def install_error_tracking(app: str) -> PostHogErrorHandler | None:
     root = logging.getLogger()
     for existing in root.handlers:
         if isinstance(existing, PostHogErrorHandler):
+            _attach_to_gunicorn_error(existing)
             return existing
     if _client is None:
         _client = build_client(key)
     handler = PostHogErrorHandler(_client, app, environment)
     root.addHandler(handler)
+    _attach_to_gunicorn_error(handler)
     # Under gunicorn (the service) the worker re-installs its own SIGTERM
     # handler, so exit is the flush that counts there. atexit runs last-in
     # first-out, so this 2-second flush runs before the SDK's 1-second one.
@@ -259,10 +309,23 @@ def flush_error_tracking(timeout_seconds: float = FLUSH_TIMEOUT_SECONDS) -> None
         _logger.warning("slackbot.error_tracking.flush_failed error_type=%s", type(exc).__name__)
 
 
+def _attach_to_gunicorn_error(handler: PostHogErrorHandler) -> None:
+    """Also listen on ``gunicorn.error``, which does not propagate to the root.
+
+    ``Logger.setup`` only removes handlers it marked ``_gunicorn``, so a handler
+    added when the app is imported stays on the worker. The arbiter's
+    ``WORKER TIMEOUT`` is logged in the master process, which never imports the
+    app, so that one record is not reported.
+    """
+    gunicorn_error = logging.getLogger("gunicorn.error")
+    if handler not in gunicorn_error.handlers:
+        gunicorn_error.addHandler(handler)
+
+
 def _install_sigterm_flush() -> None:
     """Turn SIGTERM into SystemExit so `finally` blocks and atexit (which flush) run.
 
-    A handler installed earlier (e.g. gunicorn's) is called instead. Nothing
+    A handler installed earlier is called instead. Nothing
     flushes inside the signal handler itself: it may have interrupted code
     holding the SDK's locks.
     """
