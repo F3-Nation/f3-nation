@@ -156,6 +156,21 @@ def _acronym_conflict(
     )
 
 
+def _default_acronym(name: str, all_org_types: list[EventTypeData], edit_event_type_id: int | None) -> str:
+    """Pick the acronym for a blank field: the name's first two letters, or a free pair from the name.
+
+    The acronym is optional, so a blank one never blocks a save. When another type already
+    shows the first two letters, pair the first letter with each later letter or digit of the
+    name until one is free; if none is, keep the first two letters.
+    """
+    first_two = name[:2]
+    candidates = [first_two] + [name[0] + c for c in name[1:] if c.isalnum()]
+    return next(
+        (c for c in candidates if not _acronym_conflict(all_org_types, c, edit_event_type_id)),
+        first_two,
+    )
+
+
 def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = EVENT_TYPE_FORM.get_selected_values(body)
     event_type_name = (form_data.get(CALENDAR_ADD_EVENT_TYPE_NEW) or "").strip()
@@ -175,18 +190,20 @@ def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context
         send_error_response(body=body, client=client, error=error)
         return
 
-    # Acronym is optional: an empty one falls back to the first two letters of the name,
-    # the same default the form's hint describes, on create and on edit.
-    display_acronym = event_type_acronym or event_type_name[:2]
     service = _build_event_type_service()
+    all_org_types = service.get_all_event_types_for_org(region_record.org_id)
 
     # The form says acronyms must be unique, and calendar images tell types apart by them.
-    # Nothing downstream checks, so refuse an acronym another event type in this region
+    # Nothing downstream checks, so refuse a typed acronym another event type in this region
     # already shows. On edit, keeping the type's own current acronym is always allowed, so
-    # an older duplicate never blocks an unrelated change.
-    conflict = _acronym_conflict(
-        service.get_all_event_types_for_org(region_record.org_id), display_acronym, edit_event_type_id
-    )
+    # an older duplicate never blocks an unrelated change. The acronym is optional: a blank
+    # one gets a default (see _default_acronym) and never blocks the save.
+    if not event_type_acronym:
+        display_acronym = _default_acronym(event_type_name, all_org_types, edit_event_type_id)
+        conflict = None
+    else:
+        display_acronym = event_type_acronym
+        conflict = _acronym_conflict(all_org_types, display_acronym, edit_event_type_id)
     if conflict:
         error = (
             f"The event type wasn't saved: the acronym {display_acronym} is already used by "
@@ -290,7 +307,7 @@ EVENT_TYPE_FORM = SdkBlockView(
             block_id=CALENDAR_ADD_EVENT_TYPE_ACRONYM,
             optional=True,
             hint=PlainTextObject(
-                text="Used in the calendar view to save space. Defaults to first two letters of the name. Must be unique!"  # noqa: E501
+                text="Used in the calendar view to save space. Must be unique! If blank, uses the name's first two letters, or another unused pair from the name."  # noqa: E501
             ),
         ),
         SectionBlock(

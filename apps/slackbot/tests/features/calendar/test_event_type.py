@@ -485,7 +485,7 @@ class EventTypeAcronymUniqueTest(unittest.TestCase):
     @patch("features.calendar.event_type.send_error_response")
     @patch("features.calendar.event_type.post_bot_log")
     @patch("features.calendar.event_type._build_event_type_service")
-    def test_edit_with_cleared_acronym_refuses_a_default_another_type_uses(
+    def test_edit_with_cleared_acronym_saves_a_free_default_when_the_first_two_letters_are_taken(
         self, mock_build_service, mock_bot_log, mock_send_error
     ):
         service = self._service(
@@ -496,12 +496,53 @@ class EventTypeAcronymUniqueTest(unittest.TestCase):
 
         handle_event_type_add(body, MagicMock(), MagicMock(), {}, MagicMock())
 
-        service.update_org_specific_type.assert_not_called()
-        mock_bot_log.assert_not_called()
-        self.assertEqual(
-            mock_send_error.call_args.kwargs["error"],
-            "The event type wasn't saved: the acronym Ru is already used by Run. Enter a different acronym.",
+        service.update_org_specific_type.assert_called_once_with(42, "Ruck", "Rc", "second_f")
+        mock_send_error.assert_not_called()
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_with_blank_acronym_skips_taken_pairs_ignoring_case(
+        self, mock_build_service, mock_bot_log, mock_send_error
+    ):
+        service = self._service(
+            mock_build_service,
+            [_make_type(id=9, name="Run", acronym="RU"), _make_type(id=10, name="Rucksack", acronym="rc", org_id=None)],
         )
+        region_record = MagicMock()
+        region_record.org_id = 7
+
+        handle_event_type_add(
+            _submission_body(name="Ruck", category="second_f"), MagicMock(), MagicMock(), {}, region_record
+        )
+
+        service.create_org_specific_type.assert_called_once_with("Ruck", "Rk", "second_f", 7)
+        mock_send_error.assert_not_called()
+
+    @patch("features.calendar.event_type.send_error_response")
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_create_with_blank_acronym_still_saves_when_every_pair_is_taken(
+        self, mock_build_service, mock_bot_log, mock_send_error
+    ):
+        service = self._service(
+            mock_build_service,
+            [
+                _make_type(id=9, name="Run", acronym="Ru"),
+                _make_type(id=10, name="Recess", acronym="Rc"),
+                _make_type(id=11, name="Rock", acronym="Rk"),
+            ],
+        )
+        region_record = MagicMock()
+        region_record.org_id = 7
+
+        handle_event_type_add(
+            _submission_body(name="Ruck", category="second_f"), MagicMock(), MagicMock(), {}, region_record
+        )
+
+        service.create_org_specific_type.assert_called_once_with("Ruck", "Ru", "second_f", 7)
+        mock_send_error.assert_not_called()
+        mock_bot_log.assert_called_once()
 
     @patch("features.calendar.event_type.send_error_response")
     @patch("features.calendar.event_type.post_bot_log")
