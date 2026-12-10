@@ -5,7 +5,7 @@
  * changed fields are rewritten.
  */
 
-import { and, asc, eq, gte, inArray, lt, or, schema } from "@acme/db";
+import { and, asc, eq, gte, inArray, lt, or, schema, sql } from "@acme/db";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Context } from "../shared";
@@ -956,6 +956,74 @@ describe("approved move_event_to_new_* requests", () => {
       .where(eq(schema.eventInstances.id, past.id));
     expect(pastAfter?.locationId).toBe(oldLoc.id);
   });
+});
+
+describe("create_event while an AO move holds the AO", () => {
+  it("waits for the AO lock before inserting the series", async () => {
+    const { region, ao, location: loc, eventType } = await createSeries();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let aoLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      aoLocked = resolve;
+    });
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, ao.id))
+        .for("no key update");
+      aoLocked();
+      await gate;
+    });
+
+    const waitForLock = async () => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await db.execute(
+          sql`SELECT pid FROM pg_stat_activity
+              WHERE datname = current_database()
+                AND wait_event_type = 'Lock'
+                AND pid <> pg_backend_pid()`,
+        );
+        if (waiting.length > 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error("handleCreateEvent never waited on the AO lock");
+    };
+
+    await locked;
+    const creating = handleCreateEvent(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "create_event",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      originalLocationId: loc.id,
+      eventName: "Locked Beatdown",
+      eventDayOfWeek: "wednesday",
+      eventStartTime: "0600",
+      eventEndTime: "0645",
+      eventStartDate: today(),
+      eventTypeIds: [eventType.id],
+    });
+
+    try {
+      await waitForLock();
+      release();
+      await holder;
+      const { eventId } = await creating;
+      if (eventId == null) throw new Error("Expected a created event");
+      const dates = await instancesOf(eventId);
+      expect(dates.length).toBeGreaterThan(0);
+      expect(dates.every((date) => date.orgId === ao.id)).toBe(true);
+    } finally {
+      release();
+      await Promise.allSettled([holder, creating]);
+    }
+  }, 20_000);
 });
 
 describe("series that start in the future", () => {

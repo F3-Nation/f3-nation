@@ -9,7 +9,17 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { AnyColumn, SQL } from "@acme/db";
-import { and, eq, gte, inArray, isNotNull, or, schema, sql } from "@acme/db";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  or,
+  schema,
+  sql,
+} from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 
@@ -498,7 +508,12 @@ async function updateFutureInstancesInTransaction(
 ): Promise<number> {
   const fromDate = startDate ?? getCurrentDate();
 
-  // Get IDs of future instances
+  // Lock these dates before rewriting them, in id order. A move that is
+  // changing seriesId holds the row until it commits; this read then drops a
+  // date that no longer matches, so the update and the association rewrite
+  // both skip it. NO KEY UPDATE stops the row from leaving. It does not
+  // conflict with the KEY SHARE a date edit takes on the series, so a sync
+  // that already holds the series that way cannot deadlock that edit.
   const futureInstances = await db
     .select({
       id: schema.eventInstances.id,
@@ -510,7 +525,9 @@ async function updateFutureInstancesInTransaction(
         eq(schema.eventInstances.seriesId, series.id),
         gte(schema.eventInstances.startDate, fromDate),
       ),
-    );
+    )
+    .orderBy(asc(schema.eventInstances.id))
+    .for("no key update");
 
   if (futureInstances.length === 0) {
     return 0;
