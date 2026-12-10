@@ -1423,9 +1423,41 @@ describe("WorkoutDetailsContent panel content", () => {
     const ics = await downloadedIcs();
 
     // downloadedIcs pins today to 2026-11-18. Nov 24 is the skipped week.
-    expect(ics).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=TU");
     expect(ics).toContain("DTSTART:20261201T051500");
     expect(ics.some((line) => line.startsWith("DTSTART:20261124"))).toBe(false);
+  });
+
+  it("hides Add to calendar when a first-Saturday series has no dates left", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T15:00:00Z"));
+    queryStates.set("upcomingInstances", { data: [] });
+    queryStates.set("locationWorkout", {
+      data: locationWorkout([
+        locationEvent({
+          id: 1,
+          name: "The Roost",
+          dayOfWeek: "saturday",
+          startTime: "0630",
+          endTime: "0730",
+          aoName: "The Roost",
+          startDate: "2026-11-07",
+          endDate: "2026-12-20",
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        }),
+      ]),
+    });
+    try {
+      renderPanel(1);
+      expect(
+        screen.queryByRole("button", { name: "Add to calendar" }),
+      ).toBeNull();
+      expect(screen.getByText("Copy Link to Event")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers no calendar file for a selected date that is closed", () => {

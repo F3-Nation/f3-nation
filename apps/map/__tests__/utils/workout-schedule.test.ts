@@ -1,8 +1,11 @@
+import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
+import { rrulestr } from "rrule";
 import { describe, expect, it } from "vitest";
 
 import type { GroupableEvent, IcsWorkout } from "~/utils/workout-schedule";
 import {
   buildWorkoutIcs,
+  canScheduleCalendar,
   durationMinutes,
   formatScheduleBanner,
   formatTimeRange,
@@ -496,7 +499,7 @@ describe("buildWorkoutIcs", () => {
         "2026-12-02",
       ),
     );
-    expect(out).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU");
+    expect(out).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=TU");
     expect(out).toContain("DTSTART:20261215T051500");
     expect(out.some((line) => line.startsWith("DTSTART:20261208"))).toBe(false);
   });
@@ -523,6 +526,159 @@ describe("buildWorkoutIcs", () => {
     ]);
   });
 
+  it("keeps folded every-nth-week days on the Sunday-start beat", () => {
+    // Opened Thursday Dec 10. A Sunday from Nov 1 and a Tuesday from Nov 3
+    // share one Sunday-start week, so the file's first date is Dec 13.
+    // Without WKST, calendars start weeks on Monday and that rule expands
+    // to Dec 13, Dec 22, Dec 27 and Jan 5. The app meets Dec 13, Dec 15,
+    // Dec 27 and Dec 29. Saturday Nov 7 shares the Nov 1 week too.
+    const today = "2026-12-10";
+    const through = "2028-12-10";
+    const folds = [
+      [
+        event({
+          id: 1,
+          dayOfWeek: "sunday",
+          startDate: "2026-11-01",
+          recurrenceInterval: 2,
+        }),
+        event({
+          id: 2,
+          dayOfWeek: "tuesday",
+          startDate: "2026-11-03",
+          recurrenceInterval: 2,
+        }),
+      ],
+      [
+        event({
+          id: 1,
+          dayOfWeek: "saturday",
+          startDate: "2026-11-07",
+          recurrenceInterval: 2,
+        }),
+        event({
+          id: 2,
+          dayOfWeek: "sunday",
+          startDate: "2026-11-01",
+          recurrenceInterval: 2,
+        }),
+      ],
+    ];
+
+    for (const events of folds) {
+      const groups = groupLocationWorkouts(events, today);
+      expect(groups).toHaveLength(1);
+      const group = groups[0];
+      if (!group) throw new Error("expected one folded group");
+      const first = group.events[0];
+      if (!first?.startDate) throw new Error("expected a series start");
+      const ics = buildWorkoutIcs(
+        {
+          id: group.id,
+          name: group.name,
+          days: group.days,
+          startTime: group.startTime ?? "0515",
+          endTime: group.endTime,
+          startDate: first.startDate,
+          endDate: group.endDate,
+          oneOff: false,
+          location: null,
+          description: "Free and open to all men.",
+          url: "https://map.f3nation.com/?locationId=3",
+          recurrencePattern: first.recurrencePattern ?? "weekly",
+          recurrenceInterval: first.recurrenceInterval,
+          dayStarts: group.events.flatMap((item) =>
+            item.dayOfWeek && item.startDate
+              ? [
+                  {
+                    day: item.dayOfWeek,
+                    startDate: item.startDate,
+                    endDate: item.endDate,
+                  },
+                ]
+              : [],
+          ),
+        },
+        today,
+      );
+      const unfolded = ics.replaceAll("\r\n ", "");
+      expect(unfolded).toContain("WKST=SU");
+      const stamp = /DTSTART:(\d{8})T/.exec(unfolded)?.[1];
+      const rule = /RRULE:[^\r\n]+/.exec(unfolded)?.[0];
+      if (!stamp || !rule) throw new Error("expected a repeating event");
+      const start = new Date(
+        Date.UTC(
+          Number(stamp.slice(0, 4)),
+          Number(stamp.slice(4, 6)) - 1,
+          Number(stamp.slice(6, 8)),
+        ),
+      );
+      const end = new Date(`${through}T00:00:00Z`);
+      const expanded = rrulestr(`DTSTART:${stamp}T000000Z\n${rule}`)
+        .between(start, end, true)
+        .map((date) => date.toISOString().slice(0, 10));
+      const expected = [
+        ...new Set(
+          events.flatMap((item) => {
+            if (!item.dayOfWeek || !item.startDate) return [];
+            return seriesScheduleDates(
+              {
+                startDate: item.startDate,
+                endDate: item.endDate ?? null,
+                dayOfWeek: item.dayOfWeek,
+                recurrencePattern: item.recurrencePattern ?? null,
+                recurrenceInterval: item.recurrenceInterval ?? null,
+                indexWithinInterval: item.indexWithinInterval ?? null,
+              },
+              2,
+              today,
+            );
+          }),
+        ),
+      ]
+        .filter((date) => date <= through)
+        .sort();
+      expect(expected.length).toBeGreaterThan(0);
+      expect(expanded).toEqual(expected);
+    }
+  });
+
+  it("emits no event when a monthly series has no dates left", () => {
+    // Dec 5 2026 is the first Saturday. The next one is Jan 2, after the
+    // series ends, so a file opened Dec 10 must not invent Dec 12.
+    const ics = buildWorkoutIcs(
+      {
+        ...workout,
+        days: ["saturday"],
+        startTime: "0630",
+        endTime: "0730",
+        startDate: "2026-11-07",
+        endDate: "2026-12-20",
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 1,
+      },
+      "2026-12-10",
+    );
+    expect(ics).not.toContain("BEGIN:VEVENT");
+    expect(
+      canScheduleCalendar(
+        [
+          {
+            id: 12,
+            dayOfWeek: "saturday",
+            startDate: "2026-11-07",
+            endDate: "2026-12-20",
+            recurrencePattern: "monthly",
+            recurrenceInterval: 1,
+            indexWithinInterval: 1,
+          },
+        ],
+        "2026-12-10",
+      ),
+    ).toBe(false);
+  });
+
   it("repeats every other week and on the first Saturday of the month", () => {
     const biweekly = lines(
       buildWorkoutIcs(
@@ -530,7 +686,9 @@ describe("buildWorkoutIcs", () => {
         "2026-11-18",
       ),
     );
-    expect(biweekly).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH");
+    expect(biweekly).toContain(
+      "RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=TU,TH",
+    );
     const monthly = lines(
       buildWorkoutIcs(
         {

@@ -711,13 +711,14 @@ export const WorkoutDetailsContent = ({
           {/* A closed date has nothing to put on a calendar. Hide the
               button while the change list is still loading: a file saved
               then would omit every EXDATE. A monthly or every-nth series
-              with no start date is hidden too; the next weekday is the
-              wrong beat and the file would repeat it. */}
+              with no start, or with no dates left, is hidden too; the next
+              weekday is not one of its meetings. */}
           {event?.startTime &&
           upcomingInstancesData != null &&
           !isUpcomingInstancesError &&
           selectedInstance?.seriesException !== "closed" &&
-          (selectedInstance != null || canScheduleCalendar(bannerEvents)) ? (
+          (selectedInstance != null ||
+            canScheduleCalendar(bannerEvents, dayjs().format("YYYY-MM-DD"))) ? (
             <IconButton label="Add to calendar" onClick={onAddToCalendar}>
               <CalendarPlus aria-hidden className="size-4" />
             </IconButton>

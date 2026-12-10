@@ -304,21 +304,41 @@ function seriesNeedsScheduleAnchor(event: {
   return pattern === "monthly" || interval > 1;
 }
 
-/** False when a repeating series in the file has no start date to anchor to. */
+/**
+ * False when a monthly or every-nth series has no start to count from, or
+ * no dates left on or after `today`. The next weekday would be a workout
+ * that never happens.
+ */
 export function canScheduleCalendar(
   events: readonly {
     id: number;
     dayOfWeek: DayOfWeek | null;
     startDate?: string | null;
+    endDate?: string | null;
     recurrencePattern?: EventCadence | null;
     recurrenceInterval?: number | null;
+    indexWithinInterval?: number | null;
   }[],
+  today: string,
 ): boolean {
-  return events.every(
-    (event) =>
-      !seriesNeedsScheduleAnchor(event) ||
-      (event.dayOfWeek != null && !!event.startDate),
-  );
+  return events.every((event) => {
+    if (!seriesNeedsScheduleAnchor(event)) return true;
+    if (event.dayOfWeek == null || !event.startDate) return false;
+    return (
+      seriesScheduleDates(
+        {
+          startDate: event.startDate,
+          endDate: event.endDate ?? null,
+          dayOfWeek: event.dayOfWeek,
+          recurrencePattern: event.recurrencePattern ?? null,
+          recurrenceInterval: event.recurrenceInterval ?? null,
+          indexWithinInterval: event.indexWithinInterval ?? null,
+        },
+        4,
+        today,
+      ).length > 0
+    );
+  });
 }
 
 /**
@@ -386,7 +406,11 @@ const rrule = (workout: IcsWorkout) => {
     return `RRULE:FREQ=MONTHLY;BYDAY=${byday}${interval}${until}`;
   }
   const byday = workout.days.map((d) => ICS_DAY[d]).join(",");
-  return `RRULE:FREQ=WEEKLY${interval};BYDAY=${byday}${until}`;
+  // seriesRhythm counts every-nth-week beats from Sunday (series-schedule.ts).
+  // Calendars otherwise start weeks on Monday, so a Sunday and a Tuesday
+  // folded into one INTERVAL=2 rule land a week apart.
+  const weekStart = interval ? ";WKST=SU" : "";
+  return `RRULE:FREQ=WEEKLY${interval}${weekStart};BYDAY=${byday}${until}`;
 };
 
 /**
@@ -430,9 +454,13 @@ function anchoredScheduleDates(
 
 /** A workout's VEVENT lines: its schedule, then one per changed date. */
 function workoutEvents(workout: IcsWorkout, today: string): string[] {
+  const anchored = anchoredScheduleDates(workout, today);
+  // An anchored series with nothing left must not fall through to the next
+  // weekday: that date is not one of its meetings.
+  if (anchored?.length === 0) return [];
+
   const startMinutes = minutes(workout.startTime);
   const endMinutes = endMinutesOf(startMinutes, workout.endTime, 60);
-  const anchored = anchoredScheduleDates(workout, today);
 
   // First date on or after the later of today and the series start that falls
   // on one of the workout's days. A monthly or every-nth series uses its

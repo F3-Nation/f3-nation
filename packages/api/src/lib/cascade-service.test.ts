@@ -1092,6 +1092,31 @@ describe("Cascade Service", () => {
         expect(inst.startDate < "2026-05-01").toBe(true);
       }
     });
+
+    it("deletes from today when no cutoff date is given", async () => {
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const series = await createTestSeries(ao.id, null, {
+        dayOfWeek: "thursday",
+        recurrencePattern: "weekly",
+        startDate: "2026-12-01",
+        endDate: "2027-03-31",
+      });
+      await createEventInstancesForSeries(db, series, 1, "2026-12-01");
+      const today = new Date().toISOString().split("T")[0] ?? "";
+
+      const deletedCount = await deleteFutureInstancesForSeries(db, series.id);
+
+      expect(deletedCount).toBeGreaterThan(0);
+      const remaining = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.seriesId, series.id));
+      expect(remaining.length).toBeGreaterThan(0);
+      for (const inst of remaining) {
+        expect(inst.startDate < today).toBe(true);
+      }
+    });
   });
 
   describe("updateFutureInstances", () => {
@@ -1188,6 +1213,44 @@ describe("Cascade Service", () => {
           .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, inst.id));
         expect(joinRows.length).toBe(1);
         expect(joinRows[0]!.eventTypeId).toBe(eventType2.id);
+      }
+    });
+
+    it("clears future event type associations when the list is empty", async () => {
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const eventType = await createTestEventType();
+      const series = await createTestSeries(ao.id, null, {
+        dayOfWeek: "friday",
+        recurrencePattern: "weekly",
+        startDate: "2026-04-01",
+        endDate: "2026-04-30",
+        eventTypeIds: [eventType.id],
+      });
+      await createEventInstancesForSeries(db, series, 4, "2026-04-01");
+      await updateFutureInstances(
+        db,
+        { ...series, eventTypeIds: [eventType.id] },
+        "2026-04-01",
+      );
+
+      await updateFutureInstances(
+        db,
+        { ...series, eventTypeIds: [] },
+        "2026-04-01",
+      );
+
+      const instances = await db
+        .select({ id: schema.eventInstances.id })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.seriesId, series.id));
+      expect(instances.length).toBeGreaterThan(0);
+      for (const inst of instances) {
+        const joinRows = await db
+          .select()
+          .from(schema.eventInstancesXEventTypes)
+          .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, inst.id));
+        expect(joinRows).toEqual([]);
       }
     });
 
