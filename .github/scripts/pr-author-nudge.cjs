@@ -307,7 +307,18 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
   const answeredThreads = threads.filter(
     (thread) => !thread.isResolved && answeredSince(thread) != null,
   );
-  if (!pr.isDraft && answeredThreads.length) {
+  // The same handoff as pr-triage.sh and review-watch.sh: when every open
+  // thread ends with the author's reply and one of those replies asks
+  // something, a reviewer owes an answer, so resolving isn't the author's turn.
+  const openThreads = threads.filter((thread) => !thread.isResolved);
+  const reviewerOwesReply =
+    openThreads.length > 0 &&
+    answeredThreads.length < openThreads.length &&
+    openThreads.every(
+      (thread) =>
+        (thread.comments?.nodes ?? []).at(-1)?.author?.login === author,
+    );
+  if (!pr.isDraft && answeredThreads.length && !reviewerOwesReply) {
     reasons.push({
       kind: "resolve",
       since: minTs(...answeredThreads.map(answeredSince)),

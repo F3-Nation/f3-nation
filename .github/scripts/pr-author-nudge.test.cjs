@@ -140,6 +140,37 @@ test("a thread the author asked in is still waiting on the reviewer", () => {
   assert.equal(run(pr, 30).why, "not author's turn");
 });
 
+test("a question in one thread keeps a closed one from starting the author's clock", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [
+        answered("Fixed in abc1234.", 1),
+        answered("Should AOs get it too?", 1),
+      ],
+    },
+  });
+  assert.deepEqual(summarize(pr, ["ci"], null).reasons, []);
+  assert.equal(run(pr, 30).why, "not author's turn");
+});
+
+test("a closed thread is the author's when another still waits on them", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [
+        answered("Fixed in abc1234.", 1),
+        answered("Should AOs get it too?", 1),
+        thread("coderabbitai", 1),
+      ],
+    },
+  });
+  assert.deepEqual(
+    summarize(pr, ["ci"], null)
+      .reasons.map((r) => r.kind)
+      .sort(),
+    ["resolve", "threads"],
+  );
+});
+
 test("the nudge tells the author to resolve the threads they answered", () => {
   const pr = basePr({
     reviewThreads: {
