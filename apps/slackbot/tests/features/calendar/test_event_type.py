@@ -386,6 +386,19 @@ class EventTypeOptionalFieldsTest(unittest.TestCase):
 
         mock_build_service.return_value.create_org_specific_type.assert_called_once_with("Bootcamp", "Bo", "first_f", 7)
 
+    @patch("features.calendar.event_type.post_bot_log")
+    @patch("features.calendar.event_type._build_event_type_service")
+    def test_padded_name_is_trimmed_before_the_default_acronym(self, mock_build_service, mock_bot_log):
+        """Dropping the strip() saves the spaces and the acronym becomes two spaces."""
+        region_record = MagicMock()
+        region_record.org_id = 7
+
+        handle_event_type_add(
+            _submission_body(name="  Bootcamp", category="first_f"), MagicMock(), MagicMock(), {}, region_record
+        )
+
+        mock_build_service.return_value.create_org_specific_type.assert_called_once_with("Bootcamp", "Bo", "first_f", 7)
+
     @patch("features.calendar.event_type.send_error_response")
     @patch("features.calendar.event_type.post_bot_log")
     @patch("features.calendar.event_type._build_event_type_service")
