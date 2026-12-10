@@ -328,7 +328,12 @@ These do not exist yet and are documented for future reference:
   `.github/preview/trim-snapshot.sql`, with the local seed on top), for
   reviewing map changes on real-shaped data. The blocking E2E tier fails on
   purpose while that label is on; remove it to run the tier before merge.
-  The advisory tier is skipped while the label is on.
+  The advisory tier is skipped while the label is on. The label only works
+  while the published snapshot matches `main`'s schema: when `main` drops a
+  table the snapshot still lists, "Build seeded database dump" fails with
+  "The snapshot predates the removal of …" until a newer snapshot is
+  published and the pin in `packages/db/src/f3-dev-snapshot.sha256` is
+  updated (see "Publishing a snapshot" in `docs/STAGING_REFRESH.md`).
 - **`e2e-blocking`** — a deliberately small Playwright suite (the
   critical-path cases from each feature spec in [`docs/specs/`](specs/), plus an
   RBAC matrix) running against the preview environment, with traces/video on
