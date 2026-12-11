@@ -9,6 +9,7 @@ from slack_sdk.web import WebClient
 from features.fng import FNG_REMINDER_DEFAULT_DAYS, fng_reminder_days, notify_fng_joined
 from utilities import constants
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     error_stack,
     safe_convert,
@@ -86,7 +87,18 @@ def handle_welcome_message_config_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "fng_reminder_days",
+                    "welcome_channel",
+                    "welcome_channel_enable",
+                    "welcome_dm_enable",
+                    "welcome_dm_template",
+                ],
+            )
+        },
     )
 
     update_local_region_records()

@@ -118,6 +118,8 @@ def handle_calendar_config_general(
         "calendar_weeks_shown",
     )
     patch = {key: getattr(region_record, key) for key in setting_keys}
+    if not region_record.q_image_repost_on_changes:
+        patch["q_image_repost_pending"] = False
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],

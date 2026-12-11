@@ -167,3 +167,65 @@ def test_save_preserves_job_metadata_and_other_workspaces_in_postgres(isolated_p
         assert first.settings["q_image_posted_channel"] == "C_OLD"
         assert first.settings["unrelated"] == "keep"
         assert second.settings == {"q_image_repost_on_changes": False}
+
+
+@postgres_fixture.requires_postgres
+def test_unrelated_save_preserves_newer_calendar_delivery(isolated_postgres, monkeypatch):
+    from features import config as general_config
+
+    monkeypatch.setattr(general_config, "update_local_region_records", lambda: None)
+    delivery = {
+        "q_image_posting_ts": "new-ts",
+        "q_image_last_repost_at": "2026-12-11T03:00:00+00:00",
+        "q_image_pending_message_deletions": [{"channel": "C1", "ts": "old-ts"}],
+    }
+    with Session(isolated_postgres) as session:
+        session.add(config.SlackSpace(team_id="T1", settings=delivery))
+        session.add(config.SlackSpace(team_id="T2", settings={"email_enabled": 1}))
+        session.commit()
+    general_config.handle_config_email_post(
+        {"view": {"blocks": [], "state": {"values": {}}}},
+        MagicMock(),
+        MagicMock(),
+        {},
+        SlackSettings(team_id="T1", q_image_posting_ts="stale-ts"),
+    )
+    with Session(isolated_postgres) as session:
+        first = session.scalar(select(config.SlackSpace).where(config.SlackSpace.team_id == "T1"))
+        other = session.scalar(select(config.SlackSpace).where(config.SlackSpace.team_id == "T2"))
+        assert all(first.settings[k] == v for k, v in delivery.items())
+        assert first.settings["email_enabled"] == 0
+        assert other.settings == {"email_enabled": 1}
+
+
+@postgres_fixture.requires_postgres
+def test_disable_cancels_pending_even_with_an_older_refresh(isolated_postgres):
+    from scripts.calendar_images import _calendar_settings_update
+
+    with Session(isolated_postgres) as session:
+        session.add(
+            config.SlackSpace(
+                team_id="T1", settings={"q_image_repost_on_changes": True, "q_image_repost_pending": False}
+            )
+        )
+        session.commit()
+    config.handle_calendar_config_general(
+        {"view": {"blocks": [], "state": {"values": {}}}},
+        MagicMock(),
+        MagicMock(),
+        {},
+        SlackSettings(team_id="T1", q_image_repost_on_changes=True),
+    )
+    with Session(isolated_postgres) as session:
+        session.query(config.SlackSpace).filter(config.SlackSpace.team_id == "T1").update(
+            {
+                "settings": _calendar_settings_update(
+                    {"q_image_repost_on_changes": True, "q_image_repost_pending": False},
+                    {"q_image_repost_on_changes": True, "q_image_repost_pending": True},
+                )
+            }
+        )
+        session.commit()
+        saved = session.scalar(select(config.SlackSpace).where(config.SlackSpace.team_id == "T1")).settings
+        assert saved["q_image_repost_on_changes"] is False
+        assert saved["q_image_repost_pending"] is False

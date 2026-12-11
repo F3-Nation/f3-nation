@@ -6,6 +6,7 @@ from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.helper_functions import safe_convert, safe_get, update_local_region_records
 from utilities.slack import actions, orm
 
@@ -53,7 +54,11 @@ def handle_special_settings_edit(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record, ["canvas_channel", "special_events_enabled", "special_events_post_days"]
+            )
+        },
     )
 
     update_local_region_records()

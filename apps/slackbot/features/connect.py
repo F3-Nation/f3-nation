@@ -25,6 +25,7 @@ from slack_sdk.web import WebClient
 # from features.calendar.series import create_events
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     get_region_record,
     get_user,
@@ -400,7 +401,7 @@ def handle_approve_connection(
         DbManager.update_records(
             cls=SlackSpace,
             filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: region_record.__dict__},
+            fields={SlackSpace.settings: settings_patch(region_record, ["migration_date", "org_id"])},
         )
     # Make the current user an admin of the new org
     admin_role_id = DbManager.find_first_record(Role, filters=[Role.name == "admin"]).id

@@ -181,3 +181,25 @@ messages are deleted. An already-missing message counts as successfully deleted.
 Regression tests exercise saved preferences through raw modal submissions and
 calendar posting through mocked Slack transport, including hourly boundaries,
 unchanged refreshes, failed replacements and deferred message/image cleanup.
+
+A replacement attempt is saved before sending and carries an opaque identifier
+in Slack message metadata. An unresolved attempt is reconciled against channel
+history before rendering more files or sending another replacement. If its
+acceptance cannot be established, delivery remains paused and the job logs the
+failure rather than risking another post. Recovered ownership is committed
+before predecessor cleanup. Recovery uses the bot's existing channel-history
+access; inaccessible history requires operator investigation.
+
+Channel changes schedule replacement independently of visible content changes.
+During cooldown, updates target the channel containing the tracked message. A
+confirmed missing message queues recovery for the next eligible refresh.
+Disabling reposting cancels pending work, including work from a concurrent older
+refresh. The hourly gate uses elapsed time without an early-post tolerance.
+
+The delivery signature represents the rendered table and styling without the
+generation footer, plus visible message blocks; unused render inputs do not
+trigger reposts. Each predecessor records its referenced images so an inaccessible
+old channel does not indefinitely retain unrelated newer images. Legacy cleanup
+entries without image references retain files conservatively. A message deletion
+is attempted at most once per refresh, and storage deletion retries remain
+independent of Slack deletion retries.

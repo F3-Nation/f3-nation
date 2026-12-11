@@ -13,6 +13,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from math import isnan
 from numbers import Real
+from uuid import uuid4
 
 import pytz
 from f3_data_models.models import (
@@ -34,7 +35,7 @@ from f3_data_models.models import (
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 from slack_sdk.models import blocks
-from sqlalchemy import Integer, Text, and_, bindparam, cast, func, or_, select
+from sqlalchemy import Integer, Text, and_, bindparam, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import aliased, joinedload
 
@@ -296,16 +297,29 @@ def _slack_attempt_was_rejected(error: Exception) -> bool:
     )
 
 
-def retry_calendar_message_deletions(settings: dict, client=None) -> bool:
+def retry_calendar_message_deletions(settings: dict, client=None, *, attempted=None) -> bool:
     pending = settings.get("q_image_pending_message_deletions") or []
     if not pending:
         return False
     if client is None:
         client = slack_client_for_team(settings["team_id"])
     if client is None:
+        log_error_event(
+            logger,
+            "slack.calendar_images.message_delete_no_client",
+            RuntimeError("Slack client unavailable"),
+            team_id=settings["team_id"],
+            pending_count=len(pending),
+        )
         return False
     remaining = []
     for message in pending:
+        identity = (message["channel"], message["ts"])
+        if attempted is not None:
+            if identity in attempted:
+                remaining.append(message)
+                continue
+            attempted.add(identity)
         try:
             response = client.chat_delete(channel=message["channel"], ts=message["ts"])
             if response["ok"] is not True:
@@ -331,16 +345,94 @@ def calendar_repost_is_due(settings: dict, now: datetime) -> bool:
         previous = datetime.fromisoformat(saved_at)
         if previous.tzinfo is None:
             previous = previous.replace(tzinfo=UTC)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as error:
+        log_error_event(
+            logger, "slack.calendar_images.invalid_repost_timestamp", error, team_id=settings.get("team_id")
+        )
         return True
     return now - previous >= timedelta(hours=1)
 
 
-def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunday_run: bool, session=None) -> None:
+def _save_delivery_attempt(settings, attempt, session, lock_key):
+    if session is None:
+        return
+    session.query(SlackSpace).filter(SlackSpace.team_id == settings["team_id"]).update(
+        {"settings": _calendar_settings_update({}, {"q_image_delivery_attempt": attempt})}
+    )
+    session.commit()
+    if lock_key is not None:
+        session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+        session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+
+
+def _adopt_calendar_delivery(settings, attempt, ts):
+    settings.update(attempt["images"])
+    settings["q_image_posted_images"] = [
+        attempt["images"][f"calendar_image_{week}"]
+        for week in WEEK_LABELS
+        if attempt["images"].get(f"calendar_image_{week}")
+    ]
+    settings["q_image_posting_ts"] = ts
+    settings["q_image_posted_channel"] = attempt["channel"]
+    settings["q_image_posted_content_hash"] = attempt["content_hash"]
+    settings["q_image_last_repost_at"] = datetime.now(UTC).isoformat()
+    settings["q_image_repost_pending"] = False
+    settings["q_image_delivery_attempt"] = None
+    if attempt.get("previous_ts"):
+        pending = list(settings.get("q_image_pending_message_deletions") or [])
+        message = {"channel": attempt["previous_channel"], "ts": attempt["previous_ts"]}
+        if attempt.get("previous_images") is not None:
+            message["images"] = attempt["previous_images"]
+        if message not in pending:
+            pending.append(message)
+        settings["q_image_deferred_file_deletions"] = list(
+            dict.fromkeys(
+                [*(settings.get("q_image_deferred_file_deletions") or []), *(attempt.get("previous_images") or [])]
+            )
+        )
+        settings["q_image_pending_message_deletions"] = pending
+
+
+def _recover_calendar_delivery(settings, client):
+    attempt = settings["q_image_delivery_attempt"]
+    cursor = None
+    for _ in range(20):
+        response = client.conversations_history(
+            channel=attempt["channel"],
+            oldest=attempt["oldest"],
+            limit=100,
+            include_all_metadata=True,
+            **({"cursor": cursor} if cursor else {}),
+        )
+        if response.get("ok") is not True:
+            raise CalendarSlackPostError(safe_to_discard=False)
+        for message in response.get("messages", []):
+            metadata = message.get("metadata") or {}
+            if (
+                metadata.get("event_type") == "f3_calendar_replacement"
+                and metadata.get("event_payload", {}).get("delivery_id") == attempt["id"]
+            ):
+                _adopt_calendar_delivery(settings, attempt, message["ts"])
+                return
+        cursor = response.get("response_metadata", {}).get("next_cursor")
+        if not cursor:
+            break
+    # Absence from history cannot prove that a timed-out write was rejected.
+    raise CalendarSlackPostError(safe_to_discard=False)
+
+
+def post_calendar_to_slack(
+    slack_app_settings: dict, num_weeks: int, first_sunday_run: bool, session=None, lock_key=None, previous_images=None
+) -> None:
     print("Posting to Slack channel")
     client = slack_client_for_team(slack_app_settings["team_id"])
     if client is None:
+        if slack_app_settings.get("q_image_delivery_attempt"):
+            raise CalendarSlackPostError(safe_to_discard=False)
         print("No Slack installation for this region; skipping Slack post")
+        return
+    if slack_app_settings.get("q_image_delivery_attempt"):
+        _recover_calendar_delivery(slack_app_settings, client)
         return
     block_list = [blocks.HeaderBlock(text=":calendar: Q Calendar")]
     for week in WEEK_LABELS[:num_weeks]:
@@ -370,22 +462,33 @@ def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunda
     repost_enabled = slack_app_settings.get("q_image_repost_on_changes") is True
     serialized_blocks = json.dumps([block.to_dict() for block in block_list], sort_keys=True)
     stable_content = CALENDAR_IMAGE_V1_PATTERN.sub(
-        lambda match: f"{match['region_id']}-{match['week']}-{match['fingerprint']}.png", serialized_blocks
+        lambda match: (
+            f"{match['region_id']}-{match['week']}-"
+            + str(slack_app_settings.get(f"calendar_visible_{match['week']}") or match["fingerprint"])
+            + ".png"
+        ),
+        serialized_blocks,
     )
     content_hash = hashlib.sha256(stable_content.encode()).hexdigest()
     changed = slack_app_settings.get("q_image_posted_content_hash") != content_hash
     repost_due = calendar_repost_is_due(slack_app_settings, datetime.now(UTC))
+    posted_channel = slack_app_settings.get("q_image_posted_channel") or slack_app_settings["q_image_posting_channel"]
+    channel_changed = posted_channel != slack_app_settings["q_image_posting_channel"]
+    delivery_channel = slack_app_settings["q_image_posting_channel"]
     should_repost = (
         repost_enabled
         and repost_due
         and (
             changed
+            or channel_changed
             or slack_app_settings.get("q_image_repost_pending")
             or not slack_app_settings.get("q_image_posting_ts")
         )
     )
-    if repost_enabled and changed:
+    if repost_enabled and (changed or channel_changed):
         slack_app_settings["q_image_repost_pending"] = not should_repost
+    if not repost_enabled:
+        slack_app_settings["q_image_repost_pending"] = False
     all_attempts_rejected = True
     try:
         if should_repost:
@@ -393,22 +496,42 @@ def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunda
             previous_channel = (
                 slack_app_settings.get("q_image_posted_channel") or slack_app_settings["q_image_posting_channel"]
             )
-            response = client.chat_postMessage(
-                channel=slack_app_settings["q_image_posting_channel"], text="Q Sheet", blocks=block_list
-            )
-            if response["ok"] is not True:
-                raise CalendarSlackPostError(safe_to_discard=response["ok"] is False)
-            slack_app_settings["q_image_posting_ts"] = response["ts"]
-            slack_app_settings["q_image_last_repost_at"] = datetime.now(UTC).isoformat()
-            slack_app_settings["q_image_repost_pending"] = False
-            if previous_ts:
-                pending = list(slack_app_settings.get("q_image_pending_message_deletions") or [])
-                pending.append({"channel": previous_channel, "ts": previous_ts})
-                slack_app_settings["q_image_pending_message_deletions"] = pending
+            attempt = {
+                "id": str(uuid4()),
+                "channel": delivery_channel,
+                "previous_ts": previous_ts,
+                "previous_channel": previous_channel,
+                "previous_images": slack_app_settings.get("q_image_posted_images") or previous_images,
+                "content_hash": content_hash,
+                "oldest": str(int(datetime.now(UTC).timestamp()) - 60),
+                "images": {
+                    key: value
+                    for key, value in slack_app_settings.items()
+                    if key.startswith("calendar_image_") or key.startswith("calendar_visible_")
+                },
+            }
+            _save_delivery_attempt(slack_app_settings, attempt, session, lock_key)
+            slack_app_settings["q_image_delivery_attempt"] = attempt
+            try:
+                response = client.chat_postMessage(
+                    channel=delivery_channel,
+                    text="Q Sheet",
+                    blocks=block_list,
+                    metadata={"event_type": "f3_calendar_replacement", "event_payload": {"delivery_id": attempt["id"]}},
+                )
+                if response["ok"] is not True:
+                    raise CalendarSlackPostError(safe_to_discard=response["ok"] is False)
+            except Exception as error:
+                if _slack_attempt_was_rejected(error):
+                    _save_delivery_attempt(slack_app_settings, None, session, lock_key)
+                    slack_app_settings["q_image_delivery_attempt"] = None
+                raise
+            _adopt_calendar_delivery(slack_app_settings, attempt, response["ts"])
         elif slack_app_settings.get("q_image_posting_ts") and (repost_enabled or not first_sunday_run):
+            delivery_channel = posted_channel if repost_enabled else delivery_channel
             try:
                 response = client.chat_update(
-                    channel=slack_app_settings["q_image_posting_channel"],
+                    channel=delivery_channel,
                     ts=slack_app_settings["q_image_posting_ts"],
                     blocks=block_list,
                     text="Q Sheet",
@@ -417,6 +540,13 @@ def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunda
                     raise CalendarSlackPostError(safe_to_discard=response["ok"] is False)
             except Exception as e:
                 if repost_enabled:
+                    if isinstance(e, SlackApiError) and e.response.get("error") == "message_not_found":
+                        slack_app_settings["q_image_repost_pending"] = True
+                        if repost_due:
+                            return post_calendar_to_slack(
+                                slack_app_settings, num_weeks, first_sunday_run, session, lock_key, previous_images
+                            )
+                        return
                     raise
                 all_attempts_rejected = _slack_attempt_was_rejected(e)
                 log_error_event(
@@ -443,7 +573,12 @@ def post_calendar_to_slack(slack_app_settings: dict, num_weeks: int, first_sunda
             if response["ok"] is not True:
                 raise CalendarSlackPostError(safe_to_discard=response["ok"] is False)
             slack_app_settings["q_image_posting_ts"] = response["ts"]
-        slack_app_settings["q_image_posted_channel"] = slack_app_settings["q_image_posting_channel"]
+        slack_app_settings["q_image_posted_channel"] = delivery_channel
+        slack_app_settings["q_image_posted_images"] = [
+            slack_app_settings[f"calendar_image_{week}"]
+            for week in WEEK_LABELS
+            if slack_app_settings.get(f"calendar_image_{week}")
+        ]
         slack_app_settings["q_image_posted_content_hash"] = content_hash
     except Exception as e:
         log_error_event(logger, "slack.calendar_images.post_failed", e, team_id=slack_app_settings["team_id"])
@@ -562,11 +697,18 @@ def _build_calendar_query(session, current_week_start, overall_end):
 def _calendar_settings_update(previous: dict, current: dict):
     removed = [key for key in previous if key not in current]
     patch = {key: value for key, value in current.items() if key not in previous or previous[key] != value}
-    return (
-        func.coalesce(SlackSpace.settings, cast({}, JSONB))
-        .op("-")(cast(removed, ARRAY(Text)))
-        .op("||")(cast(patch, JSONB))
-    )
+    if "q_image_delivery_attempt" in current:
+        patch["q_image_delivery_attempt"] = current["q_image_delivery_attempt"]
+    payload = cast(patch, JSONB)
+    if patch.get("q_image_repost_pending") is True:
+        payload = case(
+            (
+                SlackSpace.settings["q_image_repost_on_changes"].as_boolean().is_(False),
+                cast({**patch, "q_image_repost_pending": False}, JSONB),
+            ),
+            else_=payload,
+        )
+    return func.coalesce(SlackSpace.settings, cast({}, JSONB)).op("-")(cast(removed, ARRAY(Text))).op("||")(payload)
 
 
 def generate_calendar_images(force: bool = False):
@@ -615,10 +757,27 @@ def generate_calendar_images(force: bool = False):
                     event_tags = session.query(EventTag).all()
                     original_settings = deepcopy(region_org_record[2].settings)
                     slack_app_settings: dict = deepcopy(original_settings)
-                    cleanup_updated = retry_calendar_message_deletions(slack_app_settings)
+                    recovered_delivery = bool(slack_app_settings.get("q_image_delivery_attempt"))
+                    if recovered_delivery:
+                        recovery_client = slack_client_for_team(slack_app_settings["team_id"])
+                        if recovery_client is None:
+                            raise CalendarSlackPostError(safe_to_discard=False)
+                        _recover_calendar_delivery(slack_app_settings, recovery_client)
+                        session.query(SlackSpace).filter(SlackSpace.team_id == slack_app_settings["team_id"]).update(
+                            {"settings": _calendar_settings_update(original_settings, slack_app_settings)}
+                        )
+                        session.commit()
+                        session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+                        session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+                        session.refresh(region_org_record[2], attribute_names=["settings"])
+                        original_settings = deepcopy(region_org_record[2].settings)
+                        slack_app_settings = deepcopy(original_settings)
+                    attempted_deletions = set()
+                    cleanup_updated = retry_calendar_message_deletions(
+                        slack_app_settings, attempted=attempted_deletions
+                    )
                     pending_deletions = []
-                    if not slack_app_settings.get("q_image_pending_message_deletions"):
-                        pending_deletions.extend(slack_app_settings.get("q_image_deferred_file_deletions", []) or [])
+                    pending_deletions.extend(slack_app_settings.get("q_image_deferred_file_deletions", []) or [])
                     cleanup_updated = cleanup_updated or bool(pending_deletions)
                     generated_backing_files = []
                     region_name = region_org_record[0].name
@@ -645,8 +804,15 @@ def generate_calendar_images(force: bool = False):
                     num_weeks = calendar_weeks_shown(slack_app_settings)
                     calendar_updated = bool(
                         slack_app_settings.get("q_image_repost_on_changes")
-                        and slack_app_settings.get("q_image_repost_pending")
-                        and calendar_repost_is_due(slack_app_settings, generation_started_at)
+                        and (
+                            slack_app_settings.get("q_image_repost_pending")
+                            or (
+                                slack_app_settings.get("q_image_posted_channel")
+                                and slack_app_settings.get("q_image_posted_channel")
+                                != slack_app_settings.get("q_image_posting_channel")
+                            )
+                        )
+                        and calendar_repost_is_due(slack_app_settings, datetime.now(UTC))
                     )
                     calendar_updated = (
                         remove_stale_week_images(
@@ -850,6 +1016,11 @@ def generate_calendar_images(force: bool = False):
                             # set style and export png
                             # df_styled = df2.style.set_table_styles(styles).apply(highlight_cells).hide_index()
                             # apply styles, hide the index
+                            visible_table = _style_calendar_table(df2.iloc[:-1], styles, all_color_dicts)
+                            visible_table = visible_table.apply(set_text_color, color_dicts=all_color_dicts, axis=1)
+                            slack_app_settings[f"calendar_visible_{week}"] = hashlib.sha256(
+                                visible_table.to_html(table_uuid="calendar").encode()
+                            ).hexdigest()
                             df_styled = _style_calendar_table(df2, styles, all_color_dicts)
                             df_styled = df_styled.apply(set_text_color, color_dicts=all_color_dicts, axis=1)
 
@@ -876,7 +1047,18 @@ def generate_calendar_images(force: bool = False):
                     if calendar_updated or cleanup_updated:
                         if calendar_updated and slack_posting_enabled(slack_app_settings):
                             try:
-                                post_calendar_to_slack(slack_app_settings, num_weeks, first_sunday_run, session)
+                                post_calendar_to_slack(
+                                    slack_app_settings,
+                                    num_weeks,
+                                    first_sunday_run,
+                                    session,
+                                    lock_key,
+                                    [
+                                        original_settings[f"calendar_image_{week}"]
+                                        for week in WEEK_LABELS
+                                        if original_settings.get(f"calendar_image_{week}")
+                                    ],
+                                )
                             except CalendarSlackPostError as posting_error:
                                 if not posting_error.safe_to_discard:
                                     raise
@@ -909,7 +1091,6 @@ def generate_calendar_images(force: bool = False):
                             slack_app_settings["q_image_deferred_file_deletions"] = list(
                                 dict.fromkeys([*deferred, *pending_deletions])
                             )
-                            pending_deletions = []
 
                         # Settings hold the bot token and SMTP password; never print them.
                         print(f"Updating Slack app settings for region {region_name}")
@@ -917,9 +1098,9 @@ def generate_calendar_images(force: bool = False):
                             {"settings": _calendar_settings_update(original_settings, slack_app_settings)}
                         )
                         session.commit()
-                        # Persist replacement ownership before deleting its predecessor.
+                        # A failed ownership save must leave the only tracked post available.
                         pending_messages = list(slack_app_settings.get("q_image_pending_message_deletions") or [])
-                        if retry_calendar_message_deletions(slack_app_settings):
+                        if retry_calendar_message_deletions(slack_app_settings, attempted=attempted_deletions):
                             deleted_messages = [
                                 message
                                 for message in pending_messages
@@ -937,10 +1118,9 @@ def generate_calendar_images(force: bool = False):
                                 if message not in deleted_messages
                             ]
                             cleanup_updated = True
-                            if not slack_app_settings.get("q_image_pending_message_deletions"):
-                                pending_deletions.extend(
-                                    slack_app_settings.get("q_image_deferred_file_deletions", []) or []
-                                )
+                            pending_deletions.extend(
+                                slack_app_settings.get("q_image_deferred_file_deletions", []) or []
+                            )
                             session.query(SlackSpace).filter(
                                 SlackSpace.team_id == slack_app_settings["team_id"]
                             ).update({"settings": _calendar_settings_update(original_settings, slack_app_settings)})
@@ -964,7 +1144,12 @@ def generate_calendar_images(force: bool = False):
                         )
                     # With no settings change, the original lock still protects retries.
                     deleted_files = []
+                    protected_files = set()
+                    for message in cleanup_settings.get("q_image_pending_message_deletions") or []:
+                        protected_files.update(message.get("images", pending_deletions))
                     for old_file in dict.fromkeys(pending_deletions):
+                        if old_file in protected_files:
+                            continue
                         if old_file in [cleanup_settings.get(f"calendar_image_{label}") for label in WEEK_LABELS]:
                             continue
                         stable_week = next(

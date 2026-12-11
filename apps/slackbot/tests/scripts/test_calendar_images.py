@@ -188,7 +188,10 @@ def _apply_settings_update(settings, expression):
     updated = deepcopy(settings)
     for key in expression.left.right.clause.value:
         updated.pop(key, None)
-    updated.update(expression.right.clause.value)
+    payload = expression.right
+    if hasattr(payload, "whens"):
+        payload = payload.whens[0][1] if settings.get("q_image_repost_on_changes") is False else payload.else_
+    updated.update(payload.clause.value)
     return updated
 
 
@@ -2162,3 +2165,189 @@ def test_deferred_file_cleanup_survives_storage_failure(calendar_generation, mon
         deleted.assert_called_once_with(calendar_images.storage.CALENDAR_IMAGES, old_image)
     assert not settings.get("q_image_deferred_file_deletions")
     assert client.chat_postMessage.call_count == 2
+
+
+@pytest.mark.parametrize("elapsed", [timedelta(minutes=20), timedelta(hours=2)])
+def test_channel_only_change_with_matching_hash(slack_post, elapsed):
+    client, settings, post = slack_post
+    settings["q_image_repost_on_changes"] = True
+    client.chat_postMessage.return_value = {"ok": True, "ts": "new-ts"}
+    client.chat_update.return_value = {"ok": True}
+    post()
+    client.reset_mock()
+    settings.update(q_image_posting_channel="C_NEW", q_image_last_repost_at=(datetime.now(UTC) - elapsed).isoformat())
+    post()
+    if elapsed < timedelta(hours=1):
+        client.chat_update.assert_called_once()
+        assert client.chat_update.call_args.kwargs["channel"] == "C123"
+        assert settings["q_image_posted_channel"] == "C123"
+        assert settings["q_image_repost_pending"] is True
+    else:
+        client.chat_postMessage.assert_called_once()
+        assert client.chat_postMessage.call_args.kwargs["channel"] == "C_NEW"
+        assert settings["q_image_posted_channel"] == "C_NEW"
+
+
+@pytest.mark.parametrize("elapsed", [timedelta(minutes=20), timedelta(hours=2)])
+def test_missing_calendar_recovers_subject_to_cooldown(slack_post, elapsed):
+    client, settings, post = slack_post
+    settings["q_image_repost_on_changes"] = True
+    client.chat_postMessage.return_value = {"ok": True, "ts": "new-ts"}
+    post()
+    client.reset_mock()
+    settings["q_image_last_repost_at"] = (datetime.now(UTC) - elapsed).isoformat()
+    client.chat_update.side_effect = SlackApiError("missing", {"ok": False, "error": "message_not_found"})
+    post()
+    if elapsed < timedelta(hours=1):
+        client.chat_postMessage.assert_not_called()
+        assert settings["q_image_repost_pending"] is True
+    else:
+        client.chat_postMessage.assert_called_once()
+
+
+def test_accepted_replacement_is_adopted_after_failed_save(calendar_generation, monkeypatch):
+    run, row, settings, session = calendar_generation
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [{"ok": True, "ts": "first-ts"}, {"ok": True, "ts": "accepted-ts"}]
+    client.chat_delete.return_value = {"ok": True}
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+    monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+    settings.update(q_image_posting_enabled=True, q_image_repost_on_changes=True, q_image_posting_channel="C123")
+    deleted = MagicMock()
+    monkeypatch.setattr(calendar_images.storage, "delete", deleted)
+    now = datetime(2026, 9, 30, 10)
+    run([row("Before", now)], now)
+    original_image = settings["calendar_image_current"]
+    commit = session.commit.side_effect
+    calls = 0
+
+    def fail_after_claim():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("ownership save failed")
+        commit()
+
+    session.commit.side_effect = fail_after_claim
+    run([row("After", now)], now + timedelta(hours=1))
+    assert settings["q_image_posting_ts"] == "first-ts"
+    attempt = settings["q_image_delivery_attempt"]
+    assert attempt["id"] == client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]["delivery_id"]
+    client.conversations_history.return_value = {
+        "ok": True,
+        "messages": [
+            {
+                "ts": "accepted-ts",
+                "metadata": {"event_type": "f3_calendar_replacement", "event_payload": {"delivery_id": attempt["id"]}},
+            }
+        ],
+    }
+    session.commit.side_effect = commit
+    run([row("After", now)], now + timedelta(hours=2))
+    assert client.chat_postMessage.call_count == 2
+    assert settings["q_image_posting_ts"] == "accepted-ts"
+    assert not settings.get("q_image_delivery_attempt")
+    client.chat_delete.assert_called_once_with(channel="C123", ts="first-ts")
+
+    deleted.assert_any_call(calendar_images.storage.CALENDAR_IMAGES, original_image)
+    assert original_image not in (settings.get("q_image_deferred_file_deletions") or [])
+
+
+def test_hidden_location_edit_does_not_repost(calendar_generation, monkeypatch):
+    run, row, settings, session = calendar_generation
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"ok": True, "ts": "first-ts"}
+    client.chat_update.return_value = {"ok": True}
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+    monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+    settings.update(q_image_posting_enabled=True, q_image_repost_on_changes=True, q_image_posting_channel="C123")
+    now = datetime(2026, 9, 30, 10)
+    run([row("AO", now, location_address_street="Old")], now)
+    run([row("AO", now + timedelta(hours=2), location_address_street="New")], now + timedelta(hours=2))
+    assert client.chat_postMessage.call_count == 1
+    assert settings["q_image_repost_pending"] is False
+
+
+def test_disabling_reposting_clears_pending_work(slack_post):
+    client, settings, post = slack_post
+    settings.update(q_image_repost_on_changes=False, q_image_repost_pending=True)
+    client.chat_update.return_value = {"ok": True}
+    post()
+    assert settings["q_image_repost_pending"] is False
+
+
+def test_unresolved_acceptance_never_blindly_resends(slack_post):
+    client, settings, post = slack_post
+    settings["q_image_repost_on_changes"] = True
+    client.chat_postMessage.side_effect = TimeoutError("lost response")
+    with pytest.raises(calendar_images.CalendarSlackPostError):
+        post()
+    client.conversations_history.return_value = {"ok": True, "messages": []}
+    with pytest.raises(calendar_images.CalendarSlackPostError):
+        post()
+    assert client.chat_postMessage.call_count == 1
+    assert settings["q_image_delivery_attempt"]
+    client.chat_delete.assert_not_called()
+
+
+def test_repost_diagnostics_do_not_log_bad_values(monkeypatch, caplog, capsys):
+    settings = {
+        "team_id": "T1",
+        "q_image_pending_message_deletions": [{"channel": "C1", "ts": "old"}],
+        "q_image_last_repost_at": "private-invalid-value",
+    }
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: None)
+    assert calendar_images.retry_calendar_message_deletions(settings) is False
+    assert calendar_images.calendar_repost_is_due(settings, datetime.now(UTC)) is True
+    assert "message_delete_no_client" in caplog.text
+    assert "invalid_repost_timestamp" in caplog.text
+    assert "private-invalid-value" not in caplog.text
+
+
+def test_failed_old_channel_does_not_retain_unrelated_new_images(calendar_generation, monkeypatch):
+    run, row, settings, session = calendar_generation
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        {"ok": True, "ts": "first"},
+        {"ok": True, "ts": "second"},
+        {"ok": True, "ts": "third"},
+    ]
+
+    def delete(**kw):
+        if kw["ts"] == "first":
+            raise SlackApiError("lost access", {"ok": False, "error": "channel_not_found"})
+        return {"ok": True}
+
+    client.chat_delete.side_effect = delete
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+    monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+    deleted = MagicMock()
+    monkeypatch.setattr(calendar_images.storage, "delete", deleted)
+    settings.update(q_image_posting_enabled=True, q_image_repost_on_changes=True, q_image_posting_channel="C1")
+    now = datetime(2026, 9, 30, 10)
+    run([row("Before", now)], now)
+    first_image = settings["calendar_image_current"]
+    settings["q_image_posting_channel"] = "C2"
+    run([row("After", now)], now + timedelta(hours=1))
+    second_image = settings["calendar_image_current"]
+    client.chat_delete.reset_mock()
+    run([row("Latest", now)], now + timedelta(hours=2))
+    assert [call.kwargs["ts"] for call in client.chat_delete.call_args_list] == ["first", "second"]
+    deleted.assert_called_once_with(calendar_images.storage.CALENDAR_IMAGES, second_image)
+    assert first_image in settings["q_image_deferred_file_deletions"]
+    assert len(settings["q_image_pending_message_deletions"]) == 1
+
+
+def test_unresolved_recovery_does_not_render_more_files(calendar_generation, monkeypatch):
+    run, row, settings, session = calendar_generation
+    client = MagicMock()
+    client.chat_postMessage.side_effect = TimeoutError("lost response")
+    client.conversations_history.return_value = {"ok": True, "messages": []}
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+    monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+    settings.update(q_image_posting_enabled=True, q_image_repost_on_changes=True, q_image_posting_channel="C1")
+    now = datetime(2026, 9, 30, 10)
+    assert run([row("AO", now)], now)
+    for hour in (1, 2):
+        assert run([row("AO", now)], now + timedelta(hours=hour)) == []
+    assert client.chat_postMessage.call_count == 1
