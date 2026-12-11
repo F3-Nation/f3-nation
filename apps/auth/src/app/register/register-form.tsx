@@ -306,10 +306,9 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
       const safeUrl = isValidCallbackUrl(callbackUrl, window.location.origin)
         ? callbackUrl
         : "/";
-      // The OAuth continuation redirects to the client app's origin. A
-      // client-side router.push would fetch the RSC payload across origins and
-      // fail CORS before Next falls back, so use a full navigation, as the
-      // onboarding page does.
+      // The callback can be the OAuth authorize endpoint, which redirects to the
+      // client app's origin. A client-side router.push would fetch that redirect
+      // as an RSC payload across origins and fail CORS, so use a full navigation.
       window.location.assign(safeUrl);
       setRegistrationComplete(true);
     } catch {

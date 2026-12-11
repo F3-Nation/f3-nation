@@ -535,7 +535,7 @@ describe("registration", { timeout: 20_000 }, () => {
     await fillForm();
     submit();
     // router.push would follow the authorize redirect to the client app's
-    // origin as an RSC fetch, which fails CORS (#2036).
+    // origin as an RSC fetch, which fails CORS.
     await waitFor(() =>
       expect(assign).toHaveBeenCalledExactlyOnceWith(callback),
     );
