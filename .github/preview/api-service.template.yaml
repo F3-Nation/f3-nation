@@ -1,5 +1,6 @@
 # Cloud Run service template for per-PR api previews (F3-57).
-# Two containers: the api app + a seeded Postgres sidecar sharing localhost.
+# Three containers: the api app, a seeded Postgres sidecar, and a Mailpit
+# SMTP sink, sharing localhost.
 # Rendered with envsubst by preview-env.yml; applied via
 # `gcloud run services replace`.
 apiVersion: serving.knative.dev/v1
@@ -15,8 +16,9 @@ spec:
       annotations:
         autoscaling.knative.dev/minScale: "0"
         autoscaling.knative.dev/maxScale: "1"
-        # Start the api container only after the db sidecar passes its probe.
-        run.googleapis.com/container-dependencies: '{"api": ["db"]}'
+        # Start the api container only after the db and mailpit sidecars pass
+        # their probes.
+        run.googleapis.com/container-dependencies: '{"api": ["db", "mailpit"]}'
     spec:
       serviceAccountName: ${RUNTIME_SA}
       containers:
@@ -30,8 +32,12 @@ spec:
               value: postgresql://f3local:f3local@localhost:5432/f3nation
             - name: AUTH_SECRET
               value: preview-auth-secret-placeholder-32c
+            # Mailpit sidecar below (same as local dev's docker-compose), so
+            # request / region-in-a-box emails send successfully instead of
+            # failing and reporting an exception to PostHog on every E2E run.
+            # Nothing is delivered anywhere; Mailpit just keeps them.
             - name: EMAIL_SERVER
-              value: smtp://user:pass@localhost:587
+              value: smtp://localhost:1025
             - name: EMAIL_FROM
               value: preview@example.com
             - name: EMAIL_ADMIN_DESTINATIONS
@@ -83,6 +89,20 @@ spec:
             limits:
               cpu: "1"
               memory: 512Mi
+        # SMTP sink for the api's outgoing mail (localhost:1025). Its web UI
+        # (8025) is not exposed: only the api container takes ingress.
+        - name: mailpit
+          image: ${MAILPIT_IMAGE}
+          startupProbe:
+            tcpSocket:
+              port: 1025
+            initialDelaySeconds: 1
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            limits:
+              cpu: "1"
+              memory: 256Mi
       volumes:
         - name: pgdata
           emptyDir:

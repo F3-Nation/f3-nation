@@ -104,6 +104,12 @@ or
 [`.agents/skills/pr-local-test/SKILL.md`](.agents/skills/pr-local-test/SKILL.md).
 Who runs each of them, and when, is set by
 [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md).
+To run both on someone else's PR in one unattended pass — wait for the review
+bots, review inline, wait while the author resolves every thread, re-review
+and test, and test again after a failed test — follow
+[`.agents/skills/review-pr/SKILL.md`](.agents/skills/review-pr/SKILL.md).
+Starting it approves everything those two skills post; it never resolves
+threads, approves the PR or queues it for merging.
 `pr-review-inline`'s reviewer prompts are bundled with it, so every assistant
 runs the same prompts, and its `--dry-run` option reviews your own draft PR
 without posting anything.
@@ -202,7 +208,7 @@ Rules for files under `.github/` live in [`.github/AGENTS.md`](.github/AGENTS.md
 - Never downgrade a dependency, runtime or tool to satisfy a resolver; upgrade the other side. Security overrides cover the advisory's full vulnerable range, with the advisory ids in the PR. `minimumReleaseAge: 0` is intentional (the `recent-package-watch` job covers new releases).
 - A Node or pnpm bump updates every pin together: `.nvmrc`, root `engines`/`packageManager` and every Dockerfile. Docker base images use `name:version@sha256:`. Major or runtime bumps list upstream behavior changes in the PR and are checked in `packages/ui` and in a built image that actually starts.
 - Cloud Run services read `PORT` at runtime (it overrides a Dockerfile's `ENV PORT`); don't hard-code a port.
-- Adding, renaming or removing an env var updates, in the same PR: the `env.ts` schema, `.env.example` (saying what unset does) and `.env.cloud-run.example`, the app's `scripts/cloud-run-env.sh`, the `ci.yml` mock env, `turbo.json` (build-affecting vars in `globalEnv`, test-only vars in that task's `env`, per-commit values like `GITHUB_SHA` only in `globalPassThroughEnv`), and any doc that lists it. Prefer existing config (`F3_CHANNEL`) over a new variable. A local-dev-only switch that a package script sets (never `.env` or a deployed env) is exempt; document it in the app `README.md` and list it in `turbo.json`.
+- Adding, renaming or removing an env var updates, in the same PR: the `env.ts` schema, `.env.example` (saying what unset does), the app's `apps/<app>/infra/` stacks if it has them or else its `.env.cloud-run.example` and `scripts/cloud-run-env.sh`, the `ci.yml` mock env, `turbo.json` (build-affecting vars in `globalEnv`, test-only vars in that task's `env`, per-commit values like `GITHUB_SHA` only in `globalPassThroughEnv`), and any doc that lists it. Prefer existing config (`F3_CHANNEL`) over a new variable. A local-dev-only switch that a package script sets (never `.env` or a deployed env) is exempt; document it in the app `README.md` and list it in `turbo.json`.
 - Required production vars fail fast with no silent `localhost` fallback; URL vars use `z.url()`. `apps/api` uses `@t3-oss/env-core` with every var in `runtimeEnvStrict`; the Next apps use `@t3-oss/env-nextjs`.
 - New packages use `AGPL-3.0-or-later`. Registering or removing an app or package: [`docs/RELEASE_PROCESS.md` § Adding a New App to Release Please](docs/RELEASE_PROCESS.md#adding-a-new-app-to-release-please).
 

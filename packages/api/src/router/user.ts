@@ -22,6 +22,7 @@ import {
   checkHasRoleOnOrg,
 } from "../check-has-role-on-org";
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
+import { STRAVA_CREDENTIALS_ROLE } from "../lib/strava-credentials";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
@@ -541,6 +542,15 @@ export const userRouter = {
           message: `The ${ACT_FOR_USERS_ROLE} role can only be given to an API key`,
         });
       }
+      if (
+        newRolesToInsert.some(
+          (role) => role.roleName === STRAVA_CREDENTIALS_ROLE,
+        )
+      ) {
+        throw new ORPCError("BAD_REQUEST", {
+          message: `The ${STRAVA_CREDENTIALS_ROLE} role can only be given to an API key`,
+        });
+      }
 
       const requireAdminOn = async (orgIds: number[], message: string) => {
         if (
@@ -735,10 +745,14 @@ export const userRouter = {
               // client-safe, so it passes through untouched.
               if (error instanceof ORPCError) throw error;
               // Anything else is an unexpected DB/driver fault. Rethrowing it raw
-              // lets oRPC mask it as an opaque 500 and lose the cause, so log the
-              // original and surface a generic message that leaks no internals.
-              // No email in the log context — it is PII.
-              logError("api.user.insert_failed", { userId: input.id }, error);
+              // lets oRPC mask it as an opaque 500 and lose the cause, so log it
+              // and surface a generic message that leaks no internals. The raw
+              // error is not logged: this query binds profile values (email,
+              // phone, emergency contact), so only the id and SQLSTATE are.
+              logError("api.user.insert_failed", {
+                userId: input.id,
+                code: getPgError(error)?.code,
+              });
               throw new ORPCError("INTERNAL_SERVER_ERROR", {
                 message: "Unable to save user",
               });
@@ -790,7 +804,12 @@ export const userRouter = {
               "The profile or home region changed concurrently. Reload and try again.",
           });
         }
-        logError("api.user.crupdate_tx_failed", { userId: input.id }, error);
+        // Not the raw error: the transaction's queries bind profile values, so
+        // only the id and SQLSTATE are logged.
+        logError("api.user.crupdate_tx_failed", {
+          userId: input.id,
+          code: getPgError(error)?.code,
+        });
         throw new ORPCError("INTERNAL_SERVER_ERROR", {
           message: "Unable to save user",
         });

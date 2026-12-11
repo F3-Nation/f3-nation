@@ -37,6 +37,7 @@
 - [4. Phased rollout](#4-phased-rollout)
 - [5. Human-owned callouts](#5-human-owned-callouts)
 - [6. The `console.error` carve-out](#6-the-consoleerror-carve-out)
+- [7. Accepted errors](#7-accepted-errors)
 
 ---
 
@@ -404,12 +405,12 @@ blockAllMedia: false` in `apps/map/src/instrumentation-client.ts` means
 [`AGENTS.md`](../AGENTS.md) says never `console.*`. Four sites in this
 workstream break that rule on purpose:
 
-| Site                                                                                          | Why                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/observability/src/index.ts` (`captureException` catch)                              | This function _is_ the logger's `errorReporter` target. `logError` here re-enters it — infinite recursion.                                                                                                                       |
-| `packages/observability/src/posthog-exporter.ts` (export-failure catch)                       | Same pipeline, one layer down: the exporter's own failure cannot be reported through the exporter.                                                                                                                               |
-| `apps/map/src/lib/report-client-error.ts` (report-failure catch)                              | Browser-only, called from map's error boundaries, the last stop for the error. `@acme/logger` is pino — it does not run here, so there is no approved alternative.                                                               |
-| `packages/observability/src/browser.ts` (`initErrorReporting` and `captureException` catches) | The admin/auth/me/homepage browser reporter: init runs at page load, capture is meant for error boundaries. Same reason as the map's: no browser logger, and the failure must not break the page or escape into the fallback UI. |
+| Site                                                                                          | Why                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/observability/src/index.ts` (`captureException` catch)                              | This function _is_ the logger's `errorReporter` target. `logError` here re-enters it — infinite recursion.                                                                                                             |
+| `packages/observability/src/posthog-exporter.ts` (export-failure catch)                       | Same pipeline, one layer down: the exporter's own failure cannot be reported through the exporter.                                                                                                                     |
+| `apps/map/src/lib/report-client-error.ts` (report-failure catch)                              | Browser-only, called from map's error boundaries, the last stop for the error. `@acme/logger` is pino — it does not run here, so there is no approved alternative.                                                     |
+| `packages/observability/src/browser.ts` (`initErrorReporting` and `captureException` catches) | The shared browser error reporter: init runs at page load, capture is meant for error boundaries. Same reason as the map's: no browser logger, and the failure must not break the page or escape into the fallback UI. |
 
 Each is wrapped so the secondary failure can never escape, and each carries a
 comment naming this section.
@@ -427,3 +428,16 @@ and fail the lint job.
 
 **This list is exhaustive.** A new `console.*` outside these four files is a
 review reject, not a precedent.
+
+---
+
+## 7. Accepted errors
+
+Some PostHog errors are noise we have decided to live with (third-party and
+browser-injected scripts, failures we can't see into). Each one is recorded in
+[`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md), with why it's accepted, who
+decided, how it's hidden in PostHog, and what to re-check. High-volume noise
+gets a sampled suppression rule that keeps a sentinel, with the issue left
+active. Low-volume noise gets issue status `suppressed`, which drops all of the
+issue's exceptions, so it is re-checked on a date instead. Hiding an issue in the
+PostHog UI without an entry there is not how we accept an error.

@@ -12,7 +12,8 @@
  *      it is claimed but pr-review-inline hasn't run yet
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
- *   💬 the author replied in every open thread and waits on a reviewer
+ *   💬 the author replied in every open thread and asked a reviewer
+ *      something; the reviewer answers, and the author resolves
  *   ✍️ the author owes a reply, push or description edit that nobody else
  *      reminds them of (a THREADS PR with pr-triage's `authorOwes` and no
  *      nudge reason, or an exempt one)
@@ -151,11 +152,14 @@ function place(pr, facts, codeowners, slackIds) {
   if (bucket === "THREADS" && !nudged && (pr.authorOwes || facts.exempt)) {
     // Triage's note already includes owedNote, beside any open threads.
     const note = pr.note || pr.owedNote;
-    // The nudge's threads reason dates the oldest comment the author hasn't
-    // answered, in epoch ms; buildReport() parses an ISO string.
-    const threadsSince = facts.reasons?.find(
-      (r) => r.kind === "threads",
-    )?.since;
+    // The nudge's threads and resolve reasons date the oldest thread the
+    // author hasn't answered or hasn't resolved, in epoch ms; buildReport()
+    // parses an ISO string.
+    const threadTimes = (facts.reasons ?? [])
+      .filter((r) => r.kind === "threads" || r.kind === "resolve")
+      .map((r) => r.since)
+      .filter((t) => t != null);
+    const threadsSince = threadTimes.length ? Math.min(...threadTimes) : null;
     return {
       list: "author",
       since:
@@ -183,14 +187,16 @@ function place(pr, facts, codeowners, slackIds) {
 
   if (bucket === "REPLY") {
     const owners = new Set(codeowners.map(lower));
-    const openers = (pr.threadOpeners ?? []).filter(
+    // Only the threads awaiting a reply: a codeowner whose thread the author
+    // already settled has nothing to answer.
+    const openers = (pr.replyOpeners ?? pr.threadOpeners ?? []).filter(
       (l) => owners.has(lower(l)) && lower(l) !== lower(pr.author),
     );
     const who = openers.length ? openers : claimers;
     return {
       list: "reply",
       details: [
-        plural(pr.unresolvedThreads ?? 0, "thread"),
+        plural(pr.replyThreads ?? pr.unresolvedThreads ?? 0, "thread"),
         who.length ? mentions(who) : "no codeowner assigned",
       ],
     };

@@ -79,6 +79,9 @@ jq -n '
   # A thread someone opened whose last comment is the PR author'"'"'s reply.
   def replied($by; $author; $at): thread(false; $by)
     | .lastComment.nodes = [{author: {login: $author}, createdAt: $at}];
+  # The same, with the reply'"'"'s text.
+  def said_in($by; $author; $body): replied($by; $author; "2026-10-22T05:00:00Z")
+    | .lastComment.nodes[0].body = $body;
   def add_label_by($name; $at; $by): .labels.nodes += [{name: $name}]
     | .labelEvents.nodes += [{createdAt: $at, actor: {login: $by}, label: {name: $name}}];
   def add_label($name; $at): add_label_by($name; $at; "andy");
@@ -181,6 +184,22 @@ jq -n '
       | .assignees = {nodes: [{login: "pax"}, {login: "ANDY"}, {login: "drive-by"}]}
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z"),
           replied("coderabbitai"; "pax"; "2026-10-22T04:00:00Z")]),
+    (pr(99; "author closed every thread with a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Accepted as is. Fixed in abc1234.\n\n_written by Model_"),
+          said_in("coderabbitai"; "pax"; "**Not changed:** out of scope.")]),
+    (pr(100; "author closed one thread and asked in another"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Moved the check. Fixed in `abc1234`."),
+          said_in("andy"; "pax"; "Fixed in abc1234. Should AOs get it too?")]),
+    (pr(103; "one codeowner thread settled, another awaits a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Fixed in abc1234."),
+          said_in("luis"; "pax"; "Should AOs get it too?")]),
+    (pr(104; "the viewer thread settled, another awaits a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("viewer"; "pax"; "Fixed in abc1234."),
+          said_in("luis"; "pax"; "Should AOs get it too?")]),
+    (pr(102; "a closing reply that mentions the reviewer"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Accepted in part: @andy, this may miss AOs. Fixed in abc1234.")]),
+    (pr(101; "a reviewer'"'"'s closing-shaped reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("pax"; "andy"; "Fixed in abc1234.")]),
     (pr(45; "author replied in only one thread"; "pax") | .reviews.nodes = [inline_review]
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z"), thread(false; "luis")]),
     (pr(46; "a codeowner'"'"'s own PR"; "Luis") | .reviews.nodes = [inline_review]
@@ -520,12 +539,23 @@ assert_eq "the label added after a failed local test clears it" "MANUAL" "$(buck
 assert_eq "the label added after a blocked local test clears it" "MANUAL" "$(bucket_of 41)"
 assert_eq "the label added before a failed local test doesn't clear it" "LOCAL" "$(bucket_of 42)"
 assert_eq "the label stands in for a local test that never ran" "MANUAL" "$(bucket_of 43)"
-assert_eq "every thread ending with the author's reply waits on a reviewer" "REPLY" "$(bucket_of 44)"
+assert_eq "every thread ending with an author reply that doesn't close it waits on a reviewer" "REPLY" "$(bucket_of 44)"
 assert_eq "threads awaiting the author count only those not ending with their reply" "1 0 0" \
   "$(field_of 7 threadsAwaitingAuthor) $(field_of 44 threadsAwaitingAuthor) $(field_of 9 threadsAwaitingAuthor)"
 assert_eq "a reviewer-reply note names who opened the threads" \
   "2 unresolved, author replied (andy 1, coderabbitai 1)" "$(note_of 44)"
 assert_eq "a thread still waiting on the author keeps the PR in THREADS" "THREADS" "$(bucket_of 45)"
+assert_eq "threads the author closed with a reply are still theirs to resolve" "THREADS" "$(bucket_of 99)"
+assert_eq "...noted as answered, not resolved" "2 unresolved (andy 1, coderabbitai 1); 2 answered, not resolved" \
+  "$(note_of 99)"
+assert_eq "...and counted as awaiting the author" "2 2" "$(field_of 99 threadsAwaitingAuthor) $(field_of 99 answeredThreads)"
+assert_eq "one author reply that asks something still waits on a reviewer" "REPLY" "$(bucket_of 100)"
+assert_eq "...while its closed thread counts as the author's" "1" "$(field_of 100 threadsAwaitingAuthor)"
+assert_eq "a closing reply that @-mentions someone waits on a reviewer" "REPLY" "$(bucket_of 102)"
+assert_eq "a REPLY note counts only the threads awaiting a reply" \
+  "REPLY|1 unresolved, author replied (luis 1); 1 answered, not resolved" "$(bucket_of 103)|$(note_of 103)"
+assert_eq "only the author's closing replies count as answered" "THREADS 0" \
+  "$(bucket_of 101) $(field_of 101 answeredThreads)"
 assert_eq "another codeowner's run counts on a codeowner's own PR" "LOCAL" "$(bucket_of 46)"
 assert_eq "the author's own pr-review-inline doesn't count" "INLINE" "$(bucket_of 60)"
 assert_eq "the author's own clean-review comment doesn't count" "INLINE" "$(bucket_of 61)"
@@ -561,6 +591,8 @@ assert_eq "open threads assigned to the viewer wait on the author, not them" "fa
 assert_eq "an author's reply in the viewer's thread, in any case, is theirs to answer" "true" "$(turn_of 68)"
 assert_eq "an author's reply to a bot falls to the assigned viewer" "true" "$(turn_of 69)"
 assert_eq "an author's reply to another codeowner isn't the assigned viewer's" "false" "$(turn_of 70)"
+assert_eq "the viewer's settled thread doesn't make another reviewer's reply theirs" "REPLY false" \
+  "$(bucket_of 104) $(turn_of 104)"
 assert_eq "an author's reply in the viewer's thread is theirs even when someone else is assigned" "true" \
   "$(turn_of 72)"
 assert_eq "a codeowner's comment after the last push, in any case, waits on the author" "THREADS" "$(bucket_of 73)"
@@ -689,6 +721,9 @@ assert_eq "a missing authorAssociation reads as NONE" '"NONE"' "$(json_field 5 .
 assert_eq "threadOpeners lists who opened the unresolved threads" '["andy","coderabbitai"]' \
   "$(json_field 44 .threadOpeners)"
 assert_eq "unresolvedThreads counts every open thread" "2" "$(json_field 44 .unresolvedThreads)"
+assert_eq "replyThreads and replyOpeners cover only the threads awaiting a reply" \
+  '2 ["andy","luis"] 1 ["luis"]' \
+  "$(json_field 103 .unresolvedThreads) $(json_field 103 .threadOpeners) $(json_field 103 .replyThreads) $(json_field 103 .replyOpeners)"
 assert_eq "turnSince is the author's latest thread reply" '"2026-10-22T05:00:00Z"' "$(json_field 44 .turnSince)"
 assert_eq "turnSince is the newest skill report" '"2026-10-22T01:00:00Z"' "$(json_field 8 .turnSince)"
 assert_eq "turnSince falls back to when the PR opened" '"2026-10-01T00:00:00Z"' "$(json_field 5 .turnSince)"

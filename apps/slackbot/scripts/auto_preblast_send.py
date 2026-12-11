@@ -27,7 +27,9 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from features.calendar import event_preblast
+from utilities import constants
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import planned_leader_exists
 from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack_tokens.client import slack_client_for_team
 
@@ -44,6 +46,8 @@ class PreblastItem:
     slack_user_id: str
     q_avatar_url: str
     slack_settings: SlackSettings
+    # Whether anyone is signed up to lead (Q or Co-Q), as the posted preblast's Q line counts them, F3 name or not.
+    has_planned_leader: bool = False
 
 
 @dataclass
@@ -88,6 +92,7 @@ class PreblastList:
                 SelectedSlackUser.slack_id,
                 User.avatar_url.label("q_avatar_url"),
                 SlackSpace.settings,
+                planned_leader_exists(Attendance, EventInstance),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -123,6 +128,7 @@ class PreblastList:
                 slack_user_id=r[5],
                 q_avatar_url=r[6],
                 slack_settings=SlackSettings(**r[7]),
+                has_planned_leader=bool(r[8]),
             )
             for r in records
         ]
@@ -147,16 +153,21 @@ def send_automated_preblasts(force: bool = False):
         if safe_get((preblast.event.meta or {}), "do_not_send_auto_preblasts"):
             continue
 
-        automated_option = safe_get(preblast.slack_settings.__dict__, "automated_preblast_option") or "disable"
+        automated_option = (
+            safe_get(preblast.slack_settings.__dict__, "automated_preblast_option")
+            or constants.AUTOMATED_PREBLAST_DISABLE
+        )
         automated_hour = safe_get(preblast.slack_settings.__dict__, "automated_preblast_hour_cst")
         scheduled_hour = safe_get(preblast.slack_settings.__dict__, "scheduled_preblast_hour_cst") or automated_hour
 
         # Skip if feature is disabled
-        if automated_option == "disable":
+        if automated_option == constants.AUTOMATED_PREBLAST_DISABLE:
             continue
 
+        has_written_preblast = bool(preblast.event.preblast or preblast.event.preblast_rich)
+
         # If an hour is configured, require match to current hour
-        if preblast.event.preblast:
+        if has_written_preblast:
             # If the preblast text is already set, the Q already scheduled it
             if scheduled_hour is not None and scheduled_hour != current_time.hour and not force:
                 continue
@@ -166,7 +177,13 @@ def send_automated_preblasts(force: bool = False):
                 continue
 
         # Respect option semantics around Q assignment
-        if automated_option == "q_only" and not preblast.q_name:
+        if automated_option == constants.AUTOMATED_PREBLAST_Q_ONLY and not preblast.q_name:
+            continue
+        if (
+            automated_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
+            and preblast.has_planned_leader
+            and not has_written_preblast
+        ):
             continue
 
         # Do not send for closed events

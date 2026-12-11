@@ -38,8 +38,8 @@
     },
     {
       "path": "infra/AGENTS.md",
-      "description": "Conventions for infra/ (OpenTofu stacks and modules).",
-      "scope": ["infra/**"]
+      "description": "Conventions for OpenTofu stacks and modules: infra/ and each app's apps/<app>/infra/.",
+      "scope": ["infra/**", "apps/*/infra/**"]
     },
     {
       "path": "apps/AGENTS.md",
@@ -202,6 +202,18 @@
       ]
     },
     {
+      "path": "docs/specs/last-reviewed-deactivation.md",
+      "description": "Feature spec: Annual review dates and rows due for review. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "apps/admin/**",
+        "packages/api/**",
+        "packages/db/**",
+        "packages/db-python/**",
+        "packages/shared/**",
+        "packages/validators/**"
+      ]
+    },
+    {
       "path": "docs/specs/map-browse-and-search.md",
       "description": "Feature spec: Map browse, search & location detail. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/map/**", "packages/api/**"]
@@ -270,6 +282,11 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-q-lineups.md",
+      "description": "Feature spec: weekly Q lineups, per-AO lineup settings and the AO monthly summary opt-out. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-modal-capacity.md",
       "description": "Feature spec: Slack calendar modal capacity and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -292,7 +309,11 @@
     {
       "path": "docs/specs/slackbot-backblast-weather.md",
       "description": "Feature spec: Slackbot backblast weather and Gloom Misery Index. Acceptance criteria and RBAC to judge changed behavior against.",
-      "scope": ["apps/slackbot/**"]
+      "scope": [
+        "apps/slackbot/**",
+        "packages/api/src/lib/weather/**",
+        "packages/api/src/lib/backblast.ts"
+      ]
     },
     {
       "path": "docs/specs/slackbot-nonproduction-profile-privacy.md",
@@ -353,6 +374,16 @@
         "packages/api/**",
         "packages/shared/**",
         "packages/validators/**"
+      ]
+    },
+    {
+      "path": "docs/specs/backblast-save.md",
+      "description": "Feature spec: Saving a backblast through the API in one transaction (event fields, event type, attendance types, unscheduled create) and the Slack bot's post, edit and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "packages/api/src/lib/backblast.ts",
+        "packages/api/src/router/event-instance*",
+        "apps/slackbot/features/backblast.py",
+        "apps/slackbot/tests/features/test_backblast.py"
       ]
     }
   ]

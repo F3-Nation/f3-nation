@@ -6,7 +6,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Optional
 
 import pytz
 from f3_data_models.models import (
@@ -27,7 +27,9 @@ from sqlalchemy import String, and_, func, or_, select
 from sqlalchemy.orm import aliased
 
 from features.calendar.event_instance import META_DO_NOT_SEND_AUTO_PREBLASTS
+from utilities import constants
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import planned_leader_exists
 from utilities.helper_functions import current_date_cst, log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
@@ -47,6 +49,10 @@ class PreblastItem:
     q_avatar_url: str
     slack_avatar_url: str
     slack_settings: SlackSettings
+    q_user_id: Optional[int] = None  # the first Q signed up; set even when they have no name
+    # Whether anyone is signed up to lead (Q or Co-Q), by the day-before job's own test, so under "Send only if no Q"
+    # the DM never promises a fallback preblast that job will skip.
+    has_planned_leader: bool = False
 
 
 @dataclass
@@ -92,6 +98,8 @@ class PreblastList:
                 func.coalesce(User.avatar_url, SelectedSlackUser.avatar_url).label("q_avatar_url"),
                 SelectedSlackUser.avatar_url.label("slack_avatar_url"),
                 SlackSpace.settings,
+                firstq_subquery.c.user_id,
+                planned_leader_exists(Attendance, EventInstance),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -128,6 +136,8 @@ class PreblastList:
                 q_avatar_url=r[6],
                 slack_avatar_url=r[7],
                 slack_settings=SlackSettings(**r[8]),
+                q_user_id=r[9],
+                has_planned_leader=bool(r[10]),
             )
             for r in records
         ]
@@ -177,7 +187,11 @@ def send_preblast_reminders(force: bool = False):
         )
         if not (
             safe_get(preblast.event.meta, META_DO_NOT_SEND_AUTO_PREBLASTS)
-            or preblast.slack_settings.automated_preblast_option == "disable"
+            or preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_DISABLE
+            or (
+                preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
+                and preblast.has_planned_leader
+            )
         ):
             msg += MSG_TEMPLATE_NOT_ABLE
 

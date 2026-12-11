@@ -1,0 +1,69 @@
+{
+  "displayName": "Production error pipeline down",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "ERROR",
+  "userLabels": {
+    "f3_managed_by": "setup_prod_alerts",
+    "f3_alert": "error_pipeline_down"
+  },
+  "notificationChannels": [],
+  "alertStrategy": {
+    "autoClose": "1800s",
+    "notificationPrompts": ["OPENED"]
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A service logged `observability.capture_exception_failed` or `posthog.capture_exception_failed`. Those lines are the console.error calls in @acme/observability when a PostHog export fails. PostHog alerts can go quiet while this is firing.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`.\n\nOne matching line in a 30-minute window opens the incident. The notification says only that the incident opened. Missing data does not close it. It closes 30 minutes after the series stops reporting, and a new match after that can page again."
+  },
+  "conditions": [
+    {
+      "displayName": "Cloud Run service error pipeline down",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "1800s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.service_name"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_NO_OP"
+      }
+    },
+    {
+      "displayName": "Cloud Run job error pipeline down",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "1800s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.job_name"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_NO_OP"
+      }
+    }
+  ]
+}

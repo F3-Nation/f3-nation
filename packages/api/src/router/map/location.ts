@@ -18,7 +18,11 @@ import {
   schema,
   sql,
 } from "@acme/db";
-import { DayOfWeek, SeriesException } from "@acme/shared/app/enums";
+import {
+  DayOfWeek,
+  EventCadence,
+  SeriesException,
+} from "@acme/shared/app/enums";
 import { getFullAddress } from "@acme/shared/app/functions";
 import { isTruthy } from "@acme/shared/common/functions";
 import type { LowBandwidthF3Marker } from "@acme/validators";
@@ -434,6 +438,7 @@ export const mapLocationRouter = os.router({
       void logIfOrgTreeExceedsMaxDepth(ctx.db);
 
       const aoOrg = aliasedTable(schema.orgs, "ao_org");
+      const regionOrg = aliasedTable(schema.orgs, "region_org");
       const seriesEvent = aliasedTable(schema.events, "series_event");
 
       const instances = await ctx.db
@@ -460,7 +465,11 @@ export const mapLocationRouter = os.router({
           lat: schema.locations.latitude,
           lon: schema.locations.longitude,
           aoName: aoOrg.name,
-          aoLogo: aoOrg.logoUrl,
+          // Same empty-logo fallback as eventsAndLocations: a one-off whose AO
+          // has no logo shows the region's, then the client uses the F3 mark.
+          aoLogo: sql<
+            string | null
+          >`COALESCE(NULLIF(${aoOrg.logoUrl}, ''), NULLIF(${regionOrg.logoUrl}, ''))`,
           locationAddress: schema.locations.addressStreet,
           locationAddress2: schema.locations.addressStreet2,
           locationCity: schema.locations.addressCity,
@@ -488,6 +497,13 @@ export const mapLocationRouter = os.router({
           eq(schema.eventInstances.locationId, schema.locations.id),
         )
         .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
+        .leftJoin(
+          regionOrg,
+          and(
+            eq(regionOrg.id, aoOrg.parentId),
+            eq(regionOrg.orgType, "region"),
+          ),
+        )
         .leftJoin(
           seriesEvent,
           eq(seriesEvent.id, schema.eventInstances.seriesId),
@@ -520,6 +536,7 @@ export const mapLocationRouter = os.router({
           aoOrg.id,
           aoOrg.name,
           aoOrg.logoUrl,
+          regionOrg.logoUrl,
           seriesEvent.id,
         );
 
@@ -660,6 +677,22 @@ export const mapLocationRouter = os.router({
                     .describe(
                       "Date the event stops recurring, or null when open-ended",
                     ),
+                  recurrencePattern: z
+                    .enum(EventCadence)
+                    .nullable()
+                    .describe("How the series repeats. Null means every week."),
+                  recurrenceInterval: z
+                    .number()
+                    .nullable()
+                    .describe(
+                      "Weeks or months between occurrences. Null means 1.",
+                    ),
+                  indexWithinInterval: z
+                    .number()
+                    .nullable()
+                    .describe(
+                      "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first.",
+                    ),
                   eventTypes: z
                     .array(z.object({ id: z.number(), name: z.string() }))
                     .describe("Event types"),
@@ -735,6 +768,9 @@ export const mapLocationRouter = os.router({
             endTime: schema.events.endTime,
             startDate: schema.events.startDate,
             endDate: schema.events.endDate,
+            recurrencePattern: schema.events.recurrencePattern,
+            recurrenceInterval: schema.events.recurrenceInterval,
+            indexWithinInterval: schema.events.indexWithinInterval,
             eventTypes: sql<{ id: number; name: string }[]>`COALESCE(
             json_agg(
               DISTINCT jsonb_build_object(
