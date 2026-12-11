@@ -24,9 +24,11 @@
     "dayjs": "catalog:",
     "drizzle-orm": "catalog:",
     "lodash": "catalog:",
-    "next": "catalog:",
     "next-auth": "catalog:",
-    "nodemailer": "catalog:",
+    "nodemailer": "catalog:"
+  },
+  "peerDependencies": {
+    "next": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
@@ -37,7 +39,10 @@
     "@types/lodash": "catalog:",
     "@types/nodemailer": "catalog:",
     "eslint": "catalog:",
+    "next": "catalog:",
     "prettier": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "typescript": "catalog:"
   },
   "prettier": "@acme/prettier-config"

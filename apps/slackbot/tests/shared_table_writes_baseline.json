@@ -12,7 +12,7 @@
   "scripts/award_achievements.py": 1,
   "scripts/backblast_reminders.py": 1,
   "scripts/fng_reminders.py": 1,
-  "scripts/home_region_nudge.py": 2,
+  "scripts/home_region_nudge.py": 1,
   "scripts/q_lineups.py": 3,
   "scripts/update_slack_users.py": 1,
   "utilities/database/special_queries.py": 2,

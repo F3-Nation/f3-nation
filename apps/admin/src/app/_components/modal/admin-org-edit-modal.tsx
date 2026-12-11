@@ -80,7 +80,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   const { parentTypes } = config;
   const hasParent = parentTypes.length > 0;
   const isRegionEditor = orgType === "region";
-  const isEditingRegion = isRegionEditor && id != null && id >= 0;
+  const isEditingExisting = id != null && id >= 0;
+  const isEditingRegion = isRegionEditor && isEditingExisting;
   const parentLabel = parentTypes
     .map((parentType) => orgTypeDisplay[parentType].label)
     .join(" or ");
@@ -97,9 +98,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       input: { id: id ?? -1, orgType },
       enabled: gte(id, 0),
     }),
-    ...(isRegionEditor ? { throwOnError: false } : {}),
+    // A failed load stays in the editor, which blocks saving until it recovers.
+    throwOnError: false,
   });
-  const org = orgResponse?.org;
+  const loadedOrg = orgResponse?.org;
+  // A record for another ID is never used, so it cannot reach the form,
+  // heading or Deactivate action.
+  const recordMismatch = loadedOrg != null && loadedOrg.id !== id;
+  const org = recordMismatch ? undefined : loadedOrg;
   const {
     data: sourceAccess,
     isPending: sourceAccessPending,
@@ -111,12 +117,12 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     }),
     throwOnError: false,
   });
-  const regionRecordUnavailable = isEditingRegion && !org;
+  const recordUnavailable = isEditingExisting && !org;
   const sourceAccessDenied =
     isEditingRegion && sourceAccess?.results[0]?.success === false;
   const canChangeRegionParent =
     !isEditingRegion ||
-    (!regionRecordUnavailable &&
+    (!recordUnavailable &&
       !sourceAccessPending &&
       !sourceAccessError &&
       sourceAccess.results[0]?.success === true);
@@ -179,16 +185,18 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       parentsPending ||
       parentsError ||
       !hasAlternativeParent);
-  const regionRecordMessage =
-    !org && orgError
-      ? "Unable to load this Region. Try again before saving."
-      : orgPending
-        ? "Loading Region details. Wait before saving."
-        : "This Region could not be found. Reload before saving.";
+  const recordMessage =
+    recordMismatch || org
+      ? `${label} details are not ready. Reload before saving.`
+      : orgError
+        ? `Unable to load this ${label}. Try again before saving.`
+        : orgPending
+          ? `Loading ${label} details. Wait before saving.`
+          : `This ${label} could not be found. Reload before saving.`;
   let parentHelp: string | undefined;
   if (isRegionEditor) {
-    if (regionRecordUnavailable) {
-      parentHelp = regionRecordMessage;
+    if (recordUnavailable) {
+      parentHelp = recordMessage;
     } else if (sourceAccessDenied) {
       parentHelp =
         "You need editor or admin access to this Region to change its parent.";
@@ -406,7 +414,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       >
         <DialogHeader>
           <DialogTitle className="text-center">
-            {org?.id || isEditingRegion ? "Edit" : "Add"} {label}
+            {org?.id || isEditingExisting ? "Edit" : "Add"} {label}
           </DialogTitle>
         </DialogHeader>
 
@@ -420,17 +428,16 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                     createdOrgId.current === "unknown"
                   )
                     return;
+                  // The API creates an organization when no ID is sent, so an
+                  // edit waits for its record and the form to carry its ID.
+                  if (
+                    recordUnavailable ||
+                    (isEditingExisting && data.id !== org?.id)
+                  ) {
+                    toast.error(recordMessage);
+                    return;
+                  }
                   if (isRegionEditor) {
-                    if (regionRecordUnavailable) {
-                      toast.error(regionRecordMessage);
-                      return;
-                    }
-                    if (isEditingRegion && data.id !== org?.id) {
-                      toast.error(
-                        "Region details are not ready. Reload before saving.",
-                      );
-                      return;
-                    }
                     if (sourceAccessDenied) {
                       toast.error(
                         "You are not authorized to update this region",
@@ -683,7 +690,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           </p>
                         )}
                         {isEditingRegion &&
-                          !regionRecordUnavailable &&
+                          !recordUnavailable &&
                           !sourceAccessDenied &&
                           org?.parentId != null &&
                           field.value !== org.parentId && (
@@ -944,6 +951,11 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                     : "mb-4 w-full px-2"
                 }
               >
+                {!isRegionEditor && recordUnavailable && (
+                  <p role="status" className="mb-4 text-sm">
+                    {recordMessage}
+                  </p>
+                )}
                 {saveRecovery && (
                   <p role="status" className="mb-4 text-sm">
                     {saveRecovery === "missing-id"
@@ -976,8 +988,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                       saveCompleted ||
                       saveRecovery === "missing-id" ||
                       saveRecovery === "saved" ||
-                      (isRegionEditor &&
-                        (regionRecordUnavailable || sourceAccessDenied))
+                      recordUnavailable ||
+                      sourceAccessDenied
                     }
                   >
                     {isSubmitting ? (

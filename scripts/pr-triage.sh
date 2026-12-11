@@ -426,6 +426,45 @@ classify='
       | ($lastLocal.body // "") as $lastLocalBody
       | ($lastLocalBody | test("Can.t recommend yet")) as $localBlocked
       | ($lastLocalBody | test("Needs changes before approval|Don.t approve yet")) as $localFailed
+      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
+      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
+      # The report'"'"'s tables, read as Markdown renders them: a delimiter row, the header row
+      # just above it, then each following line up to a blank one, since a line without a pipe
+      # still renders as a one-cell row. Rows may be indented and outer pipes are optional. An
+      # escaped pipe is cell text, not a column break.
+      | ([$lastLocalBody | split("\n")[] | gsub("^\\s+|\\s+$"; "") | split("\\|") | join("\u0001")])
+        as $reportLines
+      | (def cells: (if startswith("|") then .[1:] else . end)
+           | (if endswith("|") then .[:-1] else . end)
+           | split("|") | map(gsub("^\\s+|\\s+$"; ""));
+         [range(1; $reportLines | length) as $d
+          | select(($reportLines[$d] | contains("|"))
+              and ($reportLines[$d] | cells | all(.[]; test("^:?-+:?$")))
+              and ($reportLines[$d - 1] | contains("|")))
+          | $reportLines[$d + 1:] as $after
+          | (first(range($after | length) as $k | select($after[$k] == "") | $k)
+              // ($after | length)) as $n
+          | {header: ($reportLines[$d - 1] | cells), from: ($d - 1), to: ($d + 1 + $n),
+             rows: [$after[:$n][] | cells]}]) as $tables
+      # The Result column of each results table, one cell per check row. A row too short to reach
+      # that column can'"'"'t be read, so it counts as a check that didn'"'"'t pass.
+      | [$tables[] | (.header | index("Result")) as $col | select($col != null)
+          | .rows[] | if length > $col then .[$col] else "unreadable" end] as $results
+      # The report'"'"'s verdict: its first line that opens with ✅, ❌ or ⏸️.
+      | ([$reportLines[] | select(test("^(✅|❌|⏸)"))] | first // "") as $verdictLine
+      # A ❌ asks only for a description edit when pr-local-test says so in its verdict line (free
+      # text there can name a code problem), and the report agrees: it lists a mismatch, every
+      # check it ran passed or was covered by automated tests (a ⚠️ can be the blocking error),
+      # and no line outside the table opens with a 🔴 or 🟠 problem or is a "Problems caused by
+      # this PR" heading. A report without its table never qualifies.
+      | ($localFailed
+          and ($verdictLine | test("^❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\.$"))
+          and $mismatchReported and ($results | length) > 0
+          and all($results[]; test("^(✅|➖)"))
+          and ([range($reportLines | length) as $i
+               | select(any($tables[]; $i >= .from and $i < .to) | not) | $reportLines[$i]
+               | select(test("^[#>*\\s-]*(🔴|🟠)|^#{1,6}\\s.*Problems caused by this PR"))] | length == 0))
+        as $descriptionOnly
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
       # Only a hand-recorded `mark` made after that report clears it: the skill logs every run,
       # held ones included, just after posting the report.
@@ -442,26 +481,33 @@ classify='
       | ($hasNotNeeded and $notNeededAt > 0 and ($lastLocal == null or $notNeededAt > $lastLocalAt))
         as $notNeededClears
       | (($localBlocked or $localFailed) and ($markedLocalAt <= $lastLocalAt)) as $localHeld
-      # A ❌ asks the author for changes, so until they push it is their turn. Each review records
-      # the commit it was made on; a commit date can predate the push that delivers it.
-      | ($localHeld and $localFailed and ($notNeededClears | not)
+      # A ❌ asks the author for changes, so until they push it is their turn, unless it asked
+      # only for a description edit. Each review records the commit it was made on; a commit
+      # date can predate the push that delivers it.
+      | ($localHeld and $localFailed and ($descriptionOnly | not)
+          and ($notNeededClears | not)
           and $lastLocal.commit.oid != null and $lastLocal.commit.oid == $head.oid) as $awaitingFixes
-      | (($localRan and ($localHeld | not)) or $notNeededClears) as $localTested
       | (($head.checkSuites.nodes // []) | map(.createdAt | ts)
           | if length > 0 then min else ($head.committedDate | ts) end) as $pushedAt
       # A report that lists a description mismatch asks for a description edit, which needs no
       # push, whatever its verdict. A person'"'"'s edit after the report, or a later report
       # without one, clears it.
       | ($pr.descriptionEdits.nodes // []) as $edits
-      | ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts] | max // 0) as $describedAt
-      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
-      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
+      # Only an edit GitHub credits to a named user is a person'"'"'s: one with no editor proves
+      # nothing about who made it.
+      | [$edits[] | select(.editor.__typename == "User" and ((.editor.login // "") != ""))]
+        as $personEdits
+      | ([$personEdits[] | .editedAt | ts] | max // 0) as $describedAt
       # Edits come newest first. When every edit read postdates the report and older ones were
       # cut off, a person'"'"'s edit may be among those, so the PR isn'"'"'t held.
       | (($pr.descriptionEdits.pageInfo.hasNextPage // false) and ($edits | length) > 0
           and all($edits[]; (.editedAt | ts) > $lastLocalAt)) as $editsCutOff
       | ($mismatchReported and $describedAt <= $lastLocalAt and ($editsCutOff | not))
         as $descriptionAwaitingAuthor
+      # A ❌ that asked only for a description edit is answered by a person'"'"'s edit after it. Cut-off
+      # edit history leaves whose turn it is alone but is no proof of that edit.
+      | ($localHeld and $descriptionOnly and $describedAt > $lastLocalAt) as $descriptionFixed
+      | (($localRan and (($localHeld | not) or $descriptionFixed)) or $notNeededClears) as $localTested
       # A codeowner'"'"'s conversation comment after the author'"'"'s last push, comment and thread
       # reply asks something of the author, whatever it says; any of those answers it, since a
       # comment may point at the threads. Skill notes follow their own rules above.
@@ -596,7 +642,7 @@ classify='
         + [$ownerCommentTimes[] as $c
             | [($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt])[] | select(. > $c)]
             | min // empty]
-        + ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts | select(. > $lastLocalAt)]
+        + ([$personEdits[] | .editedAt | ts | select(. > $lastLocalAt)]
             | if $mismatchReported and ($editsCutOff | not) and length > 0 then [min] else [] end)
         | max) as $turnSince
       | {

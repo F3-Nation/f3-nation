@@ -2493,3 +2493,32 @@ def test_opt_out_unresolved_delivery_logs_blocked_refresh(slack_post, caplog, co
     assert any(record.levelno == logging.ERROR for record in caplog.records)
     client.chat_postMessage.assert_not_called()
     client.conversations_history.assert_not_called()
+
+
+def test_special_events_text_handles_event_org_with_null_meta(monkeypatch):
+    today = date(2026, 9, 30)
+    monkeypatch.setattr(calendar_images, "current_date_cst", lambda: today)
+    org_without_meta = SimpleNamespace(name="Synthetic AO", meta=None)
+    org_with_channel = SimpleNamespace(name="Channel AO", meta={"slack_channel_id": "C12345"})
+    no_meta_event = SimpleNamespace(
+        name="Convergence",
+        start_date=today,
+        start_time="0600",
+        org=org_without_meta,
+        preblast_ts=1700000000.0,
+    )
+    channel_event = SimpleNamespace(
+        name="With Channel",
+        start_date=today,
+        start_time="0700",
+        org=org_with_channel,
+        preblast_ts=1700000001.0,
+    )
+    monkeypatch.setattr(calendar_images.DbManager, "find_records", lambda **kwargs: [no_meta_event, channel_event])
+
+    text = calendar_images.special_events_text({"org_id": 1, "team_id": "T1"})
+
+    assert "1. *Convergence* - Wednesday, September 30 - 0600 @ Synthetic AO\n" in text
+    assert "2. *With Channel* - Wednesday, September 30 - 0700 @ Channel AO\n" in text
+    assert text.count("Click here to go to the preblast thread!") == 1
+    assert "slack://channel?team=T1&id=C12345&ts=1700000001.000000" in text
