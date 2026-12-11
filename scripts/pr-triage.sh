@@ -29,7 +29,8 @@
 #   Renovate / release-please author              -> skipped
 #   pr-review-inline not run                      -> needs /pr-review-inline
 #   the author owes a push, edit or reply (below)  -> waiting on unresolved threads
-#   every unresolved thread ends with the author  -> waiting on a reviewer's reply
+#   every unresolved thread ends with the author,
+#     and one of those replies doesn't close it    -> waiting on a reviewer's reply
 #   any other unresolved review thread            -> waiting on unresolved threads
 #   pr-local-test not run, or last run ⏸️ or ❌     -> needs /pr-local-test
 #   otherwise, your own PR                        -> your PRs (nothing left for you to do)
@@ -59,6 +60,14 @@
 #     after the author's last push, conversation comment and thread reply. Any such comment
 #     counts, since its words can't be read; the author's reply in the conversation or a
 #     thread, or any push to the branch, answers it.
+#
+# Resolving review threads is the author's job, so a thread whose last comment is the author's
+# closing reply is still theirs to resolve. A reply closes its thread when it asks nothing (no
+# `?`, and no @-mention, which is how address-pr-comments hands a fix it isn't sure of back to a
+# reviewer) and either opens with `Accepted`, `Suggested change not used`, `Not changed`, `Not
+# changing` or `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_` signature
+# aside): the shapes address-pr-comments' replies take, and the ones review-pr's
+# review-watch.sh counts.
 
 # Sourced, every exit below would close the caller's shell and set -e would stay on in it.
 if (return 0 2>/dev/null); then
@@ -192,7 +201,7 @@ query($owner: String!, $name: String!, $cursor: String) {
           nodes {
             isResolved
             comments(first: 1) { nodes { author { login } } }
-            lastComment: comments(last: 1) { nodes { author { login } createdAt } }
+            lastComment: comments(last: 1) { nodes { author { login } body createdAt } }
           }
         }
       }
@@ -360,6 +369,10 @@ classify='
   def ts: if . == null then 0 else fromdateiso8601 end;
   def has_marker($m): (. // "") | contains("<!-- \($m) -->");
   def lower_login: (. // "") | ascii_downcase;
+  def closing: (. // "") as $b | ($b | test("\\?") | not)
+    and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
+    and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
+      or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i")));
   ($codeowners | map({key: ., value: true}) | from_entries) as $owners
   | def codeowner: $owners[lower_login] == true;
   ($fullOwners | map({key: ., value: true}) | from_entries) as $full
@@ -413,6 +426,45 @@ classify='
       | ($lastLocal.body // "") as $lastLocalBody
       | ($lastLocalBody | test("Can.t recommend yet")) as $localBlocked
       | ($lastLocalBody | test("Needs changes before approval|Don.t approve yet")) as $localFailed
+      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
+      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
+      # The report'"'"'s tables, read as Markdown renders them: a delimiter row, the header row
+      # just above it, then each following line up to a blank one, since a line without a pipe
+      # still renders as a one-cell row. Rows may be indented and outer pipes are optional. An
+      # escaped pipe is cell text, not a column break.
+      | ([$lastLocalBody | split("\n")[] | gsub("^\\s+|\\s+$"; "") | split("\\|") | join("\u0001")])
+        as $reportLines
+      | (def cells: (if startswith("|") then .[1:] else . end)
+           | (if endswith("|") then .[:-1] else . end)
+           | split("|") | map(gsub("^\\s+|\\s+$"; ""));
+         [range(1; $reportLines | length) as $d
+          | select(($reportLines[$d] | contains("|"))
+              and ($reportLines[$d] | cells | all(.[]; test("^:?-+:?$")))
+              and ($reportLines[$d - 1] | contains("|")))
+          | $reportLines[$d + 1:] as $after
+          | (first(range($after | length) as $k | select($after[$k] == "") | $k)
+              // ($after | length)) as $n
+          | {header: ($reportLines[$d - 1] | cells), from: ($d - 1), to: ($d + 1 + $n),
+             rows: [$after[:$n][] | cells]}]) as $tables
+      # The Result column of each results table, one cell per check row. A row too short to reach
+      # that column can'"'"'t be read, so it counts as a check that didn'"'"'t pass.
+      | [$tables[] | (.header | index("Result")) as $col | select($col != null)
+          | .rows[] | if length > $col then .[$col] else "unreadable" end] as $results
+      # The report'"'"'s verdict: its first line that opens with ✅, ❌ or ⏸️.
+      | ([$reportLines[] | select(test("^(✅|❌|⏸)"))] | first // "") as $verdictLine
+      # A ❌ asks only for a description edit when pr-local-test says so in its verdict line (free
+      # text there can name a code problem), and the report agrees: it lists a mismatch, every
+      # check it ran passed or was covered by automated tests (a ⚠️ can be the blocking error),
+      # and no line outside the table opens with a 🔴 or 🟠 problem or is a "Problems caused by
+      # this PR" heading. A report without its table never qualifies.
+      | ($localFailed
+          and ($verdictLine | test("^❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\.$"))
+          and $mismatchReported and ($results | length) > 0
+          and all($results[]; test("^(✅|➖)"))
+          and ([range($reportLines | length) as $i
+               | select(any($tables[]; $i >= .from and $i < .to) | not) | $reportLines[$i]
+               | select(test("^[#>*\\s-]*(🔴|🟠)|^#{1,6}\\s.*Problems caused by this PR"))] | length == 0))
+        as $descriptionOnly
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
       # Only a hand-recorded `mark` made after that report clears it: the skill logs every run,
       # held ones included, just after posting the report.
@@ -429,26 +481,33 @@ classify='
       | ($hasNotNeeded and $notNeededAt > 0 and ($lastLocal == null or $notNeededAt > $lastLocalAt))
         as $notNeededClears
       | (($localBlocked or $localFailed) and ($markedLocalAt <= $lastLocalAt)) as $localHeld
-      # A ❌ asks the author for changes, so until they push it is their turn. Each review records
-      # the commit it was made on; a commit date can predate the push that delivers it.
-      | ($localHeld and $localFailed and ($notNeededClears | not)
+      # A ❌ asks the author for changes, so until they push it is their turn, unless it asked
+      # only for a description edit. Each review records the commit it was made on; a commit
+      # date can predate the push that delivers it.
+      | ($localHeld and $localFailed and ($descriptionOnly | not)
+          and ($notNeededClears | not)
           and $lastLocal.commit.oid != null and $lastLocal.commit.oid == $head.oid) as $awaitingFixes
-      | (($localRan and ($localHeld | not)) or $notNeededClears) as $localTested
       | (($head.checkSuites.nodes // []) | map(.createdAt | ts)
           | if length > 0 then min else ($head.committedDate | ts) end) as $pushedAt
       # A report that lists a description mismatch asks for a description edit, which needs no
       # push, whatever its verdict. A person'"'"'s edit after the report, or a later report
       # without one, clears it.
       | ($pr.descriptionEdits.nodes // []) as $edits
-      | ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts] | max // 0) as $describedAt
-      # Only at the start of a line, as the skill writes it: a results-table cell may mention it.
-      | ($lastLocalBody | test("(^|\\n)\\*\\*Description mismatch:\\*\\*")) as $mismatchReported
+      # Only an edit GitHub credits to a named user is a person'"'"'s: one with no editor proves
+      # nothing about who made it.
+      | [$edits[] | select(.editor.__typename == "User" and ((.editor.login // "") != ""))]
+        as $personEdits
+      | ([$personEdits[] | .editedAt | ts] | max // 0) as $describedAt
       # Edits come newest first. When every edit read postdates the report and older ones were
       # cut off, a person'"'"'s edit may be among those, so the PR isn'"'"'t held.
       | (($pr.descriptionEdits.pageInfo.hasNextPage // false) and ($edits | length) > 0
           and all($edits[]; (.editedAt | ts) > $lastLocalAt)) as $editsCutOff
       | ($mismatchReported and $describedAt <= $lastLocalAt and ($editsCutOff | not))
         as $descriptionAwaitingAuthor
+      # A ❌ that asked only for a description edit is answered by a person'"'"'s edit after it. Cut-off
+      # edit history leaves whose turn it is alone but is no proof of that edit.
+      | ($localHeld and $descriptionOnly and $describedAt > $lastLocalAt) as $descriptionFixed
+      | (($localRan and (($localHeld | not) or $descriptionFixed)) or $notNeededClears) as $localTested
       # A codeowner'"'"'s conversation comment after the author'"'"'s last push, comment and thread
       # reply asks something of the author, whatever it says; any of those answers it, since a
       # comment may point at the threads. Skill notes follow their own rules above.
@@ -490,9 +549,18 @@ classify='
       # Past the first 100 threads none can be checked, so the PR waits rather than advancing.
       | ($pr.reviewThreads.pageInfo.hasNextPage // false) as $moreThreads
       # The same turn rule as the author nudge: a thread whose last comment is the author'"'"'s
-      # waits on a reviewer.
+      # closing reply is still the author'"'"'s to resolve; one whose last comment is any other
+      # reply of theirs waits on a reviewer.
+      | [$openThreads[] | .lastComment.nodes[0] | select((.author.login // "") == $author)]
+        as $authorLast
+      | ([$authorLast[] | select(.body | closing)] | length) as $answered
+      # The threads a reviewer needs to answer: the author replied last, without closing them.
+      # The REPLY note and recipients come from these, not from threads already settled.
+      | [$openThreads[] | select(.lastComment.nodes[0] | (.author.login // "") == $author
+          and (.body | closing | not)) | (.comments.nodes[0].author.login // "ghost")] as $replyOpen
+      | ($replyOpen | group_by(.) | map("\(.[0]) \(length)") | join(", ")) as $replyBy
       | (($open | length) > 0 and ($moreThreads | not)
-          and all($openThreads[]; (.lastComment.nodes[0].author.login // "") == $author))
+          and ($authorLast | length) == ($open | length) and $answered < ($open | length))
         as $allReplied
       # On a fork, a conservative stand-in for the main branch ruleset, which needs owners of the
       # changed files only: without those files, it needs a head-commit approval from a
@@ -513,9 +581,12 @@ classify='
            or ($pr.author.__typename == "Bot" and ($author | test("renovate|release-please")))
            then ["SKIP", ""]
          elif ($inlineReviewed | not) then ["INLINE", ""]
-         elif $allReplied and ($authorOwes | not) then ["REPLY", "\($open | length) unresolved, author replied (\($openBy))"]
+         elif $allReplied and ($authorOwes | not) then ["REPLY",
+           "\($replyOpen | length) unresolved, author replied (\($replyBy))"
+           + (if $answered > 0 then "; \($answered) answered, not resolved" else "" end)]
          elif ($open | length) > 0 or $moreThreads then ["THREADS",
            (if ($open | length) > 0 then "\($open | length) unresolved (\($openBy))" else "" end)
+           + (if $answered > 0 then "; \($answered) answered, not resolved" else "" end)
            + (if $moreThreads then "; over 100 threads, check the rest on GitHub" else "" end)
            + (if $owedNote != "" then "; \($owedNote)" else "" end)
            + (if $localTested then "; both skills done" else "" end) | ltrimstr("; ")]
@@ -542,10 +613,10 @@ classify='
       # A thread a non-codeowner (a review bot) opened falls to the assigned codeowners, since no
       # other codeowner will answer it.
       | (if ($author | lower_login) == $viewer then true
-         elif $verdict[0] == "REPLY" and any($open[]; lower_login == $viewer) then true
+         elif $verdict[0] == "REPLY" and any($replyOpen[]; lower_login == $viewer) then true
          elif $claimedByOther and ($viewerAssigned | not) then false
          elif $verdict[0] == "THREADS" then false
-         elif $verdict[0] == "REPLY" then $viewerAssigned and any($open[]; codeowner | not)
+         elif $verdict[0] == "REPLY" then $viewerAssigned and any($replyOpen[]; codeowner | not)
          else true end) as $viewersTurn
       | [$pr.reviewThreads.nodes[] | select((.comments.nodes[0].author.login // "") != $author)]
         as $othersThreads
@@ -571,7 +642,7 @@ classify='
         + [$ownerCommentTimes[] as $c
             | [($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt])[] | select(. > $c)]
             | min // empty]
-        + ([$edits[] | select(.editor.__typename != "Bot") | .editedAt | ts | select(. > $lastLocalAt)]
+        + ([$personEdits[] | .editedAt | ts | select(. > $lastLocalAt)]
             | if $mismatchReported and ($editsCutOff | not) and length > 0 then [min] else [] end)
         | max) as $turnSince
       | {
@@ -587,10 +658,15 @@ classify='
           codeownerAssignees: [$assignees[] | select(codeowner and (lower_login != ($author | lower_login)))],
           unresolvedThreads: ($open | length),
           threadOpeners: ($open | unique),
-          # Unresolved threads whose last comment isn'"'"'t the author'"'"'s, whatever the bucket:
-          # INLINE outranks THREADS, so the bucket alone hides a review bot'"'"'s unanswered threads.
+          # The unresolved threads a reviewer needs to answer, and who opened them.
+          replyThreads: ($replyOpen | length),
+          replyOpeners: ($replyOpen | unique),
+          # Unresolved threads that are the author'"'"'s turn, whatever the bucket: the last comment
+          # isn'"'"'t theirs, or is their closing reply and only resolving is left. INLINE outranks
+          # THREADS, so the bucket alone hides a review bot'"'"'s unanswered threads.
           threadsAwaitingAuthor: ([$openThreads[]
-            | select((.lastComment.nodes[0].author.login // "") != $author)] | length),
+            | select((.lastComment.nodes[0].author.login // "") != $author)] | length + $answered),
+          answeredThreads: $answered,
           approved: $approved,
           conflicts: $conflicts,
           # The head commit'"'"'s combined check state: SUCCESS, PENDING, FAILURE, ERROR, EXPECTED,
@@ -811,9 +887,9 @@ HTML
   const columns = [
     ["INLINE", "Needs /pr-review-inline", "Run the pr-review-inline skill on these.", "--c-inline"],
     ["THREADS", "Waiting on unresolved threads",
-      "The author needs to address or reply to open review threads, answer a codeowner's comment, or make the fixes a local test asked for.", "--c-threads"],
+      "The author needs to address, reply to or resolve open review threads, answer a codeowner's comment, or make the fixes a local test asked for.", "--c-threads"],
     ["REPLY", "Waiting on a reviewer's reply",
-      "The author replied in every open thread. Its reviewer answers or resolves it.", "--c-reply"],
+      "The author replied in every open thread, and at least one reply isn't recognized as settled. The reviewer answers or says it is settled; the author resolves.", "--c-reply"],
     ["LOCAL", "Needs /pr-local-test", "Threads are resolved. Run the pr-local-test skill on these.", "--c-local"],
     ["MANUAL", "Needs codeowner approval", "Both skills are done. Review and approve.", "--c-manual"],
     ["MERGE", "Approved, waiting to merge", "Approved and ready to merge.", "--c-merge"],

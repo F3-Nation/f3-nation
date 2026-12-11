@@ -218,6 +218,11 @@ One tag deploys two runtimes:
 - Main service (both stages via reusable workflow): `f3-slackbot`
 - Scripts job (both stages via reusable workflow): `f3-slackbot-scripts`
 
+Strava connect uses `STRAVA_CLIENT_ID` on the bot to build the authorize URL.
+Exchange and refresh run on the API, which holds `STRAVA_CLIENT_SECRET`. The
+bot's API key needs `strava_credentials` on F3 Nation, and those calls send no
+acting user. See `docs/API_REFERENCE.md`.
+
 ### Flow
 
 1. Push `slackbot@X.Y.Z` tag
@@ -320,6 +325,27 @@ completed workspace-region pass, including the
 number of identities created or linked, without member profile fields. Cached
 identity-link failures retain the cached row and report bounded SQLSTATE and
 allowlisted constraint diagnostics for database errors.
+
+### PostHog error tracking
+
+The service and the scripts job send log records at ERROR or above that reach
+the root logger to PostHog error tracking (`infrastructure/error_tracking.py`),
+with `app` (`slackbot` or `slackbot-scripts`) and `environment` (`prod` or
+`staging`). The service also sends `gunicorn.error` records from both the
+gunicorn worker and the master, such as a worker that times out, exits with an
+error or is killed. Reporting is on only when `POSTHOG_KEY` is set and
+`SLACKBOT_ENV` is `staging` or `production`; local and test runs never send.
+Only the exception type and its causes' and implicit context's type names, the
+stack trace (code locations, no variable values), the dot-namespaced event
+name (or logger name), and short identifiers already on the record (`job`,
+`error_type`, `error_module`, `handler`, `error`, `status`) are sent, never the log
+message or exception text, and no person profile is created.
+
+Turn it on by putting the project key (the JS apps' `NEXT_PUBLIC_POSTHOG_KEY`)
+in `.env.cloud-run.<env>` as `POSTHOG_KEY` and running
+`bash scripts/cloud-run-env.sh --env <staging|prod>`, which updates the service
+and the scripts job. To turn reporting off, empty `POSTHOG_KEY` there and run
+the script again: it removes the variable from both.
 
 ### Unlinked workspace identities
 

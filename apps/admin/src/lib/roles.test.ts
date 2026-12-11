@@ -22,6 +22,7 @@ describe("ROLES_IN_DISPLAY_ORDER", () => {
       "password_manager",
       "password_reader",
       "act_for_users",
+      "strava_credentials",
       "user",
     ]);
     expect([...ROLES_IN_DISPLAY_ORDER].sort()).toEqual([...UserRole].sort());
@@ -29,7 +30,7 @@ describe("ROLES_IN_DISPLAY_ORDER", () => {
 });
 
 describe("PERSON_ROLES_IN_DISPLAY_ORDER", () => {
-  it("lists every role a person can hold, leaving out the API-key-only role", () => {
+  it("lists every role a person can hold, leaving out API-key-only roles", () => {
     expect(PERSON_ROLES_IN_DISPLAY_ORDER).toEqual([
       "admin",
       "editor",

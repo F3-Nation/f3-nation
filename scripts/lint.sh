@@ -35,6 +35,7 @@ pr_watch_status=0
 review_watch_status=0
 infra_scripts_status=0
 preview_db_status=0
+monitoring_alerts_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
@@ -79,9 +80,11 @@ bash infra/scripts/drift-plan.test.sh || infra_scripts_status=$?
 bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-roots.test.sh || infra_scripts_status=$?
 bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
 bash .github/preview/build-preview-db.test.sh || preview_db_status=$?
 bash .github/preview/trim-snapshot.test.sh || preview_db_status=$?
+bash scripts/monitoring/setup-prod-alerts.test.sh || monitoring_alerts_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -213,6 +216,10 @@ fi
 
 if [ "$my_work_status" -ne 0 ]; then
   exit "$my_work_status"
+fi
+
+if [ "$monitoring_alerts_status" -ne 0 ]; then
+  exit "$monitoring_alerts_status"
 fi
 
 exit "$pr_triage_status"

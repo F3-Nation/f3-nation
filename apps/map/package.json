@@ -83,6 +83,7 @@
     "postcss-load-config": "catalog:",
     "postgres": "catalog:",
     "prettier": "catalog:",
+    "rrule": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

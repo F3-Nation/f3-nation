@@ -7,8 +7,8 @@
 #              be read
 #   otherwise  the parts that apply, joined with "+":
 #     drift      live differs from the config
-#     untracked  an untracked_* check failed (an undeclared API, service
-#                account, secret or bucket)
+#     untracked  an untracked_* check failed: a stack found a live resource
+#                its config does not declare
 #     check      any other check failed, such as the IAM API being disabled
 #
 # Exits 0 when the result is clean and 1 otherwise.

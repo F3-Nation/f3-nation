@@ -50,6 +50,12 @@ export const ROLE_DISPLAY = {
     badgeClassName: "bg-slate-100 text-slate-700 border-slate-200",
     assignable: false,
   },
+  strava_credentials: {
+    label: "Strava credentials",
+    description: "The key can store and refresh Strava connections",
+    badgeClassName: "bg-orange-100 text-orange-800 border-orange-200",
+    assignable: false,
+  },
   user: {
     label: "User",
     description: "Users have no extra access",
@@ -63,7 +69,7 @@ export const ROLES_IN_DISPLAY_ORDER = Object.keys(ROLE_DISPLAY) as UserRole[];
 
 /** The roles a person can hold, for filtering users by role. */
 export const PERSON_ROLES_IN_DISPLAY_ORDER = ROLES_IN_DISPLAY_ORDER.filter(
-  (role) => role !== "act_for_users",
+  (role) => role !== "act_for_users" && role !== "strava_credentials",
 );
 
 const FALLBACK_BADGE_CLASS = "bg-muted text-muted-foreground border-muted";

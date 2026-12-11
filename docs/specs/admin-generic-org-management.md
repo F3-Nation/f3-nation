@@ -345,6 +345,10 @@ shared editor without treating it as a new persisted organization field.
   successful load supplies the existing record's ID even if editing began
   before it arrived. Opening a different organization initializes a new draft
   from that record and clears the previous logo selection.
+- **AC-25** — GIVEN an editor for an existing record of any type WHEN the record
+  is loading, failed to load, was not found, or does not match the requested or
+  form ID THEN nothing is saved, so an edit never becomes a create. The editor
+  says why, stays open, and allows saving once the requested record loads.
 
 ## 5. Roles & authorization (RBAC)
 

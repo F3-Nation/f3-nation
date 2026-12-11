@@ -131,6 +131,7 @@ catalog:
   react-phone-number-input: ^3.4.18
   react-qr-code: ^2.2.0
   react-responsive: ^10.0.1
+  rrule: 2.8.1
   server-only: ^0.0.1
   sharp: ^0.35.6
   skills: ^1.9.1

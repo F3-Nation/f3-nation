@@ -467,6 +467,12 @@ export const handleCreateEvent = async (
   request: CreateEventType,
 ): Promise<CreatedEntityIds> => {
   return await withTxCtx(ctx, async (txCtx) => {
+    // A move lists this AO's series, then updates every series on the AO.
+    // Locking the AO first makes a series created here either finish before
+    // that list or wait until the move commits, so it isn't relocated
+    // without its dates.
+    await lockAOForUpdate(txCtx, request.originalAoId);
+
     // 1. Create event
     const event = await insertEvent(txCtx, {
       aoId: request.originalAoId,

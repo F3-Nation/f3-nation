@@ -568,6 +568,9 @@ catalogs:
     react-responsive:
       specifier: ^10.0.1
       version: 10.0.1
+    rrule:
+      specifier: 2.8.1
+      version: 2.8.1
     server-only:
       specifier: ^0.0.1
       version: 0.0.1
@@ -1395,6 +1398,9 @@ importers:
       prettier:
         specifier: 'catalog:'
         version: 3.10.1
+      rrule:
+        specifier: 'catalog:'
+        version: 2.8.1
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.5
@@ -1782,21 +1788,12 @@ importers:
       lodash:
         specifier: 'catalog:'
         version: 4.18.1
-      next:
-        specifier: 'catalog:'
-        version: 16.4.6(@babel/core@7.29.16)(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1)(react@19.3.1)
       next-auth:
         specifier: 'catalog:'
         version: 5.0.0-beta.32(next@16.4.6)(nodemailer@10.6.2)(react@19.3.1)
       nodemailer:
         specifier: 'catalog:'
         version: 10.6.2
-      react:
-        specifier: 'catalog:'
-        version: 19.3.1
-      react-dom:
-        specifier: 'catalog:'
-        version: 19.3.1(react@19.3.1)
     devDependencies:
       '@acme/eslint-config':
         specifier: workspace:*
@@ -1816,9 +1813,18 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)(supports-color@7.2.0)
+      next:
+        specifier: 'catalog:'
+        version: 16.4.6(@babel/core@7.29.16)(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1)(react@19.3.1)
       prettier:
         specifier: 'catalog:'
         version: 3.10.1
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -8282,6 +8288,9 @@ packages:
   rou3@0.9.2:
     resolution: {integrity: sha512-3SOzvaAg8rkHrXtRjpCvCvbyO5to9oOO27Z/XqHEYXfMRVSw/qMIVdmaOk9W2lcRLtR6dlqTjo9hDeJk70QBYQ==}
 
+  rrule@2.8.1:
+    resolution: {integrity: sha512-hM3dHSBMeaJ0Ktp7W38BJZ7O1zOgaFEsn41PDk+yHoEtfLV+PoJt9E9xAlZiWgf/iqEqionN0ebHFZIDAp+iGw==}
+
   run-async@2.4.1:
     resolution: {integrity: sha512-tvVnVv01b8c1RrA6Ep7JkStj85Guv/YrMcwqYQnwjsAS2cTmmPGBBjAjpCW7RrSodNSoE2/qg9O4bceNvUuDgQ==}
     engines: {node: '>=0.12.0'}
@@ -14331,16 +14340,11 @@ snapshots:
     dependencies:
       preact: 10.24.3
 
-  preact-render-to-string@6.5.11(preact@10.29.8):
-    dependencies:
-      preact: 10.29.8(preact-render-to-string@6.5.11)
-    optional: true
-
   preact@10.24.3: {}
 
   preact@10.29.8(preact-render-to-string@6.5.11):
     optionalDependencies:
-      preact-render-to-string: 6.5.11(preact@10.29.8)
+      preact-render-to-string: 6.5.11(preact@10.24.3)
 
   prelude-ls@1.2.1: {}
 
@@ -14546,6 +14550,10 @@ snapshots:
   rou3@0.7.12: {}
 
   rou3@0.9.2: {}
+
+  rrule@2.8.1:
+    dependencies:
+      tslib: 2.8.1
 
   run-async@2.4.1: {}
 

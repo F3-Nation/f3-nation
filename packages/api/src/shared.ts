@@ -638,15 +638,21 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     });
   }
 
-  // Only editor and admin grants authorize anything, matching what `create`
-  // accepts; other role names on a key are ignored.
-  const orgRoles = grants.filter(
+  // editor and admin authorize what their permissions allow. strava_credentials
+  // authorizes only the Strava endpoints. Any other role name on a key is ignored.
+  const authorizing = grants.filter(
     (grant) => grant.roleName === "editor" || grant.roleName === "admin",
   );
+  const stravaGrants = grants.filter(
+    (grant) => grant.roleName === "strava_credentials",
+  );
+  const orgRoles = [...authorizing, ...stravaGrants];
 
-  // A key with no role grants authorizes nothing, so it resolves to no
-  // session and its caller is treated as anonymous. A session here would pass
-  // `protectedProcedure` and see the fields reads hide from anonymous callers.
+  // A key with none of those grants authorizes nothing, so it resolves to no
+  // session and its caller is treated as anonymous. A session with `user` set
+  // would pass `protectedProcedure` and see the fields reads hide from
+  // anonymous callers. A key that holds only strava_credentials keeps the
+  // role (so the Strava endpoints can see it) and leaves `user` unset.
   if (orgRoles.length === 0) {
     logInfo("api.auth.api_key_without_roles", {
       apiKeyId: apiKeyRecord.apiKeyId,
@@ -668,10 +674,9 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     id: API_KEY_SESSION_USER_ID,
     email: undefined,
     roles,
-    user: {
-      name: apiKeyRecord.name,
-      roles,
-    },
+    ...(authorizing.length > 0
+      ? { user: { name: apiKeyRecord.name, roles } }
+      : {}),
     apiKey: apiKeyInfo(orgRoles.map((or) => or.orgId)),
     expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(),
   };

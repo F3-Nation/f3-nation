@@ -164,8 +164,10 @@ def send_automated_preblasts(force: bool = False):
         if automated_option == constants.AUTOMATED_PREBLAST_DISABLE:
             continue
 
+        has_written_preblast = bool(preblast.event.preblast or preblast.event.preblast_rich)
+
         # If an hour is configured, require match to current hour
-        if preblast.event.preblast:
+        if has_written_preblast:
             # If the preblast text is already set, the Q already scheduled it
             if scheduled_hour is not None and scheduled_hour != current_time.hour and not force:
                 continue
@@ -180,7 +182,7 @@ def send_automated_preblasts(force: bool = False):
         if (
             automated_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
             and preblast.has_planned_leader
-            and not (preblast.event.preblast or preblast.event.preblast_rich)
+            and not has_written_preblast
         ):
             continue
 

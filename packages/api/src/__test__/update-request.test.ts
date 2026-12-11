@@ -227,10 +227,21 @@ describe("handleCreateLocationAndEvent - creates a new AO with location and even
 
 describe("handleCreateEvent - adds event to an existing AO and location", () => {
   it("creates event and records update request with approved status referencing existing AO and location", async () => {
-    const { ctx } = createMockContext();
+    const { ctx, mockDb } = createMockContext();
     const request = createEventRequest();
+    mockDb._database.set(String(request.originalAoId), {
+      id: request.originalAoId,
+    });
 
     const created = await handleCreateEvent(ctx, request);
+
+    const lockQuery = mockDb._mocks.mockFrom.mock.results[0]?.value as {
+      for: ReturnType<typeof vi.fn>;
+    };
+    expect(lockQuery.for).toHaveBeenCalledWith("no key update");
+    expect(lockQuery.for.mock.invocationCallOrder[0]).toBeLessThan(
+      mockInsertEvent.mock.invocationCallOrder[0] ?? 0,
+    );
 
     // The created event id is returned so the audit row can link to it
     expect(created).toEqual({ eventId: 300 });
@@ -291,10 +302,13 @@ describe("handleCreateEvent - adds event to an existing AO and location", () => 
 
 describe("handleEditEvent - modifies an existing event", () => {
   it("creates an event first, then edits it and records both requests with updated event details", async () => {
-    const { ctx } = createMockContext();
+    const { ctx, mockDb } = createMockContext();
 
     // First create the event
     const createRequest = createEventRequest();
+    mockDb._database.set(String(createRequest.originalAoId), {
+      id: createRequest.originalAoId,
+    });
     await handleCreateEvent(ctx, createRequest);
 
     const createResult = await recordUpdateRequest({
@@ -821,6 +835,9 @@ describe("handleDeleteEvent - soft deletes an event", () => {
 
     // First create the event
     const createRequest = createEventRequest();
+    mockDb._database.set(String(createRequest.originalAoId), {
+      id: createRequest.originalAoId,
+    });
     await handleCreateEvent(ctx, createRequest);
 
     // Verify event was created

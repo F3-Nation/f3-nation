@@ -131,7 +131,7 @@ BEGIN
 		WHERE n.nspname = 'codex' AND c.relname = t.relname AND c.relkind = 'r'
 	);
 	IF missing IS NOT NULL THEN
-		RAISE EXCEPTION 'codex schema exists but is missing tables: %. migration 0045 does not create tables inside an existing codex schema; restore them as the schema owner (app_codex) first.', missing;
+		RAISE EXCEPTION 'codex schema exists but is missing tables: %. migration 0046 does not create tables inside an existing codex schema; restore them as the schema owner (app_codex) first.', missing;
 	END IF;
 
 	-- Add each primary key / unique constraint the snapshot declares when it
@@ -172,7 +172,7 @@ BEGIN
 		END IF;
 		IF existing = spec.conname THEN
 			IF existing_cols IS DISTINCT FROM spec.cols THEN
-				RAISE EXCEPTION 'codex.%: constraint % covers (%) but migration 0045 expects (%). Drop it as the schema owner and rerun.',
+				RAISE EXCEPTION 'codex.%: constraint % covers (%) but migration 0046 expects (%). Drop it as the schema owner and rerun.',
 					spec.tbl, existing, array_to_string(existing_cols, ', '), array_to_string(spec.cols, ', ');
 			END IF;
 			-- ON CONFLICT cannot use a deferrable key as its arbiter, so the Codex
@@ -199,7 +199,7 @@ BEGIN
 			CONTINUE;
 		END IF;
 		IF existing IS NOT NULL THEN
-			RAISE EXCEPTION 'codex.% has primary key % but migration 0045 expects %. Rename it as the schema owner (ALTER TABLE codex.% RENAME CONSTRAINT % TO %) and rerun.',
+			RAISE EXCEPTION 'codex.% has primary key % but migration 0046 expects %. Rename it as the schema owner (ALTER TABLE codex.% RENAME CONSTRAINT % TO %) and rerun.',
 				spec.tbl, existing, spec.conname, format('%I', spec.tbl), format('%I', existing), format('%I', spec.conname);
 		END IF;
 
@@ -234,7 +234,7 @@ BEGIN
 				-- does a DEFERRABLE key, but the verification below needs the
 				-- declared order and a NOT DEFERRABLE key, so a rename cannot fix
 				-- either: install the declared key first, then drop the old one.
-				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0045 expects constraint % on (%). As the schema owner run: % and rerun.',
+				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0046 expects constraint % on (%). As the schema owner run: % and rerun.',
 					spec.tbl,
 					CASE WHEN existing_is_constraint THEN 'constraint' ELSE 'index' END,
 					existing, array_to_string(existing_cols, ', '), spec.conname, array_to_string(spec.cols, ', '),
@@ -263,7 +263,7 @@ BEGIN
 				spec.tbl, (SELECT string_agg(format('%I IS NULL', c), ' OR ') FROM unnest(spec.cols) AS c))
 			INTO bad;
 			IF bad > 0 THEN
-				RAISE EXCEPTION 'codex.%: % row(s) have NULL in (%), so % cannot be added. Fill or delete them as the schema owner, then rerun migration 0045.',
+				RAISE EXCEPTION 'codex.%: % row(s) have NULL in (%), so % cannot be added. Fill or delete them as the schema owner, then rerun migration 0046.',
 					spec.tbl, bad, columns, spec.conname;
 			END IF;
 		END IF;
@@ -273,7 +273,7 @@ BEGIN
 			columns)
 		INTO bad;
 		IF bad > 0 THEN
-			RAISE EXCEPTION 'codex.%: % duplicate value(s) in (%), so % cannot be added. Deduplicate them as the schema owner, then rerun migration 0045.',
+			RAISE EXCEPTION 'codex.%: % duplicate value(s) in (%), so % cannot be added. Deduplicate them as the schema owner, then rerun migration 0046.',
 				spec.tbl, bad, columns, spec.conname;
 		END IF;
 
@@ -297,7 +297,7 @@ BEGIN
 	IF FOUND THEN
 		-- Column order does not change what a unique constraint enforces.
 		IF NOT (existing_cols @> ARRAY['entry_id', 'tag_id'] AND cardinality(existing_cols) = 2) THEN
-			RAISE EXCEPTION 'codex.entry_tags: constraint unique_entry_tag covers (%) but migration 0045 only drops a duplicate of (entry_id, tag_id). Rename or drop it as the schema owner and rerun.',
+			RAISE EXCEPTION 'codex.entry_tags: constraint unique_entry_tag covers (%) but migration 0046 only drops a duplicate of (entry_id, tag_id). Rename or drop it as the schema owner and rerun.',
 				array_to_string(existing_cols, ', ');
 		END IF;
 		ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag;
@@ -374,7 +374,7 @@ BEGIN
 		  ) = expected.cols
 	);
 	IF missing IS NOT NULL THEN
-		RAISE EXCEPTION 'codex schema is missing constraints required by migration 0045: %', missing;
+		RAISE EXCEPTION 'codex schema is missing constraints required by migration 0046: %', missing;
 	END IF;
 
 	SELECT string_agg(r.relname || '.' || c.conname, ', ' ORDER BY r.relname, c.conname)
@@ -422,6 +422,6 @@ BEGIN
 		  AND a.attname = expected.col
 	);
 	IF missing IS NOT NULL THEN
-		RAISE EXCEPTION 'codex schema is missing indexes required by migration 0045: %', missing;
+		RAISE EXCEPTION 'codex schema is missing indexes required by migration 0046: %', missing;
 	END IF;
 END $$;

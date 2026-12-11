@@ -13,11 +13,19 @@ export interface SessionRole {
  * not a user, so keys use `session.roles`, which holds only the roles granted
  * to the key. User sessions read their current roles from the database rather
  * than roles captured at sign-in.
+ *
+ * A key's strava_credentials grant is left out: it sits on F3 Nation and
+ * authorizes only the Strava endpoints, so it must not make a region-scoped
+ * key read as nation-wide.
  */
 export const getSessionRoles = async (ctx: Context): Promise<SessionRole[]> => {
   const session = ctx.session;
   if (!session?.user) return [];
-  if (session.apiKey) return session.roles ?? [];
+  if (session.apiKey) {
+    return (session.roles ?? []).filter(
+      (role) => role.roleName !== "strava_credentials",
+    );
+  }
 
   return ctx.db
     .select({

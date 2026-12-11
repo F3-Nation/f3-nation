@@ -24,7 +24,7 @@
       "name": "F3 Nation",
       "url": "https://f3nation.com"
     },
-    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
+    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users | strava_credentials |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ | — |\n| Manage Strava connections (`strava.credentials`) | Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region), `strava_credentials` (nation).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
     "title": "F3 Nation API",
     "version": "0.0.0-characterization"
   },
@@ -3071,7 +3071,8 @@
                                     "admin",
                                     "password_manager",
                                     "password_reader",
-                                    "act_for_users"
+                                    "act_for_users",
+                                    "strava_credentials"
                                   ],
                                   "type": "string"
                                 }
@@ -3747,6 +3748,147 @@
           }
         },
         "summary": "Revoke API key",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/strava-credentials": {
+      "post": {
+        "description": "Grant an API key the Strava credentials role on F3 Nation. The key may then store and refresh Strava connections for F3 users. It cannot be granted on any other org, or to a person. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.grantStravaCredentials",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "orgId": {
+                    "description": "F3 Nation organization ID; no other organization is accepted",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "orgId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Let an API key store Strava connections",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/strava-credentials/{orgId}": {
+      "delete": {
+        "description": "Remove an API key's Strava credentials role on F3 Nation. The key's next Strava call is refused. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.revokeStravaCredentials",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "description": "F3 Nation organization ID; no other organization is accepted",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    },
+                    "removed": {
+                      "description": "False when the key held no such grant on the org",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId",
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop an API key storing Strava connections",
         "tags": [
           "api-key"
         ]
@@ -6284,6 +6426,204 @@
         ]
       }
     },
+    "/v1/event-instance/backblast": {
+      "post": {
+        "description": "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "operationId": "eventInstance.saveBackblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "backblast": {
+                    "description": "The backblast as plain text",
+                    "type": "string"
+                  },
+                  "backblastRich": {
+                    "description": "The backblast as Slack Block Kit blocks",
+                    "items": {
+                      "additionalProperties": {},
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "backblastTs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Slack timestamp of the posted backblast, or null when it isn't posted"
+                  },
+                  "coQUserIds": {
+                    "description": "The Co-Qs",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
+                  "eventInstanceId": {
+                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "eventTypeId": {
+                    "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "fngCount": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Total FNGs"
+                  },
+                  "locationId": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The event's location. Omit to leave it unchanged; null clears it."
+                  },
+                  "meta": {
+                    "additionalProperties": {},
+                    "description": "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "name": {
+                    "description": "The backblast title",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "orgId": {
+                    "description": "The event's AO (or other org)",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "paxCount": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Total PAX"
+                  },
+                  "paxUserIds": {
+                    "description": "Everyone else who attended. Someone also listed as Q or Co-Q keeps that type.",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
+                  "qUserId": {
+                    "description": "The Q",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "startDate": {
+                    "description": "The event's date, YYYY-MM-DD",
+                    "format": "date",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "orgId",
+                  "startDate",
+                  "name",
+                  "backblast",
+                  "backblastRich",
+                  "backblastTs",
+                  "paxCount",
+                  "fngCount",
+                  "meta",
+                  "qUserId",
+                  "coQUserIds",
+                  "paxUserIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "eventInstanceId": {
+                      "description": "The saved event instance, created when none was sent",
+                      "type": "number"
+                    },
+                    "meta": {
+                      "additionalProperties": {},
+                      "description": "The event's `meta` as saved",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "eventInstanceId",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Save a backblast",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
     "/v1/event-instance/calendar-home-schedule": {
       "get": {
         "description": "Get events for calendar home view with Q info and user attendance status. Needs no credential. A caller with no session (no credential, or an API key holding no role) gets only active, non-private instances under active orgs, series and locations, and only their active event types under active orgs; `meta` is null and `userId` is ignored.",
@@ -6698,6 +7038,82 @@
           }
         },
         "summary": "Get event instance by ID",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/id/{id}/weather": {
+      "post": {
+        "description": "Returns the event's stored weather reading, or looks one up once (National Weather Service, falling back to Open-Meteo) at its location and start time and stores it in `meta.weather`. A stored reading is never replaced. Returns null, storing nothing, when there is nothing to store yet: the event has no location or start time (or an invalid one), the location has no coordinates, the workout hasn't started, or a weather source failed without answering and no other source had a reading. A later call tries again. Waits at most 8 seconds for the weather sources.",
+        "operationId": "eventInstance.captureWeather",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The event instance",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "locationId": {
+                    "description": "Where to look up the weather, when it differs from the event's stored location",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "weather": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The stored reading: `status` is `captured` (with `source`, `observed_at` and `temperature_f`, plus `feels_like_f` and other conditions when the source reported them) or `unavailable`. Null when there is nothing to store yet."
+                    }
+                  },
+                  "required": [
+                    "weather"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Capture an event's weather",
         "tags": [
           "event-instance"
         ]
@@ -11952,9 +12368,46 @@
                                     "description": "Event ID",
                                     "type": "number"
                                   },
+                                  "indexWithinInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first."
+                                  },
                                   "name": {
                                     "description": "Event name",
                                     "type": "string"
+                                  },
+                                  "recurrenceInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Weeks or months between occurrences. Null means 1."
+                                  },
+                                  "recurrencePattern": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "weekly",
+                                          "monthly"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "How the series repeats. Null means every week."
                                   },
                                   "startDate": {
                                     "anyOf": [
@@ -11988,6 +12441,9 @@
                                   "endTime",
                                   "startDate",
                                   "endDate",
+                                  "recurrencePattern",
+                                  "recurrenceInterval",
+                                  "indexWithinInterval",
                                   "eventTypes",
                                   "aoId",
                                   "aoLogo",
@@ -13532,7 +13988,8 @@
                                   "admin",
                                   "password_manager",
                                   "password_reader",
-                                  "act_for_users"
+                                  "act_for_users",
+                                  "strava_credentials"
                                 ],
                                 "type": "string"
                               }
@@ -13911,7 +14368,8 @@
                                   "admin",
                                   "password_manager",
                                   "password_reader",
-                                  "act_for_users"
+                                  "act_for_users",
+                                  "strava_credentials"
                                 ],
                                 "type": "string"
                               }
@@ -24005,6 +24463,123 @@
         ]
       }
     },
+    "/v1/strava/access-token/{userId}": {
+      "get": {
+        "description": "Return a Strava access token for one F3 user, refreshing the stored connection first when it has expired. The refresh is saved only if the stored refresh token is still the one it read (a compare-and-swap), so an older refresh cannot overwrite a newer bundle or a reconnect. No connection is strava_not_connected. The response's accessToken is the only token this endpoint returns. Calls are the app's own.\n\n**Required permission:** Manage Strava connections (`strava.credentials`) on the org the request acts on.",
+        "operationId": "strava.accessToken",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "description": "F3 user id",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "accessToken": {
+                      "description": "Strava access token the caller asked for",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "accessToken"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get a usable Strava access token",
+        "tags": [
+          "strava"
+        ],
+        "x-required-permissions": [
+          "strava.credentials"
+        ]
+      }
+    },
+    "/v1/strava/connection": {
+      "post": {
+        "description": "Exchange one Strava authorization code and store the connection for one F3 user. One connection per user. An athlete already linked to another F3 user is refused with strava_ownership_conflict and neither connection changes. The response has no tokens. Calls are the app's own.\n\n**Required permission:** Manage Strava connections (`strava.credentials`) on the org the request acts on.",
+        "operationId": "strava.saveConnection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "description": "Strava authorization code from the OAuth redirect",
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "userId": {
+                    "description": "F3 user id",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "userId": {
+                      "description": "F3 user the connection was stored for",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "userId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Store a Strava connection",
+        "tags": [
+          "strava"
+        ],
+        "x-required-permissions": [
+          "strava.credentials"
+        ]
+      }
+    },
     "/v1/user": {
       "get": {
         "description": "Get a paginated list of users with optional filtering by role, status, and organization. Includes PII fields (email, phone, emergency contacts) if includePii is true and the user is an F3 Nation admin.",
@@ -24028,7 +24603,8 @@
                   "admin",
                   "password_manager",
                   "password_reader",
-                  "act_for_users"
+                  "act_for_users",
+                  "strava_credentials"
                 ],
                 "type": "string"
               },
@@ -24374,7 +24950,8 @@
                                     "admin",
                                     "password_manager",
                                     "password_reader",
-                                    "act_for_users"
+                                    "act_for_users",
+                                    "strava_credentials"
                                   ],
                                   "type": "string"
                                 }
@@ -24605,7 +25182,8 @@
                             "admin",
                             "password_manager",
                             "password_reader",
-                            "act_for_users"
+                            "act_for_users",
+                            "strava_credentials"
                           ],
                           "type": "string"
                         }
@@ -25147,7 +25725,8 @@
                                       "admin",
                                       "password_manager",
                                       "password_reader",
-                                      "act_for_users"
+                                      "act_for_users",
+                                      "strava_credentials"
                                     ],
                                     "type": "string"
                                   }
@@ -25449,7 +26028,8 @@
                                     "admin",
                                     "password_manager",
                                     "password_reader",
-                                    "act_for_users"
+                                    "act_for_users",
+                                    "strava_credentials"
                                   ],
                                   "type": "string"
                                 }
@@ -25764,7 +26344,8 @@
                                       "admin",
                                       "password_manager",
                                       "password_reader",
-                                      "act_for_users"
+                                      "act_for_users",
+                                      "strava_credentials"
                                     ],
                                     "type": "string"
                                   }
@@ -25842,7 +26423,8 @@
                   "admin",
                   "password_manager",
                   "password_reader",
-                  "act_for_users"
+                  "act_for_users",
+                  "strava_credentials"
                 ],
                 "type": "string"
               },
@@ -26188,7 +26770,8 @@
                                     "admin",
                                     "password_manager",
                                     "password_reader",
-                                    "act_for_users"
+                                    "act_for_users",
+                                    "strava_credentials"
                                   ],
                                   "type": "string"
                                 }

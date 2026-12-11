@@ -1784,7 +1784,7 @@ export const betterAuthOauthClientAssertion = authProviderSchema.table(
 // ─── codex schema ────────────────────────────────────────────────────────────
 // Mirrors the standalone Codex database's `codex` schema, plus a primary key
 // on every table: audit history's `audit.enable_tracking` derives row_id from
-// pg_constraint and refuses a table without one. Migration 0045 bootstraps the
+// pg_constraint and refuses a table without one. Migration 0046 bootstraps the
 // schema on a fresh database; where it already exists it adds only missing keys
 // and indexes and drops the redundant unique_entry_tag, since the tables are
 // owned by the Codex app's role. The camelCase
