@@ -92,6 +92,7 @@ class User_Role(enum.Enum):
         password_manager
         password_reader
         act_for_users
+        strava_credentials
     """
 
     user = 1
@@ -100,6 +101,7 @@ class User_Role(enum.Enum):
     password_manager = 4
     password_reader = 5
     act_for_users = 6
+    strava_credentials = 7
 
 
 class Update_Request_Status(enum.Enum):

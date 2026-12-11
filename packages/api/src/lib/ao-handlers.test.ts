@@ -325,6 +325,36 @@ describe("AO region move keeps the AO's default location", () => {
   };
 
   /**
+   * Same wait, for a lock on `events` rather than `event_instances`. The
+   * shared waiter query matches event_instances only.
+   */
+  const waitForSeriesLock = async (blockerPid: number) => {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      const rows = await db.execute(sql`
+        SELECT activity.pid
+        FROM pg_stat_activity AS activity
+        WHERE activity.wait_event_type = 'Lock'
+          AND activity.query ILIKE '%"events"%'
+          AND activity.query NOT ILIKE '%event_instances%'
+          AND ${blockerPid}::int = ANY(pg_blocking_pids(activity.pid))
+      `);
+      if (rows.length >= 1) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const waiting = await db.execute<{ query: string | null }>(sql`
+      SELECT left(activity.query, 240) AS query
+      FROM pg_stat_activity AS activity
+      WHERE activity.wait_event_type = 'Lock'
+        AND ${blockerPid}::int = ANY(pg_blocking_pids(activity.pid))
+    `);
+    const queries = waiting.map((row) => row.query).join(" | ");
+    throw new Error(
+      `Expected a session to wait on an events lock held by ${blockerPid}. Waiting: ${queries}`,
+    );
+  };
+
+  /**
    * Waits until `count` sessions are blocked by `blockerPid`, including a
    * session queued behind one of those direct waiters.
    */
@@ -1119,6 +1149,62 @@ describe("AO region move keeps the AO's default location", () => {
     expect(await instanceLocationOf(instance.id)).toBe(location.id);
     expect((await locationById(location.id)).isActive).toBe(true);
     expect(await seriesLocationOf(series.id)).not.toBe(location.id);
+  }, 20_000);
+
+  it("updateAO leaves a series on its venue when it moves to another AO before the lock", async () => {
+    const { source, destination } = await createRegions();
+    const movingAo = await createAoIn(source.id);
+    const otherAo = await createAoIn(source.id);
+    const location = await createLocationIn(source.id);
+    const series = await createSeries(movingAo.id, location.id);
+
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    let blockerPid = 0;
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.events.id })
+        .from(schema.events)
+        .where(eq(schema.events.id, series.id))
+        .for("update");
+      blockerPid = await backendPid(tx);
+      markLocked();
+      await released;
+      await tx
+        .update(schema.events)
+        .set({ orgId: otherAo.id })
+        .where(eq(schema.events.id, series.id));
+    });
+
+    await locked;
+    const move = updateAO(ctx, {
+      id: movingAo.id,
+      parentId: destination.id,
+      internal: true,
+    });
+    try {
+      await waitForSeriesLock(blockerPid);
+    } finally {
+      release();
+      await Promise.all([holder, move]);
+    }
+
+    const [after] = await db
+      .select({
+        orgId: schema.events.orgId,
+        locationId: schema.events.locationId,
+      })
+      .from(schema.events)
+      .where(eq(schema.events.id, series.id));
+    expect(after?.orgId).toBe(otherAo.id);
+    expect(after?.locationId).toBe(location.id);
+    expect((await locationById(location.id)).isActive).toBe(true);
   }, 20_000);
 
   it("updateAO rejects a new default location that does not exist", async () => {

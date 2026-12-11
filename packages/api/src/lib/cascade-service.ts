@@ -9,7 +9,17 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { AnyColumn, SQL } from "@acme/db";
-import { and, eq, gte, inArray, isNotNull, or, schema, sql } from "@acme/db";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  or,
+  schema,
+  sql,
+} from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
@@ -359,7 +369,12 @@ async function updateFutureInstancesInTransaction(
 ): Promise<number> {
   const fromDate = startDate ?? getCurrentDate();
 
-  // Get IDs of future instances
+  // Lock these dates before rewriting them, in id order. A move that is
+  // changing seriesId holds the row until it commits; this read then drops a
+  // date that no longer matches, so the update and the association rewrite
+  // both skip it. NO KEY UPDATE stops the row from leaving. It does not
+  // conflict with the KEY SHARE a date edit takes on the series, so a sync
+  // that already holds the series that way cannot deadlock that edit.
   const futureInstances = await db
     .select({
       id: schema.eventInstances.id,
@@ -371,7 +386,9 @@ async function updateFutureInstancesInTransaction(
         eq(schema.eventInstances.seriesId, series.id),
         gte(schema.eventInstances.startDate, fromDate),
       ),
-    );
+    )
+    .orderBy(asc(schema.eventInstances.id))
+    .for("no key update");
 
   if (futureInstances.length === 0) {
     return 0;
@@ -547,7 +564,9 @@ export type SeriesSnapshot = SeriesData & {
 
 /**
  * Read a series with its event type and tag ids. `lock` takes a row lock so a
- * concurrent edit can't slip between this read and the caller's write.
+ * concurrent edit can't slip between this read and the caller's write. It is
+ * NO KEY UPDATE, not UPDATE, so it doesn't block the foreign-key check of a
+ * date being moved onto this series, which could deadlock with the sync.
  */
 export async function loadSeriesSnapshot(
   db: AppDb,
@@ -558,7 +577,7 @@ export async function loadSeriesSnapshot(
     .select()
     .from(schema.events)
     .where(eq(schema.events.id, seriesId));
-  const [event] = await (options?.lock ? query.for("update") : query);
+  const [event] = await (options?.lock ? query.for("no key update") : query);
   if (!event) return undefined;
 
   const typeRows = await db

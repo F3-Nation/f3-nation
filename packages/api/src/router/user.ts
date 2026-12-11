@@ -22,6 +22,7 @@ import {
   checkHasRoleOnOrg,
 } from "../check-has-role-on-org";
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
+import { STRAVA_CREDENTIALS_ROLE } from "../lib/strava-credentials";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
@@ -539,6 +540,15 @@ export const userRouter = {
       ) {
         throw new ORPCError("BAD_REQUEST", {
           message: `The ${ACT_FOR_USERS_ROLE} role can only be given to an API key`,
+        });
+      }
+      if (
+        newRolesToInsert.some(
+          (role) => role.roleName === STRAVA_CREDENTIALS_ROLE,
+        )
+      ) {
+        throw new ORPCError("BAD_REQUEST", {
+          message: `The ${STRAVA_CREDENTIALS_ROLE} role can only be given to an API key`,
         });
       }
 

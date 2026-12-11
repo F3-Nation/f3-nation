@@ -137,3 +137,11 @@ HTTP.
   `utilities/slack/actions.py`.
 - Bug-fix tests drive the real handler with a raw `view.state.values` payload
   rather than patching the parser.
+
+## Strava
+
+The bot stores and refreshes a member's Strava connection through
+`packages/api/src/router/strava.ts`, called from
+`infrastructure/strava_credentials.py` with the bot's own key and no acting
+user. The key needs `strava_credentials` on F3 Nation. The API holds
+`STRAVA_CLIENT_SECRET`. The bot keeps `STRAVA_CLIENT_ID` for the authorize URL.

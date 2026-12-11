@@ -11,7 +11,7 @@ from application.event_type import EventTypeData
 from application.event_type.service import EventTypeService
 from infrastructure.api_client import get_api_event_type_repository
 from utilities.bot_logger import post_bot_log
-from utilities.builders import add_loading_form
+from utilities.builders import add_loading_form, send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_convert, safe_get
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
@@ -141,39 +141,87 @@ def manage_event_types(body: dict, client: WebClient, logger: Logger, context: d
         )
 
 
+def _acronym_conflict(
+    all_org_types: list[EventTypeData], acronym: str, edit_event_type_id: int | None
+) -> EventTypeData | None:
+    """Return another event type that already shows ``acronym``, ignoring case, if any."""
+    wanted = acronym.casefold()
+    if edit_event_type_id:
+        current = next((t for t in all_org_types if t.id == edit_event_type_id), None)
+        if current and (current.acronym or "").casefold() == wanted:
+            return None
+    return next(
+        (t for t in all_org_types if t.id != edit_event_type_id and (t.acronym or "").casefold() == wanted),
+        None,
+    )
+
+
+def _default_acronym(name: str, all_org_types: list[EventTypeData], edit_event_type_id: int | None) -> str:
+    """Pick the acronym for a blank field: the name's first two letters, or a free pair from the name.
+
+    The acronym is optional, so a blank one never blocks a save. When another type already
+    shows the first two letters, pair the first letter with each later letter or digit of the
+    name until one is free; if none is, keep the first two letters.
+    """
+    first_two = name[:2]
+    candidates = [first_two] + [name[0] + c for c in name[1:] if c.isalnum()]
+    return next(
+        (c for c in candidates if not _acronym_conflict(all_org_types, c, edit_event_type_id)),
+        first_two,
+    )
+
+
 def handle_event_type_add(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = EVENT_TYPE_FORM.get_selected_values(body)
-    event_type_name = form_data.get(CALENDAR_ADD_EVENT_TYPE_NEW)
+    event_type_name = (form_data.get(CALENDAR_ADD_EVENT_TYPE_NEW) or "").strip()
     event_category = form_data.get(CALENDAR_ADD_EVENT_TYPE_CATEGORY)
-    event_type_acronym = form_data.get(CALENDAR_ADD_EVENT_TYPE_ACRONYM)
+    event_type_acronym = (form_data.get(CALENDAR_ADD_EVENT_TYPE_ACRONYM) or "").strip()
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     edit_event_type_id = safe_convert(metadata.get("edit_event_type_id"), int)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
+    # The form marks name and category required, but a name of only spaces is empty once
+    # trimmed above. Re-check before any API call and say what's missing rather than
+    # sending a blank name or saving nothing without a word.
+    missing = [label for label, value in (("name", event_type_name), ("category", event_category)) if not value]
+    if missing:
+        verb = "is" if len(missing) == 1 else "are"
+        error = f"The event type wasn't saved: a {' and a '.join(missing)} {verb} required."
+        send_error_response(body=body, client=client, error=error)
+        return
+
     service = _build_event_type_service()
+    all_org_types = service.get_all_event_types_for_org(region_record.org_id)
+
+    # The form says acronyms must be unique, and calendar images tell types apart by them.
+    # Nothing downstream checks, so refuse a typed acronym another event type in this region
+    # already shows. On edit, keeping the type's own current acronym is always allowed, so
+    # an older duplicate never blocks an unrelated change. The acronym is optional: a blank
+    # one gets a default (see _default_acronym) and never blocks the save.
+    if not event_type_acronym:
+        display_acronym = _default_acronym(event_type_name, all_org_types, edit_event_type_id)
+        conflict = None
+    else:
+        display_acronym = event_type_acronym
+        conflict = _acronym_conflict(all_org_types, display_acronym, edit_event_type_id)
+    if conflict:
+        error = (
+            f"The event type wasn't saved: the acronym {display_acronym} is already used by "
+            f"{conflict.name}. Enter a different acronym."
+        )
+        send_error_response(body=body, client=client, error=error)
+        return
 
     if edit_event_type_id:
-        service.update_org_specific_type(
-            edit_event_type_id,
-            event_type_name or "",
-            event_type_acronym or "",
-            event_category or "",
-        )
-        display_acronym = event_type_acronym or (event_type_name[:2] if event_type_name else "")
+        service.update_org_specific_type(edit_event_type_id, event_type_name, display_acronym, event_category)
         post_bot_log(
             client=client,
             region_record=region_record,
             text=f":pencil2: Event type edited: {event_type_name} by <@{slack_user_id or 'app'}>",
             logger=logger,
         )
-    elif event_type_name and event_category:
-        display_acronym = event_type_acronym or event_type_name[:2]
-        service.create_org_specific_type(
-            event_type_name,
-            display_acronym,
-            event_category,
-            region_record.org_id,
-        )
+    else:
+        service.create_org_specific_type(event_type_name, display_acronym, event_category, region_record.org_id)
         post_bot_log(
             client=client,
             region_record=region_record,
@@ -241,7 +289,7 @@ EVENT_TYPE_FORM = SdkBlockView(
             label=PlainTextObject(text="Create a new event type"),
             element=PlainTextInputElement(placeholder="New event type"),
             block_id=CALENDAR_ADD_EVENT_TYPE_NEW,
-            optional=True,
+            optional=False,
         ),
         InputBlock(
             label=PlainTextObject(text="Select an event category"),
@@ -250,7 +298,7 @@ EVENT_TYPE_FORM = SdkBlockView(
                 options=as_selector_options(names=_CATEGORY_LABELS, values=_CATEGORY_VALUES),
             ),
             block_id=CALENDAR_ADD_EVENT_TYPE_CATEGORY,
-            optional=True,
+            optional=False,
             hint=PlainTextObject(text="This is required for national aggregations (achievements, etc)."),
         ),
         InputBlock(
@@ -259,7 +307,7 @@ EVENT_TYPE_FORM = SdkBlockView(
             block_id=CALENDAR_ADD_EVENT_TYPE_ACRONYM,
             optional=True,
             hint=PlainTextObject(
-                text="Used in the calendar view to save space. Defaults to first two letters of the name. Must be unique!"  # noqa: E501
+                text="Used in the calendar view to save space. Must be unique! If blank, uses the name's first two letters, or another unused pair from the name."  # noqa: E501
             ),
         ),
         SectionBlock(
