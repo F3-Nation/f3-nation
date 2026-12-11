@@ -4,7 +4,7 @@ import { BreakPoints, Z_INDEX } from "@acme/shared/app/constants";
 import { Dialog, DialogContent, DialogHeader } from "@acme/ui/dialog";
 
 import type { DataType, ModalType } from "~/utils/store/modal";
-import { orpc, useQuery } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { appStore } from "~/utils/store/app";
 import { closeModal } from "~/utils/store/modal";
 import { selectedItemStore } from "~/utils/store/selected-item";
@@ -43,15 +43,10 @@ export const WorkoutDetailsModal = ({
   const providedLocationId =
     typeof data.locationId === "number" ? data.locationId : -1;
   const locationId = selectedLocationId ?? providedLocationId;
-  const { data: results } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId },
-      enabled: locationId >= 0,
-      // A failed lookup falls back to this component's empty state rather than
-      // throwing into global-error.tsx (see workout-details-content.tsx).
-      throwOnError: false,
-    }),
-  );
+  const { data: results } = useLocationWorkout({
+    locationId,
+    enabled: locationId >= 0,
+  });
   const location = results?.location;
   const events = location?.events;
   const modalEventId = resolveModalEventId({

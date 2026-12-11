@@ -8,7 +8,9 @@ const h = vi.hoisted(() => {
   };
   const eventId: { current: number | null } = { current: null };
   const instances: { current: unknown[] } = { current: [] };
-  return { data, markers, eventId, instances };
+  const isError: { current: boolean } = { current: false };
+  const queryCalls: { throwOnError?: unknown }[] = [];
+  return { data, markers, eventId, instances, isError, queryCalls };
 });
 
 vi.mock("@vis.gl/react-google-maps", () => ({ useMap: () => null }));
@@ -20,7 +22,10 @@ vi.mock("~/orpc/react", () => ({
       },
     },
   },
-  useQuery: () => ({ data: h.data.current }),
+  useQuery: (options: { throwOnError?: unknown }) => {
+    h.queryCalls.push(options);
+    return { data: h.data.current, isError: h.isError.current, error: null };
+  },
 }));
 vi.mock("~/utils/hooks/use-upcoming-instances", () => ({
   useUpcomingInstances: () => ({ instances: h.instances.current }),
@@ -47,6 +52,27 @@ describe("useSelectedItem", () => {
     h.markers.current = {};
     h.eventId.current = null;
     h.instances.current = [];
+    h.isError.current = false;
+    h.queryCalls.length = 0;
+  });
+
+  it("opts the location lookup out of the app-wide throwOnError", () => {
+    renderHook(() => useSelectedItem());
+
+    expect(h.queryCalls.length).toBeGreaterThan(0);
+    expect(h.queryCalls.every((call) => call.throwOnError === false)).toBe(
+      true,
+    );
+  });
+
+  it("flags a failed lookup so the mobile card can stop loading", () => {
+    h.data.current = undefined;
+    h.isError.current = true;
+
+    const { result } = renderHook(() => useSelectedItem());
+
+    expect(result.current.selectedLocation).toBeUndefined();
+    expect(result.current.isUnavailable).toBe(true);
   });
 
   it("gives a one-off instance pin its description, and a series date none", () => {

@@ -5,7 +5,7 @@ import debounce from "lodash/debounce";
 import { CLOSE_ZOOM } from "@acme/shared/app/constants";
 import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
-import { orpc, useQuery } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { dateToDayOfWeek } from "~/utils/date";
 import { findNextExceptionNotice } from "~/utils/event-status-map";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
@@ -24,15 +24,12 @@ export const useSelectedItem = () => {
   const eventId = selectedItemStore.use.eventId();
   const modifiedLocationMarkers = mapStore.use.modifiedLocationMarkers();
   const [debouncedLocationId, setDebouncedLocationId] = useState(locationId);
-  const { data } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId: debouncedLocationId ?? -1 },
-      enabled: typeof debouncedLocationId === "number",
-      // A failed lookup falls back to this component's empty state rather than
-      // throwing into global-error.tsx (see workout-details-content.tsx).
-      throwOnError: false,
-    }),
-  );
+  // A failed lookup leaves selectedLocation undefined and sets isUnavailable,
+  // so the mobile card can say so instead of loading forever.
+  const { data, isError } = useLocationWorkout({
+    locationId: debouncedLocationId ?? -1,
+    enabled: typeof debouncedLocationId === "number",
+  });
 
   const { instances: upcomingInstancesData } = useUpcomingInstances();
 
@@ -148,6 +145,7 @@ export const useSelectedItem = () => {
   return {
     locationId,
     eventId,
+    isUnavailable: isError && debouncedLocationId === locationId,
     selectedLocation,
     selectedEvent,
     nextException,

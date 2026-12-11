@@ -322,7 +322,7 @@ describe("WorkoutDetailsContent event resolution", () => {
 
     renderPanel(999);
 
-    // A 4xx such as a rate limit would otherwise throw into global-error.tsx
+    // A 4xx such as a rate limit would otherwise throw into the error boundary
     // and replace the whole map instead of reaching the warning below.
     const calls = enabledCalls.filter((call) => call.key === "locationWorkout");
     expect(calls.length).toBeGreaterThan(0);
