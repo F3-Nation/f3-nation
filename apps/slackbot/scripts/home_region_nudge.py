@@ -16,8 +16,12 @@ from sqlalchemy import case, func
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+from features.user import save_profile
 from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 from infrastructure.api_client.pagination import fetch_all_pages
+from infrastructure.api_client.refusal import describe_refusal
+from utilities.builders import send_error_response
 from utilities.helper_functions import log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
@@ -39,6 +43,7 @@ MSG_TEMPLATE = (
 MSG_SWITCHED = "Done! Your home region has been switched to *{new_region_name}*. Enjoy posting there!"
 MSG_DISMISSED = "No problem! Your home region remains unchanged."
 MSG_OPT_OUT = "Got it! We won't send you reminders about this again."
+SWITCH_FAILED = "Your home region couldn't be switched."
 
 
 def _build_dm_blocks(f3_name: str, home_region_name: str, other_region_name: str, new_region_id: int) -> list:
@@ -265,7 +270,11 @@ def _get_user_from_body(body: dict) -> tuple[Optional[User], Optional[SlackUser]
 
 
 def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
-    """Handle the 'Yes, switch!' button — update the user's home_region_id."""
+    """Save the selected home region through the API as the member who tapped.
+
+    Keep the buttons on a refusal so the member can retry or dismiss the reminder.
+    Show a generic message when there is no usable explanation; let other API
+    failures reach the shared handler."""
     new_region_id = int(body["actions"][0]["value"])
     user_record, _ = _get_user_from_body(body)
     if not user_record:
@@ -274,7 +283,25 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
 
     region = DbManager.get(Org, new_region_id)
     region_name = region.name if region else f"Region {new_region_id}"
-    DbManager.update_record(User, user_record.id, {User.home_region_id: new_region_id})
+
+    try:
+        saved = save_profile(user_record.id, {"homeRegionId": new_region_id})
+    except F3ApiError as error:
+        if error.status_code not in (400, 404, 409):
+            raise
+        message, summary, code = describe_refusal(error, {}, SWITCH_FAILED)
+        # Only the API's own NOT_FOUND is a refusal; any other 404 (wrong base URL, missing route) is a fault.
+        if error.status_code == 404 and code != "NOT_FOUND":
+            raise
+        logger.warning(
+            f"slackbot.home_region_nudge.switch_refused status={error.status_code} {summary} "
+            f"team_id={_team_id_from_body(body)} user_id={user_record.id}"
+        )
+        send_error_response(body, client, message)
+        return
+    # The API returns the saved profile; anything else means the switch can't be confirmed.
+    if safe_get(saved, "user", "id") != user_record.id or safe_get(saved, "user", "homeRegionId") != new_region_id:
+        raise F3ApiError(0, "Unexpected response from profile save")
 
     msg = MSG_SWITCHED.format(new_region_name=region_name)
     try:
