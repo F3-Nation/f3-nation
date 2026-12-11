@@ -320,6 +320,7 @@ def _replacement_was_rejected(error):
             "invalid_metadata_format",
             "invalid_metadata_schema",
             "ratelimited",
+            "rate_limited",
         }
     )
 
@@ -380,6 +381,10 @@ def calendar_repost_is_due(settings: dict, now: datetime) -> bool:
     return now - previous >= timedelta(hours=1)
 
 
+class CalendarRegionSnapshotChanged(RuntimeError):
+    pass
+
+
 def _save_delivery_attempt(settings, attempt, session, lock_key):
     if session is None:
         return True
@@ -393,15 +398,16 @@ def _save_delivery_attempt(settings, attempt, session, lock_key):
             SlackSpace.settings["q_image_delivery_attempt"].astext.is_(None),
         )
     updated = query.update({"settings": _calendar_settings_update({}, {"q_image_delivery_attempt": attempt})})
+    if updated != 1:
+        return False
     session.commit()
     if lock_key is not None:
         session.connection(execution_options={"isolation_level": "READ COMMITTED"})
         session.execute(select(func.pg_advisory_xact_lock(lock_key)))
-    if updated != 1:
-        return False
     if attempt is not None:
         recorded = session.query(SlackSpace.settings).filter(SlackSpace.team_id == settings["team_id"]).scalar()
-        return bool(recorded and (recorded.get("q_image_delivery_attempt") or {}).get("id") == attempt["id"])
+        if not recorded or (recorded.get("q_image_delivery_attempt") or {}).get("id") != attempt["id"]:
+            raise CalendarRegionSnapshotChanged("Calendar delivery ownership changed while reacquiring the region lock")
     return True
 
 
@@ -484,6 +490,13 @@ def post_calendar_to_slack(
         _recover_calendar_delivery(slack_app_settings, client)
         return
     if uncertain_delivery and not slack_app_settings.get("q_image_posting_ts"):
+        log_error_event(
+            logger,
+            "slack.calendar_images.delivery_paused_unresolved_attempt",
+            RuntimeError("Unresolved delivery has no confirmed message"),
+            level=logging.WARNING,
+            team_id=slack_app_settings["team_id"],
+        )
         return
     block_list = [blocks.HeaderBlock(text=":calendar: Q Calendar")]
     for week in WEEK_LABELS[:num_weeks]:
@@ -626,6 +639,13 @@ def post_calendar_to_slack(
             except Exception as e:
                 if uncertain_delivery and not repost_enabled:
                     if isinstance(e, SlackApiError) and e.response.get("error") == "message_not_found":
+                        log_error_event(
+                            logger,
+                            "slack.calendar_images.confirmed_message_missing",
+                            e,
+                            level=logging.WARNING,
+                            team_id=slack_app_settings["team_id"],
+                        )
                         return
                     raise
                 if repost_enabled:
@@ -635,6 +655,13 @@ def post_calendar_to_slack(
                             return post_calendar_to_slack(
                                 slack_app_settings, num_weeks, first_sunday_run, session, lock_key, previous_images
                             )
+                        log_error_event(
+                            logger,
+                            "slack.calendar_images.replacement_deferred",
+                            e,
+                            level=logging.WARNING,
+                            team_id=slack_app_settings["team_id"],
+                        )
                         return
                     raise
                 all_attempts_rejected = _slack_attempt_was_rejected(e)

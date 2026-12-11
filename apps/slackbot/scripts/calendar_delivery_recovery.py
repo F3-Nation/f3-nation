@@ -60,7 +60,7 @@ def recover_delivery(session, team_id, action, attempt_id=None, message_ts=None,
     if action == "adopt":
         if not message_ts:
             raise RecoveryInputError("Adoption requires --message-ts")
-        client = slack_client_for_team(team_id)
+        client = slack_client_for_team(team_id, read_only=not apply)
         if client is None:
             raise RecoveryInputError("No Slack client available")
         response = client.conversations_history(

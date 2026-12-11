@@ -91,8 +91,13 @@ class RotatingWebClient(WebClient):
             return response
 
 
-def slack_client_for_team(team_id: str, **client_kwargs) -> Optional[RotatingWebClient]:
-    """A client for the workspace, or None if it has no bot token."""
+def slack_client_for_team(team_id: str, *, read_only: bool = False, **client_kwargs) -> Optional[WebClient]:
+    """A workspace client; read-only previews never rotate or persist credentials."""
+    if read_only:
+        bot = refresh.load_bot(team_id)
+        if bot is None or not bot.bot_token:
+            return None
+        return WebClient(token=bot.bot_token, **client_kwargs)
     token = get_bot_token(team_id)
     if not token:
         return None

@@ -2192,7 +2192,7 @@ def test_channel_only_change_with_matching_hash(slack_post, elapsed):
 
 
 @pytest.mark.parametrize("elapsed", [timedelta(minutes=20), timedelta(hours=2)])
-def test_missing_calendar_recovers_subject_to_cooldown(slack_post, elapsed):
+def test_missing_calendar_recovers_subject_to_cooldown(slack_post, elapsed, caplog):
     client, settings, post = slack_post
     settings["q_image_repost_on_changes"] = True
     client.chat_postMessage.return_value = {"ok": True, "ts": "new-ts"}
@@ -2204,6 +2204,7 @@ def test_missing_calendar_recovers_subject_to_cooldown(slack_post, elapsed):
     if elapsed < timedelta(hours=1):
         client.chat_postMessage.assert_not_called()
         assert settings["q_image_repost_pending"] is True
+        assert "slack.calendar_images.replacement_deferred" in caplog.text
     else:
         client.chat_postMessage.assert_called_once()
 
@@ -2457,3 +2458,37 @@ def test_opt_out_resumes_refresh_without_losing_uncertain_attempt(calendar_gener
     assert not settings.get("q_image_delivery_attempt")
     assert settings["q_image_posting_ts"] == "accepted-second"
     assert client.chat_postMessage.call_count == 2
+
+
+@pytest.mark.parametrize("error", ["rate_limited", "ratelimited"])
+def test_throttled_replacement_can_retry_on_later_refresh(slack_post, error):
+    client, settings, post = slack_post
+    settings["q_image_repost_on_changes"] = True
+    client.chat_postMessage.side_effect = SlackApiError("throttled", {"ok": False, "error": error})
+    with pytest.raises(calendar_images.CalendarSlackPostError) as caught:
+        post()
+    assert caught.value.safe_to_discard is True
+    assert not settings.get("q_image_delivery_attempt")
+    assert client.chat_postMessage.call_count == 1
+    client.chat_postMessage.side_effect = None
+    client.chat_postMessage.return_value = {"ok": True, "ts": "later-ts"}
+    post()
+    assert settings["q_image_posting_ts"] == "later-ts"
+    assert client.chat_postMessage.call_count == 2
+    client.conversations_history.assert_not_called()
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_opt_out_unresolved_delivery_logs_blocked_refresh(slack_post, caplog, confirmed):
+    client, settings, post = slack_post
+    settings.update(q_image_repost_on_changes=False, q_image_delivery_attempt={"id": "uncertain"})
+    if confirmed:
+        settings["q_image_posting_ts"] = "confirmed"
+        client.chat_update.side_effect = SlackApiError("missing", {"ok": False, "error": "message_not_found"})
+    else:
+        settings.pop("q_image_posting_ts", None)
+    post()
+    expected = "confirmed_message_missing" if confirmed else "delivery_paused_unresolved_attempt"
+    assert "slack.calendar_images." + expected in caplog.text
+    client.chat_postMessage.assert_not_called()
+    client.conversations_history.assert_not_called()

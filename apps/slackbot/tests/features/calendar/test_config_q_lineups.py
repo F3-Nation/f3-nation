@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from features.calendar import config
@@ -309,7 +309,8 @@ def test_operator_recovery_previews_and_applies_exact_attempt(isolated_postgres,
             }
         ],
     }
-    monkeypatch.setattr(calendar_delivery_recovery, "slack_client_for_team", lambda *_: client)
+    client_factory = MagicMock(return_value=client)
+    monkeypatch.setattr(calendar_delivery_recovery, "slack_client_for_team", client_factory)
     args = [action, "--team", "T1", "--attempt", "attempt-1"]
     args += ["--confirm-unsent"] if action == "clear" else ["--message-ts", "accepted-ts"]
     wrong = ["stale-id" if value == "attempt-1" else value for value in args]
@@ -325,9 +326,13 @@ def test_operator_recovery_previews_and_applies_exact_attempt(isolated_postgres,
         message["metadata"]["event_payload"]["delivery_id"] = "attempt-1"
     assert calendar_delivery_recovery.main(args) == 0
     assert json.loads(capsys.readouterr().out)["applied"] is False
+    if action == "adopt":
+        assert client_factory.call_args.kwargs == {"read_only": True}
     with Session(isolated_postgres) as session:
         assert session.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1")) == saved
     assert calendar_delivery_recovery.main(args + ["--apply"]) == 0
+    if action == "adopt":
+        assert client_factory.call_args.kwargs == {"read_only": False}
     with Session(isolated_postgres) as session:
         result = session.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
         assert session.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T2")) == {
@@ -347,7 +352,7 @@ def test_operator_recovery_previews_and_applies_exact_attempt(isolated_postgres,
 def test_claim_is_refused_if_operator_clears_it_after_commit(isolated_postgres):
     from sqlalchemy import event
 
-    from scripts.calendar_images import _save_delivery_attempt
+    from scripts.calendar_images import CalendarRegionSnapshotChanged, _save_delivery_attempt
 
     saved = {
         "team_id": "T1",
@@ -363,9 +368,42 @@ def test_claim_is_refused_if_operator_clears_it_after_commit(isolated_postgres):
         def clear_committed_attempt(_):
             with Session(isolated_postgres) as operator:
                 operator.query(config.SlackSpace).filter(config.SlackSpace.team_id == "T1").update(
-                    {"settings": {**saved, "q_image_delivery_attempt": None}}
+                    {
+                        "settings": {
+                            **saved,
+                            "q_image_delivery_attempt": None,
+                            "q_image_pending_message_deletions": [{"channel": "C1", "ts": "newer-predecessor"}],
+                        }
+                    }
                 )
                 operator.commit()
 
+        session.execute(select(func.pg_advisory_xact_lock(2098001)))
         event.listen(session, "after_commit", clear_committed_attempt, once=True)
-        assert _save_delivery_attempt(saved, {"id": "claimed-id", "channel": "C1"}, session, None) is False
+        with pytest.raises(CalendarRegionSnapshotChanged):
+            _save_delivery_attempt(saved, {"id": "claimed-id", "channel": "C1"}, session, 2098001)
+
+        session.rollback()
+        with Session(isolated_postgres) as observer:
+            current = observer.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
+            assert current["q_image_pending_message_deletions"] == [{"channel": "C1", "ts": "newer-predecessor"}]
+
+
+@postgres_fixture.requires_postgres
+def test_refused_claim_does_not_commit_or_release_region_lock(isolated_postgres):
+    from sqlalchemy import event
+
+    from scripts.calendar_images import _save_delivery_attempt
+
+    saved = {"team_id": "T1", "q_image_repost_on_changes": False}
+    with Session(isolated_postgres) as session:
+        session.add(config.SlackSpace(team_id="T1", settings=saved))
+        session.commit()
+        session.execute(select(func.pg_advisory_xact_lock(2098002)))
+        committed = MagicMock()
+        event.listen(session, "after_commit", committed)
+        assert _save_delivery_attempt(saved, {"id": "claim", "channel": "C1"}, session, None) is False
+        committed.assert_not_called()
+        assert session.in_transaction()
+        with Session(isolated_postgres) as contender:
+            assert contender.scalar(select(func.pg_try_advisory_xact_lock(2098002))) is False
