@@ -100,11 +100,11 @@ BOTS_DONE_REVIEWS="[$(review coderabbitai "$LATER"),$(review greptile-apps "$LAT
 
 # pr [key=json]...: a PR query response. Defaults: open, ready at $READY, every
 # bot done by review, updated at $LATER. Keys: state isDraft ready reviews
-# comments checks labels changes updated head author.
+# comments checks labels changes updated head author mergeable.
 pr() {
   local ready="$READY" head="$HEAD" updated="$LATER" author="author"
   local state='"OPEN"' draft=false reviews="$BOTS_DONE_REVIEWS" comments='[]' checks='[]' labels='[]' changes='[]'
-  local old_changes='[]' edits='[]' reviewers=""
+  local old_changes='[]' edits='[]' reviewers="" mergeable=MERGEABLE
   local kv
   for kv in "$@"; do
     case "$kv" in
@@ -122,13 +122,14 @@ pr() {
       updated=*) updated="${kv#*=}" ;;
       head=*) head="${kv#*=}" ;;
       author=*) author="${kv#*=}" ;;
+      mergeable=*) mergeable="${kv#*=}" ;;
     esac
   done
-  jq -n --arg ready "$ready" --arg head "$head" --arg updated "$updated" --arg author "$author" --argjson state "$state" --argjson draft "$draft" --argjson reviews "$reviews" \
+  jq -n --arg ready "$ready" --arg head "$head" --arg updated "$updated" --arg author "$author" --arg mergeable "$mergeable" --argjson state "$state" --argjson draft "$draft" --argjson reviews "$reviews" \
     --argjson comments "$comments" --argjson checks "$checks" --argjson labels "$labels" --argjson changes "$changes" \
     --argjson old_changes "$old_changes" --argjson edits "$edits" --arg reviewers "$reviewers" '
     {data: {repository: {pullRequest: {
-      state: $state, isDraft: $draft, createdAt: "2020-01-01T00:00:00Z", updatedAt: $updated, headRefOid: $head,
+      state: $state, isDraft: $draft, mergeable: $mergeable, createdAt: "2020-01-01T00:00:00Z", updatedAt: $updated, headRefOid: $head,
       author: {login: $author},
       labels: {nodes: [$labels[] | {name: .}]},
       timelineItems: {nodes: [{createdAt: $ready}]},
@@ -139,9 +140,10 @@ pr() {
       reviews: {nodes: $reviews}, comments: {nodes: $comments},
       commits: {nodes: [{commit: {statusCheckRollup: {contexts: {nodes: $checks}}}}]}}}}}'
 }
-# threads '[[<resolved>, "<last commenter>"], ...]': a thread query response.
+# threads '[[<resolved>, "<last commenter>", "<its body>"], ...]': a thread query
+# response. The body defaults to a question.
 threads() { jq -n --argjson r "$1" '{data: {repository: {pullRequest: {reviewThreads: {
-  nodes: [$r[] | {isResolved: .[0], comments: {nodes: [{author: {login: .[1]}}]}}],
+  nodes: [$r[] | {isResolved: .[0], comments: {nodes: [{author: {login: .[1]}, body: (.[2] // "Could you look again?")}]}}],
   pageInfo: {hasNextPage: false, endCursor: null}}}}}}'; }
 
 # set_prs <response>...: the fake answers poll 1 with the first, and so on.
@@ -176,7 +178,7 @@ set_prs "$(pr isDraft=true)"
 assert_eq "a draft is draft, whatever the bots did" "draft" "$(state)"
 set_prs "$(pr)"
 assert_eq "bots done, no threads, nothing requested: ready" \
-  "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|exit=0" "$(run)"
+  "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|  answered_threads: 0|  mergeable: MERGEABLE|exit=0" "$(run)"
 
 # Each bot's own signal that it finished.
 set_prs "$(pr reviews='[]')"
@@ -211,7 +213,7 @@ assert_eq "Greptile, which excludes Renovate, is skipped on a Renovate PR" "skip
 assert_eq "a Renovate PR still waits on CodeRabbit" "pending" "$(bot coderabbitai)"
 set_prs "$(pr reviews='[]' checks="[$(checkrun CodeRabbit IN_PROGRESS "")]")"
 assert_eq "--no-bots skips every bot, even a running CodeRabbit check" \
-  "ready|  bot: coderabbitai skipped|  bot: greptile-apps skipped|  bot: qodo-code-review skipped|  open_threads: 0|  changes_requested: none|exit=0" \
+  "ready|  bot: coderabbitai skipped|  bot: greptile-apps skipped|  bot: qodo-code-review skipped|  open_threads: 0|  changes_requested: none|  answered_threads: 0|  mergeable: MERGEABLE|exit=0" \
   "$(run --no-bots)"
 set_prs "$(pr reviews='[]' changes='["alice"]')" "$(pr reviews='[]')"
 assert_eq "--no-bots keeps the author's-turn conditions" "ready" "$(state --wait ready --no-bots --timeout 2)"
@@ -226,7 +228,7 @@ assert_eq "--bot-grace sets the grace period" "pending" \
 set_prs "$(pr)"
 threads '[[true, "author"], [false, "author"], [false, "me"]]' >"$FX/threads"
 assert_eq "unresolved threads make the PR wait, and are counted" \
-  "waiting|$ALL_DONE|  open_threads: 2|  changes_requested: none|exit=0" "$(run)"
+  "waiting|$ALL_DONE|  open_threads: 2|  changes_requested: none|  answered_threads: 0|  mergeable: MERGEABLE|exit=0" "$(run)"
 threads '[[true, "me"], [true, "coderabbitai"]]' >"$FX/threads"
 assert_eq "resolved threads don't hold the PR" "ready" "$(state)"
 threads '[[false, "author"], [false, "author"], [true, "me"]]' >"$FX/threads"
@@ -237,15 +239,69 @@ assert_eq "--wait ready returns when a reviewer owes a reply" "reply_needed" "$(
 set_prs "$(pr)"
 threads '[[false, "author"], [false, "coderabbitai"]]' >"$FX/threads"
 assert_eq "a thread the author hasn't answered keeps it the author's turn" "waiting" "$(state)"
+threads '[[false, "author", "Fixed in abc1234."], [false, "author", "**Not changed:** out of scope."], [false, "author", "Not changing this one."]]' >"$FX/threads"
+assert_eq "when the author closed every open thread with a reply form, only resolving them is left" \
+  "resolve_needed|$ALL_DONE|  open_threads: 3|  changes_requested: none|  answered_threads: 3|  mergeable: MERGEABLE|exit=0" "$(run)"
+assert_eq "--wait ready keeps waiting while the author resolves answered threads" "timeout" "$(state --wait ready --timeout 0)"
+assert_eq "--wait bots returns when only resolving is left" "resolve_needed" "$(state --wait bots)"
+threads '[[false, "author", "accepted as is. Fixed in abc1234."], [false, "author", "  Suggested change not used; I moved the check."]]' >"$FX/threads"
+assert_eq "reply forms match whatever their case and leading space" "resolve_needed" "$(state)"
+# shellcheck disable=SC2016 # the backticks are the reply's Markdown.
+threads '[[false, "author", "Added the null check. Fixed in abc1234.\n\n_written by Claude_"], [false, "author", "Moved it. Fixed in `abc1234`."]]' >"$FX/threads"
+assert_eq "a reply that ends with Fixed in <sha>, before or without a signature, closes the thread" "resolve_needed" "$(state)"
+threads '[[false, "author", "Fixed in abc1234."], [false, "author", "Should this cover AOs too?"]]' >"$FX/threads"
+assert_eq "one author reply that doesn't close its thread means a reviewer owes a reply" \
+  "reply_needed|$ALL_DONE|  open_threads: 2|  changes_requested: none|  answered_threads: 1|  mergeable: MERGEABLE|exit=0" "$(run)"
+threads '[[false, "author", "I fixed in a different way."]]' >"$FX/threads"
+assert_eq "a reply form in the middle of a comment doesn't close the thread" "reply_needed" "$(state)"
+threads '[[false, "author", "Fixed index handling in the loop."]]' >"$FX/threads"
+assert_eq "a word that only starts like a reply form doesn't close the thread" "reply_needed" "$(state)"
+threads '[[false, "author", "Accepted, but which name do you prefer?"], [false, "author", "Fixed in abc1234. Should AOs get it too?"]]' >"$FX/threads"
+assert_eq "a reply form that goes on to ask something doesn't close the thread" "reply_needed" "$(state)"
+threads '[[false, "author", "Accepted in part: kept the old name. @me, this may not cover AOs. Fixed in abc1234."]]' >"$FX/threads"
+assert_eq "a closing reply that @-mentions someone hands the thread to them" "reply_needed" "$(state)"
+threads '[[false, "author", "Fixed in abc1234: @acme/api and foo@example.com now agree."]]' >"$FX/threads"
+assert_eq "package scopes and email addresses aren't mentions" "resolve_needed" "$(state)"
+threads '[[false, "me", "Fixed in abc1234."], [false, "author", "Fixed in abc1234."]]' >"$FX/threads"
+assert_eq "only the author's closing replies count as answered" \
+  "waiting|$ALL_DONE|  open_threads: 2|  changes_requested: none|  answered_threads: 1|  mergeable: MERGEABLE|exit=0" "$(run)"
+threads '[[false, "author"]]' >"$FX/threads"
+set_prs "$(pr mergeable=CONFLICTING)"
+assert_eq "a reviewer's owed reply comes before merge conflicts" \
+  "reply_needed|$ALL_DONE|  open_threads: 1|  changes_requested: none|  answered_threads: 0|  mergeable: CONFLICTING|exit=0" "$(run)"
+threads '[[false, "author", "Fixed in abc1234."]]' >"$FX/threads"
+assert_eq "merge conflicts come before resolving answered threads" "waiting" "$(state)"
+threads '[]' >"$FX/threads"
+assert_eq "merge conflicts hold a PR that would otherwise be ready" "waiting" "$(state)"
+set_prs "$(pr mergeable=UNKNOWN)"
+assert_eq "a mergeability GitHub hasn't worked out yet holds the PR" "waiting" "$(state)"
+set_prs "$(pr mergeable=CONFLICTING)" "$(pr)"
+assert_eq "--wait ready waits through merge conflicts" "ready" "$(state --wait ready)"
+assert_eq "--wait ready polled until the conflicts were fixed" "2" "$(cat "$POLL_COUNT")"
+set_prs "$(pr mergeable=UNKNOWN)" "$(pr)"
+assert_eq "--wait ready waits until GitHub has worked out mergeability" "ready" "$(state --wait ready)"
+assert_eq "--wait ready polled until mergeability was known" "2" "$(cat "$POLL_COUNT")"
+set_prs "$(pr)"
 threads '[]' >"$FX/threads"
 set_prs "$(pr changes='["alice"]')"
 assert_eq "a review requesting changes makes the PR wait" \
-  "waiting|$ALL_DONE|  open_threads: 0|  changes_requested: alice|exit=0" "$(run)"
+  "waiting|$ALL_DONE|  open_threads: 0|  changes_requested: alice|  answered_threads: 0|  mergeable: MERGEABLE|exit=0" "$(run)"
 set_prs "$(pr old_changes='["alice"]')"
 assert_eq "a change request on an older commit is answered by the push since" \
-  "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|exit=0" "$(run)"
+  "ready|$ALL_DONE|  open_threads: 0|  changes_requested: none|  answered_threads: 0|  mergeable: MERGEABLE|exit=0" "$(run)"
 set_prs "$(pr reviewers=150)"
 assert_eq "a reviewer list too long to read in full is a failed read, not ready" "|exit=1" "$(run)"
+set_prs "$(pr)"
+: >"$CALL_LOG"
+threads '[[false, "author", "Fixed in abc1234."]]' >"$FX/threads"
+run >/dev/null
+# gh's own --jq runs Go's regexp, which rejects syntax jq accepts, so the
+# thread filter must run in jq, the engine these tests use.
+assert_eq "the thread pages are read raw and filtered by jq, not gh's --jq" "" \
+  "$(grep reviewThreads "$CALL_LOG" | grep -e '--jq' || true)"
+echo '{"errors": [{"message": "Something went wrong"}]}' >"$FX/threads"
+assert_eq "an unreadable thread page is a failed read, not an empty thread list" "|exit=1" "$(run)"
+threads '[]' >"$FX/threads"
 
 # Waiting.
 set_prs "$(pr reviews='[]')" "$(pr reviews='[]')" "$(pr)"

@@ -5,6 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   parseMarker,
+  closesThread,
   summarize,
   collectFacts,
   readCodeowners,
@@ -59,10 +60,11 @@ const pushedAt = (days) => ({
 
 const BOTS = new Set(["coderabbitai", "greptile-apps", "copilot"]);
 // A review-thread comment as GraphQL returns it. Humans default to members.
-const comment = (who, days, authorAssociation) => ({
+const comment = (who, days, authorAssociation, body) => ({
   author: { login: who, __typename: BOTS.has(who) ? "Bot" : "User" },
   authorAssociation: authorAssociation ?? (BOTS.has(who) ? "NONE" : "MEMBER"),
   createdAt: at(days),
+  body,
 });
 const thread = (who, days, isResolved = false, association) => ({
   isResolved,
@@ -85,6 +87,224 @@ test("a bot thread with no author reply starts the clock; team nudge at 5 days",
 test("a thread the author replied to last is waiting on the reviewer", () => {
   const pr = basePr({ reviewThreads: { nodes: [thread("pax", 1)] } });
   assert.equal(run(pr, 30).why, "not author's turn");
+});
+
+// A bot's thread the author answered on `days` with `body`.
+const answered = (body, days) => ({
+  isResolved: false,
+  comments: {
+    nodes: [comment("coderabbitai", 0), comment("pax", days, undefined, body)],
+  },
+});
+
+test("replies shaped like address-pr-comments' close their thread", () => {
+  for (const body of [
+    "Fixed in abc1234.",
+    "accepted as is. Fixed in abc1234.\n\n_written by Model_",
+    "**Not changed:** out of scope.",
+    "  Suggested change not used; I moved the check.",
+    "Moved it. Fixed in `abc1234`.",
+    "Fixed in abc1234: @acme/api and foo@example.com now agree.",
+  ])
+    assert.equal(closesThread(body), true, body);
+  for (const body of [
+    "Fixed in abc1234. Should AOs get it too?",
+    "I fixed in a different way.",
+    "Fixed index handling in the loop.",
+    "Could you look again?",
+    "Accepted in part: @andy, this may miss AOs. Fixed in abc1234.",
+    undefined,
+  ])
+    assert.equal(closesThread(body), false, String(body));
+});
+
+test("a thread the author closed with a reply is theirs to resolve", () => {
+  const pr = basePr({
+    reviewThreads: { nodes: [answered("Fixed in abc1234.", 1)] },
+  });
+  const facts = summarize(pr, ["ci"], null);
+  assert.deepEqual(
+    facts.reasons.map((r) => [r.kind, r.count]),
+    [["resolve", 1]],
+  );
+  assert.equal(run(pr, 5.9).action, "none");
+  assert.equal(run(pr, 6.1).action, "nudge");
+});
+
+test("a thread the author asked in is still waiting on the reviewer", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [answered("Fixed in abc1234. Should AOs get it too?", 1)],
+    },
+  });
+  assert.equal(run(pr, 30).why, "not author's turn");
+});
+
+test("a question in one thread keeps a closed one from starting the author's clock", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [
+        answered("Fixed in abc1234.", 1),
+        answered("Should AOs get it too?", 1),
+      ],
+    },
+  });
+  assert.deepEqual(summarize(pr, ["ci"], null).reasons, []);
+  assert.equal(run(pr, 30).why, "not author's turn");
+});
+
+test("a closed thread is the author's when another still waits on them", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [
+        answered("Fixed in abc1234.", 1),
+        answered("Should AOs get it too?", 1),
+        thread("coderabbitai", 1),
+      ],
+    },
+  });
+  assert.deepEqual(
+    summarize(pr, ["ci"], null)
+      .reasons.map((r) => r.kind)
+      .sort(),
+    ["resolve", "threads"],
+  );
+});
+
+test("a reviewer's late answer starts the author's turn to resolve from then", () => {
+  const asked = {
+    isResolved: true,
+    comments: {
+      nodes: [
+        comment("coderabbitai", 0),
+        comment("pax", 1, undefined, "Should AOs get it too?"),
+        comment("andy", 20, undefined, "No, regions only."),
+      ],
+    },
+  };
+  const pr = basePr({
+    reviewThreads: { nodes: [answered("Fixed in abc1234.", 1), asked] },
+  });
+  assert.deepEqual(
+    summarize(pr, ["ci"], null).reasons.map((r) => [r.kind, r.since]),
+    [["resolve", Date.parse(at(20))]],
+  );
+  assert.equal(run(pr, 24.9).action, "none");
+  assert.equal(run(pr, 25.1).action, "nudge");
+});
+
+test("a thread with comments cut off counts its first reviewer comment as an answer", () => {
+  const truncated = (hasPreviousPage) => ({
+    isResolved: true,
+    comments: {
+      pageInfo: { hasPreviousPage },
+      nodes: [comment("andy", 20, undefined, "No, regions only.")],
+    },
+  });
+  const sinceFor = (hasPreviousPage) =>
+    summarize(
+      basePr({
+        reviewThreads: {
+          nodes: [answered("Fixed in abc1234.", 1), truncated(hasPreviousPage)],
+        },
+      }),
+      ["ci"],
+      null,
+    ).reasons.map((r) => [r.kind, r.since]);
+  assert.deepEqual(sinceFor(true), [["resolve", Date.parse(at(20))]]);
+  assert.deepEqual(sinceFor(false), [["resolve", Date.parse(at(1))]]);
+});
+
+test("a thread list past the first page never puts resolving on the author", () => {
+  const nodes = [answered("Fixed in abc1234.", 1)];
+  const partial = basePr({
+    reviewThreads: { pageInfo: { hasNextPage: true }, nodes },
+  });
+  const complete = basePr({
+    reviewThreads: { pageInfo: { hasNextPage: false }, nodes },
+  });
+  assert.deepEqual(summarize(partial, ["ci"], null).reasons, []);
+  assert.equal(run(partial, 30).why, "not author's turn");
+  assert.equal(run(complete, 30).action, "nudge");
+});
+
+test("a thread only outsiders commented in never puts resolving on the author", () => {
+  const outsideOnly = {
+    isResolved: false,
+    comments: {
+      nodes: [
+        comment("drive-by", 0, "NONE", "Nit: rename this."),
+        comment("pax", 1, undefined, "Fixed in abc1234."),
+      ],
+    },
+  };
+  const pr = basePr({ reviewThreads: { nodes: [outsideOnly] } });
+  assert.deepEqual(summarize(pr, ["ci"], null).reasons, []);
+});
+
+test("a drive-by comment doesn't change whose turn a thread is", () => {
+  const withDriveBy = (body) => ({
+    isResolved: false,
+    comments: {
+      nodes: [
+        comment("coderabbitai", 0),
+        comment("pax", 1, undefined, body),
+        comment("drive-by", 2, "NONE", "+1"),
+      ],
+    },
+  });
+  const closed = basePr({
+    reviewThreads: { nodes: [withDriveBy("Fixed in abc1234.")] },
+  });
+  assert.deepEqual(
+    summarize(closed, ["ci"], null).reasons.map((r) => [r.kind, r.since]),
+    [["resolve", Date.parse(at(1))]],
+  );
+  const asked = basePr({
+    reviewThreads: {
+      nodes: [
+        withDriveBy("Fixed in abc1234."),
+        withDriveBy("Should AOs get it too?"),
+      ],
+    },
+  });
+  assert.deepEqual(summarize(asked, ["ci"], null).reasons, []);
+});
+
+test("a drive-by comment after the author's question doesn't count as an answer", () => {
+  const asked = {
+    isResolved: true,
+    comments: {
+      nodes: [
+        comment("pax", 1, undefined, "Should AOs get it too?"),
+        comment("drive-by", 20, "NONE", "+1"),
+      ],
+    },
+  };
+  const pr = basePr({
+    reviewThreads: { nodes: [answered("Fixed in abc1234.", 1), asked] },
+  });
+  assert.deepEqual(
+    summarize(pr, ["ci"], null).reasons.map((r) => [r.kind, r.since]),
+    [["resolve", Date.parse(at(1))]],
+  );
+});
+
+test("the nudge tells the author to resolve the threads they answered", () => {
+  const pr = basePr({
+    reviewThreads: {
+      nodes: [
+        answered("Fixed in abc1234.", 0),
+        answered("Not changed: out of scope.", 0),
+      ],
+    },
+  });
+  const facts = summarize(pr, ["ci"], null);
+  const now = T0 + 8 * DAY;
+  assert.match(
+    nudgeBody(facts, decide(facts, now), now),
+    /2 review threads you answered are still unresolved: resolving them is your job/,
+  );
 });
 
 test("time waiting on codeowners doesn't count: clock starts at the review", () => {

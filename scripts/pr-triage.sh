@@ -29,7 +29,8 @@
 #   Renovate / release-please author              -> skipped
 #   pr-review-inline not run                      -> needs /pr-review-inline
 #   the author owes a push, edit or reply (below)  -> waiting on unresolved threads
-#   every unresolved thread ends with the author  -> waiting on a reviewer's reply
+#   every unresolved thread ends with the author,
+#     and one of those replies doesn't close it    -> waiting on a reviewer's reply
 #   any other unresolved review thread            -> waiting on unresolved threads
 #   pr-local-test not run, or last run ⏸️ or ❌     -> needs /pr-local-test
 #   otherwise, your own PR                        -> your PRs (nothing left for you to do)
@@ -59,6 +60,14 @@
 #     after the author's last push, conversation comment and thread reply. Any such comment
 #     counts, since its words can't be read; the author's reply in the conversation or a
 #     thread, or any push to the branch, answers it.
+#
+# Resolving review threads is the author's job, so a thread whose last comment is the author's
+# closing reply is still theirs to resolve. A reply closes its thread when it asks nothing (no
+# `?`, and no @-mention, which is how address-pr-comments hands a fix it isn't sure of back to a
+# reviewer) and either opens with `Accepted`, `Suggested change not used`, `Not changed`, `Not
+# changing` or `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_` signature
+# aside): the shapes address-pr-comments' replies take, and the ones review-pr's
+# review-watch.sh counts.
 
 # Sourced, every exit below would close the caller's shell and set -e would stay on in it.
 if (return 0 2>/dev/null); then
@@ -192,7 +201,7 @@ query($owner: String!, $name: String!, $cursor: String) {
           nodes {
             isResolved
             comments(first: 1) { nodes { author { login } } }
-            lastComment: comments(last: 1) { nodes { author { login } createdAt } }
+            lastComment: comments(last: 1) { nodes { author { login } body createdAt } }
           }
         }
       }
@@ -360,6 +369,10 @@ classify='
   def ts: if . == null then 0 else fromdateiso8601 end;
   def has_marker($m): (. // "") | contains("<!-- \($m) -->");
   def lower_login: (. // "") | ascii_downcase;
+  def closing: (. // "") as $b | ($b | test("\\?") | not)
+    and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
+    and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
+      or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i")));
   ($codeowners | map({key: ., value: true}) | from_entries) as $owners
   | def codeowner: $owners[lower_login] == true;
   ($fullOwners | map({key: ., value: true}) | from_entries) as $full
@@ -490,9 +503,18 @@ classify='
       # Past the first 100 threads none can be checked, so the PR waits rather than advancing.
       | ($pr.reviewThreads.pageInfo.hasNextPage // false) as $moreThreads
       # The same turn rule as the author nudge: a thread whose last comment is the author'"'"'s
-      # waits on a reviewer.
+      # closing reply is still the author'"'"'s to resolve; one whose last comment is any other
+      # reply of theirs waits on a reviewer.
+      | [$openThreads[] | .lastComment.nodes[0] | select((.author.login // "") == $author)]
+        as $authorLast
+      | ([$authorLast[] | select(.body | closing)] | length) as $answered
+      # The threads a reviewer needs to answer: the author replied last, without closing them.
+      # The REPLY note and recipients come from these, not from threads already settled.
+      | [$openThreads[] | select(.lastComment.nodes[0] | (.author.login // "") == $author
+          and (.body | closing | not)) | (.comments.nodes[0].author.login // "ghost")] as $replyOpen
+      | ($replyOpen | group_by(.) | map("\(.[0]) \(length)") | join(", ")) as $replyBy
       | (($open | length) > 0 and ($moreThreads | not)
-          and all($openThreads[]; (.lastComment.nodes[0].author.login // "") == $author))
+          and ($authorLast | length) == ($open | length) and $answered < ($open | length))
         as $allReplied
       # On a fork, a conservative stand-in for the main branch ruleset, which needs owners of the
       # changed files only: without those files, it needs a head-commit approval from a
@@ -513,9 +535,12 @@ classify='
            or ($pr.author.__typename == "Bot" and ($author | test("renovate|release-please")))
            then ["SKIP", ""]
          elif ($inlineReviewed | not) then ["INLINE", ""]
-         elif $allReplied and ($authorOwes | not) then ["REPLY", "\($open | length) unresolved, author replied (\($openBy))"]
+         elif $allReplied and ($authorOwes | not) then ["REPLY",
+           "\($replyOpen | length) unresolved, author replied (\($replyBy))"
+           + (if $answered > 0 then "; \($answered) answered, not resolved" else "" end)]
          elif ($open | length) > 0 or $moreThreads then ["THREADS",
            (if ($open | length) > 0 then "\($open | length) unresolved (\($openBy))" else "" end)
+           + (if $answered > 0 then "; \($answered) answered, not resolved" else "" end)
            + (if $moreThreads then "; over 100 threads, check the rest on GitHub" else "" end)
            + (if $owedNote != "" then "; \($owedNote)" else "" end)
            + (if $localTested then "; both skills done" else "" end) | ltrimstr("; ")]
@@ -542,10 +567,10 @@ classify='
       # A thread a non-codeowner (a review bot) opened falls to the assigned codeowners, since no
       # other codeowner will answer it.
       | (if ($author | lower_login) == $viewer then true
-         elif $verdict[0] == "REPLY" and any($open[]; lower_login == $viewer) then true
+         elif $verdict[0] == "REPLY" and any($replyOpen[]; lower_login == $viewer) then true
          elif $claimedByOther and ($viewerAssigned | not) then false
          elif $verdict[0] == "THREADS" then false
-         elif $verdict[0] == "REPLY" then $viewerAssigned and any($open[]; codeowner | not)
+         elif $verdict[0] == "REPLY" then $viewerAssigned and any($replyOpen[]; codeowner | not)
          else true end) as $viewersTurn
       | [$pr.reviewThreads.nodes[] | select((.comments.nodes[0].author.login // "") != $author)]
         as $othersThreads
@@ -587,10 +612,15 @@ classify='
           codeownerAssignees: [$assignees[] | select(codeowner and (lower_login != ($author | lower_login)))],
           unresolvedThreads: ($open | length),
           threadOpeners: ($open | unique),
-          # Unresolved threads whose last comment isn'"'"'t the author'"'"'s, whatever the bucket:
-          # INLINE outranks THREADS, so the bucket alone hides a review bot'"'"'s unanswered threads.
+          # The unresolved threads a reviewer needs to answer, and who opened them.
+          replyThreads: ($replyOpen | length),
+          replyOpeners: ($replyOpen | unique),
+          # Unresolved threads that are the author'"'"'s turn, whatever the bucket: the last comment
+          # isn'"'"'t theirs, or is their closing reply and only resolving is left. INLINE outranks
+          # THREADS, so the bucket alone hides a review bot'"'"'s unanswered threads.
           threadsAwaitingAuthor: ([$openThreads[]
-            | select((.lastComment.nodes[0].author.login // "") != $author)] | length),
+            | select((.lastComment.nodes[0].author.login // "") != $author)] | length + $answered),
+          answeredThreads: $answered,
           approved: $approved,
           conflicts: $conflicts,
           # The head commit'"'"'s combined check state: SUCCESS, PENDING, FAILURE, ERROR, EXPECTED,
@@ -811,9 +841,9 @@ HTML
   const columns = [
     ["INLINE", "Needs /pr-review-inline", "Run the pr-review-inline skill on these.", "--c-inline"],
     ["THREADS", "Waiting on unresolved threads",
-      "The author needs to address or reply to open review threads, answer a codeowner's comment, or make the fixes a local test asked for.", "--c-threads"],
+      "The author needs to address, reply to or resolve open review threads, answer a codeowner's comment, or make the fixes a local test asked for.", "--c-threads"],
     ["REPLY", "Waiting on a reviewer's reply",
-      "The author replied in every open thread. Its reviewer answers or resolves it.", "--c-reply"],
+      "The author replied in every open thread, and at least one reply isn't recognized as settled. The reviewer answers or says it is settled; the author resolves.", "--c-reply"],
     ["LOCAL", "Needs /pr-local-test", "Threads are resolved. Run the pr-local-test skill on these.", "--c-local"],
     ["MANUAL", "Needs codeowner approval", "Both skills are done. Review and approve.", "--c-manual"],
     ["MERGE", "Approved, waiting to merge", "Approved and ready to merge.", "--c-merge"],
