@@ -75,6 +75,16 @@ describe("useSelectedItem", () => {
     expect(result.current.isUnavailable).toBe(true);
   });
 
+  it("keeps a loaded location when a background refresh fails", () => {
+    h.data.current = { location: { id: 7, lat: 10, lon: 20, events: [] } };
+    h.isError.current = true;
+
+    const { result } = renderHook(() => useSelectedItem());
+
+    expect(result.current.isUnavailable).toBe(false);
+    expect(result.current.selectedLocation?.id).toBe(7);
+  });
+
   it("gives a one-off instance pin its description, and a series date none", () => {
     h.data.current = { location: { id: 7, lat: 10, lon: 20, events: [] } };
     const instance = (id: number, seriesId: number | null) => ({

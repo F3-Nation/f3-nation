@@ -145,7 +145,10 @@ export const useSelectedItem = () => {
   return {
     locationId,
     eventId,
-    isUnavailable: isError && debouncedLocationId === locationId,
+    // Only a lookup with nothing to show is unavailable: a failed background
+    // refresh keeps the location it already loaded on screen.
+    isUnavailable:
+      isError && data === undefined && debouncedLocationId === locationId,
     selectedLocation,
     selectedEvent,
     nextException,
