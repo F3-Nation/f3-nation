@@ -199,14 +199,14 @@ GRANT CREATE ON DATABASE f3_staging TO db_migrator;   -- f3_prod on prod
 ```
 
 On a database that has an `app_codex` role but no `codex` schema, migration
-`0045_codex_schema` hands the new schema to `app_codex`. Postgres allows that
+`0046_codex_schema` hands the new schema to `app_codex`. Postgres allows that
 only while `app_codex` holds `CREATE` on the database, so grant it before the
 migration and revoke it afterward (ownership of `codex` stays with
 `app_codex`):
 
 ```sql
 GRANT CREATE ON DATABASE f3_staging TO app_codex;      -- f3_prod on prod
--- After migration 0045_codex_schema succeeds:
+-- After migration 0046_codex_schema succeeds:
 REVOKE CREATE ON DATABASE f3_staging FROM app_codex;
 ```
 
