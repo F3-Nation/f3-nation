@@ -53,6 +53,8 @@ class PreblastItem:
     # Whether anyone is signed up to lead (Q or Co-Q), by the day-before job's own test, so under "Send only if no Q"
     # the DM never promises a fallback preblast that job will skip.
     has_planned_leader: bool = False
+    # In Q-only mode, a Slack display name can identify the DM recipient but does not qualify the Q for a fallback.
+    q_f3_name: Optional[str] = None
 
 
 @dataclass
@@ -100,6 +102,7 @@ class PreblastList:
                 SlackSpace.settings,
                 firstq_subquery.c.user_id,
                 planned_leader_exists(Attendance, EventInstance),
+                User.f3_name.label("q_f3_name"),
             )
             .select_from(EventInstance)
             .join(Org, Org.id == EventInstance.org_id)
@@ -138,6 +141,7 @@ class PreblastList:
                 slack_settings=SlackSettings(**r[8]),
                 q_user_id=r[9],
                 has_planned_leader=bool(r[10]),
+                q_f3_name=r[11],
             )
             for r in records
         ]
@@ -188,6 +192,10 @@ def send_preblast_reminders(force: bool = False):
         if not (
             safe_get(preblast.event.meta, META_DO_NOT_SEND_AUTO_PREBLASTS)
             or preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_DISABLE
+            or (
+                preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_Q_ONLY
+                and not preblast.q_f3_name
+            )
             or (
                 preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
                 and preblast.has_planned_leader
