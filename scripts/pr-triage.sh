@@ -450,18 +450,20 @@ classify='
       # that column can'"'"'t be read, so it counts as a check that didn'"'"'t pass.
       | [$tables[] | (.header | index("Result")) as $col | select($col != null)
           | .rows[] | if length > $col then .[$col] else "unreadable" end] as $results
+      # The report'"'"'s verdict: its first line that opens with ✅, ❌ or ⏸️.
+      | ([$reportLines[] | select(test("^(✅|❌|⏸)"))] | first // "") as $verdictLine
       # A ❌ asks only for a description edit when pr-local-test says so in its verdict line (free
       # text there can name a code problem), and the report agrees: it lists a mismatch, every
       # check it ran passed or was covered by automated tests (a ⚠️ can be the blocking error),
-      # and no line outside the table names a 🔴 or 🟠 problem. A report without its table never
-      # qualifies.
+      # and no line outside the table opens with a 🔴 or 🟠 problem or is a "Problems caused by
+      # this PR" heading. A report without its table never qualifies.
       | ($localFailed
-          and ($lastLocalBody | test("(^|\\n)❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\.[ \\t]*(\\n|$)"))
+          and ($verdictLine | test("^❌ \\*\\*Needs changes before approval:\\*\\* only the description, listed below\\.$"))
           and $mismatchReported and ($results | length) > 0
           and all($results[]; test("^(✅|➖)"))
           and ([range($reportLines | length) as $i
                | select(any($tables[]; $i >= .from and $i < .to) | not) | $reportLines[$i]
-               | select(test("^[#>*\\s-]*(🔴|🟠)|Problems caused by this PR"))] | length == 0))
+               | select(test("^[#>*\\s-]*(🔴|🟠)|^#{1,6}\\s.*Problems caused by this PR"))] | length == 0))
         as $descriptionOnly
       | ($lastLocal.submittedAt | ts) as $lastLocalAt
       # Only a hand-recorded `mark` made after that report clears it: the skill logs every run,

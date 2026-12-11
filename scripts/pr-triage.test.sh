@@ -436,7 +436,23 @@ jq -n '
       | .reviews.nodes = [inline_review, failed_mismatch_body(
           "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\nSee below.\n| 2 | Sign-out | ❌ Failed | |\n")]
       | edited_after_report),
-    (pr(220; "failed only on the description, a pipe-less line ends the table, then edited"; "someone")
+    (pr(221; "a code-blocking verdict, then the description-only wording, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "❌ **Needs changes before approval:** sign-out leaks the session.\n❌ **Needs changes before approval:** only the description, listed below.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(222; "failed only on the description, a sentence quotes the problem heading, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n\nThe description incorrectly says Problems caused by this PR.\n")]
+      | edited_after_report),
+    (pr(223; "failed on the description and a problem heading without a marker, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n\n### Problems caused by this PR\n\n1. Sign-out leaks the session.\n")]
+      | edited_after_report),
+    (pr(224; "failed only on the description, edited only before the report"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T01:00:00Z")]),
+    (pr(220; "failed only on the description, a pipe-less row in the table is unreadable, then edited"; "someone")
       | .reviews.nodes = [inline_review, failed_mismatch_body(
           "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\nSee below.\n")]
       | edited_after_report),
@@ -670,6 +686,15 @@ assert_eq "a failed row after a pipe-less line in the same table still waits on 
   "local test asked for changes; waiting on a push" "$(note_of 219)"
 assert_eq "an unreadable row in the table still waits on a push after a description edit" \
   "local test asked for changes; waiting on a push" "$(note_of 220)"
+assert_eq "only the first verdict counts: a later description-only line doesn't clear a code problem" \
+  "local test asked for changes; waiting on a push" "$(note_of 221)"
+assert_eq "a sentence quoting the problem heading isn't a named problem" "MANUAL" "$(bucket_of 222)"
+assert_eq "a problem heading without a marker still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 223)"
+assert_eq "an edit made before a description-only failure doesn't answer it" \
+  "local test asked for description fixes" "$(note_of 224)"
+assert_eq "...so the author still owes it" "true" "$(field_of 224 authorOwes)"
+assert_eq "...and it isn't ready for approval" "THREADS" "$(bucket_of 224)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
