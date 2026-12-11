@@ -1,5 +1,6 @@
 """The region Calendar Settings form's per-AO Q lineup options."""
 
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import pytest
@@ -27,6 +28,7 @@ def _save(values: dict, monkeypatch) -> dict:
     }
     for block_id, state_value in values.items():
         state[block_id] = {block_id: state_value}
+    monkeypatch.setattr(config, "calendar_settings_lock", lambda _: nullcontext())
     database = MagicMock()
     monkeypatch.setattr(config, "DbManager", database)
 
@@ -407,3 +409,123 @@ def test_refused_claim_does_not_commit_or_release_region_lock(isolated_postgres)
         assert session.in_transaction()
         with Session(isolated_postgres) as contender:
             assert contender.scalar(select(func.pg_try_advisory_xact_lock(2098002))) is False
+
+
+@postgres_fixture.requires_postgres
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"q_image_posting_channel": "C_NEW"},
+        {"q_image_repost_on_changes": False},
+        {"q_image_posting_enabled": False},
+        {"q_image_posting_ts": "newer"},
+        {"q_image_posted_channel": "C_OTHER"},
+    ],
+)
+def test_changed_delivery_settings_abort_unsent_claim(isolated_postgres, change, monkeypatch):
+    from sqlalchemy import event
+
+    from scripts import calendar_images
+
+    client = MagicMock()
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+    monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+
+    saved = {
+        "team_id": "T1",
+        "q_image_repost_on_changes": True,
+        "q_image_posting_enabled": True,
+        "q_image_posting_channel": "C1",
+        "q_image_posting_ts": "old",
+        "unrelated": "keep",
+    }
+    with Session(isolated_postgres) as session:
+        session.add(config.SlackSpace(team_id="T1", settings=saved))
+        session.commit()
+
+        def change_after_claim(_):
+            with Session(isolated_postgres) as editor:
+                latest = editor.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
+                editor.query(config.SlackSpace).filter(config.SlackSpace.team_id == "T1").update(
+                    {"settings": {**latest, **change, "q_image_pending_message_deletions": [{"ts": "newer"}]}}
+                )
+                editor.commit()
+
+        event.listen(session, "after_commit", change_after_claim, once=True)
+        with pytest.raises(calendar_images.CalendarSlackPostError) as caught:
+            calendar_images.post_calendar_to_slack(saved, 2, False, session, 2098003)
+        assert isinstance(caught.value.__cause__, calendar_images.CalendarRegionSnapshotChanged)
+        client.chat_postMessage.assert_not_called()
+        client.chat_update.assert_not_called()
+        client.chat_delete.assert_not_called()
+    with Session(isolated_postgres) as observer:
+        current = observer.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
+        assert current["q_image_delivery_attempt"] is None
+        assert all(current[key] == value for key, value in change.items())
+        assert current["unrelated"] == "keep"
+        assert current["q_image_pending_message_deletions"] == [{"ts": "newer"}]
+
+
+@postgres_fixture.requires_postgres
+def test_calendar_settings_save_waits_for_delivery_lock(isolated_postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from sqlalchemy import event
+
+    from utilities.database.settings import calendar_region_lock_key
+
+    with Session(isolated_postgres) as setup:
+        setup.add(config.SlackSpace(team_id="T1", settings={"q_image_posting_channel": "C_OLD", "unrelated": "keep"}))
+        setup.commit()
+    attempting_lock = Event()
+
+    def before_execute(conn, cursor, statement, parameters, context, executemany):
+        if "pg_advisory_xact_lock" in statement:
+            attempting_lock.set()
+
+    body = {
+        "view": {
+            "blocks": [],
+            "state": {
+                "values": {
+                    config.CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL: {
+                        config.CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL: {
+                            "type": "channels_select",
+                            "selected_channel": "C_NEW",
+                        }
+                    }
+                }
+            },
+        }
+    }
+    with Session(isolated_postgres) as delivery:
+        delivery.execute(select(func.pg_advisory_xact_lock(calendar_region_lock_key(7))))
+        event.listen(isolated_postgres, "before_cursor_execute", before_execute)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(
+                    config.handle_calendar_config_general,
+                    body,
+                    MagicMock(),
+                    MagicMock(),
+                    {},
+                    SlackSettings(team_id="T1", org_id=7),
+                )
+                try:
+                    assert attempting_lock.wait(5)
+                    assert not future.done()
+                    with Session(isolated_postgres) as observer:
+                        current = observer.scalar(
+                            select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1")
+                        )
+                        assert current["q_image_posting_channel"] == "C_OLD"
+                finally:
+                    delivery.rollback()
+                future.result(timeout=5)
+        finally:
+            event.remove(isolated_postgres, "before_cursor_execute", before_execute)
+    with Session(isolated_postgres) as observer:
+        current = observer.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
+        assert current["q_image_posting_channel"] == "C_NEW"
+        assert current["unrelated"] == "keep"

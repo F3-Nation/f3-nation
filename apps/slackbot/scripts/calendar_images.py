@@ -48,6 +48,7 @@ from utilities.constants import (
     WEEK_ALT_TEXT,
     WEEK_LABELS,
 )
+from utilities.database.settings import calendar_region_lock_key
 from utilities.helper_functions import (
     current_date_cst,
     listed_name,
@@ -408,6 +409,19 @@ def _save_delivery_attempt(settings, attempt, session, lock_key):
         recorded = session.query(SlackSpace.settings).filter(SlackSpace.team_id == settings["team_id"]).scalar()
         if not recorded or (recorded.get("q_image_delivery_attempt") or {}).get("id") != attempt["id"]:
             raise CalendarRegionSnapshotChanged("Calendar delivery ownership changed while reacquiring the region lock")
+        if (
+            not recorded.get("q_image_posting_enabled")
+            or not recorded.get("q_image_repost_on_changes")
+            or recorded.get("q_image_posting_channel") != attempt["channel"]
+            or recorded.get("q_image_posting_ts") != settings.get("q_image_posting_ts")
+            or recorded.get("q_image_posted_channel") != settings.get("q_image_posted_channel")
+        ):
+            session.query(SlackSpace).filter(
+                SlackSpace.team_id == settings["team_id"],
+                SlackSpace.settings["q_image_delivery_attempt"]["id"].astext == attempt["id"],
+            ).update({"settings": _calendar_settings_update({}, {"q_image_delivery_attempt": None})})
+            session.commit()
+            raise CalendarRegionSnapshotChanged("Calendar delivery settings changed before dispatch")
     return True
 
 
@@ -494,7 +508,7 @@ def post_calendar_to_slack(
             logger,
             "slack.calendar_images.delivery_paused_unresolved_attempt",
             RuntimeError("Unresolved delivery has no confirmed message"),
-            level=logging.WARNING,
+            level=logging.ERROR,
             team_id=slack_app_settings["team_id"],
         )
         return
@@ -643,7 +657,7 @@ def post_calendar_to_slack(
                             logger,
                             "slack.calendar_images.confirmed_message_missing",
                             e,
-                            level=logging.WARNING,
+                            level=logging.ERROR,
                             team_id=slack_app_settings["team_id"],
                         )
                         return
@@ -830,12 +844,6 @@ def _calendar_settings_update(previous: dict, current: dict):
             else_=payload,
         )
     return func.coalesce(SlackSpace.settings, cast({}, JSONB)).op("-")(cast(removed, ARRAY(Text))).op("||")(payload)
-
-
-def calendar_region_lock_key(region_id):
-    return int.from_bytes(
-        hashlib.sha256(f"calendar-images:{DB_SCHEMA}:{region_id}".encode()).digest()[:8], "big", signed=True
-    )
 
 
 def generate_calendar_images(force: bool = False):

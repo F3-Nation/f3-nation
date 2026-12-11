@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from features.calendar import event_instance, event_tag, event_type
 from utilities.constants import EVENT_TAG_COLORS
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import calendar_settings_lock
 from utilities.helper_functions import safe_convert, safe_get
 from utilities.slack import actions, orm
 
@@ -120,23 +121,24 @@ def handle_calendar_config_general(
     patch = {key: getattr(region_record, key) for key in setting_keys}
     if not region_record.q_image_repost_on_changes:
         patch["q_image_repost_pending"] = False
-    DbManager.update_records(
-        cls=SlackSpace,
-        filters=[SlackSpace.team_id == region_record.team_id],
-        fields={
-            SlackSpace.settings: func.coalesce(SlackSpace.settings, cast({}, JSONB))
-            .op("||")(
-                func.jsonb_build_object(
-                    "q_image_posted_channel",
-                    func.coalesce(
-                        SlackSpace.settings["q_image_posted_channel"].astext,
-                        SlackSpace.settings["q_image_posting_channel"].astext,
-                    ),
+    with calendar_settings_lock(region_record.org_id):
+        DbManager.update_records(
+            cls=SlackSpace,
+            filters=[SlackSpace.team_id == region_record.team_id],
+            fields={
+                SlackSpace.settings: func.coalesce(SlackSpace.settings, cast({}, JSONB))
+                .op("||")(
+                    func.jsonb_build_object(
+                        "q_image_posted_channel",
+                        func.coalesce(
+                            SlackSpace.settings["q_image_posted_channel"].astext,
+                            SlackSpace.settings["q_image_posting_channel"].astext,
+                        ),
+                    )
                 )
-            )
-            .op("||")(cast(patch, JSONB))
-        },
-    )
+                .op("||")(cast(patch, JSONB))
+            },
+        )
 
 
 CALENDAR_CONFIG_GENERAL_FORM = orm.BlockView(

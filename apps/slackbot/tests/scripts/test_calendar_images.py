@@ -2490,5 +2490,6 @@ def test_opt_out_unresolved_delivery_logs_blocked_refresh(slack_post, caplog, co
     post()
     expected = "confirmed_message_missing" if confirmed else "delivery_paused_unresolved_attempt"
     assert "slack.calendar_images." + expected in caplog.text
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
     client.chat_postMessage.assert_not_called()
     client.conversations_history.assert_not_called()
