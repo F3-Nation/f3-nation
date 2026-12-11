@@ -1,7 +1,7 @@
 from logging import Logger
 from typing import Optional
 
-from f3_data_models.models import Org, Org_Type, User
+from f3_data_models.models import Org, Org_Type, User, User_Status
 from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
 from sqlalchemy import and_
@@ -39,8 +39,10 @@ def _relevance_score(f3_name: str, search_term: str) -> tuple[int, str]:
     return (2, f3_name)
 
 
-def _search_users(value: str, limit: int = USER_SEARCH_LIMIT) -> list[dict]:
+def _search_users(value: str, limit: int = USER_SEARCH_LIMIT, active_only: bool = False) -> list[dict]:
     """Search users by f3_name with optional region filter via '(' syntax.
+
+    `active_only` leaves out inactive users, for a picker whose save refuses them.
 
     Supports search terms like 'rabbit (capi' to filter by both name and home region.
     Results are sorted by relevance (exact > starts-with > contains), then alphabetically.
@@ -49,9 +51,12 @@ def _search_users(value: str, limit: int = USER_SEARCH_LIMIT) -> list[dict]:
     if not name_query:
         return []
 
+    filters = [User.f3_name.ilike(f"%{name_query}%")]
+    if active_only:
+        filters.append(User.status == User_Status.active)
     user_records = DbManager.find_records(
         cls=User,
-        filters=[User.f3_name.ilike(f"%{name_query}%")],
+        filters=filters,
         joinedloads=[User.home_region_org],
     )
 
@@ -86,7 +91,8 @@ def handle_request(
     value = safe_get(body, "value")
 
     if action_id == actions.USER_OPTION_LOAD:
-        return _search_users(value)
+        # The backblast's downrange PAX picker: the API refuses an inactive attendee.
+        return _search_users(value, active_only=True)
     elif action_id == user_form.USER_FORM_BROUGHT_BY:
         return _search_users(value)
     elif action_id in [

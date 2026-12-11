@@ -5,7 +5,6 @@ import os
 import re
 import threading
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Callable, Tuple
@@ -26,6 +25,7 @@ from infrastructure.api_client.exceptions import (
     F3ApiError,
     F3ApiNotFoundError,
 )
+from infrastructure.error_tracking import install_error_tracking, safe_exception, scrub
 from infrastructure.strava_credentials import StravaNotConnectedError
 from utilities.builders import SUBMISSION_WAIT_VIEW, add_debug_form, add_loading_form, send_error_response
 from utilities.constants import ENABLE_DEBUGGING, LOCAL_DEVELOPMENT, SOCKET_MODE, is_production_deployment
@@ -85,6 +85,8 @@ if LOCAL_DEVELOPMENT:
 else:
     handler = StructuredLogHandler()
     setup_logging(handler, log_level=logging_level)
+# Sends ERROR records to PostHog; does nothing without POSTHOG_KEY or when SLACKBOT_ENV is local/test.
+install_error_tracking(app="slackbot")
 check_encryption_key()
 
 _app = None
@@ -217,25 +219,65 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             end_time = time.time()
             logger.info(f"Function {run_function.__name__} took {end_time - start_time:.2f} seconds to run.")
         except Exception as exc:
-            tb_str = "".join(traceback.format_exception(None, exc, exc.__traceback__))
             send_error_response(
                 body=body,
                 client=client,
                 error=get_user_facing_error_message(exc),
             )
             if isinstance(exc, F3ApiError):
-                logger.error(f"F3 API detail: {exc.detail}")
-            if isinstance(exc, StravaNotConnectedError):
+                handler_name = getattr(run_function, "__name__", type(run_function).__name__)
+                status = str(exc.status_code)
+                # One ERROR record per failure: F3ApiError's own text is only the
+                # status, so exc_info is safe for Cloud Logging and gives PostHog
+                # the stack. The response body stays out of this record.
+                logger.error(
+                    "slack.f3_api.handler_failed type=%s handler=%s status=%s",
+                    request_type,
+                    handler_name,
+                    status,
+                    exc_info=exc,
+                    extra={
+                        "json_fields": {
+                            "event": "slack.f3_api.handler_failed",
+                            "handler": handler_name,
+                            "status": status,
+                        }
+                    },
+                )
+                # The API's message, scrubbed of person data and credentials, at
+                # WARNING so it stays in Cloud Logging and is not sent to PostHog.
+                logger.warning("slack.f3_api.detail status=%s detail=%s", status, scrub(str(exc.detail))[:500])
+            elif isinstance(exc, StravaNotConnectedError):
                 logger.warning("strava.connection.not_found")
             elif isinstance(exc, SlackApiError):
+                handler_name = getattr(run_function, "__name__", type(run_function).__name__)
+                response = getattr(exc, "response", None)
+                slack_code = response.get("error") if response is not None else None
+                # Cloud Logging formats exc_info into the log message, and
+                # SlackApiError's text is the response body. The record stays
+                # code-only. PostHog gets a copy with the type and stack.
                 logger.error(
                     "slack.api.handler_failed type=%s handler=%s error=%s",
                     request_type,
-                    getattr(run_function, "__name__", type(run_function).__name__),
-                    exc.response.get("error"),
+                    handler_name,
+                    slack_code,
+                    extra={
+                        "json_fields": {
+                            "event": "slack.api.handler_failed",
+                            "handler": handler_name,
+                            "error": slack_code,
+                        },
+                        "posthog_exception": safe_exception(exc, "slack.api.handler_failed"),
+                    },
                 )
             else:
-                logger.error(tb_str)
+                # exc_info keeps the full traceback in Cloud Logging and gives PostHog the real stack.
+                logger.error(
+                    "slack.handler.failed type=%s handler=%s",
+                    request_type,
+                    getattr(run_function, "__name__", type(run_function).__name__),
+                    exc_info=exc,
+                )
     else:
         ack()
         logger.warning(

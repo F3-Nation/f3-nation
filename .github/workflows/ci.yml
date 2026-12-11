@@ -34,6 +34,9 @@ env:
   # API (mocks)
   API_KEY: ci-api-key-placeholder
   SUPER_ADMIN_API_KEY: ci-super-admin-key-placeholder
+  # Synthetic. Tests mock Strava and never call it with these.
+  STRAVA_CLIENT_ID: ci-strava-client-id
+  STRAVA_CLIENT_SECRET: ci-strava-client-secret
   PROXY_CLIENT_IP_SECRET: ci-proxy-client-ip-secret-placeholder
   # Next.js (mocks)
   NEXT_PUBLIC_API_URL: http://localhost:3001

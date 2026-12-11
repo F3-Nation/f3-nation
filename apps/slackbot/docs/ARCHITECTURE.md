@@ -143,17 +143,18 @@ and is accessed via `get_region_record(team_id)`.
 
 ## Environment Variables
 
-| Variable                 | Required           | Default                    | Purpose                                      |
-| ------------------------ | ------------------ | -------------------------- | -------------------------------------------- |
-| `F3_API_KEY`             | Yes (API features) | —                          | Bearer token for F3 Nation REST API          |
-| `F3_API_BASE_URL`        | No                 | `https://api.f3nation.com` | Override API base URL                        |
-| `F3_API_TIMEOUT_SECONDS` | No                 | `8.0`                      | Per-request HTTP timeout                     |
-| `F3_API_ACT_FOR_USERS`   | No                 | off                        | `true` sends calls on behalf of the member   |
-| `SLACK_SIGNING_SECRET`   | Yes                | —                          | Verifies Slack request signatures            |
-| `SLACK_BOT_TOKEN`        | Yes (dev)          | —                          | Bot OAuth token                              |
-| `LOCAL_DEVELOPMENT`      | No                 | `false`                    | Disables Cloud Logging and OAuth when `true` |
-| `DATABASE_HOST`          | Yes (DB features)  | —                          | PostgreSQL host (`db` in containers)         |
-| `LT_SUBDOMAIN_SUFFIX`    | Dev only           | —                          | Persistent localtunnel subdomain             |
+| Variable                 | Required             | Default                    | Purpose                                                     |
+| ------------------------ | -------------------- | -------------------------- | ----------------------------------------------------------- |
+| `F3_API_KEY`             | Yes (API features)   | —                          | Bearer token for F3 Nation REST API                         |
+| `F3_API_BASE_URL`        | No                   | `https://api.f3nation.com` | Override API base URL                                       |
+| `F3_API_TIMEOUT_SECONDS` | No                   | `8.0`                      | Per-request HTTP timeout. Strava credential calls wait 20s. |
+| `STRAVA_CLIENT_ID`       | Yes (Strava connect) | —                          | Authorize URL only. The API holds the client secret.        |
+| `F3_API_ACT_FOR_USERS`   | No                   | off                        | `true` sends calls on behalf of the member                  |
+| `SLACK_SIGNING_SECRET`   | Yes                  | —                          | Verifies Slack request signatures                           |
+| `SLACK_BOT_TOKEN`        | Yes (dev)            | —                          | Bot OAuth token                                             |
+| `LOCAL_DEVELOPMENT`      | No                   | `false`                    | Disables Cloud Logging and OAuth when `true`                |
+| `DATABASE_HOST`          | Yes (DB features)    | —                          | PostgreSQL host (`db` in containers)                        |
+| `LT_SUBDOMAIN_SUFFIX`    | Dev only             | —                          | Persistent localtunnel subdomain                            |
 
 ---
 

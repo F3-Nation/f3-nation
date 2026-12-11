@@ -309,7 +309,11 @@
     {
       "path": "docs/specs/slackbot-backblast-weather.md",
       "description": "Feature spec: Slackbot backblast weather and Gloom Misery Index. Acceptance criteria and RBAC to judge changed behavior against.",
-      "scope": ["apps/slackbot/**"]
+      "scope": [
+        "apps/slackbot/**",
+        "packages/api/src/lib/weather/**",
+        "packages/api/src/lib/backblast.ts"
+      ]
     },
     {
       "path": "docs/specs/slackbot-nonproduction-profile-privacy.md",
@@ -370,6 +374,16 @@
         "packages/api/**",
         "packages/shared/**",
         "packages/validators/**"
+      ]
+    },
+    {
+      "path": "docs/specs/backblast-save.md",
+      "description": "Feature spec: Saving a backblast through the API in one transaction (event fields, event type, attendance types, unscheduled create) and the Slack bot's post, edit and failure handling. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "packages/api/src/lib/backblast.ts",
+        "packages/api/src/router/event-instance*",
+        "apps/slackbot/features/backblast.py",
+        "apps/slackbot/tests/features/test_backblast.py"
       ]
     }
   ]

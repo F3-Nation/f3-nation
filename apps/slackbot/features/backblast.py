@@ -14,7 +14,6 @@ from f3_data_models.models import (
     Attendance_Type,
     EventInstance,
     EventType,
-    EventType_x_EventInstance,
     Location,
     Org,
     Org_Type,
@@ -23,13 +22,17 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
-from sqlalchemy import not_, or_
+from sqlalchemy import case, literal, or_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import func
 
 from features import connect
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import constants, sendmail
 from utilities.bot_logger import post_bot_log
 from utilities.builders import send_error_response
@@ -61,12 +64,18 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
-from utilities.weather import capture_weather, feels_like_f, gloom_misery_index, weather_lines
+from utilities.weather import weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
 META_WEATHER = "weather"
 META_GLOOM_MISERY_INDEX = "gloom_misery_index"
+# Set by the API on every save; the edit form never shows them in a same-named custom field.
 RESERVED_META_KEYS = (META_WEATHER, META_GLOOM_MISERY_INDEX)
+SAVE_BACKBLAST_PATH = "/v1/event-instance/backblast"
+# The API waits up to 8 seconds for the weather sources; this leaves room for the rest of the call.
+WEATHER_TIMEOUT_SECONDS = 12.0
+# Longer than the client's default: a save that times out leaves its outcome unknown.
+SAVE_TIMEOUT_SECONDS = 20.0
 # Slack's maximum length for a section block's text.
 SLACK_SECTION_TEXT_LIMIT = 3000
 
@@ -824,48 +833,147 @@ def build_backblast_form(
         )
 
 
-def backblast_weather(event: EventInstance | None, location_id: int | None, logger: Logger) -> dict | None:
-    """The event's weather record: the one already in its meta, else a one-time capture.
+def capture_backblast_weather(event_instance_id: int, location_id: int | None, logger: Logger) -> dict | None:
+    """The event's weather reading from the API: the one already stored, or one captured now.
 
-    Returns None when there is nothing to store yet: an unscheduled event (no start
-    time), a location without coordinates or that can't be read, a workout that
-    hasn't started, or a weather source that failed without answering (a later save
-    tries again).
+    Returns None when there is nothing to show. Weather is best effort, so a failed call
+    also returns None and the backblast posts without it.
     """
-    stored = safe_get(event.meta if event else None, META_WEATHER)
-    if isinstance(stored, dict) and stored.get("status") in ("captured", "unavailable"):
-        return stored
-    start_time = safe_get(event, "start_time")
-    if not start_time or not location_id:
-        return None
-    # Weather is best effort: a failed read skips it rather than stopping the backblast.
     try:
-        location: Location | None = DbManager.get(Location, location_id)
-    except Exception:
+        response = get_f3_api_client().post(
+            f"/v1/event-instance/id/{event_instance_id}/weather",
+            json={"locationId": location_id} if location_id else {},
+            timeout_seconds=WEATHER_TIMEOUT_SECONDS,
+        )
+    except F3ApiError as error:
         logger.warning(
-            "slack.backblast.weather_location_read_failed",
-            extra={"json_fields": {"location_id": location_id}},
-            exc_info=True,
+            "slack.backblast.weather_capture_failed",
+            extra={
+                "json_fields": {
+                    "event_instance_id": event_instance_id,
+                    "status": error.status_code,
+                    "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                }
+            },
         )
         return None
-    if location is None or location.latitude is None or location.longitude is None:
-        return None
-    return capture_weather(
-        location.latitude,
-        location.longitude,
-        event.start_date,
-        start_time,
-        log_context={"event_instance_id": safe_get(event, "id"), "location_id": location_id},
+    return safe_get(response, "weather")
+
+
+def record_downrange_posts(event_instance_id: int, posts: list[dict]) -> None:
+    """Set the event's `meta.downrange_posts` alone, in one statement.
+
+    The rest of `meta` is left as the database holds it, so a key stored after the
+    backblast's save (a weather reading) is never overwritten. A `meta` that isn't an
+    object starts as an empty one.
+    """
+    meta = EventInstance.meta
+    current = case((func.jsonb_typeof(meta) == "object", meta), else_=literal({}, JSONB))
+    DbManager.update_record(
+        EventInstance,
+        event_instance_id,
+        fields={EventInstance.meta: current.op("||", return_type=JSONB)(literal({"downrange_posts": posts}, JSONB))},
     )
 
 
-def _backblast_attendance_type(user: SlackUser, the_q: str | None, the_coq: list[str] | None) -> Attendance_Type:
-    """The type a backblast attendee is saved with: the Q, a Co-Q, or otherwise a PAX."""
-    if user.slack_id == the_q:
-        return Attendance_Type.q
-    if user.slack_id in (the_coq or []):
-        return Attendance_Type.co_q
-    return Attendance_Type.pax
+def save_backblast(fields: dict) -> dict:
+    """Save a backblast through the API in one transaction.
+
+    Returns the API's `eventInstanceId` (created when `fields` has none) and the saved `meta`.
+    """
+    return get_f3_api_client().post(SAVE_BACKBLAST_PATH, json=fields, timeout_seconds=SAVE_TIMEOUT_SECONDS)
+
+
+def _is_refusal(error: F3ApiError) -> bool:
+    """The API answered and refused the save, so nothing was written.
+
+    No answer (status 0) or a server error leaves the outcome unknown: the save may
+    have committed.
+    """
+    return 400 <= error.status_code < 500
+
+
+def _save_failed_message(error: F3ApiError, outcome: str) -> str:
+    """What the user is told when a save didn't go through.
+
+    `outcome` is `removed` (a new post was taken down), `edited` (the message was
+    already updated) or `unposted` (nothing was posted).
+    """
+    if not _is_refusal(error):
+        return (
+            "We couldn't confirm that your backblast was saved. "
+            "Check the event before trying again, so it isn't saved twice."
+        )
+    reason = _refusal_reason(error)
+    message = f"Your backblast could not be saved: {reason}." if reason else "Your backblast could not be saved."
+    if outcome == "removed":
+        message += " It has been removed from Slack."
+    elif outcome == "edited":
+        message += " The posted message shows your changes, but they were not saved."
+    return message + " Please try again."
+
+
+def _inactive_attendee_names(attendees: List[SlackUser]) -> List[str]:
+    """The names of the attendees whose F3 accounts are inactive, which the API refuses."""
+    names = {user.user_id: user.user_name for user in attendees if user.user_id}
+    if not names:
+        return []
+    inactive = DbManager.find_records(
+        User,
+        [User.id.in_(list(names)), User.status != User_Status.active],
+    )
+    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
+
+
+def _refusal_reason(error: F3ApiError) -> str:
+    """The message the API gave for refusing a save, or an empty string."""
+    try:
+        return str(json.loads(error.detail).get("message") or "").rstrip(".")
+    except (ValueError, AttributeError):
+        return ""
+
+
+def _save_or_report(
+    fields: dict, body: dict, client: WebClient, logger: Logger, posted: dict | None, edited: bool = False
+) -> dict | None:
+    """Save the backblast, or tell the user it wasn't saved and return None.
+
+    `posted` is a message this submission just posted. When the API refuses the save,
+    that post is deleted, so Slack doesn't show a new backblast that isn't stored. When
+    the outcome is unknown (no answer, or a server error) the post stays, since the
+    save may have committed. `edited` says an existing message was already updated.
+    """
+    try:
+        return save_backblast(fields)
+    except F3ApiError as error:
+        refused = _is_refusal(error)
+        log = logger.warning if refused else logger.error
+        log(
+            "slack.backblast.save_refused" if refused else "slack.backblast.save_outcome_unknown",
+            extra={
+                "json_fields": {
+                    "event_instance_id": fields.get("eventInstanceId"),
+                    "org_id": fields.get("orgId"),
+                    "status": error.status_code,
+                    "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                    # The API's refusal messages carry ids, never personal data.
+                    **({"reason": _refusal_reason(error)[:200]} if refused else {}),
+                }
+            },
+        )
+        outcome = "edited" if edited else "unposted"
+        if refused and posted and posted.get("channel") and posted.get("ts"):
+            try:
+                client.chat_delete(channel=posted["channel"], ts=posted["ts"])
+                outcome = "removed"
+            except Exception:
+                logger.warning(
+                    "slack.backblast.unsaved_post_delete_failed",
+                    extra={"json_fields": {"event_instance_id": fields.get("eventInstanceId")}},
+                    exc_info=True,
+                )
+        send_error_response(body=body, client=client, error=_save_failed_message(error, outcome))
+        return None
 
 
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -1021,6 +1129,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     pax_formatted = ", ".join(pax_full_list)
     pax_names = ", ".join(pax_names_list)
 
+    the_coqs_users: List[SlackUser] = []
     if the_coq is None:
         the_coqs_formatted = ""
         the_coqs_names = ""
@@ -1038,9 +1147,22 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     q_url = q_user.avatar_url
     count = count or auto_count
 
-    weather = backblast_weather(event, location_id, logger)
+    # Checked before anything is posted, so the Q learns by name who to remove.
+    inactive_names = _inactive_attendee_names([q_user, *the_coqs_users, *db_users])
+    if inactive_names:
+        send_error_response(
+            body=body,
+            client=client,
+            error=(
+                "Your backblast was not posted: these attendees' F3 accounts are inactive: "
+                f"{', '.join(inactive_names)}. Remove them from the backblast, or have them "
+                "reactivate their account, then try again."
+            ),
+        )
+        return
+
+    weather = capture_backblast_weather(event_instance_id, location_id, logger) if event_instance_id else None
     pax_count = safe_convert(count, int) or 0
-    gmi = gloom_misery_index(feels_like_f(weather), pax_count)
     show_weather = region_record.backblast_weather_enabled is not False
     weather_text = "".join(f"\n{line}" for line in weather_lines(weather, pax_count)) if show_weather else ""
     weather_plain = (
@@ -1076,15 +1198,6 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         for option in selected_options:
             custom_fields[option] = True
 
-    # Rebuilt from the form on every save, so the one-time weather capture is carried over here.
-    # A region custom field with the same name never takes these keys.
-    for key in RESERVED_META_KEYS:
-        custom_fields.pop(key, None)
-    if weather:
-        custom_fields[META_WEATHER] = weather
-    if gmi is not None:
-        custom_fields[META_GLOOM_MISERY_INDEX] = gmi
-
     msg_block = slack_orm.SectionBlock(label=post_msg)
 
     backblast_data.pop(actions.BACKBLAST_MOLESKIN, None)
@@ -1095,65 +1208,77 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     backblast_data[actions.BACKBLAST_OP] = user_id
     backblast_data["event_instance_id"] = event_instance_id
 
-    if not event_instance_id:
-        event_instance = DbManager.create_record(
-            EventInstance(start_date=the_date, org_id=event_org.id, name=title, location_id=location_id)
-        )
-        event_instance_id = event_instance.id
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=q_user.user_id,
-                attendance_type=Attendance_Type.q,
-                is_planned=True,
-            )
-        )
-        DbManager.create_record(
-            EventType_x_EventInstance(event_instance_id=event_instance_id, event_type_id=event_type)
-        )
-        backblast_data["event_instance_id"] = event_instance_id
+    def message_blocks(with_edit: bool = True) -> list:
+        """The posted message's blocks; its Edit button carries `backblast_data` as it is now.
 
-    edit_block = slack_orm.ActionsBlock(
-        elements=[
-            slack_orm.ButtonElement(
-                label=":pencil: Edit this backblast",
-                action=actions.BACKBLAST_EDIT_BUTTON,
-                value=json.dumps(backblast_data),
-            ),
-            slack_orm.ButtonElement(
-                label=":heavy_plus_sign: New backblast",
-                action=actions.BACKBLAST_NEW_BUTTON,
-                value="new",
-            ),
-        ]
-    )
-
-    if region_record.strava_enabled:
-        edit_block.elements.append(
-            slack_orm.ButtonElement(
-                label=":runner: Connect to Strava",
-                action=actions.BACKBLAST_STRAVA_BUTTON,
-                value="strava",
-            )
+        Without `with_edit` the actions offer only a new backblast, for a message posted
+        before its event exists.
+        """
+        edit_block = slack_orm.ActionsBlock(
+            elements=[
+                slack_orm.ButtonElement(
+                    label=":pencil: Edit this backblast",
+                    action=actions.BACKBLAST_EDIT_BUTTON,
+                    value=json.dumps(backblast_data),
+                ),
+                slack_orm.ButtonElement(
+                    label=":heavy_plus_sign: New backblast",
+                    action=actions.BACKBLAST_NEW_BUTTON,
+                    value="new",
+                ),
+            ]
         )
+        if not with_edit:
+            edit_block.elements.pop(0)
 
-    blocks = [msg_block.as_form_field(), moleskin]
-    for url in low_rez_file_list or []:
-        blocks.append(
-            slack_orm.image_or_link_block(
-                alt_text=title,
-                image_url=url,
-            ).as_form_field()
-        )
-    blocks.append(edit_block.as_form_field())
-    if "exclude_from_pax_vault" in selected_options:
-        blocks.append(
-            slack_orm.ContextBlock(
-                element=slack_orm.ContextElement(
-                    initial_value="*Note: stats from this event will not be reflected in the PAX Vault.*"
+        if region_record.strava_enabled:
+            edit_block.elements.append(
+                slack_orm.ButtonElement(
+                    label=":runner: Connect to Strava",
+                    action=actions.BACKBLAST_STRAVA_BUTTON,
+                    value="strava",
                 )
-            ).as_form_field()
-        )
+            )
+
+        blocks = [msg_block.as_form_field(), moleskin]
+        for url in low_rez_file_list or []:
+            blocks.append(
+                slack_orm.image_or_link_block(
+                    alt_text=title,
+                    image_url=url,
+                ).as_form_field()
+            )
+        blocks.append(edit_block.as_form_field())
+        if "exclude_from_pax_vault" in selected_options:
+            blocks.append(
+                slack_orm.ContextBlock(
+                    element=slack_orm.ContextElement(
+                        initial_value="*Note: stats from this event will not be reflected in the PAX Vault.*"
+                    )
+                ).as_form_field()
+            )
+        return blocks
+
+    # An unscheduled backblast's event exists only once it is saved, so its first post
+    # gets the Edit button afterwards.
+    blocks = message_blocks(with_edit=bool(event_instance_id))
+
+    # The API works out each attendee's type: the Q, then Co-Qs, then everyone else.
+    save_fields = {
+        "orgId": event_org.id,
+        "startDate": the_date.isoformat() if hasattr(the_date, "isoformat") else the_date,
+        "name": title,
+        "paxCount": safe_convert(count, int),
+        "fngCount": fng_count,
+        "meta": custom_fields,
+        "qUserId": q_user.user_id,
+        "coQUserIds": [user.user_id for user in the_coqs_users],
+        "paxUserIds": [user.user_id for user in db_users],
+    }
+    if event_instance_id:
+        save_fields["eventInstanceId"] = event_instance_id
+    if event_type:
+        save_fields["eventTypeId"] = event_type
 
     moleskin_text = parse_rich_block(moleskin)
     moleskin_text_w_names = replace_user_channel_ids(
@@ -1172,35 +1297,22 @@ FNGs: {fngs_formatted}
 COUNT: {count}
 {weather_plain}{moleskin_text_w_names}
 """
-        db_fields = {
-            EventInstance.start_date: the_date,
-            EventInstance.org_id: event_org.id,
-            EventInstance.backblast_ts: None,  # Not posted yet
-            EventInstance.backblast: backblast_parsed,
-            EventInstance.backblast_rich: [msg_block.as_form_field(), moleskin],
-            EventInstance.name: title,
-            EventInstance.pax_count: count,
-            EventInstance.fng_count: fng_count,
-            EventInstance.meta: custom_fields,
-            EventInstance.is_active: True,
-        }
-        DbManager.update_record(EventInstance, event_instance_id, fields=db_fields)
-        DbManager.update_records(
-            EventType_x_EventInstance,
-            [EventType_x_EventInstance.event_instance_id == event_instance_id],
-            fields={EventType_x_EventInstance.event_type_id: event_type},
+        saved = _save_or_report(
+            {
+                **save_fields,
+                "backblast": backblast_parsed,
+                "backblastRich": [msg_block.as_form_field(), moleskin],
+                "backblastTs": None,  # Not posted yet
+                # A new event gets the chosen location; an existing one keeps its own.
+                **({} if event_instance_id else {"locationId": location_id}),
+            },
+            body,
+            client,
+            logger,
+            posted=None,
         )
-
-        attendance_records = [
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user.user_id,
-                attendance_type=_backblast_attendance_type(user, the_q, the_coq),
-                is_planned=False,
-            )
-            for user in db_users
-        ]
-        DbManager.create_records(attendance_records)
+        if saved is None:
+            return
 
         # Notify user that backblast was saved but not posted
         client.chat_postMessage(
@@ -1210,24 +1322,7 @@ COUNT: {count}
         )
         return
 
-    if create_or_edit == "create":
-        text = (f"{moleskin_text_w_names}\n\nUse the 'New Backblast' button to create a new backblast")[:1500]
-        if destination_channel:
-            res = client.chat_postMessage(
-                channel=destination_channel,
-                text=text,
-                username=f"{q_name} (via F3 Nation)",
-                icon_url=q_url,
-                blocks=blocks,
-                metadata={"event_type": "backblast", "event_payload": backblast_data},
-            )
-            action_text = "posted"
-        else:
-            res = client.chat_postMessage(
-                channel=user_id,
-                text="Your backblast has been saved to the database but a Slack channel has not been configured for your AO, so it cannot be posted to Slack. The Slack channel can be set by an admin in `/f3-nation-settings` -> Calendar Settings -> Manage AOs.",  # noqa: E501
-            )
-            action_text = "saved (no channel)"
+    def send_email() -> None:
         if (email_send and email_send == "yes") or (email_send is None and region_record.email_enabled == 1):
             moleskin_msg = moleskin_text_w_names
 
@@ -1264,9 +1359,29 @@ COUNT: {count}
                 logger.error("Error with sendmail: {}".format(sendmail_err))
                 logger.debug("\nEmail Sent! \n{}".format(email_msg))
 
+    posted_message: dict | None = None
+    edited_in_place = False
+    if create_or_edit == "create":
+        text = (f"{moleskin_text_w_names}\n\nUse the 'New Backblast' button to create a new backblast")[:1500]
+        if destination_channel:
+            res = client.chat_postMessage(
+                channel=destination_channel,
+                text=text,
+                username=f"{q_name} (via F3 Nation)",
+                icon_url=q_url,
+                blocks=blocks,
+                metadata={"event_type": "backblast", "event_payload": backblast_data},
+            )
+            posted_message = res
+            action_text = "posted"
+        else:
+            # Nothing is posted; the Q is told once the save succeeds.
+            res = None
+            action_text = "saved (no channel)"
     elif create_or_edit == "edit":
         text = (f"{moleskin_text_w_names}\n\nUse the 'New Backblast' button to create a new backblast")[:1500]
         try:
+            edited_in_place = True
             res = client.chat_update(
                 channel=message_channel,
                 ts=message_ts,
@@ -1287,19 +1402,10 @@ COUNT: {count}
                 blocks=blocks,
                 metadata={"event_type": "backblast", "event_payload": backblast_data},
             )
+            # A replacement is a new post: a refused save takes it down like one.
+            edited_in_place = False
+            posted_message = res
         action_text = "edited"
-    log_msg = f":page_facing_up: Backblast {action_text} for *{title}* on *{the_date}* by <@{slack_user_id or 'app'}>"
-    if res and res.get("channel") and res.get("ts"):
-        log_msg += f" <slack://channel?team={region_record.team_id}&id={res['channel']}&ts={res['ts']}|Link>\n"
-    post_bot_log(
-        client=client,
-        region_record=region_record,
-        text=log_msg,  # noqa: E501
-        logger=logger,
-    )
-
-    # res_link = client.chat_getPermalink(channel=chan or message_channel, message_ts=res["ts"])
-
     backblast_parsed = f"""Backblast! {title}
 Date: {the_date}
 AO: {event_org.name}
@@ -1309,45 +1415,74 @@ FNGs: {fngs_formatted}
 COUNT: {count}
 {weather_plain}{moleskin_text_w_names}
 """
-    rich_blocks: list = res["message"]["blocks"]
-    rich_blocks.pop(-1)
-
-    db_fields = {
-        EventInstance.start_date: the_date,
-        EventInstance.org_id: event_org.id,
-        EventInstance.backblast_ts: res["ts"],
-        EventInstance.backblast: backblast_parsed,
-        EventInstance.backblast_rich: res["message"]["blocks"],
-        EventInstance.name: title,
-        EventInstance.pax_count: count,
-        EventInstance.fng_count: fng_count,
-        EventInstance.meta: custom_fields,
-        EventInstance.location_id: location_id,
-        EventInstance.is_active: True,
-    }
-    event: EventInstance = DbManager.get(EventInstance, event_instance_id, joinedloads="all")
-    DbManager.update_record(EventInstance, event_instance_id, fields=db_fields)
-    DbManager.update_records(
-        EventType_x_EventInstance,
-        [EventType_x_EventInstance.event_instance_id == event_instance_id],
-        fields={EventType_x_EventInstance.event_type_id: event_type},
-    )  # TODO: handle multiple event types
-
-    attendance_records = [
-        Attendance(
-            event_instance_id=event_instance_id,
-            user_id=user.user_id,
-            attendance_type=_backblast_attendance_type(user, the_q, the_coq),
-            is_planned=False,
-        )
-        for user in db_users
+    # Stored without the actions block (the Edit and New backblast buttons),
+    # which only works in the posted message.
+    rich_blocks: list = [
+        block
+        for block in (res["message"]["blocks"] if res else copy.deepcopy(blocks))
+        if block.get("type") != "actions"
     ]
 
-    DbManager.delete_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id, not_(Attendance.is_planned)],
+    saved = _save_or_report(
+        {
+            **save_fields,
+            "backblast": backblast_parsed,
+            "backblastRich": rich_blocks,
+            "backblastTs": safe_convert(res["ts"], float) if res else None,
+            "locationId": location_id,
+        },
+        body,
+        client,
+        logger,
+        posted=posted_message,
+        edited=create_or_edit == "edit" and edited_in_place,
     )
-    DbManager.create_records(attendance_records)
+    if saved is None:
+        return
+
+    if res is None:
+        client.chat_postMessage(
+            channel=user_id,
+            text="Your backblast has been saved to the database but a Slack channel has not been configured for your AO, so it cannot be posted to Slack. The Slack channel can be set by an admin in `/f3-nation-settings` -> Calendar Settings -> Manage AOs.",  # noqa: E501
+        )
+    event_instance_id = saved["eventInstanceId"]
+
+    # A new event's id exists only once it's saved, and the Edit button needs it.
+    if not backblast_data.get("event_instance_id") and destination_channel and create_or_edit == "create":
+        backblast_data["event_instance_id"] = event_instance_id
+        try:
+            client.chat_update(
+                channel=res["channel"],
+                ts=res["ts"],
+                text=text,
+                blocks=message_blocks(),
+                metadata={"event_type": "backblast", "event_payload": backblast_data},
+            )
+        except Exception:
+            logger.error(
+                "slack.backblast.edit_button_update_failed",
+                extra={"json_fields": {"event_instance_id": event_instance_id}},
+                exc_info=True,
+            )
+            send_error_response(
+                body=body,
+                client=client,
+                error="Your backblast was saved and posted, but its Edit button could not be added, "
+                "so it can't be edited from the posted message.",
+            )
+
+    if create_or_edit == "create":
+        send_email()
+
+    log_msg = f":page_facing_up: Backblast {action_text} for *{title}* on *{the_date}* by <@{slack_user_id or 'app'}>"
+    if res and res.get("channel") and res.get("ts"):
+        log_msg += f" <slack://channel?team={region_record.team_id}&id={res['channel']}&ts={res['ts']}|Link>\n"
+    post_bot_log(
+        client=client,
+        region_record=region_record,
+        text=log_msg,  # noqa: E501
+        logger=logger,
+    )
 
     # ── Downrange cross-posting ────────────────────────────────────────────────
     # Find PAX who have a home region different from the current region and cross-post
@@ -1469,9 +1604,7 @@ COUNT: {count}
                 time.sleep(1)
 
         if new_dr_posts:
-            updated_meta = dict(custom_fields)
-            updated_meta["downrange_posts"] = new_dr_posts
-            DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.meta: updated_meta})
+            record_downrange_posts(event_instance_id, new_dr_posts)
 
 
 def handle_backblast_edit_button(

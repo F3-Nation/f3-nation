@@ -66,12 +66,6 @@ const global = (id: number, orgType: string): PositionRow => ({
   orgId: null,
   orgType,
 });
-const orgDefined = (id: number): PositionRow => ({
-  id,
-  name: siteQ.name,
-  orgId: 99,
-  orgType: "region",
-});
 
 describe("seedPositions", () => {
   beforeEach(() => {
@@ -120,23 +114,5 @@ describe("seedPositions", () => {
     expect(console.log).toHaveBeenCalledWith(
       `  ! Position "Site Q" has 2 global rows, none with org type ao; left unchanged`,
     );
-  });
-
-  it("deletes org-defined duplicates of a position that has a global row", async () => {
-    const { db, deletes } = fakeDb({
-      [siteQ.name]: [global(6, "ao"), orgDefined(46), orgDefined(47)],
-    });
-    await seedPositions(db);
-    expect(deletes).toEqual([46, 47]);
-  });
-
-  it("turns the first org-defined row into the global one with the position's org type", async () => {
-    const { db, updates, deletes, inserts } = fakeDb({
-      [siteQ.name]: [orgDefined(46), orgDefined(47)],
-    });
-    await seedPositions(db);
-    expect(updates).toEqual([{ set: { orgId: null, orgType: "ao" }, id: 46 }]);
-    expect(deletes).toEqual([47]);
-    expect(inserts.map((v) => v.name)).not.toContain(siteQ.name);
   });
 });

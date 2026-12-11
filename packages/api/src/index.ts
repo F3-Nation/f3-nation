@@ -23,6 +23,7 @@ import { positionRouter } from "./router/position";
 import { requestRouter } from "./router/request";
 import { slackRouter } from "./router/slack";
 import { statusRouter } from "./router/status";
+import { stravaRouter } from "./router/strava";
 import { userRouter } from "./router/user";
 
 // Re-export webhook event types for external use
@@ -51,5 +52,6 @@ export const router = os.prefix(API_PREFIX_V1).router({
   request: os.prefix("/request").router(requestRouter),
   slack: os.prefix("/slack").router(slackRouter),
   status: os.router(statusRouter),
+  strava: os.prefix("/strava").router(stravaRouter),
   user: os.prefix("/user").router(userRouter),
 });
