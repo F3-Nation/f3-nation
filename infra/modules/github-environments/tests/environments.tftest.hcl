@@ -31,6 +31,54 @@ run "passes_when_live_matches_the_config" {
     condition     = toset(keys(local.live_environments)) == toset(["prod", "staging"])
     error_message = "A declared environment whose live name differs only in case should still be read."
   }
+
+  assert {
+    condition     = length(github_repository_environment.this["prod"].reviewers) == 1 && github_repository_environment.this["prod"].reviewers[0].users == toset([1])
+    error_message = "Production must require approval from user 1."
+  }
+
+  assert {
+    condition     = github_repository_environment.this["prod"].prevent_self_review
+    error_message = "Production must stop a reviewer from approving their own deployment."
+  }
+
+  assert {
+    condition     = length(github_repository_environment.this["staging"].reviewers) == 0
+    error_message = "Staging must not require reviewers."
+  }
+
+  assert {
+    condition     = !github_repository_environment.this["prod"].can_admins_bypass
+    error_message = "Production must not let administrators skip required approvals."
+  }
+
+  assert {
+    condition     = github_repository_environment.this["staging"].can_admins_bypass
+    error_message = "Staging must let administrators skip approvals."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["prod", "staging"] :
+      github_repository_environment.this[env].deployment_branch_policy[0].custom_branch_policies
+      && !github_repository_environment.this[env].deployment_branch_policy[0].protected_branches
+    ])
+    error_message = "Every environment must deploy only through its custom rules, never protected branches."
+  }
+
+  assert {
+    condition = toset(keys(github_repository_environment_deployment_policy.this)) == toset([
+      "prod/branch/main",
+      "prod/tag/app@*",
+      "staging/branch/main",
+    ])
+    error_message = "Deployment rules must be generated from each environment's branches and tags."
+  }
+
+  assert {
+    condition     = github_repository_environment_deployment_policy.this["prod/tag/app@*"].tag_pattern == "app@*"
+    error_message = "Production must keep its app@* tag rule."
+  }
 }
 
 run "plans_a_declared_environment_that_doesnt_exist_yet" {
