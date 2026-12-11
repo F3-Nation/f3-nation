@@ -264,8 +264,8 @@ describe("Background reloads", () => {
           id: 7,
           name: "My draft",
           description: "New description",
-          orgType: "region",
-          orgId: 42,
+          orgType: undefined,
+          orgId: undefined,
         }),
         expect.anything(),
       ),
@@ -373,6 +373,41 @@ describe("Background reloads", () => {
     );
   });
 
+  it("leaves an untouched unset scope out of a name-only save", async () => {
+    mocks.isNationAdmin = true;
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "National Q",
+        orgType: null,
+        orgId: null,
+        orgName: null,
+        isActive: true,
+      },
+    });
+    mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "National Q",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Renamed Q" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          name: "Renamed Q",
+          orgType: undefined,
+          orgId: undefined,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it("takes a server move once an All-level edit is undone", async () => {
     const position = {
       id: 7,
@@ -433,7 +468,11 @@ describe("Background reloads", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 7, orgType: "area", orgId: 99 }),
+        expect.objectContaining({
+          id: 7,
+          orgType: undefined,
+          orgId: undefined,
+        }),
         expect.anything(),
       ),
     );
@@ -946,7 +985,11 @@ describe("All org levels", () => {
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
       await waitFor(() =>
         expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+          expect.objectContaining({
+            id: 7,
+            orgType: undefined,
+            orgId: undefined,
+          }),
           expect.anything(),
         ),
       );
@@ -991,7 +1034,11 @@ describe("All org levels", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+        expect.objectContaining({
+          id: 7,
+          orgType: undefined,
+          orgId: undefined,
+        }),
         expect.anything(),
       ),
     );
@@ -1068,7 +1115,11 @@ describe("All org levels", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+        expect.objectContaining({
+          id: 7,
+          orgType: undefined,
+          orgId: undefined,
+        }),
         expect.anything(),
       ),
     );

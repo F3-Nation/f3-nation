@@ -230,9 +230,19 @@ export default function AdminPositionsModal({
       return;
     }
 
+    // An untouched scope is left out, so a save can't undo another admin's move.
+    const scopeEdited =
+      !isEditing ||
+      form.getFieldState("orgType").isDirty ||
+      form.getFieldState("orgId").isDirty;
+
     setIsSubmitting(true);
     try {
-      await crupdatePosition.mutateAsync(values);
+      await crupdatePosition.mutateAsync(
+        scopeEdited
+          ? values
+          : { ...values, orgType: undefined, orgId: undefined },
+      );
     } catch (error) {
       console.error("crupdatePosition", { error });
     } finally {
