@@ -1,0 +1,36 @@
+variable "owner" {
+  description = "The account that owns the repository."
+  type        = string
+}
+
+variable "repository" {
+  description = "The repository whose environments this module manages."
+  type        = string
+}
+
+variable "users" {
+  description = "Reviewers by login => GitHub user ID; the API takes the ID."
+  type        = map(number)
+}
+
+variable "environments" {
+  description = "Environment name => its reviewers (logins in users), whether admins may bypass them, the branches and tags that may deploy, and its plain variables."
+  type = map(object({
+    reviewers         = list(string)
+    can_admins_bypass = bool
+    branches          = list(string)
+    tags              = list(string)
+    variables         = map(string)
+  }))
+
+  validation {
+    condition     = alltrue([for e in values(var.environments) : alltrue([for login in e.reviewers : contains(keys(var.users), login)])])
+    error_message = "Every reviewer must have an entry in users."
+  }
+}
+
+variable "unmanaged_environments" {
+  description = "Live environments this module leaves alone. Any other live environment not in environments fails untracked_environments."
+  type        = list(string)
+  default     = []
+}
