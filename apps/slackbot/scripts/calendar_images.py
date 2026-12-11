@@ -618,7 +618,8 @@ def generate_calendar_images(force: bool = False):
                     cleanup_updated = retry_calendar_message_deletions(slack_app_settings)
                     pending_deletions = []
                     if not slack_app_settings.get("q_image_pending_message_deletions"):
-                        pending_deletions.extend(slack_app_settings.pop("q_image_deferred_file_deletions", []) or [])
+                        pending_deletions.extend(slack_app_settings.get("q_image_deferred_file_deletions", []) or [])
+                    cleanup_updated = cleanup_updated or bool(pending_deletions)
                     generated_backing_files = []
                     region_name = region_org_record[0].name
                     print(f"Running for {region_name}")
@@ -938,7 +939,7 @@ def generate_calendar_images(force: bool = False):
                             cleanup_updated = True
                             if not slack_app_settings.get("q_image_pending_message_deletions"):
                                 pending_deletions.extend(
-                                    slack_app_settings.pop("q_image_deferred_file_deletions", []) or []
+                                    slack_app_settings.get("q_image_deferred_file_deletions", []) or []
                                 )
                             session.query(SlackSpace).filter(
                                 SlackSpace.team_id == slack_app_settings["team_id"]
@@ -962,7 +963,8 @@ def generate_calendar_images(force: bool = False):
                             results, columns=[column.key for column in query.statement.selected_columns]
                         )
                     # With no settings change, the original lock still protects retries.
-                    for old_file in pending_deletions:
+                    deleted_files = []
+                    for old_file in dict.fromkeys(pending_deletions):
                         if old_file in [cleanup_settings.get(f"calendar_image_{label}") for label in WEEK_LABELS]:
                             continue
                         stable_week = next(
@@ -981,12 +983,27 @@ def generate_calendar_images(force: bool = False):
                                 continue
                         try:
                             storage.delete(storage.CALENDAR_IMAGES, old_file)
+                            deleted_files.append(old_file)
                         except FileNotFoundError:
-                            pass
+                            deleted_files.append(old_file)
                         except Exception as e:
                             log_error_event(
                                 logger, "slack.calendar_images.old_image_delete_failed", e, region_id=region_id
                             )
+
+                    if set(deleted_files).intersection(cleanup_settings.get("q_image_deferred_file_deletions") or []):
+                        updated_cleanup = deepcopy(cleanup_settings)
+                        updated_cleanup["q_image_deferred_file_deletions"] = [
+                            filename
+                            for filename in (cleanup_settings.get("q_image_deferred_file_deletions") or [])
+                            if filename not in deleted_files
+                        ]
+                        if not updated_cleanup["q_image_deferred_file_deletions"]:
+                            updated_cleanup.pop("q_image_deferred_file_deletions")
+                        session.query(SlackSpace).filter(SlackSpace.team_id == slack_app_settings["team_id"]).update(
+                            {"settings": _calendar_settings_update(cleanup_settings, updated_cleanup)}
+                        )
+                        session.commit()
 
             except Exception as e:
                 session.rollback()

@@ -2133,3 +2133,32 @@ def test_failed_replacement_commit_does_not_delete_previous_message(calendar_gen
     assert settings == before
     client.chat_delete.assert_not_called()
     session.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [OSError("storage unavailable"), FileNotFoundError("already deleted")])
+def test_deferred_file_cleanup_survives_storage_failure(calendar_generation, monkeypatch, failure):
+    run, row, settings, session = calendar_generation
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [{"ok": True, "ts": "first-ts"}, {"ok": True, "ts": "second-ts"}]
+    client.chat_delete.return_value = {"ok": True}
+    monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+    monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+    deleted = MagicMock(side_effect=failure)
+    monkeypatch.setattr(calendar_images.storage, "delete", deleted)
+    settings.update(q_image_posting_enabled=True, q_image_repost_on_changes=True, q_image_posting_channel="C123")
+    now = datetime(2026, 9, 30, 10)
+    run([row("Before", now)], now)
+    old_image = settings["calendar_image_current"]
+    run([row("After", now)], now + timedelta(hours=1))
+    if isinstance(failure, FileNotFoundError):
+        assert not settings.get("q_image_deferred_file_deletions")
+    else:
+        assert old_image in settings["q_image_deferred_file_deletions"]
+    deleted.reset_mock(side_effect=True)
+    run([row("After", now)], now + timedelta(hours=2))
+    if isinstance(failure, FileNotFoundError):
+        deleted.assert_not_called()
+    else:
+        deleted.assert_called_once_with(calendar_images.storage.CALENDAR_IMAGES, old_image)
+    assert not settings.get("q_image_deferred_file_deletions")
+    assert client.chat_postMessage.call_count == 2
