@@ -2,7 +2,6 @@ import copy
 from logging import Logger
 
 from f3_data_models.models import SlackSpace
-from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 from sqlalchemy import cast, func
 from sqlalchemy.dialects.postgresql import JSONB
@@ -121,11 +120,9 @@ def handle_calendar_config_general(
     patch = {key: getattr(region_record, key) for key in setting_keys}
     if not region_record.q_image_repost_on_changes:
         patch["q_image_repost_pending"] = False
-    with calendar_settings_lock(region_record.org_id):
-        DbManager.update_records(
-            cls=SlackSpace,
-            filters=[SlackSpace.team_id == region_record.team_id],
-            fields={
+    with calendar_settings_lock(region_record.team_id) as session:
+        session.query(SlackSpace).filter(SlackSpace.team_id == region_record.team_id).update(
+            {
                 SlackSpace.settings: func.coalesce(SlackSpace.settings, cast({}, JSONB))
                 .op("||")(
                     func.jsonb_build_object(

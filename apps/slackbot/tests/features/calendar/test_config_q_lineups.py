@@ -28,9 +28,8 @@ def _save(values: dict, monkeypatch) -> dict:
     }
     for block_id, state_value in values.items():
         state[block_id] = {block_id: state_value}
-    monkeypatch.setattr(config, "calendar_settings_lock", lambda _: nullcontext())
     database = MagicMock()
-    monkeypatch.setattr(config, "DbManager", database)
+    monkeypatch.setattr(config, "calendar_settings_lock", lambda _: nullcontext(database))
 
     config.handle_calendar_config_general(
         {"view": {"blocks": [], "state": {"values": state}}},
@@ -40,7 +39,9 @@ def _save(values: dict, monkeypatch) -> dict:
         SlackSettings(team_id="T1", org_id=1),
     )
 
-    return database.update_records.call_args.kwargs["fields"][config.SlackSpace.settings].right.clause.value
+    return database.query.return_value.filter.return_value.update.call_args.args[0][
+        config.SlackSpace.settings
+    ].right.clause.value
 
 
 def test_saving_the_form_stores_open_slots_only_and_two_weeks(monkeypatch):
@@ -130,7 +131,14 @@ isolated_postgres = postgres_fixture.isolated_postgres
 
 @pytest.fixture
 def postgres_schema():
-    return lambda engine: config.SlackSpace.__table__.create(engine)
+    def create(engine):
+        from f3_data_models.models import Org, Org_x_SlackSpace
+
+        config.SlackSpace.__table__.create(engine)
+        Org.__table__.create(engine)
+        Org_x_SlackSpace.__table__.create(engine)
+
+    return create
 
 
 @postgres_fixture.requires_postgres
@@ -275,8 +283,6 @@ def test_operator_recovery_previews_and_applies_exact_attempt(isolated_postgres,
 
     from scripts import calendar_delivery_recovery
 
-    Org.__table__.create(isolated_postgres)
-    Org_x_SlackSpace.__table__.create(isolated_postgres)
     attempt = {
         "id": "attempt-1",
         "channel": "C1",
@@ -467,21 +473,28 @@ def test_changed_delivery_settings_abort_unsent_claim(isolated_postgres, change,
 
 
 @postgres_fixture.requires_postgres
-def test_calendar_settings_save_waits_for_delivery_lock(isolated_postgres):
+@pytest.mark.parametrize("held_region", [7, 8])
+def test_calendar_settings_save_waits_for_delivery_lock(isolated_postgres, held_region):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace
     from sqlalchemy import event
 
     from utilities.database.settings import calendar_region_lock_key
 
     with Session(isolated_postgres) as setup:
-        setup.add(config.SlackSpace(team_id="T1", settings={"q_image_posting_channel": "C_OLD", "unrelated": "keep"}))
+        space = config.SlackSpace(team_id="T1", settings={"q_image_posting_channel": "C_OLD", "unrelated": "keep"})
+        org = Org(id=7, name="Synthetic region", org_type=Org_Type.region, is_active=True)
+        other = Org(id=8, name="Other synthetic region", org_type=Org_Type.region, is_active=True)
+        setup.add_all([space, org, other])
+        setup.flush()
+        setup.add_all([Org_x_SlackSpace(org_id=value, slack_space_id=space.id) for value in [7, 8]])
         setup.commit()
     attempting_lock = Event()
 
     def before_execute(conn, cursor, statement, parameters, context, executemany):
-        if "pg_advisory_xact_lock" in statement:
+        if "pg_advisory_xact_lock" in statement and calendar_region_lock_key(held_region) in parameters.values():
             attempting_lock.set()
 
     body = {
@@ -500,7 +513,7 @@ def test_calendar_settings_save_waits_for_delivery_lock(isolated_postgres):
         }
     }
     with Session(isolated_postgres) as delivery:
-        delivery.execute(select(func.pg_advisory_xact_lock(calendar_region_lock_key(7))))
+        delivery.execute(select(func.pg_advisory_xact_lock(calendar_region_lock_key(held_region))))
         event.listen(isolated_postgres, "before_cursor_execute", before_execute)
         try:
             with ThreadPoolExecutor(max_workers=1) as executor:
@@ -510,7 +523,7 @@ def test_calendar_settings_save_waits_for_delivery_lock(isolated_postgres):
                     MagicMock(),
                     MagicMock(),
                     {},
-                    SlackSettings(team_id="T1", org_id=7),
+                    SlackSettings(team_id="T1", org_id=999),
                 )
                 try:
                     assert attempting_lock.wait(5)
@@ -529,3 +542,44 @@ def test_calendar_settings_save_waits_for_delivery_lock(isolated_postgres):
         current = observer.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
         assert current["q_image_posting_channel"] == "C_NEW"
         assert current["unrelated"] == "keep"
+
+
+@postgres_fixture.requires_postgres
+def test_calendar_settings_save_uses_one_pool_connection(isolated_postgres, monkeypatch):
+    from f3_data_models import utils as model_utils
+    from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    with Session(isolated_postgres) as setup:
+        space = config.SlackSpace(team_id="T1", settings={"unrelated": "keep"})
+        org = Org(name="Synthetic pool region", org_type=Org_Type.region, is_active=True)
+        setup.add_all([space, org])
+        setup.flush()
+        setup.add(Org_x_SlackSpace(org_id=org.id, slack_space_id=space.id))
+        setup.commit()
+    engine = create_engine(isolated_postgres.url, pool_size=1, max_overflow=0, pool_timeout=0.2)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(model_utils, "get_session", lambda backend=None: factory())
+    try:
+        body = {
+            "view": {
+                "blocks": [],
+                "state": {
+                    "values": {
+                        config.CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE: {
+                            config.CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE: _radio("yes")
+                        }
+                    }
+                },
+            }
+        }
+        config.handle_calendar_config_general(
+            body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T1", org_id=99)
+        )
+        with Session(engine) as observer:
+            saved = observer.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
+            assert saved["q_image_repost_on_changes"] is True
+            assert saved["unrelated"] == "keep"
+    finally:
+        engine.dispose()
