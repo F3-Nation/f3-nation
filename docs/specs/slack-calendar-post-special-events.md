@@ -183,10 +183,12 @@ calendar posting through mocked Slack transport, including hourly boundaries,
 unchanged refreshes, failed replacements and deferred message/image cleanup.
 
 A replacement attempt is saved before sending and carries an opaque identifier
-in Slack message metadata. An unresolved attempt is reconciled against channel
-history before rendering more files or sending another replacement. If its
-acceptance cannot be established, delivery remains paused and the job logs the
-failure rather than risking another post. Recovered ownership is committed
+in Slack message metadata. While reposting is enabled, an unresolved attempt is
+reconciled against channel history before rendering more files or sending another replacement. If its
+acceptance cannot be established, replacement delivery remains paused and the
+job logs the failure rather than risking another post. Opting out resumes
+rendering and in-place updates to the last confirmed message while preserving
+the uncertain attempt and its referenced files. Recovered ownership is committed
 before predecessor cleanup. Recovery uses the bot's existing channel-history
 access; inaccessible history requires operator investigation.
 
@@ -203,3 +205,31 @@ old channel does not indefinitely retain unrelated newer images. Legacy cleanup
 entries without image references retain files conservatively. A message deletion
 is attempted at most once per refresh, and storage deletion retries remain
 independent of Slack deletion retries.
+
+Replacement sends disable the SDK's automatic transport retries so an ambiguous
+disconnect reaches delivery reconciliation without replaying the write. Only
+known no-write errors clear the attempt; server errors and unknown outcomes
+retain recovery state and files. An intent claim checks the current preference,
+posting enablement, destination, and previous message identity atomically.
+Ordinary opted-in refreshes compare visible Slack blocks even when no image
+requires rendering; identical content needs no Slack write.
+
+### Operator delivery recovery
+
+The [delivery recovery command](../../apps/slackbot/scripts/calendar_delivery_recovery.py)
+previews changes by default. Run it from the Slackbot directory using the
+repository's documented environment setup and the intended authorized database:
+
+```sh
+uv run python scripts/calendar_delivery_recovery.py inspect --team TEAM_ID
+uv run python scripts/calendar_delivery_recovery.py adopt --team TEAM_ID --attempt ATTEMPT_ID --message-ts MESSAGE_TS
+uv run python scripts/calendar_delivery_recovery.py clear --team TEAM_ID --attempt ATTEMPT_ID --confirm-unsent
+```
+
+Append `--apply` to an adopt or clear command only after inspecting its preview.
+Adoption verifies the message's channel, timestamp, and delivery metadata.
+Clearing requires independent confirmation that the attempt was not sent;
+empty history alone does not establish rejection. Mutations acquire the same
+region advisory lock as refreshes, require the exact current attempt ID, and
+refuse to overwrite concurrently changed settings. Clearing retains the last
+confirmed message and queues the unused attempt images for safe cleanup.

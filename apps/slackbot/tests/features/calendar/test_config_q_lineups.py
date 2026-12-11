@@ -229,3 +229,143 @@ def test_disable_cancels_pending_even_with_an_older_refresh(isolated_postgres):
         saved = session.scalar(select(config.SlackSpace).where(config.SlackSpace.team_id == "T1")).settings
         assert saved["q_image_repost_on_changes"] is False
         assert saved["q_image_repost_pending"] is False
+
+
+@postgres_fixture.requires_postgres
+@pytest.mark.parametrize("enabled", [False, True])
+def test_delivery_claim_obeys_current_preference(isolated_postgres, monkeypatch, enabled):
+    from scripts import calendar_images
+
+    saved = {
+        "team_id": "T1",
+        "q_image_repost_on_changes": enabled,
+        "q_image_posting_enabled": True,
+        "q_image_posting_channel": "C1",
+        "q_image_posted_channel": "C1",
+        "q_image_posting_ts": "old-ts",
+    }
+    with Session(isolated_postgres) as session:
+        session.add(config.SlackSpace(team_id="T1", settings=saved))
+        session.commit()
+        stale = {**saved, "q_image_repost_on_changes": True}
+        client = MagicMock()
+        client.chat_postMessage.return_value = {"ok": True, "ts": "new-ts"}
+        client.chat_update.return_value = {"ok": True}
+        monkeypatch.setattr(calendar_images, "slack_client_for_team", lambda *_: client)
+        monkeypatch.setattr(calendar_images, "create_special_events_blocks", lambda *_: [])
+        calendar_images.post_calendar_to_slack(stale, 1, False, session)
+        if enabled:
+            client.chat_postMessage.assert_called_once()
+            client.chat_update.assert_not_called()
+        else:
+            client.chat_postMessage.assert_not_called()
+            client.chat_update.assert_called_once()
+            assert client.chat_update.call_args.kwargs["ts"] == "old-ts"
+            assert stale["q_image_repost_on_changes"] is False
+
+
+@postgres_fixture.requires_postgres
+@pytest.mark.parametrize("action", ["clear", "adopt"])
+def test_operator_recovery_previews_and_applies_exact_attempt(isolated_postgres, monkeypatch, capsys, action):
+    import json
+
+    from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace
+
+    from scripts import calendar_delivery_recovery
+
+    Org.__table__.create(isolated_postgres)
+    Org_x_SlackSpace.__table__.create(isolated_postgres)
+    attempt = {
+        "id": "attempt-1",
+        "channel": "C1",
+        "previous_ts": "old-ts",
+        "previous_channel": "C1",
+        "previous_images": ["old.png"],
+        "images": {"calendar_image_current": "new.png"},
+        "content_hash": "content",
+        "oldest": "1",
+    }
+    saved = {
+        "team_id": "T1",
+        "q_image_delivery_attempt": attempt,
+        "q_image_posting_ts": "old-ts",
+        "q_image_repost_on_changes": True,
+    }
+    with Session(isolated_postgres) as session:
+        space = config.SlackSpace(team_id="T1", settings=saved)
+        org = Org(name="Synthetic region", org_type=Org_Type.region, is_active=True)
+        session.add_all([space, org, config.SlackSpace(team_id="T2", settings={"unrelated": "keep"})])
+        session.flush()
+        session.add(Org_x_SlackSpace(org_id=org.id, slack_space_id=space.id))
+        session.commit()
+    monkeypatch.setattr(calendar_delivery_recovery, "get_session", lambda: Session(isolated_postgres))
+    client = MagicMock()
+    client.conversations_history.return_value = {
+        "ok": True,
+        "messages": [
+            {
+                "ts": "accepted-ts",
+                "metadata": {"event_type": "f3_calendar_replacement", "event_payload": {"delivery_id": "attempt-1"}},
+            }
+        ],
+    }
+    monkeypatch.setattr(calendar_delivery_recovery, "slack_client_for_team", lambda *_: client)
+    args = [action, "--team", "T1", "--attempt", "attempt-1"]
+    args += ["--confirm-unsent"] if action == "clear" else ["--message-ts", "accepted-ts"]
+    wrong = ["stale-id" if value == "attempt-1" else value for value in args]
+    assert calendar_delivery_recovery.main(wrong + ["--apply"]) == 1
+    if action == "clear":
+        assert (
+            calendar_delivery_recovery.main([value for value in args if value != "--confirm-unsent"] + ["--apply"]) == 1
+        )
+    else:
+        message = client.conversations_history.return_value["messages"][0]
+        message["metadata"]["event_payload"]["delivery_id"] = "wrong-attempt"
+        assert calendar_delivery_recovery.main(args + ["--apply"]) == 1
+        message["metadata"]["event_payload"]["delivery_id"] = "attempt-1"
+    assert calendar_delivery_recovery.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["applied"] is False
+    with Session(isolated_postgres) as session:
+        assert session.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1")) == saved
+    assert calendar_delivery_recovery.main(args + ["--apply"]) == 0
+    with Session(isolated_postgres) as session:
+        result = session.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T1"))
+        assert session.scalar(select(config.SlackSpace.settings).where(config.SlackSpace.team_id == "T2")) == {
+            "unrelated": "keep"
+        }
+        assert result["q_image_delivery_attempt"] is None
+        if action == "adopt":
+            assert result["q_image_posting_ts"] == "accepted-ts"
+            assert result["q_image_pending_message_deletions"][0]["ts"] == "old-ts"
+        else:
+            assert result["q_image_posting_ts"] == "old-ts"
+            assert "new.png" in result["q_image_deferred_file_deletions"]
+    assert calendar_delivery_recovery.main(args + ["--apply"]) == 1
+
+
+@postgres_fixture.requires_postgres
+def test_claim_is_refused_if_operator_clears_it_after_commit(isolated_postgres):
+    from sqlalchemy import event
+
+    from scripts.calendar_images import _save_delivery_attempt
+
+    saved = {
+        "team_id": "T1",
+        "q_image_repost_on_changes": True,
+        "q_image_posting_enabled": True,
+        "q_image_posting_channel": "C1",
+        "q_image_posting_ts": "old",
+    }
+    with Session(isolated_postgres) as session:
+        session.add(config.SlackSpace(team_id="T1", settings=saved))
+        session.commit()
+
+        def clear_committed_attempt(_):
+            with Session(isolated_postgres) as operator:
+                operator.query(config.SlackSpace).filter(config.SlackSpace.team_id == "T1").update(
+                    {"settings": {**saved, "q_image_delivery_attempt": None}}
+                )
+                operator.commit()
+
+        event.listen(session, "after_commit", clear_committed_attempt, once=True)
+        assert _save_delivery_attempt(saved, {"id": "claimed-id", "channel": "C1"}, session, None) is False
