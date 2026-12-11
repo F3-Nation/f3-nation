@@ -63,6 +63,9 @@ name.
 - The map identifies a position by a fixed id that the nation's seed gives it
   in every environment, never by its name. Names can be edited, and any org
   can define a position of its own with the same name as a nation one.
+- The map also fixes the org type each mapped position grants permissions on.
+  Authorization never reads the position's editable org type, so editing a
+  position's definition cannot change what holding it grants.
 - Giving or taking away permissions, by granting or removing a role or by
   assigning or removing a position that grants permissions, requires
   `security.manage` on the org, checked against a person: the signed-in
@@ -72,6 +75,11 @@ name.
   key, delegated or not. This narrows
   [ADR 0006](0006-first-party-app-acts-for-a-user.md)'s rule that a call with
   no acting user is authorized by the key's own role grants.
+- The rule covers every call that removes another person's roles or
+  permission-granting positions, including one that does so as part of a
+  larger change, such as deleting an account.
+- A person may always remove their own role or position without
+  `security.manage`: doing so takes away only their own permissions.
 
 Access that follows from a person's place on one event instance, such as
 being its Q or a Co-Q, is not a position and is not in the map. The endpoints
@@ -139,4 +147,6 @@ rules allows it.
   permissions.
 - **One more query per call** for a person: their position assignments.
 - **The fixed position ids are a coupling** between the seed migration and the
-  code map. Changing either means changing both.
+  code map. Changing either means changing both. The same holds for a mapped
+  position's org type: the map's value is what grants permissions, so the
+  seeded row should match it.
