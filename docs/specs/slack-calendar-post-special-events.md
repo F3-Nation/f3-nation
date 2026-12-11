@@ -151,3 +151,33 @@ calendar job failure is printed and the job continues with the next region. A
 failed post raises before the job saves the refreshed image references and
 posting timestamp, and that region's transaction is rolled back. External image
 writes are not rolled back by that database transaction.
+
+## Calendar image reposting
+
+General Calendar Settings exposes **Repost Calendar Image on Changes** directly
+below **Post Calendar Image**, followed by **Calendar Image Channel**. Reposting
+is opt-in and defaults to **No** for both existing and new workspaces. The
+channel picker remains enabled and optional. The setting uses the existing
+settings-menu access rules and is saved for the current workspace only.
+
+The setting's help text is: “Only applies when Post Calendar Image is set to Yes.
+Setting this to Yes creates a new post with the updated image, at most once an
+hour. Setting this to No updates the image in the original post.”
+
+With reposting disabled, normal refreshes update the existing message; initial
+posting, the first Sunday run and failed-update replacement keep their existing
+behavior. With reposting enabled, changed calendar content creates a replacement
+message no more than once per hour. The previous message is deleted only after
+Slack accepts the replacement. Unchanged content does not trigger another post,
+even when images are force-rendered with a different timestamp footer. Changes
+inside the hourly window update the existing message and remain pending for a
+repost on the next eligible refresh.
+
+A failed replacement leaves the previous message intact. A failed deletion is
+logged and retried on later calendar refreshes without reposting unchanged
+content. Images referenced by messages awaiting deletion are retained until the
+messages are deleted. An already-missing message counts as successfully deleted.
+
+Regression tests exercise saved preferences through raw modal submissions and
+calendar posting through mocked Slack transport, including hourly boundaries,
+unchanged refreshes, failed replacements and deferred message/image cleanup.

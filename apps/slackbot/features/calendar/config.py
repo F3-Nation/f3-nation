@@ -4,6 +4,8 @@ from logging import Logger
 from f3_data_models.models import SlackSpace
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
+from sqlalchemy import cast, func
+from sqlalchemy.dialects.postgresql import JSONB
 
 from features.calendar import event_instance, event_tag, event_type
 from utilities.constants import EVENT_TAG_COLORS
@@ -11,6 +13,7 @@ from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_convert, safe_get
 from utilities.slack import actions, orm
 
+CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE = "calendar_config_repost_calendar_image"
 CALENDAR_CONFIG_POST_CALENDAR_IMAGE = "calendar_config_post_calendar_image"
 CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL = "calendar_config_calendar_image_channel"
 CALENDAR_CONFIG_Q_LINEUP_METHOD = "calendar_config_q_lineup_method"
@@ -55,6 +58,7 @@ def build_calendar_general_config_form(
             CALENDAR_CONFIG_Q_LINEUP_METHOD: region_record.send_q_lineups_method or "yes_per_ao",
             CALENDAR_CONFIG_Q_LINEUP_CHANNEL: region_record.send_q_lineups_channel,
             CALENDAR_CONFIG_POST_CALENDAR_IMAGE: "yes" if region_record.q_image_posting_enabled else "no",
+            CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE: "yes" if region_record.q_image_repost_on_changes else "no",
             CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL: region_record.q_image_posting_channel,
             CALENDAR_CONFIG_Q_LINEUP_DAY: safe_convert(region_record.send_q_lineups_day, str) or "6",
             CALENDAR_CONFIG_Q_LINEUP_TIME: q_lineups_time,
@@ -83,6 +87,7 @@ def handle_calendar_config_general(
     region_record.send_q_lineups_method = safe_get(values, CALENDAR_CONFIG_Q_LINEUP_METHOD)
     region_record.send_q_lineups_channel = safe_get(values, CALENDAR_CONFIG_Q_LINEUP_CHANNEL)
     region_record.q_image_posting_enabled = safe_get(values, CALENDAR_CONFIG_POST_CALENDAR_IMAGE) == "yes"
+    region_record.q_image_repost_on_changes = safe_get(values, CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE) == "yes"
     region_record.q_image_posting_channel = safe_get(values, CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL)
     region_record.open_event_color = safe_get(values, CALENDAR_CONFIG_OPEN_EVENT_COLOR)
     region_record.send_q_lineups_day = safe_convert(safe_get(values, CALENDAR_CONFIG_Q_LINEUP_DAY), int)
@@ -96,10 +101,39 @@ def handle_calendar_config_general(
         safe_get(values, CALENDAR_CONFIG_SPECIAL_DAYS_OUT), int
     )
     region_record.calendar_weeks_shown = safe_convert(safe_get(values, CALENDAR_CONFIG_WEEKS_SHOWN), int)
+    setting_keys = (
+        "calendar_group_by_option",
+        "send_q_lineups",
+        "send_q_lineups_method",
+        "send_q_lineups_channel",
+        "q_image_posting_enabled",
+        "q_image_repost_on_changes",
+        "q_image_posting_channel",
+        "open_event_color",
+        "send_q_lineups_day",
+        "send_q_lineups_hour_cst",
+        "send_q_lineups_unfilled_only",
+        "send_q_lineups_weeks",
+        "calendar_config_special_days_out",
+        "calendar_weeks_shown",
+    )
+    patch = {key: getattr(region_record, key) for key in setting_keys}
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: func.coalesce(SlackSpace.settings, cast({}, JSONB))
+            .op("||")(
+                func.jsonb_build_object(
+                    "q_image_posted_channel",
+                    func.coalesce(
+                        SlackSpace.settings["q_image_posted_channel"].astext,
+                        SlackSpace.settings["q_image_posting_channel"].astext,
+                    ),
+                )
+            )
+            .op("||")(cast(patch, JSONB))
+        },
     )
 
 
@@ -194,6 +228,20 @@ CALENDAR_CONFIG_GENERAL_FORM = orm.BlockView(
                 initial_value="no",
             ),
             optional=False,
+        ),
+        orm.InputBlock(
+            label="Repost Calendar Image on Changes",
+            action=CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE,
+            element=orm.RadioButtonsElement(
+                options=orm.as_selector_options(names=["Yes", "No (default)"], values=["yes", "no"]),
+                initial_value="no",
+            ),
+            optional=False,
+            hint=(
+                "Only applies when Post Calendar Image is set to Yes. "
+                "Setting this to Yes creates a new post with the updated image, at most once an hour. "
+                "Setting this to No updates the image in the original post."
+            ),
         ),
         orm.InputBlock(
             label="Calendar Image Channel",

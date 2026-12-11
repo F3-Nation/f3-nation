@@ -2,7 +2,12 @@
 
 from unittest.mock import MagicMock
 
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from features.calendar import config
+from tests import postgres_fixture
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
 
@@ -33,7 +38,7 @@ def _save(values: dict, monkeypatch) -> dict:
         SlackSettings(team_id="T1", org_id=1),
     )
 
-    return database.update_records.call_args.kwargs["fields"][config.SlackSpace.settings]
+    return database.update_records.call_args.kwargs["fields"][config.SlackSpace.settings].right.clause.value
 
 
 def test_saving_the_form_stores_open_slots_only_and_two_weeks(monkeypatch):
@@ -85,3 +90,80 @@ def test_reopening_the_form_keeps_a_midnight_lineup_time(monkeypatch):
     (form,) = posted
     initial = {block.action: block.element.initial_value for block in form.blocks if getattr(block, "element", None)}
     assert initial[config.CALENDAR_CONFIG_Q_LINEUP_TIME] == "00:00"
+
+
+def test_saving_calendar_reposting_enabled(monkeypatch):
+    saved = _save({"calendar_config_repost_calendar_image": _radio("yes")}, monkeypatch)
+    assert saved["q_image_repost_on_changes"] is True
+
+
+def test_calendar_reposting_defaults_off_and_can_be_disabled(monkeypatch):
+    assert SlackSettings(team_id="T1").q_image_repost_on_changes is False
+    assert (
+        _save({"calendar_config_repost_calendar_image": _radio("no")}, monkeypatch)["q_image_repost_on_changes"]
+        is False
+    )
+
+
+def test_repost_option_precedes_channel_and_shows_saved_preference(monkeypatch):
+    posted = []
+    monkeypatch.setattr(config.orm.BlockView, "post_modal", lambda self, **_kwargs: posted.append(self))
+    config.build_calendar_general_config_form(
+        {"trigger_id": "x"},
+        MagicMock(),
+        MagicMock(),
+        {},
+        SlackSettings(team_id="T1", org_id=1, q_image_repost_on_changes=True),
+    )
+    (form,) = posted
+    inputs = [b for b in form.blocks if getattr(b, "element", None)]
+    i = next(i for i, b in enumerate(inputs) if b.action == config.CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE)
+    assert inputs[i].element.initial_value == "yes"
+    assert inputs[i + 1].action == config.CALENDAR_CONFIG_CALENDAR_IMAGE_CHANNEL
+    assert inputs[i + 1].optional is True
+
+
+isolated_postgres = postgres_fixture.isolated_postgres
+
+
+@pytest.fixture
+def postgres_schema():
+    return lambda engine: config.SlackSpace.__table__.create(engine)
+
+
+@postgres_fixture.requires_postgres
+def test_save_preserves_job_metadata_and_other_workspaces_in_postgres(isolated_postgres):
+    with Session(isolated_postgres) as session:
+        session.add_all(
+            [
+                config.SlackSpace(
+                    team_id="T1",
+                    settings={
+                        "q_image_posting_ts": "current-ts",
+                        "q_image_posting_channel": "C_OLD",
+                        "q_image_posted_channel": None,
+                        "unrelated": "keep",
+                    },
+                ),
+                config.SlackSpace(team_id="T2", settings={"q_image_repost_on_changes": False}),
+            ]
+        )
+        session.commit()
+    state = {
+        config.CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE: {config.CALENDAR_CONFIG_REPOST_CALENDAR_IMAGE: _radio("yes")}
+    }
+    config.handle_calendar_config_general(
+        {"view": {"blocks": [], "state": {"values": state}}},
+        MagicMock(),
+        MagicMock(),
+        {},
+        SlackSettings(team_id="T1", org_id=1, q_image_posting_ts="stale-ts"),
+    )
+    with Session(isolated_postgres) as session:
+        first = session.scalar(select(config.SlackSpace).where(config.SlackSpace.team_id == "T1"))
+        second = session.scalar(select(config.SlackSpace).where(config.SlackSpace.team_id == "T2"))
+        assert first.settings["q_image_repost_on_changes"] is True
+        assert first.settings["q_image_posting_ts"] == "current-ts"
+        assert first.settings["q_image_posted_channel"] == "C_OLD"
+        assert first.settings["unrelated"] == "keep"
+        assert second.settings == {"q_image_repost_on_changes": False}
