@@ -11,6 +11,7 @@ from scripts.calendar_images import generate_calendar_images
 from scripts.q_lineups import send_lineups
 from scripts.update_slack_users import update_slack_users
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     MapUpdateData,
@@ -203,7 +204,7 @@ def handle_make_org(
         DbManager.update_records(
             cls=SlackSpace,
             filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: region_record.__dict__},
+            fields={SlackSpace.settings: settings_patch(region_record, ["org_id"])},
         )
     # Make the current user an admin of the new org
     slack_user_id = safe_get(body, "user", "id")

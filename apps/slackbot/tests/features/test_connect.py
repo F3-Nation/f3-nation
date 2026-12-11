@@ -186,6 +186,8 @@ def test_approve_uses_requester_workspace_client_without_admin_context(monkeypat
 
     client_factory.assert_called_once_with("TREQUESTER")
     assert get_user.call_args.args[2] is client_factory.return_value
+    patch = connect.DbManager.update_records.call_args.kwargs["fields"][connect.SlackSpace.settings]
+    assert patch.right.clause.value == {"migration_date": "2026-10-23", "org_id": 7}
     assert client_factory.return_value.chat_postMessage.call_args.kwargs["channel"] == "U_REQUESTER"
 
 

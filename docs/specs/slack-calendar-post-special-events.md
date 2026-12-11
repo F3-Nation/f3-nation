@@ -154,3 +154,85 @@ calendar job failure is printed and the job continues with the next region. A
 failed post raises before the job saves the refreshed image references and
 posting timestamp, and that region's transaction is rolled back. External image
 writes are not rolled back by that database transaction.
+
+## Calendar image reposting
+
+General Calendar Settings exposes **Repost Calendar Image on Changes** directly
+below **Post Calendar Image**, followed by **Calendar Image Channel**. Reposting
+is opt-in and defaults to **No** for both existing and new workspaces. The
+channel picker remains enabled and optional. The setting uses the existing
+settings-menu access rules and is saved for the current workspace only.
+
+The setting's help text is: “Only applies when Post Calendar Image is set to Yes.
+Setting this to Yes creates a new post with the updated image, at most once an
+hour. Setting this to No updates the image in the original post.”
+
+With reposting disabled, normal refreshes update the existing message; initial
+posting, the first Sunday run and failed-update replacement keep their existing
+behavior. With reposting enabled, changed calendar content creates a replacement
+message no more than once per hour. The previous message is deleted only after
+Slack accepts the replacement. Unchanged content does not trigger another post,
+even when images are force-rendered with a different timestamp footer. Changes
+inside the hourly window update the existing message and remain pending for a
+repost on the next eligible refresh.
+
+A failed replacement leaves the previous message intact. A failed deletion is
+logged and retried on later calendar refreshes without reposting unchanged
+content. Images referenced by messages awaiting deletion are retained until the
+messages are deleted. An already-missing message counts as successfully deleted.
+
+Regression tests exercise saved preferences through raw modal submissions and
+calendar posting through mocked Slack transport, including hourly boundaries,
+unchanged refreshes, failed replacements and deferred message/image cleanup.
+
+A replacement attempt is saved before sending and carries an opaque identifier
+in Slack message metadata. While reposting is enabled, an unresolved attempt is
+reconciled against channel history before rendering more files or sending another replacement. If its
+acceptance cannot be established, replacement delivery remains paused and the
+job logs the failure rather than risking another post. Opting out resumes
+rendering and in-place updates to the last confirmed message while preserving
+the uncertain attempt and its referenced files. Recovered ownership is committed
+before predecessor cleanup. Recovery uses the bot's existing channel-history
+access; inaccessible history requires operator investigation.
+
+Channel changes schedule replacement independently of visible content changes.
+During cooldown, updates target the channel containing the tracked message. A
+confirmed missing message queues recovery for the next eligible refresh.
+Disabling reposting cancels pending work, including work from a concurrent older
+refresh. The hourly gate uses elapsed time without an early-post tolerance.
+
+The delivery signature represents the rendered table and styling without the
+generation footer, plus visible message blocks; unused render inputs do not
+trigger reposts. Each predecessor records its referenced images so an inaccessible
+old channel does not indefinitely retain unrelated newer images. Legacy cleanup
+entries without image references retain files conservatively. A message deletion
+is attempted at most once per refresh, and storage deletion retries remain
+independent of Slack deletion retries.
+
+Replacement sends disable the SDK's automatic transport retries so an ambiguous
+disconnect reaches delivery reconciliation without replaying the write. Only
+known no-write errors clear the attempt; server errors and unknown outcomes
+retain recovery state and files. An intent claim checks the current preference,
+posting enablement, destination, and previous message identity atomically.
+Ordinary opted-in refreshes compare visible Slack blocks even when no image
+requires rendering; identical content needs no Slack write.
+
+### Operator delivery recovery
+
+The [delivery recovery command](../../apps/slackbot/scripts/calendar_delivery_recovery.py)
+previews changes by default. Run it from the Slackbot directory using the
+repository's documented environment setup and the intended authorized database:
+
+```sh
+uv run python scripts/calendar_delivery_recovery.py inspect --team TEAM_ID
+uv run python scripts/calendar_delivery_recovery.py adopt --team TEAM_ID --attempt ATTEMPT_ID --message-ts MESSAGE_TS
+uv run python scripts/calendar_delivery_recovery.py clear --team TEAM_ID --attempt ATTEMPT_ID --confirm-unsent
+```
+
+Append `--apply` to an adopt or clear command only after inspecting its preview.
+Adoption verifies the message's channel, timestamp, and delivery metadata.
+Clearing requires independent confirmation that the attempt was not sent;
+empty history alone does not establish rejection. Mutations acquire the same
+region advisory lock as refreshes, require the exact current attempt ID, and
+refuse to overwrite concurrently changed settings. Clearing retains the last
+confirmed message and queues the unused attempt images for safe cleanup.
