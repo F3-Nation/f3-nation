@@ -516,6 +516,84 @@ describe("AdminLocationsModal", () => {
     );
   });
 
+  it.each([
+    {
+      typedBack: "Latitude",
+      draggedValue: "36.5",
+      other: "Longitude",
+      otherValue: "-82",
+    },
+    {
+      typedBack: "Longitude",
+      draggedValue: "-81.25",
+      other: "Latitude",
+      otherValue: "37",
+    },
+  ] as const)(
+    "keeps a $typedBack typed back to the dragged value when $other is edited and the location refetches",
+    async ({ typedBack, draggedValue, other, otherValue }) => {
+      mocks.byId.mockResolvedValue({
+        location: {
+          id: 9,
+          locationName: "The Park",
+          email: "first@example.com",
+          regionId: 5,
+          latitude: 35,
+          longitude: -80,
+          addressCountry: "US",
+          isActive: true,
+        },
+      });
+      mount(9);
+      const input = (axis: "Latitude" | "Longitude") =>
+        screen.getByPlaceholderText<HTMLInputElement>(axis);
+      await waitFor(() => expect(input("Latitude").value).toBe("35"));
+
+      const [marker] = screen.getAllByRole("button", { name: "Drag marker" });
+      if (!marker) throw new Error("map stand-in not rendered");
+      fireEvent.click(marker);
+
+      // Typing the dragged value back still makes it the admin's own edit.
+      fireEvent.change(input(typedBack), { target: { value: "1" } });
+      fireEvent.change(input(typedBack), { target: { value: draggedValue } });
+      fireEvent.change(input(other), { target: { value: otherValue } });
+
+      mocks.byId.mockResolvedValue({
+        location: {
+          id: 9,
+          locationName: "The Park",
+          email: "second@example.com",
+          regionId: 5,
+          latitude: 40,
+          longitude: -70,
+          addressCountry: "US",
+          isActive: true,
+        },
+      });
+      await act(async () => {
+        await clients[0]?.refetchQueries();
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByPlaceholderText<HTMLInputElement>("Email").value,
+        ).toBe("second@example.com"),
+      );
+      expect(input(typedBack).value).toBe(draggedValue);
+      expect(input(other).value).toBe(otherValue);
+
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() =>
+        expect(mocks.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            latitude: Number(input("Latitude").value),
+            longitude: Number(input("Longitude").value),
+          }),
+          expect.anything(),
+        ),
+      );
+    },
+  );
+
   describe("Last Annual Review", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");

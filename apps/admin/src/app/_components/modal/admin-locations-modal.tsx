@@ -108,11 +108,13 @@ export default function AdminLocationsModal({
   const formLongitude = form.watch("longitude");
 
   // A dragged pin is one edit: lat and lng stay together across refetches, even
-  // when the drag only changed one of them.
+  // when the drag only changed one of them. The drag owns both axes until the
+  // admin types into one; that axis is then set to null and left to the form's
+  // own dirty tracking, whatever value it holds.
   const draggedPin = useRef<{
     locationId: number | undefined;
-    latitude: string;
-    longitude: string;
+    latitude: string | null;
+    longitude: string | null;
   } | null>(null);
   const moveMarker = (center: { lat: number; lng: number }) => {
     const latitude = center.lat.toString();
@@ -121,31 +123,33 @@ export default function AdminLocationsModal({
     form.setValue("latitude", latitude, { shouldDirty: true });
     form.setValue("longitude", longitude, { shouldDirty: true });
   };
+  const typeCoordinate = (axis: "latitude" | "longitude") => {
+    if (draggedPin.current) draggedPin.current[axis] = null;
+  };
 
   // A background refetch hands back a new `location`; keep fields the admin
   // has edited and refresh only the untouched ones.
   useEffect(() => {
-    // Honor the pin only while the inputs still show it; once the admin types
-    // over a coordinate, that edit wins and clean fields refresh as usual.
+    // Honor the pin only while the drag still owns both axes; once the admin
+    // types into a coordinate, that edit wins and clean fields refresh as usual.
     const dragged = draggedPin.current;
-    const pin =
-      dragged &&
-      dragged.locationId === location?.id &&
-      dragged.latitude === form.getValues("latitude") &&
-      dragged.longitude === form.getValues("longitude")
-        ? dragged
-        : null;
-    if (dragged && !pin) {
-      // The admin typed over the pin, so drop the drag as a whole: an axis
-      // still showing the dragged value goes back to the server's.
-      if (form.getValues("latitude") === dragged.latitude) {
-        form.resetField("latitude");
-      }
-      if (form.getValues("longitude") === dragged.longitude) {
-        form.resetField("longitude");
+    let pin: { latitude: string; longitude: string } | null = null;
+    if (dragged) {
+      const { latitude, longitude } = dragged;
+      if (
+        dragged.locationId === location?.id &&
+        latitude !== null &&
+        longitude !== null
+      ) {
+        pin = { latitude, longitude };
+      } else {
+        // Drop the drag as a whole: an axis it still owns goes back to the
+        // server's, while a typed axis stays as the admin left it.
+        if (latitude !== null) form.resetField("latitude");
+        if (longitude !== null) form.resetField("longitude");
       }
     }
-    draggedPin.current = pin;
+    draggedPin.current = pin && { locationId: location?.id, ...pin };
     form.reset(
       {
         id: location?.id ?? undefined,
@@ -379,6 +383,10 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Latitude"
                               {...field}
+                              onChange={(e) => {
+                                typeCoordinate("latitude");
+                                field.onChange(e);
+                              }}
                               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- react-hook-form values are undefined until reset() fills them
                               value={field.value ?? ""}
                               type="number"
@@ -400,6 +408,10 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Longitude"
                               {...field}
+                              onChange={(e) => {
+                                typeCoordinate("longitude");
+                                field.onChange(e);
+                              }}
                               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- react-hook-form values are undefined until reset() fills them
                               value={field.value ?? ""}
                               type="number"
