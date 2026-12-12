@@ -335,7 +335,7 @@ describe("seedPositions", () => {
         name: position.name,
         description: position.description,
         orgId: null,
-        orgType: "region",
+        orgType: position.orgType,
         isActive: true,
       })),
     );

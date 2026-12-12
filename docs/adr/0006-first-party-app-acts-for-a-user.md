@@ -3,6 +3,12 @@
 - **Date:** 2026-11-15
 - **Author(s):** @BigGillyStyle
 
+## Amendments
+
+| #   | Date       | Amended by                                      | What changed                                                                                                                                 |
+| --- | ---------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-12-08 | [ADR 0008](0008-positions-grant-permissions.md) | An API key acting as itself never satisfies `security.manage`, so it can't grant or remove roles or assign positions that grant permissions. |
+
 ## Context
 
 The Slackbot is moving every change it makes to shared F3 data out of its own
@@ -55,8 +61,9 @@ and records the user as the actor.**
   account that the platform authenticated on the request it is handling (for
   the Slackbot, the Slack user id). It never takes it from text a person
   typed or from data that round-trips through the platform's client.
-- A request with no acting-user header is the app acting as itself. How it is
-  authorized does not change. How it is attributed in audit history does: the
+- A request with no acting-user header is the app acting as itself. ~~How it is
+  authorized does not change.~~ _(see [Amendment 1](#amendments))_
+  How it is attributed in audit history does: the
   app is recorded as `changed_via` once service principals give the key an app
   identity. Until then the source is null and `changed_via` stays empty (see
   "Calls with no acting user").
@@ -162,9 +169,9 @@ the procedure, so use of the grant can be reviewed.
 Scheduled jobs and other work the app does on its own (awarding
 achievements, filling in missing home regions, creating a user the first
 time someone appears in a workspace) send no acting-user header. They are
-authorized by the key's own role grants, as today, and audit history records
-no person. It names the app once service principals give the key an app
-identity.
+authorized by the key's own role grants _(see
+[Amendment 1](#amendments))_, as today, and audit history records no person.
+It names the app once service principals give the key an app identity.
 
 ### Other first-party clients
 
