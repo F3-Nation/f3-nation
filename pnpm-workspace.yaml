@@ -160,6 +160,7 @@ catalog:
 dedupePeers: true
 overrides:
   "esbuild@<=0.24.2": "0.28.2" # GHSA-67mh-4wv8-2f99 (dev server accepts cross-origin requests); via drizzle-kit (packages/db, and better-auth's peer)>@esbuild-kit/esm-loader>@esbuild-kit/core-utils, which pins esbuild ~0.18.20; remove once drizzle-kit resolves esbuild >0.24.2 without it. Keep in lockstep with the `esbuild` catalog entry: a second patched version splits the esbuild peer of vite and esbuild-register in packages/db.
+  supports-color: "7.2.0" # eslint's optional supports-color dep and @babel/core's (via debug) must resolve to the same version, or pnpm keys @babel/core twice and forks next's and next-auth's instance along with it — detaching the Session/JWT augmentations in tooling/typescript/type-extensions.d.ts and apps/auth/src/types/next-auth.d.ts. A later eslint bump that wants a newer supports-color updates this override in the same PR, not just the catalog entry.
 peerDependencyRules:
   allowedVersions:
     eslint-plugin-react>eslint: "10"
