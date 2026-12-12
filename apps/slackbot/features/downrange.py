@@ -10,6 +10,7 @@ from slack_sdk.web import WebClient
 
 from utilities.constants import ALL_USERS_ARE_ADMINS
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     REGION_RECORDS,
@@ -1042,6 +1043,17 @@ def handle_downrange_settings(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "downrange_allow_take_q",
+                    "downrange_channel",
+                    "downrange_channel_posting",
+                    "downrange_invite_link",
+                    "downrange_invite_sharing",
+                ],
+            )
+        },
     )
     update_local_region_records()

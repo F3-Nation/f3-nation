@@ -54,6 +54,7 @@ from infrastructure.api_client.exceptions import F3ApiError
 from utilities.builders import add_loading_form, send_error_response
 from utilities.constants import ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     current_date_cst,
     get_user,
@@ -830,7 +831,11 @@ def handle_config_form(body: dict, client: WebClient, logger: Logger, context: d
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record, ["achievement_channel", "achievement_send_option", "send_achievements"]
+            )
+        },
     )
     update_local_region_records()
 
