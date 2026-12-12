@@ -200,6 +200,57 @@ def test_automatic_edit_without_hidden_clauses_saves_the_forms_filters(bot):
     assert bot.save.call_args.args[0]["autoFilters"] == AUTO_FILTERS
 
 
+def test_automatic_edit_sends_a_stored_true_false_f_indicator_as_1_or_0(bot):
+    # A direct DB write can store true/false, which the award job accepts but the API refuses.
+    bot.stored[5].auto_filters = {"include": [{"first_f_ind": True}], "exclude": [{"third_f_ind": False}]}
+
+    bot.submit(_form_values(auto=True), edit_id=5)
+
+    # True == 1 in Python, so compare the JSON the API receives.
+    sent = json.dumps(bot.save.call_args.args[0]["autoFilters"])
+    assert sent == json.dumps(
+        {
+            "include": [{"first_f_ind": 1}, *AUTO_FILTERS["include"]],
+            "exclude": [{"third_f_ind": 0}, *AUTO_FILTERS["exclude"]],
+        }
+    )
+
+
+def _edit_modal(auto_filters: dict):
+    achievement = SimpleNamespace(
+        name="Synthetic Iron PAX",
+        description=None,
+        image_url=None,
+        auto_award=True,
+        auto_cadence=None,
+        auto_threshold_type=None,
+        auto_threshold=None,
+        auto_filters=auto_filters,
+    )
+    return achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [], edit_achievement=achievement)
+
+
+@pytest.mark.parametrize(
+    "auto_filters, shown",
+    [
+        (FILTERS_OUTSIDE_FORM, True),
+        ({"include": [{"event_type_id": [3]}], "exclude": [{"event_tag_id": [2]}]}, False),
+        ({}, False),
+    ],
+    ids=["hidden_clauses", "form_clauses_only", "no_filters"],
+)
+def test_edit_form_notes_filter_clauses_it_cannot_show(auto_filters, shown):
+    form = _edit_modal(auto_filters)
+
+    assert (form.get_block(achievements.ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE) is not None) == shown
+
+
+def test_new_achievement_form_has_no_hidden_filter_notice():
+    form = achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [])
+
+    assert form.get_block(achievements.ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE) is None
+
+
 def test_edit_form_prefills_only_the_filter_clauses_it_can_show(monkeypatch):
     captured = {}
     monkeypatch.setattr(achievements.SdkBlockView, "set_initial_values", lambda self, values: captured.update(values))

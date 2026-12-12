@@ -90,6 +90,7 @@ ACHIEVEMENT_NEW_FILTER_INCLUDE_EVENT_TAG = "achievement-new-filter-inc-tag"
 ACHIEVEMENT_NEW_FILTER_EXCLUDE_CATEGORY = "achievement-new-filter-exc-cat"
 ACHIEVEMENT_NEW_FILTER_EXCLUDE_EVENT_TYPE = "achievement-new-filter-exc-type"
 ACHIEVEMENT_NEW_FILTER_EXCLUDE_EVENT_TAG = "achievement-new-filter-exc-tag"
+ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE = "achievement-new-hidden-filters-notice"
 
 # Manage achievements modal
 ACHIEVEMENT_MANAGE_CALLBACK_ID = "achievement-manage-id"
@@ -311,6 +312,17 @@ def _clauses_outside_form(auto_filters: Optional[Dict[str, Any]]) -> Dict[str, l
     return {
         kind: [c for c in filters.get(kind) or [] if not isinstance(c, dict) or set(c) - FORM_FILTER_KEYS]
         for kind in ("include", "exclude")
+    }
+
+
+def _numeric_f_indicators(clause: Any) -> Any:
+    """The clause with any true/false F indicator (such as {"first_f_ind": true} from a direct DB write) as the 1/0
+    the API accepts; the award job treats both the same."""
+    if not isinstance(clause, dict):
+        return clause
+    return {
+        key: int(value) if key.endswith("_f_ind") and isinstance(value, bool) else value
+        for key, value in clause.items()
     }
 
 
@@ -660,6 +672,27 @@ class AchievementViews:
             ),
         ]
 
+        # The form has no controls for some stored clauses, so say that they still apply.
+        hidden = _clauses_outside_form(edit_achievement.auto_filters if edit_achievement else None)
+        if hidden["include"] or hidden["exclude"]:
+            include_index = next(
+                i
+                for i, block in enumerate(blocks)
+                if getattr(block, "block_id", None) == ACHIEVEMENT_NEW_FILTER_INCLUDE_CATEGORY
+            )
+            blocks.insert(
+                include_index,
+                ContextBlock(
+                    block_id=ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE,
+                    elements=[
+                        PlainTextObject(
+                            text="This achievement has other filters (an AO or F indicator) that aren't shown here. "
+                            "They stay as they are and can only be changed through the API."
+                        )
+                    ],
+                ),
+            )
+
         form = SdkBlockView(blocks=blocks)
 
         # Pre-populate if editing
@@ -974,7 +1007,9 @@ def handle_new_achievement_form(
     if edit_achievement_id and auto:
         stored = _find_achievement(edit_achievement_id)
         kept = _clauses_outside_form(stored.auto_filters if stored else None)
-        auto_filters = {kind: kept[kind] + auto_filters[kind] for kind in ("include", "exclude")}
+        auto_filters = {
+            kind: [_numeric_f_indicators(c) for c in kept[kind]] + auto_filters[kind] for kind in ("include", "exclude")
+        }
 
     try:
         if edit_achievement_id:
