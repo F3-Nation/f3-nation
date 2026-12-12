@@ -7,8 +7,9 @@
  * only while it's the author's turn under docs/PR_REVIEW_PROCESS.md: a
  * required check is failing, it conflicts with its base, a team member or a
  * bot has commented in an unresolved review thread since the author's last
- * reply, or a team member or a bot requested changes and nothing has been
- * pushed since. A draft is always the author's turn: reviewers don't pick up
+ * reply, an unresolved thread ends with the author's closing reply (see
+ * `closesThread()`) and so is only theirs to resolve, or a team member or a
+ * bot requested changes and nothing has been pushed since. A draft is always the author's turn: reviewers don't pick up
  * a draft until it's marked ready. While a ready PR waits on bots or
  * codeowners the clock doesn't run; it restarts from the earliest
  * open item (or the author's last activity, if later). Any push, author
@@ -208,10 +209,45 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     }
     return start;
   };
+  // The thread's last comment from the author or a counted commenter; a
+  // drive-by comment can't change whose turn it is.
+  const lastRelevant = (thread) =>
+    (thread.comments?.nodes ?? [])
+      .filter((c) => c.author?.login === author || commentCounts(c))
+      .at(-1);
+  // Only a thread a counted commenter took part in, as far as its comments
+  // can be read, can put resolving it on the author.
+  const qualifies = (thread) =>
+    (thread.comments?.nodes ?? []).some(
+      (c) => c.author?.login !== author && commentCounts(c),
+    );
+  // A qualifying thread whose last relevant comment is the author's closing
+  // reply is still theirs to resolve, from that reply on.
+  const answeredSince = (thread) => {
+    const last = lastRelevant(thread);
+    return qualifies(thread) &&
+      last?.author?.login === author &&
+      closesThread(last.body)
+      ? ts(last.createdAt)
+      : null;
+  };
+  // The last time a counted commenter answered a reply in which the author
+  // asked something: until then the PR waited on a reviewer, so the author's
+  // turn to resolve their answered threads starts no earlier.
+  let lastReviewerAnswer = null;
   for (const thread of threads) {
+    // Only a thread's last 20 comments are read. When earlier ones are cut
+    // off, the author may have asked in them, so the first counted comment
+    // read is taken as an answer: that can only give the author more time.
+    let asked = thread.comments?.pageInfo?.hasPreviousPage === true;
     for (const comment of thread.comments?.nodes ?? []) {
-      if (comment.author?.login === author)
+      if (comment.author?.login === author) {
         lastAuthorActivity = maxTs(lastAuthorActivity, ts(comment.createdAt));
+        asked = !closesThread(comment.body);
+      } else if (asked && commentCounts(comment)) {
+        lastReviewerAnswer = maxTs(lastReviewerAnswer, ts(comment.createdAt));
+        asked = false;
+      }
     }
   }
   const contexts = headCommit?.statusCheckRollup?.contexts?.nodes ?? [];
@@ -293,6 +329,40 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
       kind: "threads",
       since: minTs(...waitingThreads.map(waitingSince)),
       count: waitingThreads.length,
+    });
+  }
+  const answeredThreads = threads.filter(
+    (thread) => !thread.isResolved && answeredSince(thread) != null,
+  );
+  // The same handoff as pr-triage.sh and review-watch.sh: when every open
+  // qualifying thread ends with the author's reply and one of those replies
+  // asks something, a reviewer owes an answer, so resolving isn't the
+  // author's turn.
+  const openThreads = threads.filter(
+    (thread) => !thread.isResolved && qualifies(thread),
+  );
+  const reviewerOwesReply =
+    openThreads.length > 0 &&
+    answeredThreads.length < openThreads.length &&
+    openThreads.every(
+      (thread) => lastRelevant(thread)?.author?.login === author,
+    );
+  // Past the first 100 threads a reviewer may still owe an answer, so
+  // resolving can't be put on the author.
+  const threadsComplete = pr.reviewThreads?.pageInfo?.hasNextPage !== true;
+  if (
+    !pr.isDraft &&
+    answeredThreads.length &&
+    !reviewerOwesReply &&
+    threadsComplete
+  ) {
+    reasons.push({
+      kind: "resolve",
+      since: maxTs(
+        minTs(...answeredThreads.map(answeredSince)),
+        lastReviewerAnswer,
+      ),
+      count: answeredThreads.length,
     });
   }
 
@@ -418,6 +488,29 @@ function decide(facts, now) {
   };
 }
 
+/**
+ * Whether a review-thread reply closes its thread, leaving only resolving it:
+ * it asks nothing (no `?`, and no @-mention, which is how address-pr-comments
+ * hands a fix it isn't sure of back to a reviewer) and either opens with
+ * `Accepted`, `Suggested change not used`, `Not changed`, `Not changing` or
+ * `Fixed in`, or ends with `Fixed in <sha>` (a closing `_written by …_`
+ * signature aside). These are the
+ * shapes address-pr-comments' replies take, and the ones scripts/pr-triage.sh
+ * and review-pr's review-watch.sh count.
+ */
+function closesThread(body) {
+  const text = body ?? "";
+  if (text.includes("?")) return false;
+  if (/(^|[\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])/.test(text))
+    return false;
+  return (
+    /^\s*(\*\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\b/i.test(
+      text,
+    ) ||
+    /\bfixed in `?[0-9a-f]{7,40}`?\.?\s*(_written by [^\n]*_\s*)?$/i.test(text)
+  );
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** One line per open item, in the author's words. */
@@ -432,6 +525,8 @@ function describeReasons(reasons) {
         return `It has a merge conflict with \`${r.base ?? DEFAULT_BRANCH}\`.`;
       case "threads":
         return `${plural(r.count, "review thread")} ${r.count === 1 ? "is" : "are"} waiting on you: reply to each (say what you changed or why not), then resolve it.`;
+      case "resolve":
+        return `${plural(r.count, "review thread")} you answered ${r.count === 1 ? "is" : "are"} still unresolved: resolving ${r.count === 1 ? "it" : "them"} is your job, so resolve each one that's done, or ask in it what you still need.`;
       case "changes":
         return `${r.reviewers.map((w) => `@${w}`).join(", ")} requested changes, and nothing has been pushed since.`;
       default:
@@ -521,8 +616,9 @@ const PR_FIELDS = `
     }
   }
   reviewThreads(first: 100) {
-    nodes { isResolved comments(last: 20) { nodes {
-      createdAt authorAssociation author { login __typename }
+    pageInfo { hasNextPage }
+    nodes { isResolved comments(last: 20) { pageInfo { hasPreviousPage } nodes {
+      createdAt authorAssociation author { login __typename } body
     } } }
   }
   commits(last: 1) {
@@ -939,6 +1035,7 @@ module.exports = {
   SLACK_TIMEOUT_MS,
   MARKER,
   parseMarker,
+  closesThread,
   slackEscape,
   collectFacts,
   readCodeowners,

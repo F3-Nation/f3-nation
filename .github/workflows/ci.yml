@@ -34,6 +34,9 @@ env:
   # API (mocks)
   API_KEY: ci-api-key-placeholder
   SUPER_ADMIN_API_KEY: ci-super-admin-key-placeholder
+  # Synthetic. Tests mock Strava and never call it with these.
+  STRAVA_CLIENT_ID: ci-strava-client-id
+  STRAVA_CLIENT_SECRET: ci-strava-client-secret
   PROXY_CLIENT_IP_SECRET: ci-proxy-client-ip-secret-placeholder
   # Next.js (mocks)
   NEXT_PUBLIC_API_URL: http://localhost:3001
@@ -69,10 +72,9 @@ jobs:
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-client-18
-      # Only this CI job needs GHCR auth: the script's docker run defaults to
-      # postgres:18 from Docker Hub for local dev (no login required there),
-      # and CI points it at this repo's own mirrored GHCR image via
-      # OBFUSCATE_VERIFY_POSTGRES_IMAGE below instead.
+      # This job and lint both log in to GHCR. obfuscate-db:verify still
+      # defaults to postgres:18 from Docker Hub for local dev, and CI points
+      # it at this repo's mirrored image via OBFUSCATE_VERIFY_POSTGRES_IMAGE.
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -321,6 +323,9 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -340,9 +345,19 @@ jobs:
         env:
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: echo "TURBO_SCM_BASE=${MERGE_GROUP_BASE_SHA}" >> "$GITHUB_ENV"
+      # trim-snapshot.test.sh starts Postgres. The image is this repo's GHCR
+      # mirror (Postgres 18.6), so the job does not pull Docker Hub.
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       # Limit simultaneous type-aware ESLint processes to reduce peak memory
       # when every workspace needs linting without cached results.
       - run: pnpm lint --concurrency=2 ${TURBO_RUN_ARGS:+"$TURBO_RUN_ARGS"}
+        env:
+          TRIM_SNAPSHOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449
       - run: pnpm lint:unused
 
   typecheck:
@@ -474,9 +489,11 @@ jobs:
           tests/features/test_attendance_type_handlers_postgres.py
           tests/scripts/test_attendance_type_scripts_postgres.py
           tests/scripts/test_calendar_query_postgres.py
+          tests/scripts/test_award_achievements_postgres.py
           tests/utilities/test_home_schedule_query_postgres.py
           tests/features/calendar/test_nearby_regions_postgres.py
           tests/features/calendar/test_calendar_home_view_postgres.py
+          tests/features/calendar/test_event_type_filter_postgres.py
           tests/scripts/test_q_lineups_postgres.py
         env:
           SLACKBOT_POSTGRES_TESTS: "1"

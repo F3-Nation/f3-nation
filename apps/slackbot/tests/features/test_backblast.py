@@ -1,6 +1,7 @@
 import copy
 import datetime
 import json
+import logging
 import os
 import sys
 from types import SimpleNamespace
@@ -10,17 +11,23 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 import pytest
 from f3_data_models.models import (
-    Attendance,
     Attendance_Type,
     EventInstance,
-    EventType_x_EventInstance,
-    Location,
     Org,
+    Series_Exception,
+    User,
 )
 
-from features.backblast import backblast_middleware, build_backblast_form, handle_backblast_post
+from features import backblast
+from features.backblast import (
+    backblast_middleware,
+    build_backblast_form,
+    build_missing_backblasts_form,
+    handle_backblast_post,
+    handle_missing_backblasts_overflow,
+)
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.slack import actions, forms
-from utilities.slack import orm as slack_orm
 
 
 @pytest.fixture(autouse=True)
@@ -97,24 +104,38 @@ def posting_context():
         ) as get_user,
         patch("features.backblast.upload_files_to_storage") as upload_files,
         patch("features.backblast.post_bot_log"),
+        patch("features.backblast.save_backblast", return_value={"eventInstanceId": 42, "meta": {}}) as save,
+        patch("features.backblast.capture_backblast_weather", return_value=None) as capture_weather,
     ):
         db_manager.get.return_value = ao_record
         db_manager.find_records.return_value = []
-        db_manager.create_record.return_value = SimpleNamespace(id=42)
         yield SimpleNamespace(
             client=client,
             db_manager=db_manager,
             get_user=get_user,
             upload_files=upload_files,
             ao_record=ao_record,
+            save=save,
+            capture_weather=capture_weather,
         )
+
+
+def _saved_fields(posting_context):
+    """The fields the one save call sent to the API."""
+    posting_context.save.assert_called_once()
+    return posting_context.save.call_args.args[0]
+
+
+def _assert_no_direct_writes(db_manager):
+    for operation in ("create_record", "create_records", "update_record", "update_records", "delete_records"):
+        getattr(db_manager, operation).assert_not_called()
 
 
 def _assert_ineligible_submission_rejected(posting_context):
     db_manager = posting_context.db_manager
     db_manager.get.assert_not_called()
-    for operation in ("create_record", "create_records", "update_record", "update_records", "delete_records"):
-        getattr(db_manager, operation).assert_not_called()
+    _assert_no_direct_writes(db_manager)
+    posting_context.save.assert_not_called()
     posting_context.get_user.assert_not_called()
     posting_context.upload_files.assert_not_called()
     posting_context.client.chat_postMessage.assert_called_once()
@@ -137,8 +158,8 @@ def test_backblast_does_not_write_or_post_with_unlinked_member(submission_body, 
     posting_context.get_user.side_effect = UnlinkedSlackIdentityError()
     with pytest.raises(UnlinkedSlackIdentityError):
         handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
-    for operation in ("create_record", "create_records", "update_record", "update_records", "delete_records"):
-        getattr(posting_context.db_manager, operation).assert_not_called()
+    _assert_no_direct_writes(posting_context.db_manager)
+    posting_context.save.assert_not_called()
     posting_context.upload_files.assert_not_called()
     posting_context.client.chat_postMessage.assert_not_called()
 
@@ -423,15 +444,12 @@ def test_new_unscheduled_backblast_saves_eligible_event_type(
 
     handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
 
-    associations = [
-        call.args[0]
-        for call in db_manager.create_record.call_args_list
-        if isinstance(call.args[0], EventType_x_EventInstance)
-    ]
-    assert [(association.event_instance_id, association.event_type_id) for association in associations] == [(42, 12)]
-    db_manager.update_record.assert_called_once()
-    assert db_manager.update_record.call_args.args[:2] == (EventInstance, 42)
-    assert db_manager.update_records.call_args.kwargs["fields"][EventType_x_EventInstance.event_type_id] == 12
+    fields = _saved_fields(posting_context)
+    assert "eventInstanceId" not in fields
+    assert (fields["eventTypeId"], fields["orgId"], fields["startDate"]) == (12, 20, "2026-10-05")
+    assert fields["backblastTs"] is None
+    _assert_no_direct_writes(db_manager)
+    posting_context.capture_weather.assert_not_called()
     posting_context.client.chat_postMessage.assert_called_once()
     assert "saved but not posted yet" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
 
@@ -469,10 +487,9 @@ def test_existing_backblast_saves_inactive_historical_event_type(region_record, 
     handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
 
     db_manager.find_first_record.assert_not_called()
-    db_manager.create_record.assert_not_called()
-    db_manager.update_record.assert_called_once()
-    assert db_manager.update_record.call_args.args[:2] == (EventInstance, 42)
-    assert db_manager.update_records.call_args.kwargs["fields"][EventType_x_EventInstance.event_type_id] == 12
+    _assert_no_direct_writes(db_manager)
+    fields = _saved_fields(posting_context)
+    assert (fields["eventInstanceId"], fields["eventTypeId"], fields["startDate"]) == (42, 12, "2026-09-30")
     posting_context.client.chat_update.assert_called_once()
     posting_context.client.chat_postMessage.assert_not_called()
     assert event_record.event_types == original_event_types
@@ -534,7 +551,9 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
     assert event_record.event_types == original_event_types
 
 
-def _post_downrange_backblast(submission_body, posting_context, region_record, monkeypatch, client_for_team, meta):
+def _post_downrange_backblast(
+    submission_body, posting_context, region_record, monkeypatch, client_for_team, meta, saved_meta=None
+):
     """Edit a backblast whose two PAX come from home regions (100, 200) that both accept cross-posts."""
     event_record = SimpleNamespace(
         id=42,
@@ -573,7 +592,10 @@ def _post_downrange_backblast(submission_body, posting_context, region_record, m
         return spaces[record_id]
 
     def find_records(model, *args, **kwargs):
-        if getattr(model, "__name__", "") == "User":
+        # The attendee status check finds no inactive user; the home region lookup
+        # finds both PAX.
+        filters = args[0] if args else kwargs.get("filters", [])
+        if getattr(model, "__name__", "") == "User" and not any("users.status" in str(f) for f in filters):
             return [
                 SimpleNamespace(id=1, home_region_id=100, f3_name="One"),
                 SimpleNamespace(id=2, home_region_id=200, f3_name="Two"),
@@ -587,6 +609,7 @@ def _post_downrange_backblast(submission_body, posting_context, region_record, m
 
     monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
     monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
+    posting_context.save.return_value = {"eventInstanceId": 42, "meta": saved_meta or {}}
 
     handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
 
@@ -626,6 +649,30 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         text = json.dumps(call.kwargs["blocks"])
         assert "weather" not in text.lower()
         assert "gloom_misery_index" not in text and "GMI" not in text
+
+
+def test_downrange_posts_are_recorded_through_the_single_key_write(
+    region_record, submission_body, posting_context, monkeypatch
+):
+    downrange_client = MagicMock()
+    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    record = MagicMock()
+    monkeypatch.setattr("features.backblast.record_downrange_posts", record)
+
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team_id: downrange_client,
+        meta={},
+    )
+
+    record.assert_called_once()
+    event_instance_id, posts = record.call_args.args
+    assert event_instance_id == 42
+    assert [post["team_id"] for post in posts] == ["T_FIRST", "T_SECOND"]
+    posting_context.db_manager.update_record.assert_not_called()
 
 
 def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
@@ -677,6 +724,116 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
     assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]
 
 
+def test_notify_q_on_an_event_closed_since_the_list_tells_the_admin_and_logs_the_skip(caplog):
+    """Redrawing alone leaves Notify Q looking like it did nothing. Dropping the DM or the log fails this."""
+    event = SimpleNamespace(
+        id=100,
+        org_id=11,
+        series_exception=Series_Exception.closed,
+        org=SimpleNamespace(name="AO"),
+        start_date=datetime.date(2026, 12, 1),
+        event_types=[],
+    )
+    client = MagicMock()
+    logger = logging.getLogger("tests.missing_backblast_closed")
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Notify Q"},
+            }
+        ],
+    }
+
+    with (
+        patch("features.backblast.DbManager.get", return_value=event),
+        patch("features.backblast.build_missing_backblasts_form") as redraw,
+        caplog.at_level(logging.WARNING, logger="tests.missing_backblast_closed"),
+    ):
+        handle_missing_backblasts_overflow(body, client, logger, {}, SimpleNamespace(team_id="T123", org_id=1))
+
+    client.chat_postMessage.assert_called_once_with(
+        channel="U_ADMIN",
+        text="That event was closed, so no reminder was sent.",
+    )
+    redraw.assert_called_once()
+    assert redraw.call_args.kwargs["notice"] is None
+    (record,) = [r for r in caplog.records if "notify_skipped_closed" in r.getMessage()]
+    assert record.json_fields["event"] == "slack.missing_backblasts.notify_skipped_closed"
+    assert (record.json_fields["event_id"], record.json_fields["team_id"], record.json_fields["org_id"]) == (
+        100,
+        "T123",
+        11,
+    )
+
+
+def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fails():
+    """A failed DM must not bring back the silent redraw. Dropping the modal notice fails this."""
+    event = SimpleNamespace(
+        id=100,
+        org_id=11,
+        series_exception=Series_Exception.closed,
+        org=SimpleNamespace(name="AO"),
+        start_date=datetime.date(2026, 12, 1),
+        event_types=[],
+    )
+    client = MagicMock()
+    client.chat_postMessage.side_effect = RuntimeError("channel_not_found")
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Notify Q"},
+            }
+        ],
+    }
+
+    with (
+        patch("features.backblast.DbManager.get", return_value=event),
+        patch("features.backblast.DbManager.find_records") as find_records,
+        patch("features.backblast.build_missing_backblasts_form") as redraw,
+    ):
+        handle_missing_backblasts_overflow(
+            body, client, logging.getLogger("tests.notice_failed"), {}, SimpleNamespace(team_id="T123", org_id=1)
+        )
+
+    assert redraw.call_args.kwargs["notice"] == "That event was closed, so no reminder was sent."
+    assert redraw.call_args.kwargs["update_view_id"] == "V1"
+    # The early return still keeps the Q from being reminded.
+    find_records.assert_not_called()
+    client.chat_postMessage.assert_called_once()
+
+
+def test_missing_backblasts_form_shows_a_notice_under_the_header():
+    """The notice is the only explanation the admin gets when the DM failed. Dropping the block fails this."""
+    client = MagicMock()
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=1),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_records", return_value=[]),
+        patch("features.backblast.missing_backblasts_query", return_value=[]),
+    ):
+        build_missing_backblasts_form(
+            {"user": {"id": "U_ADMIN"}},
+            client,
+            MagicMock(),
+            {},
+            SimpleNamespace(team_id="T123", org_id=1),
+            update_view_id="V1",
+            notice="That event was closed, so no reminder was sent.",
+        )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    assert blocks[0]["type"] == "header"
+    assert blocks[1]["type"] == "section"
+    assert blocks[1]["text"]["text"] == ":warning: That event was closed, so no reminder was sent."
+
+
 CAPTURED_WEATHER = {
     "status": "captured",
     "source": "nws",
@@ -696,21 +853,22 @@ def _post_scheduled_backblast(
     meta=None,
     edit=False,
     send="Send now",
-    location=None,
-    start_time="0530",
     logger=None,
+    saves=True,
 ):
-    """Submit a backblast for a scheduled event with one Slack PAX, and return the meta and text saved."""
+    """Submit a backblast for a scheduled event with one Slack PAX, and return the fields saved.
+
+    With `saves` false the submission is expected to stop before saving, and None is returned.
+    """
     event_record = SimpleNamespace(
         id=42,
         start_date=datetime.date(2026, 10, 5),
-        start_time=start_time,
+        start_time="0530",
         org=posting_context.ao_record,
         event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
         location_id=7,
         meta=meta if meta is not None else {},
     )
-    location = location or SimpleNamespace(id=7, latitude=35.2271, longitude=-80.8431)
     submission_body["view"]["callback_id"] = (
         actions.BACKBLAST_EDIT_CALLBACK_ID if edit else actions.BACKBLAST_CALLBACK_ID
     )
@@ -725,11 +883,6 @@ def _post_scheduled_backblast(
     def get_record(model, record_id, **kwargs):
         if model is EventInstance:
             return event_record
-        if model is Location:
-            assert record_id == 7
-            if isinstance(location, Exception):
-                raise location
-            return location
         return SimpleNamespace(id=10, name="Test Region")
 
     posting_context.db_manager.get.side_effect = get_record
@@ -740,8 +893,11 @@ def _post_scheduled_backblast(
     }
     handle_backblast_post(submission_body, posting_context.client, logger or MagicMock(), {}, region_record)
 
-    fields = posting_context.db_manager.update_record.call_args.kwargs["fields"]
-    return fields[EventInstance.meta], fields[EventInstance.backblast]
+    _assert_no_direct_writes(posting_context.db_manager)
+    if not saves:
+        posting_context.save.assert_not_called()
+        return None
+    return _saved_fields(posting_context)
 
 
 def _posted_text(posting_context):
@@ -749,19 +905,13 @@ def _posted_text(posting_context):
     return call.kwargs["blocks"][0]["text"]["text"]
 
 
-def test_first_backblast_captures_weather_into_meta_and_text(submission_body, posting_context, region_record):
-    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)) as capture:
-        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+def test_first_backblast_shows_the_weather_the_api_captured(submission_body, posting_context, region_record):
+    logger = MagicMock()
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
-    capture.assert_called_once_with(
-        35.2271,
-        -80.8431,
-        datetime.date(2026, 10, 5),
-        "0530",
-        log_context={"event_instance_id": 42, "location_id": 7},
-    )
-    assert meta["weather"] == CAPTURED_WEATHER
-    assert meta["gloom_misery_index"] == 5
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
+
+    posting_context.capture_weather.assert_called_once_with(42, 7, logger)
     posted = _posted_text(posting_context)
     assert (
         '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GMI*: 🥶 5 (feels like 4° below freezing + 1 PAX)'
@@ -769,111 +919,53 @@ def test_first_backblast_captures_weather_into_meta_and_text(submission_body, po
     )
     assert (
         'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGMI: 🥶 5 (feels like 4° below freezing + 1 PAX)\n'
-        in plain_text
+        in fields["backblast"]
     )
+    # The API keeps the reading and works out the GMI itself.
+    assert "weather" not in fields["meta"] and "gloom_misery_index" not in fields["meta"]
 
 
-def test_save_and_send_later_captures_weather(submission_body, posting_context, region_record):
-    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
-        meta, plain_text = _post_scheduled_backblast(
-            submission_body, posting_context, region_record, send="Save and send later"
-        )
+def test_save_and_send_later_shows_weather(submission_body, posting_context, region_record):
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
-    assert meta["weather"] == CAPTURED_WEATHER
-    assert meta["gloom_misery_index"] == 5
-    assert "WEATHER: 🌨️ 28°F" in plain_text
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send="Save and send later")
+
+    posting_context.capture_weather.assert_called_once()
+    assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
-def test_edit_keeps_stored_weather_without_fetching_again(submission_body, posting_context, region_record):
-    stored = {"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 9, "Custom Removed": "old"}
+def test_edit_shows_the_gmi_for_the_new_count(submission_body, posting_context, region_record):
     submission_body["view"]["state"]["values"][actions.BACKBLAST_COUNT] = {
         actions.BACKBLAST_COUNT: {"type": "number_input", "value": "6"}
     }
-    with patch("features.backblast.capture_weather") as capture:
-        meta, _ = _post_scheduled_backblast(submission_body, posting_context, region_record, meta=stored, edit=True)
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
-    capture.assert_not_called()
-    assert meta["weather"] == CAPTURED_WEATHER
-    assert meta["gloom_misery_index"] == 10
-    assert "Custom Removed" not in meta
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert fields["paxCount"] == 6
     assert "*GMI*: 🥶 10 (feels like 4° below freezing + 6 PAX)" in _posted_text(posting_context)
 
 
-def test_unavailable_weather_is_stored(submission_body, posting_context, region_record):
-    with patch("features.backblast.capture_weather", return_value={"status": "unavailable"}):
-        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+@pytest.mark.parametrize("reading", [None, {"status": "unavailable"}], ids=["none", "unavailable"])
+def test_no_weather_lines_without_a_captured_reading(submission_body, posting_context, region_record, reading):
+    posting_context.capture_weather.return_value = reading
 
-    assert meta["weather"] == {"status": "unavailable"}
-    assert "gloom_misery_index" not in meta
-    assert "WEATHER" not in plain_text
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert "WEATHER" not in fields["backblast"]
     assert "WEATHER" not in _posted_text(posting_context)
 
 
-def test_edit_keeps_stored_unavailable_without_fetching_again(submission_body, posting_context, region_record):
-    with patch("features.backblast.capture_weather") as capture:
-        meta, plain_text = _post_scheduled_backblast(
-            submission_body, posting_context, region_record, meta={"weather": {"status": "unavailable"}}, edit=True
-        )
-
-    capture.assert_not_called()
-    assert meta["weather"] == {"status": "unavailable"}
-    assert "WEATHER" not in plain_text
-
-
-def test_backblast_before_start_stores_no_weather(submission_body, posting_context, region_record):
-    with patch("features.backblast.capture_weather", return_value=None):
-        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
-
-    assert "weather" not in meta
-    assert "WEATHER" not in plain_text
-
-
-def test_weather_setting_off_captures_but_hides_lines(submission_body, posting_context, region_record):
+def test_weather_setting_off_hides_lines(submission_body, posting_context, region_record):
     region_record.backblast_weather_enabled = False
-    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
-        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
-    assert meta["weather"] == CAPTURED_WEATHER
-    assert meta["gloom_misery_index"] == 5
-    assert "WEATHER" not in plain_text and "GMI" not in plain_text
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    posting_context.capture_weather.assert_called_once()
+    assert "WEATHER" not in fields["backblast"] and "GMI" not in fields["backblast"]
     posted = _posted_text(posting_context)
     assert "WEATHER" not in posted and "GMI" not in posted
-
-
-@pytest.mark.parametrize(
-    ("start_time", "location"),
-    [
-        (None, None),
-        ("0530", SimpleNamespace(id=7, latitude=None, longitude=None)),
-    ],
-    ids=["no_start_time", "no_coordinates"],
-)
-def test_weather_is_skipped_without_start_time_or_coordinates(
-    submission_body, posting_context, region_record, start_time, location
-):
-    with patch("features.backblast.capture_weather") as capture:
-        meta, _ = _post_scheduled_backblast(
-            submission_body, posting_context, region_record, start_time=start_time, location=location
-        )
-
-    capture.assert_not_called()
-    assert "weather" not in meta
-
-
-def test_a_failed_location_read_posts_without_weather(submission_body, posting_context, region_record):
-    logger = MagicMock()
-    with patch("features.backblast.capture_weather") as capture:
-        meta, plain_text = _post_scheduled_backblast(
-            submission_body, posting_context, region_record, location=TimeoutError("pool exhausted"), logger=logger
-        )
-
-    capture.assert_not_called()
-    logger.warning.assert_called_once_with(
-        "slack.backblast.weather_location_read_failed", extra={"json_fields": {"location_id": 7}}, exc_info=True
-    )
-    assert "weather" not in meta
-    assert "COUNT: 1" in plain_text
-    posting_context.client.chat_postMessage.assert_called_once()
 
 
 def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
@@ -881,51 +973,304 @@ def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
 ):
     # A limit the header alone fits under but the weather lines would push it past.
     monkeypatch.setattr("features.backblast.SLACK_SECTION_TEXT_LIMIT", 150)
-    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)):
-        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
     posted = _posted_text(posting_context)
     assert "WEATHER" not in posted and "GMI" not in posted
     assert "*COUNT*: 1" in posted
-    assert meta["weather"] == CAPTURED_WEATHER
-    assert "WEATHER: 🌨️ 28°F" in plain_text
-
-
-def _with_custom_field(name, value):
-    """Make the backblast form also return a region custom field, as if the Q filled it in."""
-    original = slack_orm.BlockView.get_selected_values
-
-    def get_selected_values(self, body):
-        return {**original(self, body), actions.CUSTOM_FIELD_PREFIX + name: value}
-
-    return patch.object(slack_orm.BlockView, "get_selected_values", get_selected_values)
-
-
-@pytest.mark.parametrize("field_name", ["weather", "gloom_misery_index"])
-def test_custom_field_cannot_write_the_weather_keys(submission_body, posting_context, region_record, field_name):
-    with patch("features.backblast.capture_weather", return_value=None), _with_custom_field(field_name, "Rainy"):
-        meta, _ = _post_scheduled_backblast(submission_body, posting_context, region_record)
-
-    assert field_name not in meta
-
-
-def test_a_non_record_in_meta_weather_is_not_treated_as_a_capture(submission_body, posting_context, region_record):
-    with patch("features.backblast.capture_weather", return_value=dict(CAPTURED_WEATHER)) as capture:
-        meta, _ = _post_scheduled_backblast(
-            submission_body, posting_context, region_record, meta={"weather": "Rainy"}, edit=True
-        )
-
-    capture.assert_called_once()
-    assert meta["weather"] == CAPTURED_WEATHER
+    assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
 def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
-    breezy = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
-    with patch("features.backblast.capture_weather", return_value=breezy):
-        meta, plain_text = _post_scheduled_backblast(submission_body, posting_context, region_record)
+    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
 
-    assert meta["gloom_misery_index"] == 8
-    assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in plain_text
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in fields["backblast"]
+
+
+def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert fields["backblastTs"] == 999.0
+    assert fields["locationId"] == 7
+    assert (fields["eventInstanceId"], fields["eventTypeId"], fields["orgId"]) == (42, 12, 20)
+    assert fields["name"] == "Test Workout"
+
+
+def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission_body, posting_context, region_record):
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Every attendee must be an active user"}))
+    logger = MagicMock()
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
+
+    logger.warning.assert_any_call(
+        "slack.backblast.save_refused",
+        extra={
+            "json_fields": {
+                "event_instance_id": 42,
+                "org_id": 20,
+                "status": 400,
+                "cause": None,
+                "reason": "Every attendee must be an active user",
+            }
+        },
+    )
+
+    posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
+    error = posting_context.client.chat_postMessage.call_args.kwargs
+    assert error["channel"] == "U_TEST"
+    assert error["text"] == (
+        "Your backblast could not be saved: Every attendee must be an active user. "
+        "It has been removed from Slack. Please try again."
+    )
+
+
+def test_an_inactive_attendee_is_named_and_nothing_is_posted(submission_body, posting_context, region_record):
+    def find_records(model, filters=None, **kwargs):
+        return [SimpleNamespace(id=1, f3_name="Old Name")] if model is User else []
+
+    posting_context.db_manager.find_records.side_effect = find_records
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, saves=False)
+
+    posting_context.capture_weather.assert_not_called()
+    posting_context.client.chat_update.assert_not_called()
+    [error] = [
+        call.kwargs
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs["channel"] == "U_TEST"
+    ]
+    assert error["text"] == (
+        "Your backblast was not posted: these attendees' F3 accounts are inactive: Test PAX. "
+        "Remove them from the backblast, or have them reactivate their account, then try again."
+    )
+    assert all(
+        call.kwargs.get("channel") != "C_TEST" for call in posting_context.client.chat_postMessage.call_args_list
+    )
+
+
+def test_a_refused_edit_says_the_message_shows_unsaved_changes(submission_body, posting_context, region_record):
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Location is not active"}))
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    posting_context.client.chat_delete.assert_not_called()
+    assert posting_context.client.chat_postMessage.call_args.kwargs["text"] == (
+        "Your backblast could not be saved: Location is not active. "
+        "The posted message shows your changes, but they were not saved. Please try again."
+    )
+
+
+@pytest.mark.parametrize("status", [0, 500, 502], ids=["no_answer", "server_error", "bad_gateway"])
+@pytest.mark.parametrize("edit", [False, True], ids=["new_post", "edit"])
+def test_an_unknown_save_outcome_keeps_the_post_and_warns_against_saving_twice(
+    submission_body, posting_context, region_record, status, edit
+):
+    posting_context.save.side_effect = F3ApiError(status, "timed out")
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
+
+    posting_context.client.chat_delete.assert_not_called()
+    assert posting_context.client.chat_postMessage.call_args.kwargs["text"] == (
+        "We couldn't confirm that your backblast was saved. "
+        "Check the event before trying again, so it isn't saved twice."
+    )
+
+
+def test_a_failed_save_later_reports_an_error_and_sends_no_confirmation(
+    submission_body, posting_context, region_record
+):
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Event instance not found"}))
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, send="Save and send later")
+
+    [message] = posting_context.client.chat_postMessage.call_args_list
+    assert message.kwargs["text"] == "Your backblast could not be saved: Event instance not found. Please try again."
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["saved", "save_failed"])
+def test_email_goes_out_only_after_a_successful_save(submission_body, posting_context, region_record, saved):
+    region_record.email_enabled = 1
+    if not saved:
+        posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+
+    with (
+        patch("features.backblast.sendmail") as sendmail,
+        patch.dict(os.environ, {"PASSWORD_ENCRYPT_KEY": "unused"}),
+        patch("features.backblast.Fernet"),
+    ):
+        region_record.email_password = "secret"
+        region_record.postie_format = False
+        region_record.email_server = region_record.email_user = region_record.email_to = "unused"
+        region_record.email_server_port = 587
+        _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert sendmail.send.call_count == (1 if saved else 0)
+
+
+def test_an_edit_button_that_cannot_get_the_new_id_is_reported_and_the_post_is_logged(
+    region_record, submission_body, posting_context
+):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_SEND_OPTIONS][actions.BACKBLAST_SEND_OPTIONS]["selected_option"] = {"value": "Send now"}
+    posting_context.client.chat_postMessage.return_value = {
+        "channel": "C_TEST",
+        "ts": "999.000",
+        "message": {"blocks": [{}, {}]},
+    }
+    posting_context.client.chat_update.side_effect = RuntimeError("Slack is down")
+
+    with patch("features.backblast.post_bot_log") as bot_log:
+        handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    posting_context.save.assert_called_once()
+    posting_context.client.chat_delete.assert_not_called()
+    assert "its Edit button could not be added" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
+    bot_log.assert_called_once()
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["saved", "refused"])
+def test_without_a_channel_the_q_is_told_only_after_the_save(submission_body, posting_context, region_record, saved):
+    posting_context.ao_record.meta = {}
+    order = []
+    posting_context.client.chat_postMessage.side_effect = lambda **kwargs: order.append(("dm", kwargs["text"]))
+
+    def save(fields):
+        order.append(("save", fields))
+        if not saved:
+            raise F3ApiError(400, json.dumps({"message": "Refused"}))
+        return {"eventInstanceId": 42, "meta": {}}
+
+    posting_context.save.side_effect = save
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert fields["backblastTs"] is None
+    # The local blocks without the trailing Edit button: the section and the moleskin.
+    assert [block["type"] for block in fields["backblastRich"]] == ["section", "rich_text"]
+    assert order[0][0] == "save"
+    dms = [text for kind, text in order if kind == "dm"]
+    if saved:
+        assert len(dms) == 1 and "saved to the database" in dms[0]
+    else:
+        assert dms == ["Your backblast could not be saved: Refused. Please try again."]
+    posting_context.client.chat_delete.assert_not_called()
+
+
+def test_a_replacement_posted_after_a_failed_edit_is_taken_down_when_the_save_is_refused(
+    submission_body, posting_context, region_record
+):
+    posting_context.client.chat_update.side_effect = RuntimeError("message gone")
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
+    assert posting_context.client.chat_postMessage.call_args.kwargs["text"] == (
+        "Your backblast could not be saved: Refused. It has been removed from Slack. Please try again."
+    )
+
+
+def test_unscheduled_save_later_keeps_the_chosen_location(region_record, submission_body, posting_context):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_LOCATION] = {
+        actions.BACKBLAST_LOCATION: {"type": "static_select", "selected_option": {"value": "8"}}
+    }
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    fields = _saved_fields(posting_context)
+    assert "eventInstanceId" not in fields
+    assert fields["locationId"] == 8
+
+
+def test_new_unscheduled_post_gets_its_saved_event_id_on_the_edit_button(
+    region_record, submission_body, posting_context
+):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_SEND_OPTIONS][actions.BACKBLAST_SEND_OPTIONS]["selected_option"] = {"value": "Send now"}
+    posting_context.client.chat_postMessage.return_value = {
+        "channel": "C_TEST",
+        "ts": "999.000",
+        "message": {"blocks": [{"type": "section"}, {"type": "actions", "elements": []}]},
+    }
+
+    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
+
+    # The buttons work only in the posted message, so they aren't stored.
+    assert _saved_fields(posting_context)["backblastRich"] == [{"type": "section"}]
+
+    def edit_buttons(blocks):
+        return [
+            element
+            for block in blocks
+            if block.get("type") == "actions"
+            for element in block["elements"]
+            if element["action_id"] == actions.BACKBLAST_EDIT_BUTTON
+        ]
+
+    def edit_button_event_id(blocks):
+        [button] = edit_buttons(blocks)
+        return json.loads(button["value"])["event_instance_id"]
+
+    # The first post can't be edited yet: its event doesn't exist until the save.
+    assert edit_buttons(posting_context.client.chat_postMessage.call_args.kwargs["blocks"]) == []
+    assert "eventInstanceId" not in _saved_fields(posting_context)
+    update = posting_context.client.chat_update.call_args.kwargs
+    assert (update["channel"], update["ts"]) == ("C_TEST", "999.000")
+    assert update["metadata"]["event_payload"]["event_instance_id"] == 42
+    assert edit_button_event_id(update["blocks"]) == 42
+
+
+def test_capture_backblast_weather_asks_the_api_with_a_longer_timeout(monkeypatch):
+    api = MagicMock()
+    api.post.return_value = {"weather": dict(CAPTURED_WEATHER)}
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+
+    assert backblast.capture_backblast_weather(42, 7, MagicMock()) == CAPTURED_WEATHER
+    api.post.assert_called_once_with("/v1/event-instance/id/42/weather", json={"locationId": 7}, timeout_seconds=12.0)
+
+
+def test_capture_backblast_weather_sends_no_location_when_there_is_none(monkeypatch):
+    api = MagicMock()
+    api.post.return_value = {"weather": None}
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+
+    assert backblast.capture_backblast_weather(42, None, MagicMock()) is None
+    assert api.post.call_args.kwargs["json"] == {}
+
+
+def test_a_failed_weather_call_posts_without_weather(monkeypatch):
+    api = MagicMock()
+    api.post.side_effect = F3ApiError(0, "timed out")
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    logger = MagicMock()
+
+    assert backblast.capture_backblast_weather(42, 7, logger) is None
+    logger.warning.assert_called_once_with(
+        "slack.backblast.weather_capture_failed",
+        extra={"json_fields": {"event_instance_id": 42, "status": 0, "cause": None}},
+    )
+
+
+def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 42, "meta": {}}
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+
+    assert backblast.save_backblast({"orgId": 20}) == {"eventInstanceId": 42, "meta": {}}
+    api.post.assert_called_once_with("/v1/event-instance/backblast", json={"orgId": 20}, timeout_seconds=20.0)
 
 
 def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(region_record):
@@ -991,44 +1336,12 @@ def _with_q_co_q_and_pax(submission_body, posting_context):
     )
 
 
-def _saved_attendance_types(posting_context):
-    """{user_id: attendance_type} of the actual attendance the backblast saved."""
-    [records] = [call.args[0] for call in posting_context.db_manager.create_records.call_args_list]
-    assert all(record.is_planned is False for record in records)
-    return {record.user_id: record.attendance_type for record in records}
-
-
 @pytest.mark.parametrize("send", ["Send now", "Save and send later"])
-def test_backblast_saves_each_attendee_with_their_type(submission_body, posting_context, region_record, send):
+def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting_context, region_record, send):
     _with_q_co_q_and_pax(submission_body, posting_context)
 
-    with patch("features.backblast.backblast_weather", return_value=None):
-        _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
 
-    assert _saved_attendance_types(posting_context) == {
-        1: Attendance_Type.q,
-        2: Attendance_Type.co_q,
-        3: Attendance_Type.pax,
-    }
-
-
-def test_new_unscheduled_backblast_signs_the_q_up_as_its_planned_q(region_record, submission_body, posting_context):
-    _with_q_co_q_and_pax(submission_body, posting_context)
-    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
-        id=12, name="Active Type", is_active=True, specific_org_id=None
-    )
-
-    handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
-
-    [planned] = [
-        call.args[0]
-        for call in posting_context.db_manager.create_record.call_args_list
-        if isinstance(call.args[0], Attendance)
-    ]
-    assert (planned.event_instance_id, planned.user_id, planned.is_planned) == (42, 1, True)
-    assert planned.attendance_type == Attendance_Type.q
-    assert _saved_attendance_types(posting_context) == {
-        1: Attendance_Type.q,
-        2: Attendance_Type.co_q,
-        3: Attendance_Type.pax,
-    }
+    assert fields["qUserId"] == 1
+    assert fields["coQUserIds"] == [2]
+    assert sorted(fields["paxUserIds"]) == [1, 2, 3]

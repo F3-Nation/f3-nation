@@ -88,6 +88,9 @@ job's refreshed image references and posting timestamp from being saved.
   an event with no start time shows `TBD` and is listed after that day's timed
   events; a list longer than one Slack section allows is split between whole
   lines; and a workspace with no region gets no Special Events header or list.
+- **AC-13** — GIVEN an eligible event has a preblast timestamp but its configured
+  destination has no Slack channel ID WHEN the calendar post or Calendar Images
+  lists the event THEN the event remains visible without a preblast thread link.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -112,7 +115,7 @@ private events and events of their inactive AOs or regions (AC-9).
 ## 6. Out of scope / non-goals
 
 - Changing calendar schedules, image storage, or transaction ordering.
-- Changing the calendar post's access controls or preblast links.
+- Changing the calendar post's access controls or how the preblast destination channel is selected.
 - Changing Calendar Home's own schedule or standalone special-event posts.
 
 ## 7. Critical-path test cases

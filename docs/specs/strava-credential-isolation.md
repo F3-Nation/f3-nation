@@ -13,7 +13,7 @@ workspaces and are never carried into sanitized database copies.
 - Apps affected: API, Me and Slackbot.
 - Store: [database schema](../../packages/db/drizzle/schema.ts) and
   [Python models](../../packages/db-python/f3_data_models/models.py).
-- Integration: [credential access](../../apps/slackbot/infrastructure/strava_credentials.py).
+- Integration: [credential storage and Strava calls](../../packages/api/src/lib/strava-credentials.ts), [API endpoints](../../packages/api/src/router/strava.ts) and the [bot's API client](../../apps/slackbot/infrastructure/strava_credentials.py).
 - Copies: [staging refresh](../STAGING_REFRESH.md).
 
 ## 3. User stories
@@ -39,8 +39,9 @@ workspaces and are never carried into sanitized database copies.
   Other database failures remain errors.
 - **AC-4** — The store enforces one row per F3 user and unique athlete ownership.
   Slack identity lookup includes both member and workspace before resolving
-  the F3 user. Refresh and reconnect updates serialize so an older refresh
-  cannot overwrite a completed reconnect. A connection attempt for an athlete
+  the F3 user. A refresh saves its new bundle only if the stored refresh
+  token is still the one it read, so an older refresh cannot overwrite a
+  completed reconnect or a newer refresh. A connection attempt for an athlete
   owned by another F3 profile returns HTTP 409 with a support message and leaves
   both profiles' existing credentials unchanged; it never transfers ownership.
 - **AC-5** — Backfill imports only missing user connections. Existing rows win
@@ -58,11 +59,12 @@ workspaces and are never carried into sanitized database copies.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                          | Allowed                                                  | Explicitly denied                                            |
-| ------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------ |
-| Use or update connection        | Server-side Strava integration for the linked F3 user    | General profile routes and API keys                          |
-| Read or edit other profile data | Existing procedure tiers and resource-scoped permissions | Any extra privilege inferred from owning a Strava connection |
-| Copy database                   | Authorized operators using sanitization                  | Unsanitized connection transfer                              |
+| Action                          | Allowed                                                                                                   | Explicitly denied                                                                                                          |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Use or update connection        | An API key holding `strava_credentials` on F3 Nation. The API exchanges the code and refreshes the token. | Every other API key, a signed-in session, and a call that names an acting user                                             |
+| Grant or revoke that role       | An F3 Nation admin, signed in with their own account, and only on F3 Nation                               | People, any other org, admins of other orgs, and API keys (including ones holding admin)                                   |
+| Read or edit other profile data | Existing procedure tiers and resource-scoped permissions                                                  | Any extra privilege inferred from owning a Strava connection. Profile writes still reject `strava_*` metadata keys (AC-2). |
+| Copy database                   | Authorized operators using sanitization                                                                   | Unsanitized connection transfer                                                                                            |
 
 The table is an application boundary; deployed database-role isolation requires
 separate verification of grants.
@@ -78,6 +80,11 @@ separate verification of grants.
 Operational closure requires deployed verification and an assessment of whether
 staging and production share Strava authority or application secrets, including
 any exposure that requires separately authorized remediation.
+
+The API uses `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` for token exchange
+and refresh. If either is unset, both credential endpoints refuse the request.
+The bot uses `STRAVA_CLIENT_ID` for its authorize URL and needs an API key with
+`strava_credentials` on F3 Nation.
 
 The release owner must deploy the API protections, bot and sanitized copy tooling
 before migrating. Normal Cloud Run draining applies. A temporary disconnected
@@ -102,7 +109,7 @@ before cleanup can restore legacy keys after the transaction commits.
 ## 8. Critical-path test cases
 
 - Real API profile reads and rejected writes, including privileged and self paths.
-- Complete exchange/refresh, missing store, provider failure and serialized updates
+- Complete exchange/refresh, missing store, provider failure and overlapping refresh/reconnect updates
   using synthetic credentials.
 - Actual SQL backfill with a fresh reconnect, legacy-only connection, audit
   snapshots, repeat execution and complete rollback on failure.

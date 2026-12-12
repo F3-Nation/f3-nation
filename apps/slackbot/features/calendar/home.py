@@ -363,7 +363,10 @@ def _fill_filter_options(
 
     event_types: List[EventType] = DbManager.find_records(
         EventType,
-        filters=[or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None))],
+        filters=[
+            or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None)),
+            EventType.is_active.is_(True),
+        ],
     )
     _input(filter_inputs, actions.CALENDAR_HOME_EVENT_TYPE_FILTER).element.options = _cap_options(
         orm.as_selector_options(names=[t.name for t in event_types], values=[str(t.id) for t in event_types]),

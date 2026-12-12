@@ -41,6 +41,12 @@ export const Permission = {
     description:
       "Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it.",
   },
+  StravaCredentials: {
+    name: "strava.credentials",
+    displayName: "Manage Strava connections",
+    description:
+      "Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation.",
+  },
 } as const satisfies Record<string, PermissionDefinition>;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];
@@ -60,6 +66,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   // Granted only to API keys, never to people, and no other role includes it,
   // so `admin` never implies acting for users.
   act_for_users: [Permission.UsersActFor],
+  // Granted only to API keys and only on F3 Nation, never to people. No other
+  // role includes it, so `admin` never implies it.
+  strava_credentials: [Permission.StravaCredentials],
 };
 
 /**
@@ -83,6 +92,8 @@ export const ROLE_ORG_TYPES: Partial<Record<UserRole, readonly OrgType[]>> = {
   // The password vault keeps one collection per region.
   password_manager: ["region"],
   password_reader: ["region"],
+  // One Strava connection store for the whole nation.
+  strava_credentials: ["nation"],
 };
 
 /** True when `roleName` can be given on an org of type `orgType`. */

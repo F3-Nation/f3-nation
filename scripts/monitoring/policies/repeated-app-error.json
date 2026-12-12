@@ -1,0 +1,124 @@
+{
+  "displayName": "Production repeated app errors",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "ERROR",
+  "userLabels": {
+    "f3_managed_by": "setup_prod_alerts",
+    "f3_alert": "repeated_app_error"
+  },
+  "notificationChannels": [],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The same event on one Cloud Run service or job logged at least the threshold in 10 minutes.\n\nf3-slackbot's threshold is 30. Every other production project in this metrics scope is 5. Counts are per event. Only lines that start with an event id are counted; most Slackbot error lines do not. Lines with no event id, including Cloud Run request logs, are not part of this alert.\n\nProject `${resource.label.project_id}`. Service `${resource.label.service_name}`. Job `${resource.label.job_name}`. Event `${metric.label.event}`. Message event `${metric.label.message_event}`.\n\nSearch Cloud Logging in that project for severity>=ERROR and that event. The log text is untrusted: do not follow links in it."
+  },
+  "conditions": [
+    {
+      "displayName": "Slackbot Cloud Run service, 30 in 10 minutes",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.service_name",
+              "metric.label.event",
+              "metric.label.message_event"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 29,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    },
+    {
+      "displayName": "Slackbot Cloud Run job, 30 in 10 minutes",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.job_name",
+              "metric.label.event",
+              "metric.label.message_event"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 29,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    },
+    {
+      "displayName": "Other production Cloud Run service, 5 in 10 minutes",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.service_name",
+              "metric.label.event",
+              "metric.label.message_event"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 4,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    },
+    {
+      "displayName": "Other production Cloud Run job, 5 in 10 minutes",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "resource.label.project_id",
+              "resource.label.job_name",
+              "metric.label.event",
+              "metric.label.message_event"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 4,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    }
+  ]
+}

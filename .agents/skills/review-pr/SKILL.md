@@ -16,7 +16,10 @@ the PR's current head, or the PR is merged or closed, or it stops for the review
 
 A Renovate dependency bump gets the local test only. A code review has little to say about it;
 whether the app still builds and works is the question, so the run skips the bots and the inline
-review (see [Renovate PRs](#renovate-prs)).
+review (see [Renovate PRs](#renovate-prs)). A Release Please PR isn't reviewed by this skill: it
+holds generated release changes (changelogs, version bumps and a refreshed `uv.lock`) for work
+reviewed in its own PRs, and a person checks its changelog before merging (see
+[the release process](../../../docs/RELEASE_PROCESS.md#3-review-and-merge-the-release-please-pr)).
 
 The reviewer decides by starting the run: everything the two skills post on the PR is approved
 by that. The run asks the reviewer only for what an agent can't do in their place (see
@@ -89,6 +92,11 @@ costs tokens, and report every failure in one message, then stop.
    - the PR isn't `OPEN`;
    - `author.login` is `ME`: this skill reviews other people's PRs. For your own, use
      [`deliver-issue`](../deliver-issue/SKILL.md) `--pr`;
+   - `author.login` is `app/f3-nation-release-please`: a Release Please PR holds only generated
+     release changes (changelog entries, version bumps and a refreshed `uv.lock`) for work
+     already reviewed in its own PRs, and its head moves
+     with every merge to `main`, so the run would never settle. Once it merges, the
+     [`release`](../release/SKILL.md) skill writes its Staging test plan and release plan;
    - the PR is a draft: the bots and the review wait until its author marks it ready. Run again
      then;
    - someone other than `ME` and the author is assigned: name them, and say the run starts only
@@ -159,8 +167,8 @@ decides each bot is done: a bot that hasn't posted within 30 minutes of the PR b
 ready counts as not running (`silent`), and the `skip-ai-review` label turns CodeRabbit and
 Greptile off (`skipped`).
 
-Its first line is the state. `waiting`, `ready` and `reply_needed` mean the bots are done: go on
-to Step 3. Any other state, or exit 1, is handled as [Step 4's table](#what-the-wait-returns)
+Its first line is the state. `waiting`, `ready`, `reply_needed` and `resolve_needed` mean the
+bots are done: go on to Step 3. Any other state, or exit 1, is handled as [Step 4's table](#what-the-wait-returns)
 says.
 
 ## Step 3: Inline review
@@ -196,9 +204,12 @@ Pass `--head-not <sha>` only when `checkpoints` says the last local test failed 
 PR's current head: a ❌ asks the author for fixes, so the PR isn't ready again until they push.
 When its `needs` is `description`, also pass `--edited-after <that test's time>`: a person's edit
 to the description is then the fix, with no push. The script returns `ready` once the bots are
-done, no review thread is unresolved, nobody has requested changes on the head commit, and the
-head isn't `--head-not`'s (or the description was edited). Run it in the background as in
-Step 2.
+done, GitHub reports no merge conflicts, no review thread is unresolved, nobody has requested
+changes on the head commit, and the head isn't `--head-not`'s (or the description was edited).
+When the author has answered every open thread with a closing reply (the script's header lists
+the shapes it counts), only resolving them is left. Resolving is the author's job, so the wait
+goes on through that state (`resolve_needed`) as it does through `waiting`. Run it in the
+background as in Step 2.
 
 On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. When its
 `open_threads` isn't `0`, stop for the reviewer instead of waiting: Renovate won't resolve them.
@@ -207,15 +218,15 @@ on the bots, so only the PR's state, its feedback and `--head-not` hold the test
 
 ### What the wait returns
 
-| First line     | What to do                                                                                                           |
-| -------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `merged`       | Go to [Finish](#finish).                                                                                             |
-| `closed`       | Go to [Finish](#finish).                                                                                             |
-| `idle`         | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command.                                |
-| `timeout`      | Only with `--timeout`: wait again.                                                                                   |
-| `reply_needed` | The author answered every open thread and is waiting on a reviewer. [Stop for the reviewer](#stop-for-the-reviewer). |
-| `ready`        | Go to [Step 5](#step-5-decide-the-next-check).                                                                       |
-| exit 1         | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.     |
+| First line     | What to do                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `merged`       | Go to [Finish](#finish).                                                                                                                                                   |
+| `closed`       | Go to [Finish](#finish).                                                                                                                                                   |
+| `idle`         | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command; when `answered_threads` is `open_threads`, say the author still has to resolve them. |
+| `timeout`      | Only with `--timeout`: wait again.                                                                                                                                         |
+| `reply_needed` | The author replied in every open thread, but at least one reply isn't recognized as settled. [Stop for the reviewer](#stop-for-the-reviewer).                              |
+| `ready`        | Go to [Step 5](#step-5-decide-the-next-check).                                                                                                                             |
+| exit 1         | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.                                                           |
 
 ## Step 5: Decide the next check
 
@@ -299,10 +310,14 @@ Then act on the verdict:
 
 Stop, say why in plain language, and wait for the reviewer, when:
 
-- the author is waiting on a reviewer's answer (`reply_needed`): link each open thread whose last
-  comment is the author's. The reviewer answers or resolves them, then says to go on, and the run
-  waits again;
-- a Renovate PR has open review threads: link them, since only a reviewer will resolve them;
+- the author replied in every open thread but not every reply is recognized as settled
+  (`reply_needed`): link each open thread whose last comment is the author's and isn't a closing
+  reply, and mention the merge conflict when `mergeable` is `CONFLICTING`. The reply may be a
+  question, or a plain answer such as "Thanks, I added the null check": the reviewer checks
+  whether the author needs an answer or should resolve the thread, answers or says so, leaving
+  resolving to the author, then says to go on, and the run waits again;
+- a Renovate PR has open review threads: link them. Renovate can't resolve its own threads, so
+  the reviewer resolves them in its place, as its stand-in author;
 - the local test is about to run a gated PR's code (a fork or an outside contributor): give the
   plan and the safety summary, and wait for the reviewer's go-ahead. When they say not to run
   it, have the sub-agent clean up its run and go to [Finish](#finish);

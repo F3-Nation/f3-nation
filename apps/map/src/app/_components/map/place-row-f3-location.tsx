@@ -7,7 +7,7 @@ import { setView } from "~/utils/set-view";
 import { appStore } from "~/utils/store/app";
 import { mapStore } from "~/utils/store/map";
 import { searchStore } from "~/utils/store/search";
-import { setSelectedItem } from "~/utils/store/selected-item";
+import { closePanel, setSelectedItem } from "~/utils/store/selected-item";
 import { ImageWithFallback } from "@acme/ui/image-with-fallback";
 
 export const onClickPlaceRowF3Location = (
@@ -16,6 +16,8 @@ export const onClickPlaceRowF3Location = (
   console.log("onClickPlaceRowF3", result);
   searchStore.setState({ shouldShowResults: false });
   appStore.setState({ ignoreNextNearbyItemMouseEnter: true });
+  // Open details fill the panel the searched workout's nearby list shows in.
+  closePanel();
   const latitude = result.destination.lat;
   const longitude = result.destination.lng;
   if (typeof latitude === "number" && typeof longitude === "number") {

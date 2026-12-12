@@ -44,7 +44,7 @@ fi
 body="$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
   "The daily plan found something to fix between \`infra/\` and live:" \
   "${bad}" \
-  "\`drift\` means live differs from the config. \`untracked\` means a project holds an API, service account, secret or bucket that no config declares. \`check\` means another check failed, such as a disabled IAM API. \`error\` means the plan failed, or its checks couldn't be read. The changes and failed checks are in the run summary: ${RUN_URL}" \
+  "\`drift\` means live differs from the config. \`untracked\` means a stack found a live resource its config does not declare. \`check\` means another check failed, such as a disabled IAM API. \`error\` means the plan failed, or its checks couldn't be read. The changes and failed checks are in the run summary: ${RUN_URL}" \
   "Change the config to match or apply to put live back, and import or delete anything untracked. See infra/README.md.")"
 if [[ -n "${existing}" ]]; then
   gh issue comment "${existing}" --body "${body}"

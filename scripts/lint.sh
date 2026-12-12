@@ -34,10 +34,13 @@ release_steps_section_status=0
 pr_watch_status=0
 review_watch_status=0
 infra_scripts_status=0
+preview_db_status=0
+monitoring_alerts_status=0
 
 turbo run lint "$@" --continue -- --cache --cache-location node_modules/.cache/.eslintcache || turbo_status=$?
 pnpm run lint:ws || ws_status=$?
 node scripts/check-vitest-thresholds.mjs || vitest_thresholds_status=$?
+bash scripts/check-vitest-thresholds.test.sh || vitest_thresholds_status=$?
 node scripts/check-security-headers-coverage.mjs || security_headers_status=$?
 bash scripts/check-security-headers-coverage.test.sh || security_headers_status=$?
 node scripts/check-eslint-suppressions.mjs || eslint_suppressions_status=$?
@@ -77,7 +80,11 @@ bash infra/scripts/drift-plan.test.sh || infra_scripts_status=$?
 bash infra/scripts/plan-summary.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-result.test.sh || infra_scripts_status=$?
 bash infra/scripts/drift-issue.test.sh || infra_scripts_status=$?
+bash infra/scripts/drift-roots.test.sh || infra_scripts_status=$?
 bash infra/modules/project/scripts/enabled-services.test.sh || infra_scripts_status=$?
+bash .github/preview/build-preview-db.test.sh || preview_db_status=$?
+bash .github/preview/trim-snapshot.test.sh || preview_db_status=$?
+bash scripts/monitoring/setup-prod-alerts.test.sh || monitoring_alerts_status=$?
 
 if [ "$turbo_status" -ne 0 ]; then
   exit "$turbo_status"
@@ -191,6 +198,10 @@ if [ "$infra_scripts_status" -ne 0 ]; then
   exit "$infra_scripts_status"
 fi
 
+if [ "$preview_db_status" -ne 0 ]; then
+  exit "$preview_db_status"
+fi
+
 if [ "$github_scripts_status" -ne 0 ]; then
   exit "$github_scripts_status"
 fi
@@ -205,6 +216,10 @@ fi
 
 if [ "$my_work_status" -ne 0 ]; then
   exit "$my_work_status"
+fi
+
+if [ "$monitoring_alerts_status" -ne 0 ]; then
+  exit "$monitoring_alerts_status"
 fi
 
 exit "$pr_triage_status"
