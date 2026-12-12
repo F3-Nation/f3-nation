@@ -90,6 +90,7 @@ ACHIEVEMENT_NEW_FILTER_INCLUDE_EVENT_TAG = "achievement-new-filter-inc-tag"
 ACHIEVEMENT_NEW_FILTER_EXCLUDE_CATEGORY = "achievement-new-filter-exc-cat"
 ACHIEVEMENT_NEW_FILTER_EXCLUDE_EVENT_TYPE = "achievement-new-filter-exc-type"
 ACHIEVEMENT_NEW_FILTER_EXCLUDE_EVENT_TAG = "achievement-new-filter-exc-tag"
+ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE = "achievement-new-hidden-filters-notice"
 
 # Manage achievements modal
 ACHIEVEMENT_MANAGE_CALLBACK_ID = "achievement-manage-id"
@@ -299,6 +300,30 @@ def _api_fields(
         "autoFilters": auto_filters,
     }
     return {key: value for key, value in fields.items() if value is not None}
+
+
+FORM_FILTER_KEYS = {"event_category", "event_type_id", "event_tag_id"}
+
+
+def _clauses_outside_form(auto_filters: Optional[Dict[str, Any]]) -> Dict[str, list]:
+    """The stored filter clauses the edit form has no controls for (any clause with a key such as ao_org_id or
+    first_f_ind), by list. Each is kept whole, since splitting a clause changes which events it matches."""
+    filters = auto_filters or {}
+    return {
+        kind: [c for c in filters.get(kind) or [] if not isinstance(c, dict) or set(c) - FORM_FILTER_KEYS]
+        for kind in ("include", "exclude")
+    }
+
+
+def _numeric_f_indicators(clause: Any) -> Any:
+    """The clause with any true/false F indicator (such as {"first_f_ind": true} from a direct DB write) as the 1/0
+    the API accepts; the award job treats both the same."""
+    if not isinstance(clause, dict):
+        return clause
+    return {
+        key: int(value) if key.endswith("_f_ind") and isinstance(value, bool) else value
+        for key, value in clause.items()
+    }
 
 
 def _require_region_achievement(achievement_id: int, org_id: Optional[int]) -> None:
@@ -647,6 +672,27 @@ class AchievementViews:
             ),
         ]
 
+        # The form has no controls for some stored clauses, so say that they still apply.
+        hidden = _clauses_outside_form(edit_achievement.auto_filters if edit_achievement else None)
+        if hidden["include"] or hidden["exclude"]:
+            include_index = next(
+                i
+                for i, block in enumerate(blocks)
+                if getattr(block, "block_id", None) == ACHIEVEMENT_NEW_FILTER_INCLUDE_CATEGORY
+            )
+            blocks.insert(
+                include_index,
+                ContextBlock(
+                    block_id=ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE,
+                    elements=[
+                        PlainTextObject(
+                            text="This achievement has other filters (an AO or F indicator) that aren't shown here. "
+                            "They stay as they are and can only be changed through the API."
+                        )
+                    ],
+                ),
+            )
+
         form = SdkBlockView(blocks=blocks)
 
         # Pre-populate if editing
@@ -671,8 +717,11 @@ class AchievementViews:
             includes = filters.get("include") or []
             excludes = filters.get("exclude") or []
 
+            # Clauses the form can't show are skipped here and kept whole on submit. A clause mixing shown and
+            # unshown keys is skipped too: prefilling its visible part would save it back as a broader rule.
+            kept = _clauses_outside_form(filters)
             for inc in includes:
-                if isinstance(inc, dict):
+                if isinstance(inc, dict) and inc not in kept["include"]:
                     if "event_category" in inc:
                         initial_values[ACHIEVEMENT_NEW_FILTER_INCLUDE_CATEGORY] = inc["event_category"]
                     if "event_type_id" in inc:
@@ -683,7 +732,7 @@ class AchievementViews:
                         initial_values[ACHIEVEMENT_NEW_FILTER_INCLUDE_EVENT_TAG] = [str(x) for x in inc["event_tag_id"]]
 
             for exc in excludes:
-                if isinstance(exc, dict):
+                if isinstance(exc, dict) and exc not in kept["exclude"]:
                     if "event_category" in exc:
                         initial_values[ACHIEVEMENT_NEW_FILTER_EXCLUDE_CATEGORY] = exc["event_category"]
                     if "event_type_id" in exc:
@@ -953,6 +1002,14 @@ def handle_new_achievement_form(
     # Check if editing
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     edit_achievement_id = safe_convert(metadata.get("edit_achievement_id"), int)
+
+    # An edit keeps the stored clauses the form has no controls for, so saving it doesn't drop them.
+    if edit_achievement_id and auto:
+        stored = _find_achievement(edit_achievement_id)
+        kept = _clauses_outside_form(stored.auto_filters if stored else None)
+        auto_filters = {
+            kind: [_numeric_f_indicators(c) for c in kept[kind]] + auto_filters[kind] for kind in ("include", "exclude")
+        }
 
     try:
         if edit_achievement_id:
