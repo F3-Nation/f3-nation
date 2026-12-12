@@ -19,7 +19,13 @@
 #   bots_pending  a bot has not finished within its grace period, or CodeRabbit's
 #                 current-head check is still running
 #   reply_needed  every unresolved review thread ends with a comment from the PR's
-#                 author, who is waiting on a reviewer's answer
+#                 author, and at least one of those comments doesn't close the
+#                 thread (below), so the author is waiting on a reviewer's answer
+#   waiting       the PR has merge conflicts, which only the author can fix, or
+#                 GitHub hasn't worked out yet whether it has any
+#   resolve_needed every unresolved review thread ends with the author's closing
+#                 comment: the author has answered all of them, and only
+#                 resolving them is left, which is the author's turn
 #   waiting       it is the author's turn: a review thread is unresolved, someone
 #                 requested changes on the head commit (a push since then answers
 #                 it), or the head is --head-not's and no person has edited the
@@ -28,10 +34,20 @@
 #   idle          --wait gave up: nothing changed on the PR for --idle seconds
 #   timeout       --wait reached --timeout before anything else
 #
+# A comment closes its thread when it asks nothing (has no `?`, and @-mentions
+# nobody, which is how address-pr-comments hands a fix it isn't sure of back to
+# a reviewer) and either opens with `Accepted`, `Suggested change not used`,
+# `Not changed`, `Not changing` or `Fixed in`, or ends with `Fixed in <sha>` (a
+# closing `_written by …_` signature aside), the shapes address-pr-comments'
+# replies take.
+#
 # Details: `head:` the head commit, `updated_at:` the PR's last update,
 # `ready_at:` when the PR was last marked ready (its creation time if it never
 # was a draft), one `bot: <login> <status>` per review bot, `open_threads:`,
-# and `changes_requested:` (logins, or `none`). A PR with more change-requesting
+# `changes_requested:` (logins, or `none`), `answered_threads:` (open threads
+# whose last comment is the author's closing reply, still theirs to resolve)
+# and `mergeable:` (GitHub's MERGEABLE, CONFLICTING or UNKNOWN; CONFLICTING
+# and UNKNOWN hold the PR). A PR with more change-requesting
 # reviewers than one read returns is treated as unreadable (exit 1), so a
 # request beyond them can't pass unseen.
 #
@@ -55,7 +71,8 @@
 #
 # --no-bots marks every bot skipped, for a PR whose bot reviews the caller
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
-# returns on merged, closed, reply_needed or ready. Both poll every --interval seconds
+# returns on merged, closed, reply_needed or ready, and waits through
+# resolve_needed like waiting. Both poll every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
@@ -182,7 +199,7 @@ fi
 QUERY='query($owner: String!, $name: String!, $pr: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $pr) {
-      state isDraft createdAt updatedAt headRefOid author { login }
+      state isDraft mergeable createdAt updatedAt headRefOid author { login }
       labels(first: 50) { nodes { name } }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
       latestOpinionatedReviews(first: 100) { totalCount nodes { author { login } state commit { oid } } }
@@ -196,26 +213,29 @@ QUERY='query($owner: String!, $name: String!, $pr: Int!) {
   }
 }'
 
-# Every review thread and who commented in it last, across as many pages as the
-# PR has.
+# Every review thread, who commented in it last and that comment's body, across
+# as many pages as the PR has.
 # shellcheck disable=SC2016
 THREADS='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
     reviewThreads(first: 100, after: $endCursor) {
-      nodes { isResolved comments(last: 1) { nodes { author { login } } } }
+      nodes { isResolved comments(last: 1) { nodes { author { login } body } } }
       pageInfo { hasNextPage endCursor }
     }
   } }
 }'
 
 # Prints the state and its details from the PR JSON on stdin. $2 is a JSON array
-# holding, for each unresolved thread, the login of its last commenter.
+# holding, for each unresolved thread, the login of its last commenter and
+# whether that comment closes the thread (`{login, closing}`).
 # shellcheck disable=SC2016 # $vars below are jq's, not the shell's.
 classify() {
   jq -r --arg now "$1" --argjson grace "$grace" --argjson last "$2" --arg head_not "$head_not" \
     --arg edited_after "$edited_after" --argjson no_bots "$no_bots" '
     .data.repository.pullRequest as $p
     | ($last | length) as $open
+    | ([$last[] | select(.login == $p.author.login)]) as $by_author
+    | ([$by_author[] | select(.closing)] | length) as $answered
     | def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
       ($p.timelineItems.nodes[0].createdAt // $p.createdAt) as $ready
       | def after: (. // "") >= $ready;
@@ -248,7 +268,9 @@ classify() {
         elif $p.state == "CLOSED" then "closed"
         elif $p.isDraft then "draft"
         elif any($bots[]; .status == "pending") then "bots_pending"
-        elif $open > 0 and all($last[]; . == $p.author.login) then "reply_needed"
+        elif $open > 0 and ($by_author | length) == $open and $answered < $open then "reply_needed"
+        elif $p.mergeable == "CONFLICTING" or $p.mergeable == "UNKNOWN" then "waiting"
+        elif $open > 0 and $answered == $open then "resolve_needed"
         elif $open > 0 or ($changes | length) > 0 or $held then "waiting"
         else "ready" end,
       "  head: \($p.headRefOid)",
@@ -256,13 +278,15 @@ classify() {
       "  ready_at: \($ready)",
       ($bots[] | "  bot: \(.login) \(.status)"),
       "  open_threads: \($open)",
-      "  changes_requested: \(if ($changes | length) > 0 then ($changes | join(",")) else "none" end)"'
+      "  changes_requested: \(if ($changes | length) > 0 then ($changes | join(",")) else "none" end)",
+      "  answered_threads: \($answered)",
+      "  mergeable: \($p.mergeable)"'
 }
 
 # Callers run this inside `if`, where `set -e` is off, so every step returns on
 # its own failure.
 read_state() {
-  local response threads last as_of
+  local response pages last as_of
   as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   response="$(gh api graphql -f query="$QUERY" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
   [ "$(jq -r '((.errors // []) | length == 0) and .data.repository.pullRequest != null' <<<"$response")" = true ] || return 1
@@ -271,10 +295,18 @@ read_state() {
     echo "review-watch: ${repo}#${pr} has more reviewers than one read returns" >&2
     return 1
   }
-  threads="$(gh api graphql --paginate -f query="$THREADS" -f owner="$owner" -f name="$name" -F pr="$pr" \
-    --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
-      | .comments.nodes[0].author.login // "ghost"')" || return 1
-  last="$(jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$threads")" || return 1
+  # The raw pages go through the same jq the tests run: gh's built-in --jq uses
+  # Go's regexp, whose syntax differs from jq's.
+  pages="$(gh api graphql --paginate -f query="$THREADS" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
+  # shellcheck disable=SC2016 # $b is jq's, not the shell's.
+  last="$(jq -sc '
+    if all(.[]; .data.repository.pullRequest.reviewThreads.nodes | type == "array") then . else error("thread page unreadable") end
+    | [.[].data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
+      | .comments.nodes[0] | (.body // "") as $b | {login: (.author.login // "ghost"),
+        closing: (($b | test("\\?") | not)
+          and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
+          and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
+            or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}]' <<<"$pages")" || return 1
   classify "$as_of" "$last" <<<"$response" || return 1
   printf '  as_of: %s\n' "$as_of"
 }
@@ -296,7 +328,7 @@ while :; do
     state="${out%%$'\n'*}"
     case "$mode:$state" in
       *:merged | *:closed | *:reply_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
-      wait-bots:waiting | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
+      wait-bots:waiting | wait-bots:resolve_needed | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"
     updated_epoch="$(jq -rn --arg t "$updated" '$t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601')"
