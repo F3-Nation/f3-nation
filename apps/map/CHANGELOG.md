@@ -1,5 +1,37 @@
 # Changelog
 
+## [7.13.0](https://github.com/F3-Nation/f3-nation/compare/map@7.12.1...map@7.13.0) (2026-12-12)
+
+
+### Features
+
+* **admin,api,validators:** edit last_annual_review on locations and events ([#2039](https://github.com/F3-Nation/f3-nation/issues/2039)) ([f538cf0](https://github.com/F3-Nation/f3-nation/commit/f538cf033af3506f75300a5da722ed5bdee86ee6))
+* **map:** dark panel redesign — details in the left panel, one Filters button, day labels by zoom ([#1721](https://github.com/F3-Nation/f3-nation/issues/1721)) ([4a71066](https://github.com/F3-Nation/f3-nation/commit/4a710665211445dc2cf63085eabfcdce6cff6e5b))
+
+
+### Bug Fixes
+
+* **admin,ui:** distinguish event instance locations ([#1934](https://github.com/F3-Nation/f3-nation/issues/1934)) ([c67fa02](https://github.com/F3-Nation/f3-nation/commit/c67fa029e166daa2cbdb861cd9fc5f2ab8f2e891))
+* **map,observability:** upload PostHog source maps at build time ([#1886](https://github.com/F3-Nation/f3-nation/issues/1886)) ([8bbf438](https://github.com/F3-Nation/f3-nation/commit/8bbf4383513b215b735c98446f8d9d9685ec69b4))
+* **map:** center shared event links on the event's own location ([#1939](https://github.com/F3-Nation/f3-nation/issues/1939)) ([20f106c](https://github.com/F3-Nation/f3-nation/commit/20f106cf87d2d0a937cf0348e6f547f8266513e2))
+* **map:** don't show an email error on the sign-in page before the user types ([#1998](https://github.com/F3-Nation/f3-nation/issues/1998)) ([b6564da](https://github.com/F3-Nation/f3-nation/commit/b6564da4f1071a47dc6aebb66ba34c2a41d5b097))
+* **map:** report only failed first loads of upcoming instances ([#1950](https://github.com/F3-Nation/f3-nation/issues/1950)) ([c60fdf1](https://github.com/F3-Nation/f3-nation/commit/c60fdf1cf29b2e95400108b41d8fbed1e10a23d8))
+* **map:** stop search results borrowing another AO's logo ([#1850](https://github.com/F3-Nation/f3-nation/issues/1850)) ([47e8dfd](https://github.com/F3-Nation/f3-nation/commit/47e8dfdc7665c30f964afa9b8e524b455b07e14e))
+* **map:** use next/link for internal links on the auth error page ([#1995](https://github.com/F3-Nation/f3-nation/issues/1995)) ([a036a1d](https://github.com/F3-Nation/f3-nation/commit/a036a1d1cd4ac6e57c42af41054b3df5edcc4e76))
+* **slackbot:** clear explicitly emptied AO descriptions ([#1958](https://github.com/F3-Nation/f3-nation/issues/1958)) ([ee7aa87](https://github.com/F3-Nation/f3-nation/commit/ee7aa8771f78d5277bfd1e8662840453fd482275))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/auth bumped to 0.3.3
+    * @acme/logger bumped to 0.4.0
+    * @acme/shared bumped to 0.10.0
+    * @acme/ui bumped to 0.3.4
+    * @acme/validators bumped to 0.7.0
+
 ## [7.12.1](https://github.com/F3-Nation/f3-nation/compare/map@7.12.0...map@7.12.1) (2026-12-01)
 
 

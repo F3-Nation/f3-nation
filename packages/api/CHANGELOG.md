@@ -1,5 +1,57 @@
 # Changelog
 
+## [1.0.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.19.1...pkg-api@1.0.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** `attendanceTypeIds` is rejected on POST /v1/attendance, POST /v1/attendance/actual and PATCH /v1/attendance/{attendanceId}/types; send `attendanceType` (`pax`, `q` or `co_q`). The attendance read no longer returns `attendanceTypes`; read `attendanceType`.
+
+### Features
+
+* **admin,api,validators:** edit last_annual_review on locations and events ([#2039](https://github.com/F3-Nation/f3-nation/issues/2039)) ([f538cf0](https://github.com/F3-Nation/f3-nation/commit/f538cf033af3506f75300a5da722ed5bdee86ee6))
+* **admin:** let editors clear position org level ([#2009](https://github.com/F3-Nation/f3-nation/issues/2009)) ([8475998](https://github.com/F3-Nation/f3-nation/commit/84759986bedb152bef35f30e20326dab45a08da5))
+* **api,shared:** list rows due for annual review at /v1/last-reviewed ([#2062](https://github.com/F3-Nation/f3-nation/issues/2062)) ([b2b3984](https://github.com/F3-Nation/f3-nation/commit/b2b39840e18fb0627d631a39b4a0557721ff0a9a))
+* **api,slackbot,db:** manage achievement definitions through the API ([#2038](https://github.com/F3-Nation/f3-nation/issues/2038)) ([35a1952](https://github.com/F3-Nation/f3-nation/commit/35a1952b7f4b844030a1be27583b973e6fa4c73d))
+* **api,slackbot,db:** store Strava connections through the API ([#2077](https://github.com/F3-Nation/f3-nation/issues/2077)) ([347a36e](https://github.com/F3-Nation/f3-nation/commit/347a36e8a0614ee591d2cb82d908a4030525902a))
+* **api,slackbot:** save a backblast and capture its weather through the API ([#2091](https://github.com/F3-Nation/f3-nation/issues/2091)) ([ce3e4bc](https://github.com/F3-Nation/f3-nation/commit/ce3e4bc092500a97a5d03671cba702a992243ca6))
+* **api,slackbot:** save Slack profile edits through the API as the member ([#1873](https://github.com/F3-Nation/f3-nation/issues/1873)) ([0755664](https://github.com/F3-Nation/f3-nation/commit/07556647a93e468b2277ae34aae0d4c2c05215be))
+* **api:** remove numeric attendance type ids from the attendance endpoints ([#2013](https://github.com/F3-Nation/f3-nation/issues/2013)) ([75fa2ab](https://github.com/F3-Nation/f3-nation/commit/75fa2ab00d96134b71bf86cd556a0cd302b55437))
+* **db:** add a CLI that repairs future dates that drifted from their series ([#1915](https://github.com/F3-Nation/f3-nation/issues/1915)) ([722e00f](https://github.com/F3-Nation/f3-nation/commit/722e00f3b138288f2aab70bf14f3d1575c6ecd7f))
+* **db:** add last_annual_review to locations and events ([#2026](https://github.com/F3-Nation/f3-nation/issues/2026)) ([fbe8ed7](https://github.com/F3-Nation/f3-nation/commit/fbe8ed76fdeded441f8cc15c2c5ecfc19cf542b4))
+* **map:** dark panel redesign — details in the left panel, one Filters button, day labels by zoom ([#1721](https://github.com/F3-Nation/f3-nation/issues/1721)) ([4a71066](https://github.com/F3-Nation/f3-nation/commit/4a710665211445dc2cf63085eabfcdce6cff6e5b))
+
+
+### Bug Fixes
+
+* **admin,ui:** distinguish event instance locations ([#1934](https://github.com/F3-Nation/f3-nation/issues/1934)) ([c67fa02](https://github.com/F3-Nation/f3-nation/commit/c67fa029e166daa2cbdb861cd9fc5f2ab8f2e891))
+* **api,db:** reset the characterization suite's own test database ([#1977](https://github.com/F3-Nation/f3-nation/issues/1977)) ([b83801b](https://github.com/F3-Nation/f3-nation/commit/b83801b5ed25ecfa50b5ead3ef23763f38125919))
+* **api,logger:** keep query values and profile data out of database error logs ([#1936](https://github.com/F3-Nation/f3-nation/issues/1936)) ([7a74117](https://github.com/F3-Nation/f3-nation/commit/7a74117c0d30bf4e5cedbbcd948ff4d029ebb5d6))
+* **api:** document public reads as optional-auth in the API docs ([#1938](https://github.com/F3-Nation/f3-nation/issues/1938)) ([11a677c](https://github.com/F3-Nation/f3-nation/commit/11a677c2a49e92626682d1d67861921f3cf45dd7))
+* **api:** keep exception dates' own event types in the series drift repair ([#1981](https://github.com/F3-Nation/f3-nation/issues/1981)) ([662d29e](https://github.com/F3-Nation/f3-nation/commit/662d29e3d96229324014d1d2fddedf9ef1897696))
+* **api:** make planned sign-ups safe when the same request arrives twice ([#1949](https://github.com/F3-Nation/f3-nation/issues/1949)) ([87e87e4](https://github.com/F3-Nation/f3-nation/commit/87e87e481688bb52d64f774152b85e1238778c7b))
+* **api:** move a series' future dates when its AO moves to another region ([#1919](https://github.com/F3-Nation/f3-nation/issues/1919)) ([5db4451](https://github.com/F3-Nation/f3-nation/commit/5db4451c288312969921efcd00921efb1a470d4e))
+* **api:** point an AO's default location at its copy when the AO moves region ([#1937](https://github.com/F3-Nation/f3-nation/issues/1937)) ([53a5577](https://github.com/F3-Nation/f3-nation/commit/53a5577f99069f362b6fa0166ff53f64df904784))
+* **api:** remove test:org-hierarchy script pointing at a missing file ([#1967](https://github.com/F3-Nation/f3-nation/issues/1967)) ([#1968](https://github.com/F3-Nation/f3-nation/issues/1968)) ([6cb4046](https://github.com/F3-Nation/f3-nation/commit/6cb40466224d0af1f340e6b23c56916e8cfccac7))
+* **api:** serve the calendar home schedule without a credential ([#2052](https://github.com/F3-Nation/f3-nation/issues/2052)) ([73ff2d1](https://github.com/F3-Nation/f3-nation/commit/73ff2d176cf1f4cc0ea9eacde0bf21b259965246))
+* **api:** stop preview E2E runs reporting failed-email errors to PostHog ([#1929](https://github.com/F3-Nation/f3-nation/issues/1929)) ([8b0c977](https://github.com/F3-Nation/f3-nation/commit/8b0c977e281d1226df585533d9c71f71d39b96b4))
+* **api:** write only changed fields when a series is saved in place ([#1932](https://github.com/F3-Nation/f3-nation/issues/1932)) ([d36ed11](https://github.com/F3-Nation/f3-nation/commit/d36ed113a3dbcec5660e3203e58b28d0d2cd09c5))
+* **db,api,slackbot,db-python:** allow one planned Q per event instance ([#1991](https://github.com/F3-Nation/f3-nation/issues/1991)) ([ee1ceb7](https://github.com/F3-Nation/f3-nation/commit/ee1ceb734015ca708ac75d2e7dffd56442042eb1))
+* **slackbot:** clear explicitly emptied AO descriptions ([#1958](https://github.com/F3-Nation/f3-nation/issues/1958)) ([ee7aa87](https://github.com/F3-Nation/f3-nation/commit/ee7aa8771f78d5277bfd1e8662840453fd482275))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.3
+    * @acme/db bumped to 0.14.0
+    * @acme/env bumped to 0.4.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/mail bumped to 0.1.8
+    * @acme/shared bumped to 0.10.0
+    * @acme/validators bumped to 0.7.0
+
 ## [0.19.1](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.19.0...pkg-api@0.19.1) (2026-12-01)
 
 

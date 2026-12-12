@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.6.0](https://github.com/F3-Nation/f3-nation/compare/me@2.5.1...me@2.6.0) (2026-12-12)
+
+
+### Features
+
+* **admin,auth,me:** report server errors to PostHog ([#1880](https://github.com/F3-Nation/f3-nation/issues/1880)) ([54421c8](https://github.com/F3-Nation/f3-nation/commit/54421c82892fd7ad86309d5ac2dc063daa1616f5))
+* **api,slackbot:** save Slack profile edits through the API as the member ([#1873](https://github.com/F3-Nation/f3-nation/issues/1873)) ([0755664](https://github.com/F3-Nation/f3-nation/commit/07556647a93e468b2277ae34aae0d4c2c05215be))
+* **infra,me:** manage me's Cloud Run environments with OpenTofu, applied at each release ([#2058](https://github.com/F3-Nation/f3-nation/issues/2058)) ([594a915](https://github.com/F3-Nation/f3-nation/commit/594a915a78bad480c45d0ca61fc292475d327694))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/shared bumped to 0.10.0
+    * @acme/ui bumped to 0.3.4
+
 ## [2.5.1](https://github.com/F3-Nation/f3-nation/compare/me@2.5.0...me@2.5.1) (2026-12-01)
 
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.4](https://github.com/F3-Nation/f3-nation/compare/pkg-ui@0.3.3...pkg-ui@0.3.4) (2026-12-12)
+
+
+### Bug Fixes
+
+* **admin,ui:** distinguish event instance locations ([#1934](https://github.com/F3-Nation/f3-nation/issues/1934)) ([c67fa02](https://github.com/F3-Nation/f3-nation/commit/c67fa029e166daa2cbdb861cd9fc5f2ab8f2e891))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.10.0
+
 ## [0.3.3](https://github.com/F3-Nation/f3-nation/compare/pkg-ui@0.3.2...pkg-ui@0.3.3) (2026-11-29)
 
 

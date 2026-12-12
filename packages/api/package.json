@@ -1,6 +1,6 @@
 {
   "name": "@acme/api",
-  "version": "0.19.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {
