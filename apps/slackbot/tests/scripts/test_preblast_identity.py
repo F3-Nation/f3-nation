@@ -15,6 +15,7 @@ from sqlalchemy.sql.elements import Over
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from scripts import auto_preblast_send, preblast_reminders, q_lineups
+from utilities import constants
 
 TODAY = date(2026, 11, 8)
 EVENT_DATE = date(2026, 11, 9)
@@ -704,9 +705,14 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
         ("q_only", "Synthetic F3 Q", True),
         ("q_only", None, False),
         ("q_only", "", False),
-        ("all", None, True),
+        (constants.AUTOMATED_PREBLAST_ALWAYS, None, True),
     ],
-    ids=["q-only-with-f3-name", "q-only-missing-f3-name", "q-only-empty-f3-name", "all-missing-f3-name"],
+    ids=[
+        "q-only-with-f3-name",
+        "q-only-missing-f3-name",
+        "q-only-empty-f3-name",
+        "always-missing-f3-name",
+    ],
 )
 def test_reminder_q_only_promise_matches_auto_preblast_send(
     query_data, monkeypatch, option, q_f3_name, expected_promised
