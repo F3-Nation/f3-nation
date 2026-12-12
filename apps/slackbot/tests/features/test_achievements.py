@@ -57,10 +57,10 @@ def bot(monkeypatch):
     save = MagicMock(return_value={"achievement": {"id": 5}})
     deactivate = MagicMock(return_value={"achievementId": 5})
     stored = {
-        5: SimpleNamespace(id=5, specific_org_id=REGION_ID, is_active=True),
-        6: SimpleNamespace(id=6, specific_org_id=99, is_active=True),
-        7: SimpleNamespace(id=7, specific_org_id=REGION_ID, is_active=False),
-        8: SimpleNamespace(id=8, specific_org_id=None, is_active=True),
+        5: SimpleNamespace(id=5, specific_org_id=REGION_ID, is_active=True, auto_filters={}),
+        6: SimpleNamespace(id=6, specific_org_id=99, is_active=True, auto_filters={}),
+        7: SimpleNamespace(id=7, specific_org_id=REGION_ID, is_active=False, auto_filters={}),
+        8: SimpleNamespace(id=8, specific_org_id=None, is_active=True, auto_filters={}),
     }
     send_error = MagicMock()
     logger = MagicMock()
@@ -80,7 +80,13 @@ def bot(monkeypatch):
         achievements.handle_manage_overflow(body, MagicMock(), logger, {}, SimpleNamespace(org_id=org_id))
 
     return SimpleNamespace(
-        save=save, deactivate=deactivate, send_error=send_error, logger=logger, submit=submit, overflow=overflow
+        save=save,
+        deactivate=deactivate,
+        send_error=send_error,
+        logger=logger,
+        submit=submit,
+        overflow=overflow,
+        stored=stored,
     )
 
 
@@ -162,6 +168,60 @@ def test_manual_edit_leaves_a_prefilled_auto_award_rule_unchanged(bot):
             "autoAward": False,
         }
     )
+
+
+# Clauses with keys the form has no controls for; a mixed clause matches only events meeting all its keys.
+FILTERS_OUTSIDE_FORM = {
+    "include": [{"ao_org_id": 41}],
+    "exclude": [{"first_f_ind": True, "event_category": ["second_f"]}, {"third_f_ind": False}],
+}
+
+
+def test_automatic_edit_keeps_filter_clauses_the_form_cannot_show(bot):
+    bot.stored[5].auto_filters = {
+        "include": [{"event_type_id": [1]}, *FILTERS_OUTSIDE_FORM["include"]],
+        "exclude": [*FILTERS_OUTSIDE_FORM["exclude"], {"event_category": ["third_f"]}],
+    }
+
+    bot.submit(_form_values(auto=True), edit_id=5)
+
+    # The form's clauses replace the stored ones it shows; the clauses it can't show are kept whole.
+    assert bot.save.call_args.args[0]["autoFilters"] == {
+        "include": [*FILTERS_OUTSIDE_FORM["include"], *AUTO_FILTERS["include"]],
+        "exclude": [*FILTERS_OUTSIDE_FORM["exclude"], *AUTO_FILTERS["exclude"]],
+    }
+
+
+def test_automatic_edit_without_hidden_clauses_saves_the_forms_filters(bot):
+    bot.stored[5].auto_filters = {"include": [{"event_type_id": [1]}], "exclude": [{"event_tag_id": [2]}]}
+
+    bot.submit(_form_values(auto=True), edit_id=5)
+
+    assert bot.save.call_args.args[0]["autoFilters"] == AUTO_FILTERS
+
+
+def test_edit_form_prefills_only_the_filter_clauses_it_can_show(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(achievements.SdkBlockView, "set_initial_values", lambda self, values: captured.update(values))
+    achievement = SimpleNamespace(
+        name="Synthetic Iron PAX",
+        description=None,
+        image_url=None,
+        auto_award=True,
+        auto_cadence=None,
+        auto_threshold_type=None,
+        auto_threshold=None,
+        auto_filters={
+            "include": [{"event_type_id": [3]}, *FILTERS_OUTSIDE_FORM["include"]],
+            "exclude": FILTERS_OUTSIDE_FORM["exclude"],
+        },
+    )
+
+    achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [], edit_achievement=achievement)
+
+    assert captured[achievements.ACHIEVEMENT_NEW_FILTER_INCLUDE_EVENT_TYPE] == ["3"]
+    # The second_f category belongs to a kept exclude clause, so showing it would add a broader exclusion on save.
+    assert achievements.ACHIEVEMENT_NEW_FILTER_EXCLUDE_CATEGORY not in captured
 
 
 @pytest.mark.parametrize("edit_id", [6, 7, 8, 404], ids=["other_region", "deleted", "nation_wide", "missing"])
