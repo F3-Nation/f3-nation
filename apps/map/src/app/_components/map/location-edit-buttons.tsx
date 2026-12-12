@@ -12,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@acme/ui/dropdown-menu";
 
-import { orpc, useQuery } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { openRequestModal } from "~/utils/open-request-modal";
 import { appStore } from "~/utils/store/app";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
@@ -39,12 +39,12 @@ export const LocationEditButtons = ({
   const mode = appStore.use.mode();
   const [openMenu, setOpenMenu] = useState<"workout" | "ao" | null>(null);
 
-  const { data: workoutInfo } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId },
-      enabled: mode === "edit" && !!locationId,
-    }),
-  );
+  // Shares its cache entry with the panel or modal that renders these
+  // buttons, which hides them when the lookup fails.
+  const { data: workoutInfo } = useLocationWorkout({
+    locationId,
+    enabled: mode === "edit" && !!locationId,
+  });
 
   return (
     <div className="flex flex-col gap-2">
