@@ -15,6 +15,7 @@ interface QueryResult {
   data?: unknown;
   dataUpdatedAt?: number;
   isError?: boolean;
+  isSuccess?: boolean;
   error?: Error | null;
 }
 
@@ -49,6 +50,7 @@ vi.mock("~/orpc/react", () => ({
 }));
 
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+import { clearQueryErrorReport } from "~/utils/report-query-error";
 
 // The required cutoff, written out here rather than read from the hook
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,6 +67,9 @@ describe("useUpcomingInstances", () => {
       isError: false,
       error: null,
     };
+    // Reports are deduped per query across renders, so start each test from a
+    // recovered query.
+    clearQueryErrorReport("map.upcoming_instances.fetch_failed");
   });
 
   afterEach(() => {
@@ -123,11 +128,19 @@ describe("useUpcomingInstances", () => {
     });
   });
 
-  it("reports each distinct failure", () => {
+  it("reports a new outage once the query has recovered from the last one", () => {
     queryResult.current = {
       data: undefined,
       isError: true,
       error: new Error("first"),
+    };
+    renderHook(() => useUpcomingInstances());
+
+    queryResult.current = {
+      data: [],
+      isError: false,
+      isSuccess: true,
+      error: null,
     };
     renderHook(() => useUpcomingInstances());
 
@@ -139,6 +152,29 @@ describe("useUpcomingInstances", () => {
     renderHook(() => useUpcomingInstances());
 
     expect(captureException).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends one report for failed retries, each of which is a new Error", () => {
+    for (const attempt of ["1", "2", "3"]) {
+      queryResult.current = {
+        data: undefined,
+        isError: true,
+        error: new Error(`attempt ${attempt}`),
+      };
+      renderHook(() => useUpcomingInstances());
+
+      // The outage banner's refetch leaves a query with no data pending, with
+      // its error cleared, until the next attempt settles.
+      queryResult.current = {
+        data: undefined,
+        isError: false,
+        isSuccess: false,
+        error: null,
+      };
+      renderHook(() => useUpcomingInstances());
+    }
+
+    expect(captureException).toHaveBeenCalledTimes(1);
   });
 
   it("does not report a failed refresh of a list it already has", () => {
@@ -246,6 +282,22 @@ describe("useUpcomingInstances", () => {
     expect(captureException).toHaveBeenCalledWith(firstLoadError, {
       event: "map.upcoming_instances.fetch_failed",
     });
+  });
+
+  it("sends one report for failed retries of a stale list, each a new Error", () => {
+    // The refresh path from the same outage: the kept list is over a day old, so
+    // every failed retry passes the age gate with a new Error.
+    for (const attempt of ["1", "2", "3"]) {
+      queryResult.current = {
+        data: [{ id: 1 }],
+        dataUpdatedAt: NOW - ONE_DAY_MS - 1,
+        isError: true,
+        error: new Error(`attempt ${attempt}`),
+      };
+      renderHook(() => useUpcomingInstances());
+    }
+
+    expect(captureException).toHaveBeenCalledTimes(1);
   });
 
   it("survives a throwing reporter rather than taking the map down with it", () => {

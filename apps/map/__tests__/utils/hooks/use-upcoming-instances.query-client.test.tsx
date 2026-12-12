@@ -42,6 +42,7 @@ vi.mock("~/orpc/react", async () => {
 });
 
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+import { clearQueryErrorReport } from "~/utils/report-query-error";
 
 // The required cutoff, written out here rather than read from the hook
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -56,6 +57,9 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 describe("useUpcomingInstances with a real QueryClient", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    // Reports are deduped per query for the life of the page, so start each
+    // test from a recovered query.
+    clearQueryErrorReport("map.upcoming_instances.fetch_failed");
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
