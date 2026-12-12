@@ -154,11 +154,14 @@ function mount(id?: number) {
     defaultOptions: { queries: { retry: false } },
   });
   clients.push(client);
-  return render(
-    <QueryClientProvider client={client}>
-      <AdminPositionsModal data={{ id }} />
-    </QueryClientProvider>,
-  );
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <AdminPositionsModal data={{ id }} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 beforeEach(() => {
@@ -212,6 +215,311 @@ describe("Position ID field", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("Background reloads", () => {
+  it("keeps edited fields and refreshes untouched ones", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      description: "Old description",
+      orgType: "region",
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    const { client } = mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Weasel Shaker",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "My draft" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Renamed",
+        description: "New description",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    await waitFor(() =>
+      expect(document.querySelector("textarea")?.value).toBe("New description"),
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+      "My draft",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          name: "My draft",
+          description: "New description",
+          orgType: undefined,
+          orgId: undefined,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("keeps an edited Organization with its Org Level", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      description: "Old description",
+      orgType: "region",
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [
+        { id: 42, name: "Example Region", orgType: "region" },
+        { id: 43, name: "Other Region", orgType: "region" },
+      ],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Other Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "43" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        orgType: "area",
+        orgId: 99,
+        description: "New description",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    await waitFor(() =>
+      expect(document.querySelector("textarea")?.value).toBe("New description"),
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+      "region",
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "43",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          orgType: "region",
+          orgId: 43,
+          description: "New description",
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("saves an unchanged All level as null when the Organization is kept", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      orgType: null,
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [
+        { id: 42, name: "Example Region", orgType: "region" },
+        { id: 43, name: "Other Region", orgType: "region" },
+      ],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Other Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "43" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: { ...position, orgType: "area", orgId: 99, name: "Renamed" },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: null, orgId: 43 }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("leaves an untouched unset scope out of a name-only save", async () => {
+    mocks.isNationAdmin = true;
+    mocks.byId.mockResolvedValue({
+      position: {
+        id: 7,
+        name: "National Q",
+        orgType: null,
+        orgId: null,
+        orgName: null,
+        isActive: true,
+      },
+    });
+    mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "National Q",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Renamed Q" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          name: "Renamed Q",
+          orgType: undefined,
+          orgId: undefined,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("takes a server move once an All-level edit is undone", async () => {
+    const position = {
+      id: 7,
+      name: "Weasel Shaker",
+      orgType: null,
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [
+        { id: 42, name: "Example Region", orgType: "region" },
+        { id: 43, name: "Other Region", orgType: "region" },
+      ],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Other Region" });
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "43" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: { ...position, name: "Renamed" },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "42" },
+    });
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Moved",
+        orgType: "area",
+        orgId: 99,
+        orgName: "Other Area",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Moved",
+      ),
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+      "area",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          orgType: undefined,
+          orgId: undefined,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("drops the draft when switching to another position", async () => {
+    mocks.byId.mockImplementation((input) =>
+      Promise.resolve({
+        position: {
+          id: (input as { id: number }).id,
+          name: `Position ${(input as { id: number }).id}`,
+          orgType: "region",
+          orgId: 42,
+          orgName: "Example Region",
+          isActive: true,
+        },
+      }),
+    );
+    const { client, rerender } = mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Position 7",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "My draft" },
+    });
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <AdminPositionsModal data={{ id: 8 }} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Position 8",
+      ),
+    );
+    expect(screen.getByPlaceholderText<HTMLInputElement>("ID").value).toBe("8");
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 8, name: "Position 8" }),
+        expect.anything(),
+      ),
+    );
   });
 });
 
@@ -438,7 +746,7 @@ describe("All org levels", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 7, orgType: null, orgId: undefined }),
+        expect.objectContaining({ id: 7, orgType: null, orgId: null }),
         expect.anything(),
       ),
     );
@@ -677,12 +985,106 @@ describe("All org levels", () => {
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
       await waitFor(() =>
         expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+          expect.objectContaining({
+            id: 7,
+            orgType: undefined,
+            orgId: undefined,
+          }),
           expect.anything(),
         ),
       );
     },
   );
+
+  it("restores a cleared level after a reload while organizations load", async () => {
+    const position = {
+      id: 7,
+      name: "Region Q",
+      orgType: "region",
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    const { client } = mount(7);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("Org Level").value).toBe(
+        "region",
+      ),
+    );
+    mocks.all.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+
+    mocks.byId.mockResolvedValue({
+      position: { ...position, name: "Renamed" },
+    });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["position"] });
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+
+    fireEvent.change(screen.getByLabelText("Org Level"), {
+      target: { value: "region" },
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 7,
+          orgType: undefined,
+          orgId: undefined,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("keeps the cleared level's organization label after a reload", async () => {
+    const position = {
+      id: 7,
+      name: "Region Q",
+      orgType: "region",
+      orgId: 42,
+      orgName: "Example Region",
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    mocks.all.mockResolvedValue({
+      orgs: [{ id: 42, name: "Example Region", orgType: "region" }],
+    });
+    const { client } = mount(7);
+    await screen.findByRole("option", { name: "Example Region" });
+    mocks.all.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Clear Org Level" }));
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Renamed",
+        orgType: "area",
+        orgId: 99,
+        orgName: "Other Area",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["position"] });
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Renamed",
+      ),
+    );
+
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "42",
+    );
+    expect(screen.getByRole("option", { name: "Example Region" })).toBeTruthy();
+  });
 
   it("ignores an empty level selection without clearing ownership", async () => {
     mocks.byId.mockResolvedValue({
@@ -713,7 +1115,11 @@ describe("All org levels", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 7, orgType: "region", orgId: 42 }),
+        expect.objectContaining({
+          id: 7,
+          orgType: undefined,
+          orgId: undefined,
+        }),
         expect.anything(),
       ),
     );
