@@ -2,6 +2,42 @@
 
 <!-- version list -->
 
+## [2.16.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.15.0...slackbot@2.16.0) (2026-12-12)
+
+
+### Features
+
+* **api,slackbot,db:** manage achievement definitions through the API ([#2038](https://github.com/F3-Nation/f3-nation/issues/2038)) ([35a1952](https://github.com/F3-Nation/f3-nation/commit/35a1952b7f4b844030a1be27583b973e6fa4c73d))
+* **api,slackbot,db:** store Strava connections through the API ([#2077](https://github.com/F3-Nation/f3-nation/issues/2077)) ([347a36e](https://github.com/F3-Nation/f3-nation/commit/347a36e8a0614ee591d2cb82d908a4030525902a))
+* **api,slackbot:** save a backblast and capture its weather through the API ([#2091](https://github.com/F3-Nation/f3-nation/issues/2091)) ([ce3e4bc](https://github.com/F3-Nation/f3-nation/commit/ce3e4bc092500a97a5d03671cba702a992243ca6))
+* **api,slackbot:** save Slack profile edits through the API as the member ([#1873](https://github.com/F3-Nation/f3-nation/issues/1873)) ([0755664](https://github.com/F3-Nation/f3-nation/commit/07556647a93e468b2277ae34aae0d4c2c05215be))
+* **slackbot:** add a "Send only if no Q" automated preblast option ([#2064](https://github.com/F3-Nation/f3-nation/issues/2064)) ([3039ec6](https://github.com/F3-Nation/f3-nation/commit/3039ec6f3da9a7b528543734b24cdcd7de45d01b))
+* **slackbot:** capture weather and Gloom Misery Index on backblasts ([#1946](https://github.com/F3-Nation/f3-nation/issues/1946)) ([304eaf9](https://github.com/F3-Nation/f3-nation/commit/304eaf95eb3c884232869eaa2a14050538587f54))
+* **slackbot:** edit another region's preblast from your own Slack ([#1973](https://github.com/F3-Nation/f3-nation/issues/1973)) ([672260c](https://github.com/F3-Nation/f3-nation/commit/672260c61da9c793886e6cc411366a3c4af52bc1))
+* **slackbot:** per-AO Q lineup settings, two-week and open-slot lineups ([#2069](https://github.com/F3-Nation/f3-nation/issues/2069)) ([7566d2e](https://github.com/F3-Nation/f3-nation/commit/7566d2e3da4daaa9e63126381aa172e669f40e30))
+* **slackbot:** report errors to PostHog error tracking ([#1931](https://github.com/F3-Nation/f3-nation/issues/1931)) ([7b70b86](https://github.com/F3-Nation/f3-nation/commit/7b70b869e76e4d15595a5179b334d8c88dc11562))
+* **slackbot:** save the "Yes, switch!" home region through the API as the member ([#2011](https://github.com/F3-Nation/f3-nation/issues/2011)) ([6cc3321](https://github.com/F3-Nation/f3-nation/commit/6cc332100ddec2db40e98e22c28930899cdebf0a))
+* **slackbot:** show special events on Calendar Images and own region in Nearby ([#2066](https://github.com/F3-Nation/f3-nation/issues/2066)) ([e4f014b](https://github.com/F3-Nation/f3-nation/commit/e4f014b8fa2fc78e6f1af4970b1163571cb2ea38))
+
+
+### Bug Fixes
+
+* **db,api,slackbot,db-python:** allow one planned Q per event instance ([#1991](https://github.com/F3-Nation/f3-nation/issues/1991)) ([ee1ceb7](https://github.com/F3-Nation/f3-nation/commit/ee1ceb734015ca708ac75d2e7dffd56442042eb1))
+* **slackbot:** alphabetize preblast and backblast dropdowns ([#1917](https://github.com/F3-Nation/f3-nation/issues/1917)) ([77ccac9](https://github.com/F3-Nation/f3-nation/commit/77ccac97050e9bc600277efa61981da52df94e64))
+* **slackbot:** build special-events list when org meta is null ([#2085](https://github.com/F3-Nation/f3-nation/issues/2085)) ([d06b0b7](https://github.com/F3-Nation/f3-nation/commit/d06b0b7a10877996f2e3620d8382e1c1da1b1354))
+* **slackbot:** clear explicitly emptied AO descriptions ([#1958](https://github.com/F3-Nation/f3-nation/issues/1958)) ([ee7aa87](https://github.com/F3-Nation/f3-nation/commit/ee7aa8771f78d5277bfd1e8662840453fd482275))
+* **slackbot:** keep events whose Q has no F3 name out of the open-Q filter ([#1943](https://github.com/F3-Nation/f3-nation/issues/1943)) ([f89352a](https://github.com/F3-Nation/f3-nation/commit/f89352a59d8fafe478ef9935c0c97bdbd396584a))
+* **slackbot:** leave closed events out of Missing Backblasts ([#1956](https://github.com/F3-Nation/f3-nation/issues/1956)) ([fe2ea77](https://github.com/F3-Nation/f3-nation/commit/fe2ea7779c3dbf786fc655dec0a90f5e7bf4a3ec))
+* **slackbot:** leave deleted event types out of the Calendar Home filter ([#1933](https://github.com/F3-Nation/f3-nation/issues/1933)) ([90ef48b](https://github.com/F3-Nation/f3-nation/commit/90ef48bad011e031dce00e671420bc91f4e7502a))
+* **slackbot:** log the Slack error when the bot can't join the Q lineup channel ([#1940](https://github.com/F3-Nation/f3-nation/issues/1940)) ([e50d42c](https://github.com/F3-Nation/f3-nation/commit/e50d42cac38dca3739a2fbafb08ce9a7a22c1ac5))
+* **slackbot:** offer only eligible home regions in nudges ([#2018](https://github.com/F3-Nation/f3-nation/issues/2018)) ([c1f6080](https://github.com/F3-Nation/f3-nation/commit/c1f60801aae8eefcfe84df3ec3c748067b06e718))
+* **slackbot:** post rich-text-only preblasts at the scheduled preblast time ([#2095](https://github.com/F3-Nation/f3-nation/issues/2095)) ([588a193](https://github.com/F3-Nation/f3-nation/commit/588a193c8da36da2e8490e35b2e0fe2478c3ab7c))
+* **slackbot:** read achievement metrics from real tables and unschedule the award job ([#2065](https://github.com/F3-Nation/f3-nation/issues/2065)) ([61f51ce](https://github.com/F3-Nation/f3-nation/commit/61f51ceb13463778c0a3294d17a17cf69ad3307c))
+* **slackbot:** record the replacement preblast Home posts when an update fails ([#1927](https://github.com/F3-Nation/f3-nation/issues/1927)) ([961e980](https://github.com/F3-Nation/f3-nation/commit/961e980bdc1f5ad540829d1c69a776547f7a9cc6))
+* **slackbot:** say what's missing when an event type can't be saved ([#1941](https://github.com/F3-Nation/f3-nation/issues/1941)) ([33ab6b3](https://github.com/F3-Nation/f3-nation/commit/33ab6b362ebbb05abfe220ed217d4127d39839a3))
+* **slackbot:** snapshot SLACK_USERS before iterating in Positions lookup ([#1926](https://github.com/F3-Nation/f3-nation/issues/1926)) ([7568467](https://github.com/F3-Nation/f3-nation/commit/75684678ce8baedaaa9fedb5a8a91355635afbfd))
+* **slackbot:** write a single attendance type per record ([#1990](https://github.com/F3-Nation/f3-nation/issues/1990)) ([4cc6053](https://github.com/F3-Nation/f3-nation/commit/4cc6053d02a93b92ebede3d67778edc9618f58b5))
+
 ## [2.15.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.14.0...slackbot@2.15.0) (2026-12-01)
 
 

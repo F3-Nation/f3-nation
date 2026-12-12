@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.14.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.13.0...pkg-db@0.14.0) (2026-12-12)
+
+
+### Features
+
+* **api,slackbot,db:** manage achievement definitions through the API ([#2038](https://github.com/F3-Nation/f3-nation/issues/2038)) ([35a1952](https://github.com/F3-Nation/f3-nation/commit/35a1952b7f4b844030a1be27583b973e6fa4c73d))
+* **api,slackbot,db:** store Strava connections through the API ([#2077](https://github.com/F3-Nation/f3-nation/issues/2077)) ([347a36e](https://github.com/F3-Nation/f3-nation/commit/347a36e8a0614ee591d2cb82d908a4030525902a))
+* **db:** add last_annual_review to locations and events ([#2026](https://github.com/F3-Nation/f3-nation/issues/2026)) ([fbe8ed7](https://github.com/F3-Nation/f3-nation/commit/fbe8ed76fdeded441f8cc15c2c5ecfc19cf542b4))
+
+
+### Bug Fixes
+
+* **api,db:** reset the characterization suite's own test database ([#1977](https://github.com/F3-Nation/f3-nation/issues/1977)) ([b83801b](https://github.com/F3-Nation/f3-nation/commit/b83801b5ed25ecfa50b5ead3ef23763f38125919))
+* **db,api,slackbot,db-python:** allow one planned Q per event instance ([#1991](https://github.com/F3-Nation/f3-nation/issues/1991)) ([ee1ceb7](https://github.com/F3-Nation/f3-nation/commit/ee1ceb734015ca708ac75d2e7dffd56442042eb1))
+* **db:** keep the local seed from deleting a region's own position th... ([#2090](https://github.com/F3-Nation/f3-nation/issues/2090)) ([fdb251f](https://github.com/F3-Nation/f3-nation/commit/fdb251fef41573ccae01e7aa747af9476de9ea02))
+* **env:** stop reading --url from argv as DATABASE_URL ([#1976](https://github.com/F3-Nation/f3-nation/issues/1976)) ([e4d0a36](https://github.com/F3-Nation/f3-nation/commit/e4d0a36ce500b7a71fedb7280d2415d3d876520d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/env bumped to 0.4.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/shared bumped to 0.10.0
+
 ## [0.13.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.12.0...pkg-db@0.13.0) (2026-11-29)
 
 

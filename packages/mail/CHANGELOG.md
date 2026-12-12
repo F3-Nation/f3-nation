@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.8](https://github.com/F3-Nation/f3-nation/compare/pkg-mail@0.1.7...pkg-mail@0.1.8) (2026-12-12)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/env bumped to 0.4.0
+
 ## [0.1.7](https://github.com/F3-Nation/f3-nation/compare/pkg-mail@0.1.6...pkg-mail@0.1.7) (2026-11-29)
 
 

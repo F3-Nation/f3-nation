@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/F3-Nation/f3-nation/compare/pkg-env@0.3.0...pkg-env@0.4.0) (2026-12-12)
+
+
+### Features
+
+* **api,slackbot,db:** store Strava connections through the API ([#2077](https://github.com/F3-Nation/f3-nation/issues/2077)) ([347a36e](https://github.com/F3-Nation/f3-nation/commit/347a36e8a0614ee591d2cb82d908a4030525902a))
+
+
+### Bug Fixes
+
+* **env:** stop reading --url from argv as DATABASE_URL ([#1976](https://github.com/F3-Nation/f3-nation/issues/1976)) ([e4d0a36](https://github.com/F3-Nation/f3-nation/commit/e4d0a36ce500b7a71fedb7280d2415d3d876520d))
+
 ## [0.3.0](https://github.com/F3-Nation/f3-nation/compare/pkg-env@0.2.0...pkg-env@0.3.0) (2026-11-29)
 
 

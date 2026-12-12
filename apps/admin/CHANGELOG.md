@@ -1,5 +1,38 @@
 # Changelog
 
+## [2.14.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.1...admin@2.14.0) (2026-12-12)
+
+
+### Features
+
+* **admin,api,validators:** edit last_annual_review on locations and events ([#2039](https://github.com/F3-Nation/f3-nation/issues/2039)) ([f538cf0](https://github.com/F3-Nation/f3-nation/commit/f538cf033af3506f75300a5da722ed5bdee86ee6))
+* **admin,auth,me:** report server errors to PostHog ([#1880](https://github.com/F3-Nation/f3-nation/issues/1880)) ([54421c8](https://github.com/F3-Nation/f3-nation/commit/54421c82892fd7ad86309d5ac2dc063daa1616f5))
+* **admin:** explain why a profile is read-only ([#2048](https://github.com/F3-Nation/f3-nation/issues/2048)) ([5a3009d](https://github.com/F3-Nation/f3-nation/commit/5a3009d3e7e90dc1b474dcc27d13ac2446834b78))
+* **admin:** let editors clear position org level ([#2009](https://github.com/F3-Nation/f3-nation/issues/2009)) ([8475998](https://github.com/F3-Nation/f3-nation/commit/84759986bedb152bef35f30e20326dab45a08da5))
+* **admin:** show the API's reason in the user modal's not-authorized toast ([#1997](https://github.com/F3-Nation/f3-nation/issues/1997)) ([ecbe8ab](https://github.com/F3-Nation/f3-nation/commit/ecbe8abf94dcc1d745276fdd8cb1da108910d9c9))
+* **api,slackbot,db:** store Strava connections through the API ([#2077](https://github.com/F3-Nation/f3-nation/issues/2077)) ([347a36e](https://github.com/F3-Nation/f3-nation/commit/347a36e8a0614ee591d2cb82d908a4030525902a))
+
+
+### Bug Fixes
+
+* **admin,ui:** distinguish event instance locations ([#1934](https://github.com/F3-Nation/f3-nation/issues/1934)) ([c67fa02](https://github.com/F3-Nation/f3-nation/commit/c67fa029e166daa2cbdb861cd9fc5f2ab8f2e891))
+* **admin:** block saving until an existing org record loads ([#1999](https://github.com/F3-Nation/f3-nation/issues/1999)) ([a97e514](https://github.com/F3-Nation/f3-nation/commit/a97e514a8a678824b6a3ad765ee5c878215fbcd3))
+* **admin:** make locked user profile fields copyable ([#2063](https://github.com/F3-Nation/f3-nation/issues/2063)) ([afbaba8](https://github.com/F3-Nation/f3-nation/commit/afbaba898baee5f42c5dc9be324f6136cabffab3))
+* **admin:** preserve organization drafts across background reloads ([#1975](https://github.com/F3-Nation/f3-nation/issues/1975)) ([8800098](https://github.com/F3-Nation/f3-nation/commit/88000988c725a901fd45784439567c70665658ef))
+* **admin:** preserve workout metadata when editing events ([#2050](https://github.com/F3-Nation/f3-nation/issues/2050)) ([110e32e](https://github.com/F3-Nation/f3-nation/commit/110e32e24555e7ff0260a6571b6bcb5b14f19337))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/mail bumped to 0.1.8
+    * @acme/shared bumped to 0.10.0
+    * @acme/ui bumped to 0.3.4
+    * @acme/validators bumped to 0.7.0
+
 ## [2.13.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.13.0...admin@2.13.1) (2026-12-01)
 
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.6.1...pkg-validators@0.7.0) (2026-12-12)
+
+
+### Features
+
+* **admin,api,validators:** edit last_annual_review on locations and events ([#2039](https://github.com/F3-Nation/f3-nation/issues/2039)) ([f538cf0](https://github.com/F3-Nation/f3-nation/commit/f538cf033af3506f75300a5da722ed5bdee86ee6))
+* **db:** add last_annual_review to locations and events ([#2026](https://github.com/F3-Nation/f3-nation/issues/2026)) ([fbe8ed7](https://github.com/F3-Nation/f3-nation/commit/fbe8ed76fdeded441f8cc15c2c5ecfc19cf542b4))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.14.0
+    * @acme/shared bumped to 0.10.0
+
 ## [0.6.1](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.6.0...pkg-validators@0.6.1) (2026-11-29)
 
 
