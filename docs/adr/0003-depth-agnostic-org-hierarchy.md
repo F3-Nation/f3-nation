@@ -1,8 +1,7 @@
 # ADR 0003: Depth-agnostic organization hierarchy traversal
 
-- **Status:** Accepted
 - **Date:** 2026-09-12
-- **Deciders:** @BigGillyStyle
+- **Author(s):** @BigGillyStyle
 
 ## Context
 
