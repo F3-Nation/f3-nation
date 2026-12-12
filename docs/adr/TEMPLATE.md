@@ -3,6 +3,17 @@
 - **Date:** YYYY-MM-DD
 - **Author(s):** @github-handle, @github-handle
 
+## Amendments
+
+<!--
+Leave this table empty until something changes this ADR. Add a numbered
+row, strike through (~~like this~~) each sentence below that no longer
+holds, and follow it with "(see [Amendment N](#amendments))".
+-->
+
+| #   | Date | Amended by | What changed |
+| --- | ---- | ---------- | ------------ |
+
 ## Context
 
 <!--
