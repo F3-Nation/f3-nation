@@ -4,6 +4,7 @@ import type * as OrgHierarchy from "@acme/shared/app/org-hierarchy";
 import {
   readLevelFromUrl,
   readOrgIdFromUrl,
+  readTableOptionsFromUrl,
   readTableOrgIdsFromUrl,
   readViewFromUrl,
   readViewportFromUrl,
@@ -224,5 +225,113 @@ describe("view and table filters", () => {
     expect(window.location.search).toBe("?view=table&orgs=2,3");
     writeTableUrlState([]);
     expect(window.location.search).toBe("?view=table");
+  });
+
+  it("reads and writes checked roles and Show nearest roles", () => {
+    writeTableUrlState([], {
+      showPositions: true,
+      showRoles: true,
+      positionIds: [],
+      roleKeys: ["region.admin", "ao.editor"],
+      showOpen: false,
+      showNearestRoles: true,
+      showOpenRoles: false,
+    });
+    expect(window.location.search).toBe(
+      "?view=table&roles=region.admin,ao.editor&nearest=1",
+    );
+    expect(readTableOptionsFromUrl()).toEqual({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [],
+      roleKeys: ["region.admin", "ao.editor"],
+      showOpen: false,
+      showNearestRoles: true,
+      showOpenRoles: false,
+    });
+    setSearch("?view=table&roles=region.admin,bad,region.admin,x.y.z");
+    expect(readTableOptionsFromUrl().roleKeys).toEqual(["region.admin"]);
+  });
+
+  it("reads and writes Show open roles", () => {
+    writeTableUrlState([], {
+      showPositions: true,
+      showRoles: true,
+      positionIds: [],
+      roleKeys: ["region.admin"],
+      showOpen: false,
+      showNearestRoles: true,
+      showOpenRoles: true,
+    });
+    expect(window.location.search).toBe(
+      "?view=table&roles=region.admin&openRoles=1&nearest=1",
+    );
+    expect(readTableOptionsFromUrl().showOpenRoles).toBe(true);
+    setSearch("?view=table");
+    expect(readTableOptionsFromUrl().showOpenRoles).toBe(false);
+  });
+
+  it("records Show Positions and Show Roles only when turned off", () => {
+    const options = {
+      showPositions: false,
+      showRoles: true,
+      positionIds: [],
+      roleKeys: [],
+      showOpen: false,
+      showNearestRoles: false,
+      showOpenRoles: false,
+    };
+    writeTableUrlState([], options);
+    expect(window.location.search).toBe("?view=table&hide=positions");
+    expect(readTableOptionsFromUrl()).toEqual(options);
+    writeTableUrlState([], { ...options, showRoles: false });
+    expect(window.location.search).toBe("?view=table&hide=positions,roles");
+    expect(readTableOptionsFromUrl()).toMatchObject({
+      showPositions: false,
+      showRoles: false,
+    });
+  });
+
+  it("reads and writes checked positions and Show open positions", () => {
+    expect(readTableOptionsFromUrl()).toEqual({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [],
+      showOpen: false,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
+    writeTableUrlState([2], {
+      showPositions: true,
+      showRoles: true,
+      positionIds: [9, 4],
+      showOpen: true,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
+    expect(window.location.search).toBe(
+      "?view=table&orgs=2&positions=9,4&open=1",
+    );
+    expect(readTableOptionsFromUrl()).toEqual({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [9, 4],
+      showOpen: true,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
+    setSearch("?view=table&positions=3,x,3&open=yes");
+    expect(readTableOptionsFromUrl()).toEqual({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [3],
+      showOpen: false,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
   });
 });

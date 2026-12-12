@@ -4,9 +4,9 @@ import { useState } from "react";
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 
 import type { TableRow } from "../_lib/leadership-table";
-import { NO_PAX_LISTED, NO_POSITIONS_FILLED } from "../_lib/leadership-csv";
-import { groupRowsByOrg, isEmptyOrgRow } from "../_lib/leadership-table";
-import { Avatar, EmptyLabel, KindTag } from "./leader-parts";
+import { NO_PAX_LISTED } from "../_lib/leadership-csv";
+import { groupRowsByOrg, isOpenRow } from "../_lib/leadership-table";
+import { Avatar, EmptyLabel, KindTag, ViaNote } from "./leader-parts";
 
 /**
  * The Table view on portrait phones: one collapsible section per org, each
@@ -54,22 +54,28 @@ export function OrgAccordion({ rows }: { rows: readonly TableRow[] }) {
             {open && (
               <ul id={panelId} className="pb-2">
                 {orgRows.map((row) =>
-                  isEmptyOrgRow(row) ? (
+                  isOpenRow(row) ? (
                     <li
                       key={row.key}
-                      data-empty-org=""
-                      className="mx-3 flex items-center gap-2 overflow-hidden rounded-md bg-[#faf7ef] px-2 py-2 whitespace-nowrap"
+                      data-open=""
+                      className="mx-3 flex items-center gap-2 overflow-hidden rounded-md bg-[#faf7ef] px-2 py-2 text-sm whitespace-nowrap"
                     >
                       <EmptyLabel>{NO_PAX_LISTED}</EmptyLabel>
                       <span aria-hidden="true" className="text-[#c9bfa6]">
                         ·
                       </span>
-                      <EmptyLabel>{NO_POSITIONS_FILLED}</EmptyLabel>
+                      <span className="flex min-w-0 items-center text-muted-foreground">
+                        <span className="truncate">{row.title}</span>
+                        <KindTag kind={row.kind} />
+                      </span>
                     </li>
                   ) : (
                     <li
                       key={row.key}
-                      className="flex items-center gap-2 px-4 py-1.5 text-sm whitespace-nowrap"
+                      data-nearest-role={row.via ? "" : undefined}
+                      className={`flex items-center gap-2 py-1.5 text-sm whitespace-nowrap ${
+                        row.via ? "mx-3 rounded-md bg-[#eff5fa] px-2" : "px-4"
+                      }`}
                     >
                       <Avatar row={row} small />
                       <span className="min-w-0 flex-1 truncate">
@@ -86,6 +92,7 @@ export function OrgAccordion({ rows }: { rows: readonly TableRow[] }) {
                       <span className="flex max-w-[50%] min-w-0 items-center">
                         <span className="truncate">{row.title}</span>
                         <KindTag kind={row.kind} />
+                        {row.via && <ViaNote via={row.via} />}
                       </span>
                     </li>
                   ),

@@ -5,6 +5,7 @@ import type {
   Org,
   OrgChartItem,
   OrgDetail,
+  PositionDef,
 } from "./types";
 import { normalizeOrgType } from "./org-chart";
 
@@ -100,24 +101,59 @@ function recognizedOrgs(raw: readonly ApiOrg[]): Org[] {
   });
 }
 
-/**
- * Every active non-AO org (with or without active locations) and every
- * position and role holder at those orgs, in one request.
- */
-export async function fetchLeadership(): Promise<{
+interface ApiPosition {
+  id: number;
+  name: string;
+  orgType: unknown;
+  orgId: number | null;
+}
+
+/** The positions at a known level, or at no level; unknown levels drop. */
+function recognizedPositions(raw: readonly ApiPosition[]): PositionDef[] {
+  return raw.flatMap((p): PositionDef[] => {
+    if (p.orgType == null) return [{ ...p, orgType: null }];
+    const orgType = normalizeOrgType(p.orgType);
+    return orgType ? [{ ...p, orgType }] : [];
+  });
+}
+
+/** Orgs, positions and leaders, as the Table's two leadership calls return them. */
+export interface LeadershipData {
   orgs: Org[];
+  positions: PositionDef[];
   leaders: LeaderEntry[];
-}> {
+}
+
+async function fetchLeadershipFrom(path: string): Promise<LeadershipData> {
   const data = await orgMapFetch<{
     orgs: ApiOrg[];
+    positions?: ApiPosition[];
     leaders: LeaderEntry[];
-  }>("/org-chart/leadership");
+  }>(path);
   return {
     orgs: recognizedOrgs(data.orgs),
+    positions: recognizedPositions(data.positions ?? []),
     leaders: data.leaders.filter(
       (l) => l.kind === "position" || VISIBLE_ROLES.has(l.title),
     ),
   };
+}
+
+/**
+ * Every active org from Nation to region (with or without active locations),
+ * every position those orgs can hold, and every position and role holder at
+ * them, in one request. AOs come from {@link fetchLeadershipAos}.
+ */
+export function fetchLeadership(): Promise<LeadershipData> {
+  return fetchLeadershipFrom("/org-chart/leadership");
+}
+
+/** The AOs of `regionIds`, the positions they can hold, and who holds them. */
+export function fetchLeadershipAos(
+  regionIds: readonly number[],
+): Promise<LeadershipData> {
+  const query = regionIds.map((id) => `regionIds=${id}`).join("&");
+  return fetchLeadershipFrom(`/org-chart/leadership/aos?${query}`);
 }
 
 export async function fetchLocationById(

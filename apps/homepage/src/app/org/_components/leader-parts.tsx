@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 
+import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
+
 import type { LeaderRow } from "../_lib/leadership-table";
+import type { Org } from "../_lib/types";
 
 function initials(name: string | null): string {
   const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
@@ -14,6 +17,16 @@ export function EmptyLabel({ children }: { children: ReactNode }) {
     <span className="text-xs font-semibold tracking-widest text-[#8a7f66] uppercase italic">
       {children}
     </span>
+  );
+}
+
+/** The dashed, empty avatar of a placeholder row. */
+export function EmptyAvatar() {
+  return (
+    <span
+      aria-hidden="true"
+      className="h-9 w-9 shrink-0 rounded-lg border border-dashed border-[#c9bfa6]"
+    />
   );
 }
 
@@ -37,6 +50,15 @@ export function Avatar({ row, small }: { row: LeaderRow; small?: boolean }) {
       className={`${size} flex shrink-0 items-center justify-center bg-[#f1ead7] text-xs font-semibold text-[#5b5341]`}
     >
       {initials(row.f3Name)}
+    </span>
+  );
+}
+
+/** After a nearest role holder's title: where the holder comes from. */
+export function ViaNote({ via }: { via: Org }) {
+  return (
+    <span className="ml-2 text-xs text-muted-foreground">
+      via {via.name} ({orgTypeDisplay[via.orgType].label})
     </span>
   );
 }
