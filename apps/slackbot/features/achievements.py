@@ -684,7 +684,8 @@ class AchievementViews:
             includes = filters.get("include") or []
             excludes = filters.get("exclude") or []
 
-            # Clauses the form can't show are skipped here and kept as they are on submit.
+            # Clauses the form can't show are skipped here and kept whole on submit. A clause mixing shown and
+            # unshown keys is skipped too: prefilling its visible part would save it back as a broader rule.
             kept = _clauses_outside_form(filters)
             for inc in includes:
                 if isinstance(inc, dict) and inc not in kept["include"]:

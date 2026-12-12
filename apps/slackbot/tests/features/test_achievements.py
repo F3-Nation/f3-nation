@@ -173,7 +173,7 @@ def test_manual_edit_leaves_a_prefilled_auto_award_rule_unchanged(bot):
 # Clauses with keys the form has no controls for; a mixed clause matches only events meeting all its keys.
 FILTERS_OUTSIDE_FORM = {
     "include": [{"ao_org_id": 41}],
-    "exclude": [{"first_f_ind": True, "event_category": ["second_f"]}, {"third_f_ind": False}],
+    "exclude": [{"first_f_ind": 1, "event_category": ["second_f"]}, {"third_f_ind": 0}],
 }
 
 
