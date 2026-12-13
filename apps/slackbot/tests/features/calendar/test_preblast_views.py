@@ -1254,3 +1254,145 @@ def test_failed_private_notice_logs_safely_without_replacing_editor(refresh_in_p
         r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.preblast.notification_failed"
     )
     assert record.json_fields["slack_error"] == "invalid_arguments"
+
+
+@pytest.mark.parametrize(
+    ("selected", "live_ids", "expected"),
+    [
+        (["U_OLD"], [300], [300]),
+        (["U_OLD", "U_NEW"], [300], [300, 400]),
+        ([], [200, 300], [300]),
+    ],
+)
+def test_preblast_coq_edits_reconcile_against_live_attendance(selected, live_ids, expected):
+    import json
+
+    event = _event()
+    persisted = {"title": event.name, "coqs": list(live_ids)}
+    service = MagicMock()
+    service.build_update_command.side_effect = lambda _event, **kw: SimpleNamespace(name=kw["name"])
+    service.save_event_update.side_effect = lambda command, **kw: persisted.update(title=command.name)
+    service.assign_qs.side_effect = lambda event_id, q_id, coqs: persisted.update(coqs=coqs)
+    body = {
+        "view": {
+            "id": "V_EDITOR",
+            "private_metadata": json.dumps(
+                {
+                    "event_instance_id": 1,
+                    "preblast_ts": "None",
+                    "initial_coqs": {"U_OLD": 200},
+                }
+            ),
+            "state": {
+                "values": {
+                    actions.EVENT_PREBLAST_TITLE: {
+                        actions.EVENT_PREBLAST_TITLE: {"type": "plain_text_input", "value": "Edited draft"}
+                    },
+                    actions.EVENT_PREBLAST_COQS: {
+                        actions.EVENT_PREBLAST_COQS: {"type": "multi_users_select", "selected_users": selected}
+                    },
+                }
+            },
+        }
+    }
+    with (
+        patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service") as events,
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
+        patch.object(
+            event_preblast,
+            "get_user",
+            side_effect=lambda slack_id, *_: SimpleNamespace(user_id={"U_OLD": 200, "U_NEW": 400}[slack_id]),
+        ),
+    ):
+        events.return_value.get_by_id.return_value = event
+        attendance.return_value.get_planned_for_event_instance.return_value = [
+            AttendanceData(id=1, event_instance_id=1, user_id=100, attendance_type=Attendance_Type.q),
+            *[
+                AttendanceData(id=uid, event_instance_id=1, user_id=uid, attendance_type=Attendance_Type.co_q)
+                for uid in live_ids
+            ],
+        ]
+        handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
+    assert persisted == {"title": "Edited draft", "coqs": expected}
+    if selected == ["U_OLD"]:
+        service.assign_qs.assert_not_called()
+    else:
+        service.assign_qs.assert_called_once_with(1, 100, expected)
+
+
+@pytest.mark.parametrize("refresh_fails", [True, False])
+def test_step_down_then_save_draft_does_not_restore_coq(refresh_fails):
+    import json
+    from contextlib import ExitStack
+
+    event = _event()
+    persisted = {"title": event.name, "coqs": [200]}
+    service = MagicMock()
+    service.remove_q.side_effect = lambda *_: persisted.update(coqs=[])
+    service.build_update_command.side_effect = lambda _event, **kw: SimpleNamespace(name=kw["name"])
+    service.save_event_update.side_effect = lambda command, **kw: persisted.update(title=command.name)
+    service.assign_qs.side_effect = lambda _id, _q, coqs: persisted.update(coqs=coqs)
+    client = MagicMock()
+    body = {
+        "user": {"id": "U_OLD"},
+        "view": {"id": "V_EDITOR"},
+        "actions": [{"action_id": actions.EVENT_PREBLAST_REMOVE_Q}],
+    }
+
+    def info(*_):
+        return PreblastInfo(
+            event_record=event,
+            attendance_records=[{"user_id": uid, "attendance_type": Attendance_Type.co_q} for uid in persisted["coqs"]],
+            attendance_slack_dict={200: "U_OLD"},
+            preblast_blocks=[],
+            action_blocks=[],
+        )
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(event_preblast, "build_preblast_info", side_effect=info))
+        stack.enter_context(patch.object(event_preblast, "_build_preblast_service", return_value=service))
+        stack.enter_context(patch.object(event_preblast, "get_preblast_channel", return_value=None))
+        stack.enter_context(patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=200)))
+        events = stack.enter_context(patch.object(event_preblast, "_build_event_instance_service"))
+        events.return_value.get_by_id.return_value = event
+        attendance = stack.enter_context(patch.object(event_preblast, "_build_attendance_service"))
+        attendance.return_value.get_planned_for_event_instance.side_effect = lambda *_: [
+            AttendanceData(id=uid, event_instance_id=1, user_id=uid, attendance_type=Attendance_Type.co_q)
+            for uid in persisted["coqs"]
+        ]
+        types = stack.enter_context(patch.object(event_preblast, "_build_event_type_service"))
+        types.return_value.get_all_event_types_for_org.return_value = []
+        locations = stack.enter_context(patch("application.location.service.LocationService"))
+        locations.return_value.get_org_locations.return_value = []
+        tags = stack.enter_context(patch("application.event_tag.service.EventTagService"))
+        tags.return_value.get_all_tags_for_org.return_value = []
+        stack.enter_context(patch("infrastructure.api_client.get_api_location_repository"))
+        stack.enter_context(patch("infrastructure.api_client.get_api_event_tag_repository"))
+        event_preblast.build_event_preblast_form(
+            body, client, MagicMock(), {}, MagicMock(org_id=10), event_instance_id=1, update_view_id="V_EDITOR"
+        )
+        body["view"]["private_metadata"] = client.views_update.call_args.kwargs["view"]["private_metadata"]
+        assert json.loads(body["view"]["private_metadata"])["initial_coqs"] == {"U_OLD": 200}
+        body["view"]["state"] = {
+            "values": {
+                actions.EVENT_PREBLAST_TITLE: {
+                    actions.EVENT_PREBLAST_TITLE: {"type": "plain_text_input", "value": "Edited draft"}
+                },
+                actions.EVENT_PREBLAST_COQS: {
+                    actions.EVENT_PREBLAST_COQS: {"type": "multi_users_select", "selected_users": ["U_OLD"]}
+                },
+            }
+        }
+        client.reset_mock()
+        client.views_update.side_effect = RuntimeError("synthetic refresh failure") if refresh_fails else None
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock(org_id=10))
+        assert persisted["coqs"] == []
+        assert client.views_update.call_count == 1
+        if not refresh_fails:
+            body["view"]["private_metadata"] = client.views_update.call_args.kwargs["view"]["private_metadata"]
+            assert json.loads(body["view"]["private_metadata"])["initial_coqs"] == {"U_OLD": 200}
+        client.views_update.side_effect = None
+        handle_event_preblast_edit(body, client, MagicMock(), {}, MagicMock())
+    assert persisted == {"title": "Edited draft", "coqs": []}
+    service.assign_qs.assert_not_called()

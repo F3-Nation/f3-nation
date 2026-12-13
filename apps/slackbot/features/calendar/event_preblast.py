@@ -575,7 +575,18 @@ def _build_and_show_preblast_form(
         "event_instance_id": event_instance_id,
         "preblast_ts": str(preblast_info.event_record.preblast_ts),
         "preblast_channel_id": preblast_channel,
+        "initial_coqs": {
+            preblast_info.attendance_slack_dict[attendance["user_id"]]: attendance["user_id"]
+            for attendance in preblast_info.attendance_records
+            if attendance.get("attendance_type") == Attendance_Type.co_q
+            and preblast_info.attendance_slack_dict
+            and attendance["user_id"] in preblast_info.attendance_slack_dict
+        },
     }
+    prior_metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
+    if prior_metadata.get("event_instance_id") == event_instance_id and "initial_coqs" in prior_metadata:
+        # Slack preserves edited picker state across updates with matching block/action IDs.
+        metadata["initial_coqs"] = prior_metadata["initial_coqs"]
 
     form.update_modal(
         client=client,
@@ -675,10 +686,11 @@ def handle_event_preblast_edit(
     # Save via service
     svc.save_event_update(command, existing_event=event)
 
-    # Handle Co-Q list — use assign_qs to set Q + Co-Qs atomically. If the
-    # multiselect field is present, its value is authoritative; an empty value
-    # intentionally clears all Co-Qs while preserving the existing Q.
-    if actions.EVENT_PREBLAST_COQS in form_data:
+    # Apply picker edits relative to its opening state so stale selections cannot undo live attendance changes.
+    initial_coqs = metadata.get("initial_coqs")
+    selected_coqs = form_data.get(actions.EVENT_PREBLAST_COQS) or []
+    coqs_changed = initial_coqs is None or set(selected_coqs) != set(initial_coqs)
+    if actions.EVENT_PREBLAST_COQS in form_data and coqs_changed:
         # Leads the message: update_submission_wait_view cuts text at 200 characters,
         # and the Co-Q mentions that follow can run past that.
         photo_note = "The photo was not saved. " if image_upload_failed else ""
@@ -686,6 +698,8 @@ def handle_event_preblast_edit(
         coq_user_ids: list[int | str] = []
         unresolved_coq_slack_ids: list[str] = []
         for slack_id in coq_slack_ids:
+            if initial_coqs is not None and slack_id in initial_coqs:
+                continue
             try:
                 user = get_user(slack_id, region_record, client, logger)
                 coq_user_ids.append(user.user_id)
@@ -719,6 +733,16 @@ def handle_event_preblast_edit(
                 ),
                 None,
             )
+            if initial_coqs is not None:
+                removed_ids = {
+                    str(user_id) for slack_id, user_id in initial_coqs.items() if slack_id not in coq_slack_ids
+                }
+                live_coqs = [
+                    attendance.user_id
+                    for attendance in planned_attendance
+                    if attendance.attendance_type == Attendance_Type.co_q and str(attendance.user_id) not in removed_ids
+                ]
+                coq_user_ids = list(dict.fromkeys([*live_coqs, *coq_user_ids]))
             svc.assign_qs(event_instance_id, q_user_id, coq_user_ids)
         except Exception as e:
             logger.error(f"Error assigning Co-Qs for event {event_instance_id}: {e}")
