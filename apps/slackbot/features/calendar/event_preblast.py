@@ -57,6 +57,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     get_user,
     get_user_names,
+    log_error_event,
     parse_rich_block,
     replace_user_channel_ids,
     safe_convert,
@@ -466,7 +467,7 @@ def build_event_preblast_form(
             update_view_id,
         )
     except Exception as e:
-        logger.exception(f"Error building preblast form for event {event_instance_id}: {e}")
+        log_error_event(logger, "slack.preblast.form_build_failed", e, event_instance_id=event_instance_id)
         # Update the loading screen with an error message so it doesn't stay stuck
         from slack_sdk.models.blocks import SectionBlock
         from slack_sdk.models.blocks.basic_components import MarkdownTextObject
@@ -475,7 +476,14 @@ def build_event_preblast_form(
 
         error_view = SdkBlockView(
             blocks=[
-                SectionBlock(text=MarkdownTextObject(text=f":warning: Error loading preblast form: {e}")),
+                SectionBlock(
+                    text=MarkdownTextObject(
+                        text=(
+                            ":warning: Unable to load the preblast form. Close this window and try again. "
+                            "If the problem continues, contact your regional admin."
+                        )
+                    )
+                ),
             ]
         )
         error_view.update_modal(
@@ -561,6 +569,7 @@ def _build_and_show_preblast_form(
         submit_button_text=submit_button_text,
         parent_metadata=metadata,
         callback_id=actions.EVENT_PREBLAST_CALLBACK_ID,
+        raise_on_error=True,
     )
 
 

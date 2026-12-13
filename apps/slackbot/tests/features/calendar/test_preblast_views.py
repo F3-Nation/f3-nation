@@ -1032,3 +1032,93 @@ def test_an_attendee_without_a_slack_account_is_named_by_escaped_f3_name():
 
     assert _format_attendance_user(attendance, {}) == "@Pickle &lt;!here&gt;"
     assert _format_attendance_user(attendance, {5: "U_FIVE"}) == "<@U_FIVE>"
+
+
+@pytest.mark.parametrize("length", [75, 76, 82])
+@pytest.mark.parametrize("selected_id", [1, 2])
+def test_long_location_labels_serialize_without_changing_ids_or_names(length, selected_id):
+    locations = [{"id": 1, "name": "L" * length}, {"id": 2, "name": "Ordinary park"}]
+    form = PreblastViews.build_preblast_form(
+        _event(location_id=selected_id),
+        locations=locations,
+        event_tags=[],
+        event_types=[],
+        preblast_service=PreblastService(),
+    )
+    client = MagicMock()
+    form.update_modal(client, "V_LOADING", "Edit Event Preblast", actions.EVENT_PREBLAST_CALLBACK_ID)
+    client.views_update.assert_called_once()
+    payload = client.views_update.call_args.kwargs["view"]
+    selector = next(b["element"] for b in payload["blocks"] if b.get("block_id") == actions.EVENT_PREBLAST_LOCATION)
+    options = {o["value"]: o for o in selector["options"]}
+    assert options["1"]["text"]["text"] == ("L" * 75 if length == 75 else "L" * 74 + "…")
+    assert options["2"]["text"]["text"] == "Ordinary park"
+    assert selector["initial_option"] == options[str(selected_id)]
+    assert locations == [{"id": 1, "name": "L" * length}, {"id": 2, "name": "Ordinary park"}]
+
+
+@pytest.mark.parametrize("failure", ["build", "update"])
+def test_preblast_failure_replaces_loading_with_private_serializable_error(failure):
+    client = MagicMock()
+    logger = MagicMock()
+    error = RuntimeError("SENSITIVE_EXCEPTION_DETAIL")
+    if failure == "update":
+        client.views_update.side_effect = [error, {"ok": True}]
+    region = MagicMock(spec=SlackSettings)
+    region.org_id = 10
+    info = PreblastInfo(event_record=_event(location_id=1), attendance_records=[], preblast_blocks=[], action_blocks=[])
+    with (
+        patch.object(
+            event_preblast, "build_preblast_info", side_effect=error if failure == "build" else None, return_value=info
+        ),
+        patch.object(event_preblast, "get_preblast_channel", return_value=None),
+        patch.object(event_preblast, "_build_preblast_service", return_value=PreblastService()),
+        patch.object(event_preblast, "_build_event_type_service") as types,
+        patch("application.location.service.LocationService") as locations,
+        patch("infrastructure.api_client.get_api_location_repository"),
+        patch("application.event_tag.service.EventTagService") as tags,
+        patch("infrastructure.api_client.get_api_event_tag_repository"),
+    ):
+        types.return_value.get_all_event_types_for_org.return_value = []
+        locations.return_value.get_org_locations.return_value = []
+        tags.return_value.get_all_tags_for_org.return_value = []
+        event_preblast.build_event_preblast_form(
+            {}, client, logger, {}, region, event_instance_id=1, update_view_id="V_LOADING"
+        )
+    payload = client.views_update.call_args.kwargs
+    assert payload["view_id"] == "V_LOADING"
+    assert payload["view"]["title"]["text"] == "Error"
+    assert "submit" not in payload["view"]
+    assert payload["view"]["blocks"][0]["text"]["text"] == (
+        ":warning: Unable to load the preblast form. Close this window and try again. "
+        "If the problem continues, contact your regional admin."
+    )
+    assert "SENSITIVE_EXCEPTION_DETAIL" not in str(payload)
+
+    logger.exception.assert_not_called()
+    fields = logger.log.call_args.kwargs["extra"]["json_fields"]
+    assert fields["event"] == "slack.preblast.form_build_failed"
+    assert fields["event_instance_id"] == 1
+    assert fields["error_type"] == "RuntimeError"
+    assert "SENSITIVE_EXCEPTION_DETAIL" not in str(logger.mock_calls)
+
+
+@pytest.mark.parametrize("propagate", [False, True])
+def test_sdk_modal_update_preserves_default_suppression_and_can_propagate(propagate):
+    client = MagicMock()
+    error = RuntimeError("synthetic failure")
+    client.views_update.side_effect = error
+    form = PreblastViews.build_preblast_form(
+        _event(),
+        locations=_locations(),
+        event_tags=[],
+        event_types=[],
+        preblast_service=PreblastService(),
+    )
+    if propagate:
+        with pytest.raises(RuntimeError) as raised:
+            form.update_modal(client, "V_LOADING", "Preblast", "preblast", raise_on_error=True)
+        assert raised.value is error
+    else:
+        assert form.update_modal(client, "V_LOADING", "Preblast", "preblast") is None
+    assert client.views_update.call_args.kwargs["view_id"] == "V_LOADING"
