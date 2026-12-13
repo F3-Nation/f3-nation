@@ -46,6 +46,7 @@ import {
   EVENT_DATE_ORDER_MESSAGE,
   EventInsertSchema,
   isEndDateBeforeStartDate,
+  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
 } from "@acme/validators";
 
 import gte from "lodash/gte";
@@ -70,7 +71,7 @@ import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 const NO_LOCATION = "__no_location__";
 
-const EventInsertForm = EventInsertSchema.extend({
+const EventInsertForm = EventInsertSchema.omit({ meta: true }).extend({
   startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
     error: "Start time must be in 24hr format (HH:mm)",
   }),
@@ -195,11 +196,9 @@ export default function AdminWorkoutsModal({
       regionId: event?.regions[0]?.regionId ?? undefined,
       aoId: event?.aos[0]?.aoId ?? undefined,
       eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
-      meta: {
-        mapSeed: !!event?.meta?.mapSeed,
-      },
       description: event?.description ?? "",
       isPrivate: event?.isPrivate ?? false,
+      lastAnnualReview: event?.lastAnnualReview ?? undefined,
     });
   }, [form, event]);
 
@@ -254,6 +253,14 @@ export default function AdminWorkoutsModal({
       return;
     }
 
+    if (event?.lastAnnualReview && !data.lastAnnualReview) {
+      form.setError("lastAnnualReview", {
+        message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+      });
+      toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
+      return;
+    }
+
     // Validate day of week
     // if (!data.dayOfWeek) {
     //   form.setError("dayOfWeek", { message: "Day of week is required" });
@@ -269,8 +276,16 @@ export default function AdminWorkoutsModal({
     // }
 
     setIsSubmitting(true);
+    const { lastAnnualReview, ...eventFields } = data;
     await crupdateEvent.mutateAsync({
-      ...data,
+      ...eventFields,
+      // The form does not edit metadata. Keep the stored value on updates.
+      ...(!isEditing && { meta: { mapSeed: false } }),
+      // Sent only when edited, so saving other fields never writes back a
+      // review date someone else has since moved.
+      ...(lastAnnualReview !== event?.lastAnnualReview && {
+        lastAnnualReview,
+      }),
       startTime: convertHH_mmToHHmm(startTime),
       endTime: convertHH_mmToHHmm(endTime),
     });
@@ -709,6 +724,29 @@ export default function AdminWorkoutsModal({
                             <SelectItem value="false">Inactive</SelectItem>
                           </SelectContent>
                         </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className="mb-4 w-1/2 px-2">
+                  <FormField
+                    control={form.control}
+                    name="lastAnnualReview"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Last Annual Review</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Last Annual Review"
+                            type="date"
+                            {...field}
+                            value={field.value ?? ""}
+                            onChange={(e) =>
+                              field.onChange(e.target.value || undefined)
+                            }
+                          />
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}

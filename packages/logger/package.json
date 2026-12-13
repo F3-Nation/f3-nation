@@ -4,7 +4,8 @@
   "version": "0.3.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./redact": "./src/redact.ts"
   },
   "license": "AGPL-3.0-or-later",
   "scripts": {

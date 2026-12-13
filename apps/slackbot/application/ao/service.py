@@ -49,8 +49,12 @@ class AoService:
         default_location_id: int | str | None,
         logo_url: str | None = None,
         clear_description: bool = False,
+        meta_updates: dict | None = None,
     ) -> None:
-        """Update an AO; None preserves description unless clear_description is set."""
+        """Update an AO; None preserves description unless clear_description is set.
+
+        ``meta_updates`` sets those ``meta`` keys and keeps the others; a key set to None is removed.
+        """
         self._repository.update(
             ao_id=ao_id,
             parent_id=int(parent_id),
@@ -60,6 +64,7 @@ class AoService:
             default_location_id=int(default_location_id) if default_location_id is not None else None,
             logo_url=logo_url,
             clear_description=clear_description,
+            meta_updates=meta_updates,
         )
 
     def delete_ao(self, ao_id: int) -> None:

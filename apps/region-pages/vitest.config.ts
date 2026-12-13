@@ -17,7 +17,6 @@ export default mergeConfig(
           // Declarative Next.js shells and config with no logic to test; at 0%
           // they only add noise to the percentage.
           "src/app/layout.tsx",
-          "src/app/error.tsx",
           "src/app/not-found.tsx",
           "src/app/robots.ts",
           "src/env.ts",
@@ -26,10 +25,10 @@ export default mergeConfig(
         ],
         thresholds: {
           autoUpdate: true,
-          statements: 77.59,
-          branches: 68.78,
-          functions: 74.46,
-          lines: 76.98,
+          statements: 78.19,
+          branches: 69.4,
+          functions: 75.12,
+          lines: 77.58,
         },
       },
     },

@@ -73,6 +73,17 @@ def test_settings_save_the_fng_reminder_frequency(monkeypatch, picked, saved):
     welcome.handle_welcome_message_config_post({}, MagicMock(), MagicMock(), {}, record)
 
     assert record.fng_reminder_days == saved
+    patch = welcome.DbManager.update_records.call_args.kwargs["fields"][welcome.SlackSpace.settings]
+    assert patch.right.clause.value == {
+        key: getattr(record, key)
+        for key in [
+            "fng_reminder_days",
+            "welcome_channel",
+            "welcome_channel_enable",
+            "welcome_dm_enable",
+            "welcome_dm_template",
+        ]
+    }
 
 
 @pytest.mark.parametrize("stored, shown", [(None, "3"), (0, "0"), (2, "2")])

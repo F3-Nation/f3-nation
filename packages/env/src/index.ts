@@ -1,18 +1,6 @@
 import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 
-// Only override DATABASE_URL from --url flag if in non-production (i.e., development or test) environment
-
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- NODE_ENV is unset when scripts run outside Next/Vitest
-const nodeEnv = process.env.NODE_ENV || "development";
-if (nodeEnv !== "production") {
-  const args = process.argv as string[] | undefined;
-  const urlFlagIndex = args?.indexOf("--url") ?? -1;
-  if (urlFlagIndex !== -1 && args?.[urlFlagIndex + 1]) {
-    process.env.DATABASE_URL = args[urlFlagIndex + 1];
-  }
-}
-
 export const env = createEnv({
   server: {
     AUTH_SECRET:
@@ -37,6 +25,10 @@ export const env = createEnv({
     TEST_DATABASE_URL: z.string().min(1).optional(),
     API_KEY: z.string().min(1),
     SUPER_ADMIN_API_KEY: z.string().min(1).optional(),
+    // Strava OAuth client used only by the credential endpoints. Unset, those
+    // endpoints fail closed. The client id is also in the bot's authorize URL.
+    STRAVA_CLIENT_ID: z.string().min(1).optional(),
+    STRAVA_CLIENT_SECRET: z.string().min(1).optional(),
     NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED: z.string().optional(),
     GCS_EMULATOR_HOST: z.string().optional(),
     // Comma-separated auth server origins whose JWTs packages/api accepts.

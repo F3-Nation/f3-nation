@@ -16,6 +16,12 @@ from sqlalchemy import case, func
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
+from features.user import save_profile
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.pagination import fetch_all_pages
+from infrastructure.api_client.refusal import describe_refusal
+from utilities.builders import send_error_response
 from utilities.helper_functions import log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
@@ -37,6 +43,7 @@ MSG_TEMPLATE = (
 MSG_SWITCHED = "Done! Your home region has been switched to *{new_region_name}*. Enjoy posting there!"
 MSG_DISMISSED = "No problem! Your home region remains unchanged."
 MSG_OPT_OUT = "Got it! We won't send you reminders about this again."
+SWITCH_FAILED = "Your home region couldn't be switched."
 
 
 def _build_dm_blocks(f3_name: str, home_region_name: str, other_region_name: str, new_region_id: int) -> list:
@@ -87,10 +94,11 @@ def send_home_region_nudges(force: bool = False):
     cutoff_90 = (datetime.now() - timedelta(days=90)).date()
     cutoff_30 = (datetime.now() - timedelta(days=30)).date()
 
-    # Derive region_id: if the org is already a region use its id, otherwise use parent_id (AO -> region)
+    # Above-region activity cannot identify a home region.
     region_id_case = case(
         (Org.org_type == "region", Org.id),
-        else_=Org.parent_id,
+        (Org.org_type == "ao", Org.parent_id),
+        else_=None,
     )
 
     with get_session() as session:
@@ -137,9 +145,19 @@ def send_home_region_nudges(force: bool = False):
     for ss, oxss in slack_space_records:
         org_to_team_id[oxss.org_id] = ss.team_id
 
-    # Cache all region names upfront to avoid repeated DB calls
-    all_regions: list[Org] = DbManager.find_records(Org, filters=[Org.org_type == "region"])
-    region_names: dict[int, str] = {r.id: r.name for r in all_regions}
+    api_client = get_f3_api_client()
+    # The protected lookup fails closed and preserves names for inactive current homes.
+    all_regions = api_client.get("/v1/me/regions")["orgs"]
+    region_names: dict[int, str] = {r["id"]: r["name"] for r in all_regions}
+    # The API owns destination eligibility, including the full active ancestor chain.
+    eligible_regions = fetch_all_pages(
+        api_client,
+        "/v1/org",
+        {"orgTypes": ["region"], "statuses": ["active"], "activeAncestorsOnly": "true"},
+        items_key="orgs",
+        total_key="total",
+    )
+    eligible_region_ids = {r["id"] for r in eligible_regions}
 
     print(f"Found {len(user_rows)} users with recent activity. Checking qualification...")
     sent_count = 0
@@ -151,7 +169,7 @@ def send_home_region_nudges(force: bool = False):
         total_30 = sum(r.posts_30 for r in activity_rows)
 
         # Posts in regions other than the user's home region
-        other_rows = [r for r in activity_rows if r.region_id != home_region_id]
+        other_rows = [r for r in activity_rows if r.region_id != home_region_id and r.region_id in eligible_region_ids]
         if not other_rows:
             continue
 
@@ -252,7 +270,11 @@ def _get_user_from_body(body: dict) -> tuple[Optional[User], Optional[SlackUser]
 
 
 def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
-    """Handle the 'Yes, switch!' button — update the user's home_region_id."""
+    """Save the selected home region through the API as the member who tapped.
+
+    Keep the buttons on a refusal so the member can retry or dismiss the reminder.
+    Show a generic message when there is no usable explanation; let other API
+    failures reach the shared handler."""
     new_region_id = int(body["actions"][0]["value"])
     user_record, _ = _get_user_from_body(body)
     if not user_record:
@@ -261,7 +283,25 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
 
     region = DbManager.get(Org, new_region_id)
     region_name = region.name if region else f"Region {new_region_id}"
-    DbManager.update_record(User, user_record.id, {User.home_region_id: new_region_id})
+
+    try:
+        saved = save_profile(user_record.id, {"homeRegionId": new_region_id})
+    except F3ApiError as error:
+        if error.status_code not in (400, 404, 409):
+            raise
+        message, summary, code = describe_refusal(error, {}, SWITCH_FAILED)
+        # Only the API's own NOT_FOUND is a refusal; any other 404 (wrong base URL, missing route) is a fault.
+        if error.status_code == 404 and code != "NOT_FOUND":
+            raise
+        logger.warning(
+            f"slackbot.home_region_nudge.switch_refused status={error.status_code} {summary} "
+            f"team_id={_team_id_from_body(body)} user_id={user_record.id}"
+        )
+        send_error_response(body, client, message)
+        return
+    # The API returns the saved profile; anything else means the switch can't be confirmed.
+    if safe_get(saved, "user", "id") != user_record.id or safe_get(saved, "user", "homeRegionId") != new_region_id:
+        raise F3ApiError(0, "Unexpected response from profile save")
 
     msg = MSG_SWITCHED.format(new_region_name=region_name)
     try:

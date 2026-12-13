@@ -8,7 +8,7 @@ import type { router } from "@acme/api";
 import { Client, Header } from "@acme/shared/common/enums";
 
 import { env } from "@/env";
-import { logError, logWarn } from "@/lib/logging";
+import { logError } from "@/lib/logging";
 
 type ApiClient = RouterClient<typeof router>;
 type RegionsResult = Awaited<ReturnType<ApiClient["regionPages"]["regions"]>>;
@@ -43,7 +43,10 @@ function getApiClient(): ApiClient {
           signal: AbortSignal.timeout(API_TIMEOUT_MS),
         });
         if (!response.ok) {
-          logWarn("region_pages.api.upstream_http_error", {
+          // Same reason as the catch below: a stale-cache refresh never
+          // reaches onRequestError, so a 503 has to be an error here. The
+          // response is still returned so oRPC can reject with the status.
+          logError("region_pages.api.upstream_http_error", {
             endpointPath,
             status: response.status,
             durationMs: Date.now() - startedAt,
@@ -51,6 +54,12 @@ function getApiClient(): ApiClient {
         }
         return response;
       } catch (err) {
+        // logError, not logWarn, even though the error is rethrown: on a
+        // cache miss the rethrow reaches onRequestError and is reported twice
+        // (grouped in PostHog), but when unstable_cache refreshes a stale
+        // entry in the background (src/lib/data.ts), Next catches the error,
+        // serves the stale data and only console.errors it. This log is then
+        // the only report of an API outage.
         logError(
           "region_pages.api.upstream_request_failed",
           { endpointPath, durationMs: Date.now() - startedAt },

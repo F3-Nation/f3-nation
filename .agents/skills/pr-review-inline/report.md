@@ -15,9 +15,9 @@ Write these sections in this order:
 4. **Skipped** — duplicates (and which existing comment each matched), findings dropped or
    downgraded in verification, and any dropped for line-not-in-diff or for having no changed
    line to attach to.
-5. **Branch currency** — how many commits the PR is behind its base (`BEHIND`), and any
-   conflicting files. Never call the PR ready to merge while it is behind or conflicting; say
-   the author should update the branch first.
+5. **Merge conflicts** — any files that conflict with the base branch, or that the conflict
+   state is unknown. Never call the PR ready to merge while it conflicts: it can't merge until
+   the author resolves them.
 6. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
    or "none touched". If the gated lookup failed, say the PR was treated as gated for that
    reason.

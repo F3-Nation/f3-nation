@@ -17,7 +17,6 @@ def award_run(monkeypatch):
             return datetime(2099, 1, 1, 18, tzinfo=UTC).astimezone(tz)
 
     monkeypatch.setattr(award_achievements, "datetime", AwardTime)
-    monkeypatch.setattr(award_achievements.constants, "ACHIEVEMENT_AWARD_HOUR_CST", 12)
     session = MagicMock()
     achievement = SimpleNamespace(id=42)
     session.scalars.return_value.all.return_value = [achievement]
@@ -75,16 +74,6 @@ def test_cli_options_preserve_filter_date_dry_run_and_skip_post(award_run, monke
     )
 
 
-def test_callable_keeps_award_hour_guard(award_run, monkeypatch):
-    monkeypatch.setattr(award_achievements.constants, "ACHIEVEMENT_AWARD_HOUR_CST", 13)
-    award_achievements.run()
-
-    award_run.get_session.assert_not_called()
-    award_run.process.assert_not_called()
-    award_run.award.assert_not_called()
-    award_run.post.assert_not_called()
-
-
 def test_cli_keeps_dry_run_enabled_when_posting(award_run, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     award_achievements.main(["--dry-run"])
@@ -131,22 +120,13 @@ def _post_for_two_workspaces(monkeypatch, client_for_team, send_option="post_sum
     return award_achievements.post_achievements(session, candidates, dry_run=False)
 
 
-class _AwardHour(datetime):
-    """A clock fixed at the award hour, so `main` gets past its hour check."""
-
-    @classmethod
-    def now(cls, tz=None):
-        return cls(2026, 1, 15, award_achievements.constants.ACHIEVEMENT_AWARD_HOUR_CST, tzinfo=tz)
-
-
 def test_main_raises_an_ordinary_exception_when_a_client_lookup_failed(monkeypatch):
-    """The hourly runner catches `Exception`; a `SystemExit` here would end the whole run."""
+    """A caller that catches `Exception` sees the failure; a `SystemExit` would end the caller too."""
     candidate = award_achievements.CandidateAward(
         achievement_id=7, user_id=1, award_year=2026, award_period=1, metric=5
     )
     session = MagicMock()
     session.scalars.return_value.all.return_value = [SimpleNamespace(id=7)]
-    monkeypatch.setattr(award_achievements, "datetime", _AwardHour)
     monkeypatch.setattr(award_achievements, "get_session", lambda: MagicMock(__enter__=lambda _self: session))
     monkeypatch.setattr(award_achievements, "process_achievement", lambda *_args: [candidate])
     monkeypatch.setattr(award_achievements, "award_candidates", lambda *_args: None)

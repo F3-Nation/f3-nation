@@ -135,9 +135,9 @@ in [CLOUD_SQL_PROXY.md](CLOUD_SQL_PROXY.md). If nothing
 is listening at the local address, the command says which address it tried and
 prints the proxy command; if the proxy is running but can't reach Cloud SQL, it
 points at the credentials step above. A Cloud SQL socket URL (`?host=/cloudsql/…`) also
-works where one is mounted. It must be a direct connection, never the
-PgBouncer pooler: the runner's lock against two people migrating at once is a
-session lock, which transaction pooling doesn't keep. Your own `gcloud` login
+works where one is mounted. It must be a direct connection, never through a
+transaction-pooling pooler: the runner's lock against two people migrating at
+once is a session lock, which transaction pooling doesn't keep. Your own `gcloud` login
 reads the secret.
 
 **What an admin sets up once.** In project `f3data`, secrets

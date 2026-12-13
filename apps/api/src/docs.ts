@@ -97,7 +97,7 @@ Most endpoints require a Bearer token passed in the Authorization header. Public
 
 Requests include the following headers:
 
-### 1. Authorization Header (Required except for public reads)
+### 1. Authorization Header (Required except for public endpoints)
 \`\`\`
 Authorization: Bearer YOUR_API_KEY
 \`\`\`
@@ -123,7 +123,7 @@ Navigate to **https://admin.f3nation.com/api-keys** if you are an admin on a spe
 Use the generated API key and a descriptive client identifier in your application:
 
 \`\`\`bash
-curl -X GET "https://api.f3nation.com/v1/ping" \\
+curl -X GET "https://api.f3nation.com/v1/position" \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Client: my-app"
 \`\`\`
@@ -186,6 +186,10 @@ A regional admin can create keys with roles on the organizations they administer
         tags: ["Org Chart"],
       },
       {
+        name: "Last Reviewed",
+        tags: ["Last Reviewed"],
+      },
+      {
         name: "Me",
         tags: ["Me"],
       },
@@ -230,6 +234,10 @@ A regional admin can create keys with roles on the organizations they administer
       {
         name: "Org Chart",
         description: "Organization chart data and leadership",
+      },
+      {
+        name: "Last Reviewed",
+        description: "Orgs, locations and events due for annual review",
       },
       { name: "ping", description: "Health check endpoints" },
       {
@@ -292,15 +300,12 @@ A regional admin can create keys with roles on the organizations they administer
   spec.components.parameters ??= {};
   spec.components.parameters.ClientHeader = clientHeaderParam;
 
-  // Add the Client header parameter reference to all operations except public ones.
-  // /v1/status is unauthenticated — it overrides global bearer security with security: [].
-  const PUBLIC_PATHS = new Set(["/v1/status"]);
-  // Operations served without a credential, where a key or session widens
-  // the results. The empty requirement `{}` marks the bearer token optional;
-  // other methods on the same path keep the global requirement.
-  const OPTIONAL_AUTH_OPERATIONS: Record<string, readonly string[]> = {
-    "/v1/event-instance": ["get"],
-  };
+  // Each operation's `security` comes from its procedure tier
+  // (packages/api/src/shared.ts): public and public-read tiers set their own,
+  // everything else inherits the document-level bearer requirement above.
+  // The Client header is documented on every operation except /v1/status,
+  // which status monitors call without one.
+  const CLIENT_HEADER_EXEMPT_PATHS = new Set(["/v1/status"]);
   const httpMethods = [
     "get",
     "post",
@@ -315,20 +320,12 @@ A regional admin can create keys with roles on the organizations they administer
     for (const [path, pathItem] of Object.entries(spec.paths)) {
       for (const method of httpMethods) {
         const operation = pathItem[method];
-        if (operation) {
-          if (PUBLIC_PATHS.has(path)) {
-            // Public endpoint: strip auth requirements so docs are accurate.
-            operation.security = [];
-          } else {
-            if (OPTIONAL_AUTH_OPERATIONS[path]?.includes(method)) {
-              operation.security = [{}, { bearerAuth: [] }];
-            }
-            operation.parameters ??= [];
-            // Add reference to the Client header parameter
-            operation.parameters.unshift({
-              $ref: "#/components/parameters/ClientHeader",
-            } as unknown as OpenAPIParameter);
-          }
+        if (operation && !CLIENT_HEADER_EXEMPT_PATHS.has(path)) {
+          operation.parameters ??= [];
+          // Add reference to the Client header parameter
+          operation.parameters.unshift({
+            $ref: "#/components/parameters/ClientHeader",
+          } as unknown as OpenAPIParameter);
         }
       }
     }

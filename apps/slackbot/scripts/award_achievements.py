@@ -1,33 +1,33 @@
-"""Daily (idempotent) auto-award achievements script.
+"""Auto-award achievements script. Not live: nothing schedules it, so it runs only by hand.
+
+A run without --dry-run writes awards and sends Slack announcements. Achievements are not live (see
+features/achievements.py).
 
 Usage from the repository root:
   uv run --directory apps/slackbot --group scripts python -m scripts.award_achievements --dry-run
 
 Core logic:
   1. Load active, auto_award achievements
-  2. For each achievement + each relevant (award_year, award_period) within the current year
-     (or lifetime), compute the metric defined by auto_threshold_type subject to auto_filters
+  2. For each achievement + each elapsed (award_year, award_period) of the current year (or lifetime),
+     compute the metric defined by auto_threshold_type over actual attendance at active events,
+     subject to auto_filters
   3. Identify users whose metric >= auto_threshold
   4. Respect region scoping (specific_org_id => user.home_region_id must match)
   5. Insert missing rows into achievements_x_users (award_year/period keyed) (unless --dry-run)
+  6. Announce new awards in each region's Slack workspace
 
 Idempotent: already-awarded combinations are skipped.
 
-Assumptions / notes:
-  - award_year == calendar year (UTC) for all non-lifetime cadences
+Periods:
+  - award_year == calendar year for all non-lifetime cadences
   - weekly periods use ISO week numbers (1..53); monthly 1..12; quarterly 1..4; yearly single period 1
-  - lifetime uses award_year = -1, award_period = -1 (per model defaults)
-  - auto_filters structure: {"include": [{"event_type_id": [..]}, {"event_tag_id": [..]}],
-                             "exclude": [...] }
-       * We treat each dict in include as a dimension constraint (AND across dimensions, OR within values)
-       * Exclude removes events matching ANY of its value lists.
-    - Supported threshold types: 'posts' (attendance count),
-                                                             'unique_aos' (distinct EventInstanceExpanded.ao_org_id),
-                                                             'qs' (number of times user Q'd),
-                                                             'posts_at_ao' (attendance at a specific AO or any AO)
-  - Additional threshold types can be added by extending _build_metric_clause.
+  - lifetime uses award_year = -1, award_period = -1
 
-If filter keys are unrecognised, they are ignored (logged at DEBUG level).
+auto_filters: {"include": [clause, ...], "exclude": [clause, ...]}. An event counts when it matches every
+include clause and no exclude clause; see _filter_conditions for clause keys.
+
+Threshold types: 'posts' (attendance count), 'unique_aos' (distinct AOs attended), 'qs' (times the user
+was the Q, not counting Co-Q) and 'posts_at_ao' (posts, narrowed to an AO by an ao_org_id filter).
 """
 
 from __future__ import annotations
@@ -36,92 +36,42 @@ import logging
 import os
 import sys
 
-import pytz
-
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 import argparse
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from datetime import UTC, date, datetime
+from typing import Any, Dict, List, Sequence, Tuple
 
-from f3_data_models.models import Achievement, Achievement_x_User, Org_x_SlackSpace, SlackSpace, SlackUser, User
+from f3_data_models.models import (
+    Achievement,
+    Achievement_x_User,
+    Attendance,
+    Attendance_Type,
+    Event_Category,
+    EventInstance,
+    EventTag_x_EventInstance,
+    EventType,
+    EventType_x_EventInstance,
+    Org,
+    Org_Type,
+    Org_x_SlackSpace,
+    SlackSpace,
+    SlackUser,
+    User,
+)
 from f3_data_models.utils import get_session
 from slack_sdk.web import WebClient
-from sqlalchemy import Integer, and_, distinct, func, literal, select, tuple_
+from sqlalchemy import ColumnElement, Integer, and_, case, distinct, func, literal, not_, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from utilities import constants
 from utilities.database.orm import SlackSettings
-from utilities.database.orm.views import EventAttendance, EventInstanceExpanded
 from utilities.helper_functions import log_error_event
 from utilities.slack_tokens.client import slack_client_for_team
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Period calculations
-# ---------------------------------------------------------------------------
-
-
-def _daterange_year(year: int) -> Tuple[date, date]:
-    return date(year, 1, 1), date(year, 12, 31)
-
-
-def _week_start(d: date) -> date:
-    return d - timedelta(days=d.weekday())  # Monday
-
-
-def _iso_week_range(year: int, iso_week: int) -> Tuple[date, date]:
-    # ISO weeks: find first week containing Jan 4 (always week 1)
-    jan4 = date(year, 1, 4)
-    week1_start = _week_start(jan4)
-    start = week1_start + timedelta(weeks=iso_week - 1)
-    end = start + timedelta(days=6)
-    return start, end
-
-
-def _month_range(year: int, month: int) -> Tuple[date, date]:
-    if month == 12:
-        return date(year, 12, 1), date(year, 12, 31)
-    start = date(year, month, 1)
-    next_month = date(year + (month // 12), (month % 12) + 1, 1)
-    return start, next_month - timedelta(days=1)
-
-
-def _quarter_range(year: int, quarter: int) -> Tuple[date, date]:
-    start_month = (quarter - 1) * 3 + 1
-    start = date(year, start_month, 1)
-    end_month = start_month + 2
-    end = _month_range(year, end_month)[1]
-    return start, end
-
-
-def iter_periods(cadence: str, year: int, today: date) -> Iterable[Tuple[int, Tuple[date, date]]]:
-    """Yield (period_number, (start, end)) for all periods in [start_of_year, today]."""
-    if cadence == "weekly":
-        current_week = today.isocalendar().week
-        for w in range(1, current_week + 1):
-            yield w, _iso_week_range(year, w)
-    elif cadence == "monthly":
-        for m in range(1, today.month + 1):
-            yield m, _month_range(year, m)
-    elif cadence == "quarterly":
-        current_quarter = (today.month - 1) // 3 + 1
-        for q in range(1, current_quarter + 1):
-            yield q, _quarter_range(year, q)
-    elif cadence == "yearly":
-        # Single period = 1 spanning the year to date
-        start, _ = _daterange_year(year)
-        yield 1, (start, today)
-    elif cadence == "lifetime":
-        # Represent no bounded date range (None, None) sentinel
-        yield -1, (date.min, date.max)
-    else:
-        raise ValueError(f"Unsupported cadence: {cadence}")
-
 
 # ---------------------------------------------------------------------------
 # Filter & metric helpers
@@ -130,167 +80,145 @@ def iter_periods(cadence: str, year: int, today: date) -> Iterable[Tuple[int, Tu
 
 SUPPORTED_THRESHOLD_TYPES = {"posts", "unique_aos", "qs", "posts_at_ao"}
 
+F_INDICATORS = {
+    "first_f_ind": Event_Category.first_f,
+    "second_f_ind": Event_Category.second_f,
+    "third_f_ind": Event_Category.third_f,
+}
 
-def _apply_filters(base_filters: list, auto_filters: Dict[str, Any]) -> tuple[list, bool, bool, list, list]:
-    """Return (filters, need_type_join, need_tag_join, exclude_type_ids, exclude_tag_ids)."""
-    if not auto_filters:
-        return base_filters, False, False, [], []
-    includes = auto_filters.get("include") or []
-    excludes = auto_filters.get("exclude") or []
 
-    include_type_ids: set[int] = set()
-    include_tag_ids: set[int] = set()
-    exclude_type_ids: set[int] = set()
-    exclude_tag_ids: set[int] = set()
+def _ids(values: Any) -> list[int]:
+    return [v for v in values or [] if isinstance(v, int)]
 
-    # Collect include constraints
-    for inc in includes:
-        if not isinstance(inc, dict):
-            continue
-        type_ids = inc.get("event_type_id") or []
-        tag_ids = inc.get("event_tag_id") or []
-        include_type_ids.update([tid for tid in type_ids if isinstance(tid, int)])
-        include_tag_ids.update([tg for tg in tag_ids if isinstance(tg, int)])
-        first_f_ind = inc.get("first_f_ind")
-        if first_f_ind is not None:
-            base_filters.append(EventInstanceExpanded.first_f_ind == first_f_ind)
-            print(f"Applying include first_f_ind filter: {first_f_ind}")
-        second_f_ind = inc.get("second_f_ind")
-        if second_f_ind is not None:
-            base_filters.append(EventInstanceExpanded.second_f_ind == second_f_ind)
-        third_f_ind = inc.get("third_f_ind")
-        if third_f_ind is not None:
-            base_filters.append(EventInstanceExpanded.third_f_ind == third_f_ind)
-        ao_org_id = inc.get("ao_org_id")
-        if ao_org_id is not None:
-            base_filters.append(EventInstanceExpanded.ao_org_id == ao_org_id)
 
-    # Collect exclude constraints
-    for exc in excludes:
-        if not isinstance(exc, dict):
-            continue
-        type_ids = exc.get("event_type_id") or []
-        tag_ids = exc.get("event_tag_id") or []
-        exclude_type_ids.update([tid for tid in type_ids if isinstance(tid, int)])
-        exclude_tag_ids.update([tg for tg in tag_ids if isinstance(tg, int)])
-        first_f_ind = exc.get("first_f_ind")
-        if first_f_ind is not None:
-            base_filters.append(EventInstanceExpanded.first_f_ind != first_f_ind)
-        second_f_ind = exc.get("second_f_ind")
-        if second_f_ind is not None:
-            base_filters.append(EventInstanceExpanded.second_f_ind != second_f_ind)
-        third_f_ind = exc.get("third_f_ind")
-        if third_f_ind is not None:
-            base_filters.append(EventInstanceExpanded.third_f_ind != third_f_ind)
-        ao_org_id = exc.get("ao_org_id")
-        if ao_org_id is not None:
-            base_filters.append(EventInstanceExpanded.ao_org_id != ao_org_id)
+def _has_event_type(*criteria: ColumnElement[bool]) -> ColumnElement[bool]:
+    """True when the event has an event type matching `criteria`."""
+    return (
+        select(EventType_x_EventInstance.event_instance_id)
+        .join(EventType, EventType.id == EventType_x_EventInstance.event_type_id)
+        .where(EventType_x_EventInstance.event_instance_id == EventInstance.id, *criteria)
+        .exists()
+    )
 
-    # When using the flattened views, we no longer need separate joins
-    # for type / tag link tables, so the booleans are always False.
-    # For now, event_type_id / event_tag_id-based filters are not
-    # supported directly against the view and are ignored (but the
-    # first/second/third_f_ind filters above are applied normally).
 
-    return base_filters, False, False, list(exclude_type_ids), list(exclude_tag_ids)
+def _clause_condition(clause: Any) -> ColumnElement[bool] | None:
+    """The condition an event meets when it matches every key of one filter clause, or None for an empty clause."""
+    if not isinstance(clause, dict):
+        return None
+    conditions: list[ColumnElement[bool]] = []
+    categories = [Event_Category[c] for c in clause.get("event_category") or [] if c in Event_Category.__members__]
+    if categories:
+        conditions.append(_has_event_type(EventType.event_category.in_(categories)))
+    type_ids = _ids(clause.get("event_type_id"))
+    if type_ids:
+        conditions.append(_has_event_type(EventType.id.in_(type_ids)))
+    tag_ids = _ids(clause.get("event_tag_id"))
+    if tag_ids:
+        conditions.append(
+            select(EventTag_x_EventInstance.event_instance_id)
+            .where(
+                EventTag_x_EventInstance.event_instance_id == EventInstance.id,
+                EventTag_x_EventInstance.event_tag_id.in_(tag_ids),
+            )
+            .exists()
+        )
+    for key, category in F_INDICATORS.items():
+        flag = clause.get(key)
+        if flag is not None:
+            has_category = _has_event_type(EventType.event_category == category)
+            conditions.append(has_category if flag else ~has_category)
+    ao_org_id = clause.get("ao_org_id")
+    if isinstance(ao_org_id, int):
+        conditions.append(EventInstance.org_id == ao_org_id)
+    return and_(*conditions) if conditions else None
+
+
+def _filter_conditions(auto_filters: Dict[str, Any]) -> list[ColumnElement[bool]]:
+    """Conditions on the event for an achievement's `auto_filters`.
+
+    An event counts when it matches every include clause and no exclude clause. Within a clause every key
+    must match, and a key with a list matches any of its values. Unknown keys are ignored.
+    """
+    includes = [c for c in map(_clause_condition, auto_filters.get("include") or []) if c is not None]
+    excludes = [c for c in map(_clause_condition, auto_filters.get("exclude") or []) if c is not None]
+    if excludes:
+        includes.append(not_(or_(*excludes)))
+    return includes
 
 
 def _build_metric_columns(threshold_type: str):
-    if threshold_type == "posts":
-        return func.count(EventAttendance.id)
+    if threshold_type in ("posts", "posts_at_ao"):
+        # posts_at_ao is posts narrowed to an AO by an ao_org_id filter; without one it counts every post.
+        return func.count(Attendance.id)
     if threshold_type == "unique_aos":
-        return func.count(distinct(EventInstanceExpanded.ao_org_id))
+        # Events held at the region itself rather than at an AO don't count.
+        return func.count(distinct(case((Org.org_type == Org_Type.ao, EventInstance.org_id))))
     if threshold_type == "qs":
-        # Number of times the user Q'd (q_ind is 1 for Q, 0/NULL otherwise)
-        return func.coalesce(func.sum(EventAttendance.q_ind), 0)
-    if threshold_type == "posts_at_ao":
-        # Posts scoped by AO via auto_filters (ao_org_id); when no ao_org_id
-        # filter is supplied, this becomes equivalent to total posts.
-        return func.count(EventAttendance.id)
+        return func.count(Attendance.id).filter(Attendance.attendance_type == Attendance_Type.q)
     raise ValueError(f"Unsupported auto_threshold_type: {threshold_type}")
 
 
 def _compute_all_period_metrics(
     session: Session, achievement: Achievement, threshold_type: str, today: date
-) -> list[tuple[int, int, int]]:
+) -> list[tuple[int, int, int, int]]:
     """Return list of (user_id, award_year, award_period, metric).
 
-    Single query per achievement to cover all elapsed periods in current year (or lifetime).
+    Counts actual (not planned) attendance at active events, one query per achievement covering every
+    elapsed period of the current year (or lifetime).
     """
     print(f"Computing metrics for achievement={achievement.id} ({threshold_type})...")
     metric_col = _build_metric_columns(threshold_type)
     cadence = str(achievement.auto_cadence.name).lower()
 
-    # Lifetime: group to a fixed (-1, -1)
-    if cadence == "lifetime":
-        filters: list = []
-        filters, need_type_join, need_tag_join, *_ = _apply_filters([], achievement.auto_filters or {})
-        if achievement.specific_org_id:
-            filters.append(EventAttendance.home_region_id == achievement.specific_org_id)
-        query = select(
-            EventAttendance.user_id.label("user_id"),
-            func.cast(literal(-1), Integer).label("award_year"),
-            func.cast(literal(-1), Integer).label("award_period"),
-            metric_col.label("metric"),
-        ).join(
-            EventInstanceExpanded,
-            EventInstanceExpanded.id == EventAttendance.event_instance_id,
-        )
-        query = query.filter(*filters).group_by("user_id")
-        return [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
-
-    # Non-lifetime: restrict to year start..today
-    year = today.year
-    start_year = date(year, 1, 1)
-    filters: list = [and_(EventInstanceExpanded.start_date >= start_year, EventInstanceExpanded.start_date <= today)]
-    filters, need_type_join, need_tag_join, *_ = _apply_filters(filters, achievement.auto_filters or {})
+    filters = [
+        Attendance.is_planned.is_(False),
+        EventInstance.is_active.is_(True),
+        EventInstance.start_date <= today,
+        *_filter_conditions(achievement.auto_filters or {}),
+    ]
     if achievement.specific_org_id:
-        filters.append(EventAttendance.home_region_id == achievement.specific_org_id)
+        filters.append(User.home_region_id == achievement.specific_org_id)
 
-    # Period expression
-    if cadence == "weekly":
-        period_expr = func.extract("week", EventInstanceExpanded.start_date)
-    elif cadence == "monthly":
-        period_expr = func.extract("month", EventInstanceExpanded.start_date)
-    elif cadence == "quarterly":
-        period_expr = (func.extract("month", EventInstanceExpanded.start_date) - 1) / 3 + 1
-    elif cadence == "yearly":
-        period_expr = 1
+    year = today.year
+    if cadence == "lifetime":
+        award_year = literal(-1)
+        period_expr = literal(-1)
     else:
-        raise ValueError(f"Unsupported cadence: {cadence}")
+        award_year = literal(year)
+        filters.append(EventInstance.start_date >= date(year, 1, 1))
+        month = func.extract("month", EventInstance.start_date)
+        if cadence == "weekly":
+            period_expr = func.extract("week", EventInstance.start_date)
+        elif cadence == "monthly":
+            period_expr = month
+        elif cadence == "quarterly":
+            period_expr = func.floor((month - 1) / 3) + 1
+        elif cadence == "yearly":
+            period_expr = literal(1)
+        else:
+            raise ValueError(f"Unsupported cadence: {cadence}")
 
-    query = select(
-        EventAttendance.user_id.label("user_id"),
-        func.cast(year, Integer).label("award_year"),
-        func.cast(period_expr, Integer).label("award_period"),
-        metric_col.label("metric"),
-    ).join(
-        EventInstanceExpanded,
-        EventInstanceExpanded.id == EventAttendance.event_instance_id,
+    query = (
+        select(
+            Attendance.user_id.label("user_id"),
+            func.cast(award_year, Integer).label("award_year"),
+            func.cast(period_expr, Integer).label("award_period"),
+            metric_col.label("metric"),
+        )
+        .join(EventInstance, EventInstance.id == Attendance.event_instance_id)
+        .join(Org, Org.id == EventInstance.org_id)
+        .join(User, User.id == Attendance.user_id)
+        .where(*filters)
+        .group_by("user_id", "award_year", "award_period")
     )
-    query = query.filter(*filters).group_by("user_id", "award_period")
-    rows = session.execute(query).all()
-    # Filter out future periods (e.g., if partial query produced future periods due to date overlap) - defensive
-    valid_rows: list[tuple[int, int, int, int]] = []
+    rows = [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
     if cadence == "weekly":
-        current_week = today.isocalendar().week
-        for r in rows:
-            if 1 <= r[2] <= current_week:
-                valid_rows.append((r[0], r[1], r[2], int(r[3])))
-    elif cadence == "monthly":
-        for r in rows:
-            if 1 <= r[2] <= today.month:
-                valid_rows.append((r[0], r[1], r[2], int(r[3])))
-    elif cadence == "quarterly":
-        current_q = (today.month - 1) // 3 + 1
-        for r in rows:
-            if 1 <= r[2] <= current_q:
-                valid_rows.append((r[0], r[1], r[2], int(r[3])))
-    elif cadence == "yearly":
-        for r in rows:
-            if r[2] == 1:
-                valid_rows.append((r[0], r[1], r[2], int(r[3])))
-    return valid_rows
+        # Weeks are ISO week numbers keyed by calendar year; weeks past the current ISO week are dropped.
+        # Early-January days in the previous ISO year's last week are dropped until the run date reaches that
+        # week number, then counted with late December's week of the same number. When late December falls in
+        # the next ISO year's week 1, this keeps only week 1 and counts those days with early January's.
+        rows = [r for r in rows if 1 <= r[2] <= today.isocalendar().week]
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -305,15 +233,6 @@ class CandidateAward:
     award_year: int
     award_period: int
     metric: int
-
-
-def _existing_awards(session: Session, achievement_id: int, year: int, period: int) -> set[int]:
-    q = select(Achievement_x_User.user_id).filter(
-        Achievement_x_User.achievement_id == achievement_id,
-        Achievement_x_User.award_year == year,
-        Achievement_x_User.award_period == period,
-    )
-    return {r[0] for r in session.execute(q).all()}
 
 
 def process_achievement(session: Session, achievement: Achievement, today: date) -> List[CandidateAward]:
@@ -795,11 +714,6 @@ def run(achievement_id=None, dry_run=False, skip_post=False, today: date | None 
     print(f"Arguments: achievement_id={achievement_id}, dry_run={dry_run}, today={today}")
 
     today = today if today is not None else datetime.now(UTC).date()
-    current_hour = datetime.now(pytz.timezone("US/Central")).hour
-
-    if current_hour != constants.ACHIEVEMENT_AWARD_HOUR_CST:
-        return
-
     with get_session() as session:
         ach_query = select(Achievement).filter(Achievement.auto_award.is_(True), Achievement.is_active.is_(True))
         if achievement_id:
@@ -844,8 +758,8 @@ def main(argv=None):
         "--today", type=str, help="Override today's date (YYYY-MM-DD, UTC) for backfilling / testing", default=None
     )
     args = parser.parse_args(argv)
-    # The hourly runner sets up logging for its jobs; a standalone run needs INFO on stderr to show
-    # each region's delivery counts. A no-op when the root logger already has a handler.
+    # A command-line run needs INFO on stderr to show each region's delivery counts. A no-op when the
+    # root logger already has a handler.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     run(
         achievement_id=args.achievement_id,

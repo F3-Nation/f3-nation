@@ -5,7 +5,7 @@
  * changed fields are rewritten.
  */
 
-import { and, asc, eq, gte, inArray, lt, or, schema } from "@acme/db";
+import { and, asc, eq, gte, inArray, lt, or, schema, sql } from "@acme/db";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Context } from "../shared";
@@ -22,6 +22,7 @@ import {
   handleDeleteEvent,
   handleEditEvent,
   handleMoveAOToDifferentLocation,
+  handleMoveAOToDifferentRegion,
   handleMoveAOToNewLocation,
   handleMoveEventToDifferentAO,
   handleMoveEventToNewAO,
@@ -787,6 +788,123 @@ describe("approved AO location moves", () => {
   });
 });
 
+describe("approved move_ao_to_different_region request", () => {
+  it("moves future dates to the AO's copied location and leaves past dates alone", async () => {
+    const { series, past, region, ao, location: oldLoc } = await createSeries();
+    const destination = await createRegionAndAo();
+    const elsewhere = await createRegionAndAo();
+    const [, exceptionDate] = await futureInstances(series.id);
+    await db
+      .update(schema.eventInstances)
+      .set({
+        locationId: elsewhere.location.id,
+        seriesException: "miscellaneous",
+      })
+      .where(eq(schema.eventInstances.id, exceptionDate!.id));
+
+    await handleMoveAOToDifferentRegion(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_ao_to_different_region",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      newRegionId: destination.region.id,
+    });
+
+    const [moved] = await db
+      .select({ locationId: schema.events.locationId })
+      .from(schema.events)
+      .where(eq(schema.events.id, series.id));
+    expect(moved?.locationId).not.toBe(oldLoc.id);
+
+    const future = await futureInstances(series.id);
+    expect(future.length).toBeGreaterThan(40);
+    const byId = new Map(future.map((i) => [i.id, i]));
+    expect(byId.get(exceptionDate!.id)?.locationId).toBe(elsewhere.location.id);
+    expect(
+      future
+        .filter((i) => i.id !== exceptionDate!.id)
+        .every((i) => i.locationId === moved?.locationId),
+    ).toBe(true);
+    const [pastAfter] = await db
+      .select({ locationId: schema.eventInstances.locationId })
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, past.id));
+    expect(pastAfter?.locationId).toBe(oldLoc.id);
+  });
+
+  it("moves each series' future dates to its own copied location when the AO has two", async () => {
+    const {
+      series,
+      region,
+      ao,
+      location: oldLoc,
+      eventType,
+    } = await createSeries();
+    const [oldLoc2] = await db
+      .insert(schema.locations)
+      .values({
+        name: `Sync Location ${uniqueId()}`,
+        orgId: region.id,
+        isActive: true,
+        latitude: 35.6,
+        longitude: -80.6,
+      })
+      .returning();
+    const [series2] = await db
+      .insert(schema.events)
+      .values({
+        name: "The Other Show",
+        orgId: ao.id,
+        locationId: oldLoc2!.id,
+        dayOfWeek: "friday",
+        startDate: "2024-04-05",
+        startTime: "0530",
+        endTime: "0615",
+        recurrencePattern: "weekly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 1,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      })
+      .returning();
+    await createEventInstancesForSeries(
+      db,
+      { ...series2!, meta: null, eventTypeIds: [eventType.id] },
+      1,
+    );
+    const destination = await createRegionAndAo();
+
+    await handleMoveAOToDifferentRegion(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "move_ao_to_different_region",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      newRegionId: destination.region.id,
+    });
+
+    const moved = await db
+      .select({ id: schema.events.id, locationId: schema.events.locationId })
+      .from(schema.events)
+      .where(inArray(schema.events.id, [series.id, series2!.id]));
+    const newLoc = new Map(moved.map((e) => [e.id, e.locationId]));
+    const newLoc1 = newLoc.get(series.id);
+    const newLoc2 = newLoc.get(series2!.id);
+    expect(newLoc1).not.toBe(newLoc2);
+    expect([oldLoc.id, oldLoc2!.id]).not.toContain(newLoc1);
+    expect([oldLoc.id, oldLoc2!.id]).not.toContain(newLoc2);
+
+    const future1 = await futureInstances(series.id);
+    const future2 = await futureInstances(series2!.id);
+    expect(future1.length).toBeGreaterThan(0);
+    expect(future2.length).toBeGreaterThan(0);
+    expect(future1.every((i) => i.locationId === newLoc1)).toBe(true);
+    expect(future2.every((i) => i.locationId === newLoc2)).toBe(true);
+  });
+});
+
 describe("approved move_event_to_new_* requests", () => {
   it("move_event_to_new_ao moves future dates to the new AO and location and leaves past dates alone", async () => {
     const { series, past, region, ao, location: oldLoc } = await createSeries();
@@ -838,6 +956,74 @@ describe("approved move_event_to_new_* requests", () => {
       .where(eq(schema.eventInstances.id, past.id));
     expect(pastAfter?.locationId).toBe(oldLoc.id);
   });
+});
+
+describe("create_event while an AO move holds the AO", () => {
+  it("waits for the AO lock before inserting the series", async () => {
+    const { region, ao, location: loc, eventType } = await createSeries();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let aoLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      aoLocked = resolve;
+    });
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, ao.id))
+        .for("no key update");
+      aoLocked();
+      await gate;
+    });
+
+    const waitForLock = async () => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await db.execute(
+          sql`SELECT pid FROM pg_stat_activity
+              WHERE datname = current_database()
+                AND wait_event_type = 'Lock'
+                AND pid <> pg_backend_pid()`,
+        );
+        if (waiting.length > 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error("handleCreateEvent never waited on the AO lock");
+    };
+
+    await locked;
+    const creating = handleCreateEvent(ctx, {
+      id: crypto.randomUUID(),
+      requestType: "create_event",
+      submittedBy: "editor@example.com",
+      originalRegionId: region.id,
+      originalAoId: ao.id,
+      originalLocationId: loc.id,
+      eventName: "Locked Beatdown",
+      eventDayOfWeek: "wednesday",
+      eventStartTime: "0600",
+      eventEndTime: "0645",
+      eventStartDate: today(),
+      eventTypeIds: [eventType.id],
+    });
+
+    try {
+      await waitForLock();
+      release();
+      await holder;
+      const { eventId } = await creating;
+      if (eventId == null) throw new Error("Expected a created event");
+      const dates = await instancesOf(eventId);
+      expect(dates.length).toBeGreaterThan(0);
+      expect(dates.every((date) => date.orgId === ao.id)).toBe(true);
+    } finally {
+      release();
+      await Promise.allSettled([holder, creating]);
+    }
+  }, 20_000);
 });
 
 describe("series that start in the future", () => {

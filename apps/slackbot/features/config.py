@@ -12,6 +12,7 @@ from utilities import constants
 from utilities.builders import update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users, make_user_admin
 from utilities.helper_functions import (
     get_user,
@@ -120,7 +121,8 @@ def build_config_general_form(
             actions.CONFIG_BACKBLAST_WEATHER: "no" if region_record.backblast_weather_enabled is False else "yes",
             actions.CONFIG_PREBLAST_REMINDER_DAYS: region_record.preblast_reminder_days,
             actions.CONFIG_BACKBLAST_REMINDER_DAYS: region_record.backblast_reminder_days,
-            actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option or "q_only",
+            actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option
+            or constants.AUTOMATED_PREBLAST_Q_ONLY,
             actions.CONFIG_AUTOMATED_PREBLAST_TIME: f"{str(region_record.automated_preblast_hour_cst).zfill(2)}:00"
             if region_record.automated_preblast_hour_cst is not None
             else "12:00",
@@ -238,7 +240,27 @@ def handle_kotter_report_config_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "HOME_AO_CAPTURE",
+                    "NO_POST_THRESHOLD",
+                    "NO_Q_THRESHOLD_POSTS",
+                    "NO_Q_THRESHOLD_WEEKS",
+                    "REMINDER_WEEKS",
+                    "kotter_report_day",
+                    "kotter_report_hour_cst",
+                    "kotter_report_include_admins",
+                    "kotter_report_include_site_qs",
+                    "kotter_report_recipient_users",
+                    "kotter_report_send_mode",
+                    "kotter_report_split_site_qs",
+                    "kotter_reports_enabled",
+                    "send_aoq_reports",
+                ],
+            )
+        },
     )
 
     update_local_region_records()
@@ -281,7 +303,21 @@ def handle_config_email_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "email_enabled",
+                    "email_option_show",
+                    "email_password",
+                    "email_server",
+                    "email_server_port",
+                    "email_to",
+                    "email_user",
+                    "postie_format",
+                ],
+            )
+        },
     )
 
     update_local_region_records()
@@ -307,7 +343,9 @@ def handle_config_general_post(
     region_record.backblast_reminder_days = safe_convert(
         safe_get(config_data, actions.CONFIG_BACKBLAST_REMINDER_DAYS), int
     )
-    region_record.automated_preblast_option = safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST) or "q_only"
+    region_record.automated_preblast_option = (
+        safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST) or constants.AUTOMATED_PREBLAST_Q_ONLY
+    )
     region_record.automated_preblast_hour_cst = safe_convert(
         (safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST_TIME) or "12:00").split(":")[0], int
     )
@@ -324,7 +362,31 @@ def handle_config_general_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "automated_preblast_hour_cst",
+                    "automated_preblast_option",
+                    "backblast_destination_channel",
+                    "backblast_moleskin_template",
+                    "backblast_reminder_days",
+                    "backblast_weather_enabled",
+                    "bot_log_channel",
+                    "default_backblast_destination",
+                    "default_preblast_destination",
+                    "editing_locked",
+                    "hc_announce_option",
+                    "hc_announce_targets",
+                    "preblast_destination_channel",
+                    "preblast_moleskin_template",
+                    "preblast_reminder_days",
+                    "preblast_reminder_hour_cst",
+                    "scheduled_preblast_hour_cst",
+                    "strava_enabled",
+                ],
+            )
+        },
     )
 
     update_local_region_records()

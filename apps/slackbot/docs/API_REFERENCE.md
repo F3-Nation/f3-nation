@@ -48,6 +48,15 @@ request, and reads its configuration from the environment:
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
 
+Strava connections are
+[`POST /v1/strava/connection`](../../../packages/api/src/router/strava.ts) and
+`GET /v1/strava/access-token/{userId}` in that same router. The bot calls them
+with its own key and no acting user. The key needs `strava_credentials` on F3
+Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
+the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
+authorize URL. Those two calls wait 20 seconds so they outlast the API's
+Strava request. Other calls keep `F3_API_TIMEOUT_SECONDS`.
+
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
 returning error responses. Catch `F3ApiNotFoundError` where a missing record
@@ -61,6 +70,32 @@ A list request without `pageIndex` or `pageSize` returns only the first page,
 not every matching row. When the bot needs every row, use `fetch_all_pages`
 in [`pagination.py`](../infrastructure/api_client/pagination.py), whose page
 size must stay equal to the API's maximum.
+
+### Writes under the bot's own key
+
+A call without an acting user runs with the bot key's rights, which reach
+every region. Before such a write changes a region's record, the bot checks
+that the record is active and belongs to the workspace's region, and refuses
+the write when the workspace has no region, as the achievement handlers in
+[`features/achievements.py`](../features/achievements.py) do. The API still
+validates the fields. When it refuses a save with a 400, those handlers show
+the user the API's message if it gives one and reports no field issues, and a
+general save error otherwise.
+
+### Backblasts
+
+The bot saves backblasts through `saveBackblast`. For scheduled events, it
+requests `captureWeather` before saving and before any Slack post. Both calls
+are in [`features/backblast.py`](../features/backblast.py). What each stores is in
+[Saving a backblast](../../../docs/specs/backblast-save.md) and
+[Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
+
+- Weather is best effort: any failed capture call posts the backblast without
+  a weather line.
+- A save that fails is either refused or of unknown outcome. A 4xx is a
+  refusal: nothing was stored, so a new post is taken down and the Q is given
+  the API's reason. No answer or a 5xx may have committed, so the post stays
+  and the Q is told to check the event before trying again.
 
 ## Running against a local API
 

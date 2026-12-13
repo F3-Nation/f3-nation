@@ -25,7 +25,13 @@ Public, anonymous directory of F3 regions and their weekly workouts at
   60 s cache, edits show within about 11 minutes (spec AC-13 allows an hour). Region pages are on-demand ISR; `/` and `/sitemap.xml` render per
   request from the cached data.
 - **Env** (`.env.example`): `F3_API_BASE_URL`, `F3_CHANNEL`, `SITE_URL`,
-  `GA_MEASUREMENT_ID`. No secrets.
+  `GA_MEASUREMENT_ID`, `NEXT_PUBLIC_POSTHOG_KEY`. No secrets.
+- **Error reporting.** Server errors (`onRequestError`, `logError`/`logFatal`)
+  and browser errors (`instrumentation-client.ts`, `error.tsx`,
+  `global-error.tsx`) go to PostHog error tracking through
+  `@acme/observability`, tagged `region-pages`. No analytics. Without
+  `NEXT_PUBLIC_POSTHOG_KEY` it is off. Startup env failures stay in Cloud
+  Logging only (see `instrumentation-node.ts`).
 
 ## Rules
 
@@ -59,8 +65,11 @@ Public, anonymous directory of F3 regions and their weekly workouts at
 8. **Config goes through `src/env.ts`** (validated), never raw `process.env`.
    `src/instrumentation.ts` loads it at boot and exits on invalid config, so a
    misconfigured Cloud Run revision fails to start instead of serving 500s.
-   No `NEXT_PUBLIC_*` variables: Next inlines them at build, and one image
-   serves both staging and prod.
+   No `NEXT_PUBLIC_*` variables except `NEXT_PUBLIC_POSTHOG_KEY`: Next inlines
+   them at build, and one image serves both staging and prod. The PostHog key
+   is a public key, the same in both; reports tell the environments apart by
+   `F3_CHANNEL` on the server and by hostname in the browser. The browser reads
+   it from `process.env` in `instrumentation-client.ts`, like the other apps.
 9. **Tailwind v4 with OS (media) dark mode.** This app does not use `@acme/ui`
    or the shared class-based dark mode. v4 generates numeric utilities
    (`w-150` is 600px), and v3's `shadow-sm` / `outline-none` are now
@@ -69,7 +78,7 @@ Public, anonymous directory of F3 regions and their weekly workouts at
     (`src/types/region.ts`), not the full region. Add fields there only if the
     list renders them.
 11. **Tests pin behavior.** Never add a test just to move the coverage number.
-    Declarative files with no logic (layouts, error/not-found shells, env
+    Declarative files with no logic (layouts, the not-found shell, env
     schema, inline SVGs) are excluded from coverage in `vitest.config.ts`.
 12. **Release order:** ship the `api` release containing any `regionPages`
     change before the `region-pages` release that relies on it.

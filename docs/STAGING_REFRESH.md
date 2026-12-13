@@ -345,6 +345,25 @@ production operations:
    logs contain `DEV SNAPSHOT: OK`.
 3. Attach the tar's `manifest.json` and the job log's leak-scan output to the
    tracking issue for the data-privacy reviewer's sign-off.
+4. Update the pin from the object that job wrote. Its log line
+   `uploaded gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar` includes
+   the generation. Download that generation and hash those bytes. A
+   `--snapshot-out` tar is a separate local archive: the option does not
+   upload it, and its export time makes the digest differ, so it is not the
+   pin.
+
+   ```bash
+   gcloud storage cp \
+     "gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar#GENERATION" \
+     /tmp/f3-dev-snapshot.tar
+   shasum -a 256 /tmp/f3-dev-snapshot.tar
+   ```
+
+   Replace the single line in `packages/db/src/f3-dev-snapshot.sha256` with
+   that sha256, then open a PR. `pnpm db:load:snapshot` refuses a download
+   whose hash does not match that file, so a publish without this step
+   breaks every local load. Record the generation in the PR. Do not change
+   bucket IAM there.
 
 The scoped-access check (a write outside `dev-snapshots/` is refused) was
 done once when the grant was first applied, and is recorded on the pull
@@ -379,6 +398,9 @@ Outside Cloud Run the snapshot is never uploaded. Pass an absolute
 ```bash
 pnpm -F @acme/scripts staging-refresh -- --snapshot-only --snapshot-out /tmp/f3-dev-snapshot.tar
 ```
+
+That file is not uploaded. Do not hash it into
+`packages/db/src/f3-dev-snapshot.sha256`.
 
 `--snapshot-only` refuses `--yes`, `--dry-run`, `--reuse-existing-stash`,
 `--skip-slackbot-restart` and `--allow-staging-db`, and a refresh refuses
@@ -540,10 +562,10 @@ SET NULL` would do; the summary gives the count) and keeps the old
    dumps. Only the obfuscated dump may outlive the run.
 
 The seed for per-PR preview databases (`.github/workflows/preview-env.yml`)
-currently uses the synthetic local seed (`packages/db/src/local-seed.ts`).
-Once this pipeline is approved and running, the preview seed switches from
-synthetic data to this pipeline's obfuscated output, giving previews
-production-shaped data with zero PII.
+is the synthetic local seed (`packages/db/src/local-seed.ts`). A PR that also
+carries the `preview-snapshot` label gets this pipeline's published snapshot
+instead, trimmed by `.github/preview/trim-snapshot.sql`, with the local seed
+added on top.
 
 ## Running the obfuscator by hand
 
@@ -901,5 +923,5 @@ above). Legacy `auth.user` /
 2026-07-10 and 2026-09-22 runs checked their constraints by hand, and their
 columns are in the snapshot as they were on 2026-10-07.
 
-The preview-environment seed still uses the synthetic local seed; switching
-it to this pipeline's output is a separate change.
+The preview-environment seed uses the synthetic local seed unless the PR
+carries the `preview-snapshot` label (see `docs/CI_PIPELINE.md`).

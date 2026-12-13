@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 import pytest
 from f3_data_models import utils as data_model_utils
-from f3_data_models.models import Attendance, Attendance_Type, EventInstance
+from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Series_Exception
 
 from tests import postgres_fixture
 from tests.attendance_type_db import AO_ID, CO_Q_USER, PAX_USER, Q_USER, REGION_ID, TEAM_ID, create_schema, seed_event
@@ -61,6 +61,19 @@ def test_missing_backblasts_lists_only_leader_slack_ids(db):
     rows = special_queries.missing_backblasts_query(region_org_id=REGION_ID, slack_team_id=TEAM_ID)
 
     assert [(row.event.id, sorted(row.q_slack_ids)) for row in rows] == [(100, ["U10", "U11"])]
+
+
+def test_missing_backblasts_leaves_out_closed_events(db):
+    """A closed event has no backblast to chase, so it isn't listed and its Q can't be notified."""
+    seed_event(db, start_date=date.today() - timedelta(days=1))
+    seed_event(db, start_date=date.today() - timedelta(days=2), event_id=101, series_exception=Series_Exception.closed)
+    seed_event(
+        db, start_date=date.today() - timedelta(days=3), event_id=102, series_exception=Series_Exception.different_time
+    )
+
+    rows = special_queries.missing_backblasts_query(region_org_id=REGION_ID, slack_team_id=TEAM_ID)
+
+    assert [row.event.id for row in rows] == [102, 100]
 
 
 def test_events_without_leader_types_skip_events_with_a_leader(db):

@@ -52,14 +52,22 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
-// The `last_annual_review` date on location and event inputs. At runtime
-// drizzle-zod wraps a refinement of this nullable column in
-// `.nullable().optional()`, but its insert-schema types add only
-// `.nullable()` to a refinement; `.optional()` here keeps the inferred input
-// type omittable for callers that leave the field out.
+// A stored review date can be moved to a new date but never cleared; this is
+// the message for any attempt to clear one.
+export const LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE =
+  "A review date can't be removed. Pick a new date instead.";
+
+// The `last_annual_review` date on location and event inputs: a save may set
+// it or leave it out, never clear it. Added with `.extend()`, because a
+// drizzle-zod refinement of a nullable column also accepts null.
 const lastAnnualReview = () =>
   z.iso
-    .date({ error: "Last annual review must be in ISO format (YYYY-MM-DD)" })
+    .date({
+      error: (issue) =>
+        issue.input === null
+          ? LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE
+          : "Last annual review must be in ISO format (YYYY-MM-DD)",
+    })
     // Zod accepts year 0000, which Postgres rejects as out of range.
     .refine((value) => !value.startsWith("0000-"), {
       error: "Last annual review year must be 0001 or later",
@@ -69,8 +77,7 @@ const lastAnnualReview = () =>
 // LOCATION SCHEMA
 export const LocationInsertSchema = createInsertSchema(locations, {
   name: (s: z.ZodString) => s.min(1, { error: "Name is required" }),
-  lastAnnualReview,
-});
+}).extend({ lastAnnualReview: lastAnnualReview() });
 export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
@@ -115,9 +122,9 @@ export const EventInsertSchema = createInsertSchema(events, {
     z.iso
       .date({ error: "End date must be in ISO format (YYYY-MM-DD)" })
       .optional(),
-  lastAnnualReview,
 })
   .extend({
+    lastAnnualReview: lastAnnualReview(),
     regionId: z.number(),
     aoId: z.number(),
     eventTypeIds: z

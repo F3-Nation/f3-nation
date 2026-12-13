@@ -486,6 +486,30 @@ describe("User Router - Grant Access", () => {
       ).toEqual([]);
     });
 
+    it("refuses to give a person the Strava credentials role, even as a nation admin", async () => {
+      const nationOrg = await getOrCreateF3NationOrg();
+      await mockAuthWithSession(await createNationAdminSession());
+      const client = createTestClient();
+      const [user] = await db
+        .insert(schema.users)
+        .values({ email: `grant-strava-${uniqueId()}@example.com` })
+        .returning();
+      onTestFinished(() => cleanup.user(user!.id));
+
+      await expect(
+        client.user.crupdate({
+          id: user!.id,
+          roles: [{ orgId: nationOrg.id, roleName: "strava_credentials" }],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(
+        await db
+          .select()
+          .from(schema.rolesXUsersXOrg)
+          .where(eq(schema.rolesXUsersXOrg.userId, user!.id)),
+      ).toEqual([]);
+    });
+
     it("should prevent non-admin from granting roles", async () => {
       const nationOrg = await getOrCreateF3NationOrg();
       // Editor on a different org (not nation) - should not be able to grant roles

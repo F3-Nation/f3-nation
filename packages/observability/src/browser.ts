@@ -1,7 +1,7 @@
 /**
- * Browser error reporting for admin, auth, me and homepage: PostHog error
- * tracking only, no product analytics. (The map keeps its own full-analytics
- * setup in apps/map/src/instrumentation-client.ts.)
+ * Browser error reporting for admin, auth, me, homepage and region-pages:
+ * PostHog error tracking only, no product analytics. (The map keeps its own
+ * full-analytics setup in apps/map/src/instrumentation-client.ts.)
  *
  * Imported from each app's `instrumentation-client.ts` via
  * `@acme/observability/browser`, a separate entry point so the browser bundle
@@ -79,7 +79,7 @@ let enabled = false;
  */
 export function initErrorReporting(options: {
   key: string | undefined;
-  app: "admin" | "auth" | "me" | "homepage";
+  app: "admin" | "auth" | "me" | "homepage" | "region-pages";
   hostname?: string;
 }): void {
   if (!options.key) return;

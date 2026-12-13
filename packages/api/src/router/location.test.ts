@@ -18,6 +18,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import { eq, schema, sql } from "@acme/db";
+import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   cleanup,
@@ -680,9 +681,12 @@ describe("Location Router", () => {
         expect(await storedReview(location.id)).toBe("2026-06-01");
       });
 
-      it.each(["next week", "0000-01-01"])(
-        "rejects %s and leaves the row unchanged",
-        async (lastAnnualReview) => {
+      it.each([
+        ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
+        ["0000-01-01", "Last annual review year must be 0001 or later"],
+      ])(
+        "rejects %s with its own message and leaves the row unchanged",
+        async (lastAnnualReview, message) => {
           const location = await createEditableLocation();
 
           await expect(
@@ -693,7 +697,10 @@ describe("Location Router", () => {
               isActive: true,
               lastAnnualReview,
             }),
-          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            cause: { issues: [expect.objectContaining({ message })] },
+          });
 
           expect(await storedReview(location.id)).toBe("2025-01-01");
         },
@@ -710,6 +717,67 @@ describe("Location Router", () => {
         });
 
         expect(await storedReview(location.id)).toBe("2025-01-01");
+      });
+
+      it("refuses null and leaves the stored date unchanged", async () => {
+        const location = await createEditableLocation();
+
+        await expect(
+          createTestClient().location.crupdate({
+            id: location.id,
+            name: location.name,
+            orgId: location.orgId,
+            isActive: true,
+            // @ts-expect-error -- a review date can be replaced but never removed
+            lastAnnualReview: null,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [
+              expect.objectContaining({
+                message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+              }),
+            ],
+          },
+        });
+
+        expect(await storedReview(location.id)).toBe("2025-01-01");
+      });
+
+      it("refuses an editor of another region and leaves the stored date unchanged", async () => {
+        const location = await createEditableLocation();
+        await mockAuthWithSession(await createAdminSession());
+        const otherRegion = await createTestRegion();
+        if (!otherRegion) throw new Error("other region not created");
+        await mockAuthWithSession(
+          createEditorSession({
+            orgId: otherRegion.id,
+            orgName: otherRegion.name,
+          }),
+        );
+
+        await expect(
+          createTestClient().location.crupdate({
+            id: location.id,
+            name: location.name,
+            orgId: location.orgId,
+            isActive: true,
+            lastAnnualReview: "2026-06-01",
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+        expect(await storedReview(location.id)).toBe("2025-01-01");
+      });
+
+      it("is returned by byId", async () => {
+        const location = await createEditableLocation();
+
+        const result = await createTestClient().location.byId({
+          id: location.id,
+        });
+
+        expect(result.location?.lastAnnualReview).toBe("2025-01-01");
       });
     });
 

@@ -183,7 +183,7 @@
       "elements": [
         {
           "type": "text",
-          "text": "\nWhen you use the first option, you will have the option to choose between upcoming events you're signed up to lead, or to post one for an unscheduled event. This should only be used for \"off the books\" events.\n\nAfter filling out the preblast form, you can choose whether you want to post it right now to Slack, or to wait for the automated preblast to be sent (usually around 12 hours before the event). Once it is posted, you can edit by using its Edit button or through the calendar menu.\n\nIf you do not fill out a preblast by the automated time, a generic one will be posted for you."
+          "text": "\nWhen you use the first option, you will have the option to choose between upcoming events you're signed up to lead, or to post one for an unscheduled event. This should only be used for \"off the books\" events.\n\nAfter filling out the preblast form, you can choose whether you want to post it right now to Slack, or to wait for the automated preblast to be sent (usually around 12 hours before the event). Once it is posted, you can edit by using its Edit button or through the calendar menu.\n\nIf you do not fill out a preblast by the automated time, a generic one may be posted for you, depending on your region's settings. A region can choose to post generic preblasts only for events that have no Q."
         }
       ]
     }

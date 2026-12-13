@@ -81,7 +81,40 @@ describe("getAdminRequestsUrl", () => {
     },
   );
 
-  it.each(["local", "ci", "branch", "dev", undefined])(
+  // Local dev runs apps/admin but may have no admin URL configured. CI and
+  // PR previews have no admin deployment. A missing URL must not reach the
+  // error tracker (logError is bridged to PostHog).
+  it.each(["local", "ci", "branch"])(
+    "warns (not errors) and returns the bare path when the %s channel has no URL",
+    (channel) => {
+      setEnv({ NEXT_PUBLIC_CHANNEL: channel });
+
+      expect(getAdminRequestsUrl()).toBe("/requests");
+      expect(logWarn).toHaveBeenCalledWith("api.admin_url.unresolved", {
+        channel,
+      });
+      expect(logError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("only warns on a preview (branch) with an invalid configured URL", () => {
+    setEnv({
+      NEXT_PUBLIC_ADMIN_URL: "admin.example.test",
+      NEXT_PUBLIC_CHANNEL: "branch",
+    });
+
+    expect(getAdminRequestsUrl()).toBe("/requests");
+    expect(logWarn).toHaveBeenCalledWith("api.admin_url.invalid_configured", {
+      channel: "branch",
+    });
+    expect(logWarn).toHaveBeenCalledWith("api.admin_url.unresolved", {
+      channel: "branch",
+    });
+    expect(logWarn).toHaveBeenCalledTimes(2);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it.each(["dev", undefined])(
     "logs an error and returns the bare path when the %s channel has no URL",
     (channel) => {
       setEnv({ NEXT_PUBLIC_CHANNEL: channel });
@@ -90,6 +123,7 @@ describe("getAdminRequestsUrl", () => {
       expect(logError).toHaveBeenCalledWith("api.admin_url.unresolved", {
         channel,
       });
+      expect(logWarn).not.toHaveBeenCalled();
     },
   );
 });

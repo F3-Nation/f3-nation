@@ -16,6 +16,7 @@ import {
   createLoadDb,
   parseArgs,
   runLoad,
+  sha256File,
 } from "./load-snapshot-lib";
 import {
   confirm,
@@ -60,6 +61,7 @@ async function main() {
     rmTmp,
     fetchToFile,
     copyFile,
+    sha256File,
     readText,
     tar: (args) => runProc("tar", args),
     docker: (args, stdinFile) => runProc("docker", args, stdinFile),

@@ -18,7 +18,14 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import { eq, inArray, schema } from "@acme/db";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
 import {
   cleanup,
   createAdminSession,
@@ -286,6 +293,82 @@ describe("Org Chart Router", () => {
       expect(result.orgType).toBe("sector");
       expect(result.positions).toBeDefined();
       expect(Array.isArray(result.positions)).toBe(true);
+    });
+
+    it("lists the org's active holders of active positions", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      if (!region) throw new Error("Failed to create region for test");
+
+      // Each fixture registers its cleanup as soon as it exists; cleanups
+      // run in reverse, so assignments go before positions and users.
+      const addUser = async (status: "active" | "inactive") => {
+        const [user] = await db
+          .insert(schema.users)
+          .values({
+            email: `test-${uniqueId()}@example.com`,
+            f3Name: `Leader ${uniqueId()}`,
+            status,
+          })
+          .returning();
+        if (!user) throw new Error("Failed to create user fixture");
+        onTestFinished(() => cleanup.user(user.id));
+        return user;
+      };
+      const addPosition = async (isActive: boolean) => {
+        const [position] = await db
+          .insert(schema.positions)
+          .values({
+            name: `Test Position ${uniqueId()}`,
+            orgId: region.id,
+            isActive,
+          })
+          .returning();
+        if (!position) throw new Error("Failed to create position fixture");
+        onTestFinished(async () => {
+          await db
+            .delete(schema.positions)
+            .where(eq(schema.positions.id, position.id));
+        });
+        return position;
+      };
+      const assign = async (positionId: number, userId: number) => {
+        await db
+          .insert(schema.positionsXOrgsXUsers)
+          .values({ positionId, orgId: region.id, userId });
+        onTestFinished(async () => {
+          await db
+            .delete(schema.positionsXOrgsXUsers)
+            .where(eq(schema.positionsXOrgsXUsers.positionId, positionId));
+        });
+      };
+
+      const holder = await addUser("active");
+      const held = await addPosition(true);
+      await assign(held.id, holder.id);
+      await assign((await addPosition(false)).id, holder.id);
+      await assign(
+        (await addPosition(true)).id,
+        (await addUser("inactive")).id,
+      );
+
+      const result = await createTestClient().orgChart.byId({
+        orgId: region.id,
+      });
+
+      expect(result.positions).toEqual([
+        {
+          positionId: held.id,
+          title: held.name,
+          userId: holder.id,
+          f3Name: holder.f3Name,
+          avatarUrl: null,
+        },
+      ]);
     });
 
     it("should throw an error when organization is not found", async () => {
