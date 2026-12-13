@@ -1053,13 +1053,11 @@ describe("Achievement Router", () => {
           .set({ isActive: false })
           .where(eq(schema.orgs.id, aoId));
 
-      const rejects = async (rowId: number, autoFilters: object) => {
-        const before = (await readAchievement(rowId))?.autoFilters;
-        await expect(
-          createTestClient().achievement.crupdate({ id: rowId, autoFilters }),
-        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-        expect((await readAchievement(rowId))?.autoFilters).toEqual(before);
-      };
+      const save = (rowId: number, autoFilters: object) =>
+        createTestClient().achievement.crupdate({ id: rowId, autoFilters });
+
+      const storedFilters = async (rowId: number) =>
+        (await readAchievement(rowId))?.autoFilters;
 
       it("accepts the unchanged clause after the AO is deactivated", async () => {
         const { ao, row, kept } = await setUp();
@@ -1080,23 +1078,35 @@ describe("Achievement Router", () => {
         const { ao, row, kept } = await setUp();
         await deactivate(ao.id);
 
-        await rejects(row.id, { include: [kept, { ao_org_id: ao.id }] });
+        const before = await storedFilters(row.id);
+        await expect(
+          save(row.id, { include: [kept, { ao_org_id: ao.id }] }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await storedFilters(row.id)).toEqual(before);
       });
 
       it("rejects the unchanged clause moved to the other list", async () => {
         const { ao, row, kept } = await setUp();
         await deactivate(ao.id);
 
-        await rejects(row.id, { exclude: [kept] });
+        const before = await storedFilters(row.id);
+        await expect(save(row.id, { exclude: [kept] })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+        expect(await storedFilters(row.id)).toEqual(before);
       });
 
       it("rejects the clause with a changed condition", async () => {
         const { ao, otherType, row, kept } = await setUp();
         await deactivate(ao.id);
 
-        await rejects(row.id, {
-          include: [{ ...kept, event_type_id: [otherType.id] }],
-        });
+        const before = await storedFilters(row.id);
+        await expect(
+          save(row.id, {
+            include: [{ ...kept, event_type_id: [otherType.id] }],
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await storedFilters(row.id)).toEqual(before);
       });
 
       it("rejects the unchanged clause after the AO leaves the region", async () => {
@@ -1106,7 +1116,11 @@ describe("Achievement Router", () => {
           .set({ parentId: otherRegion.id })
           .where(eq(schema.orgs.id, ao.id));
 
-        await rejects(row.id, { include: [kept] });
+        const before = await storedFilters(row.id);
+        await expect(save(row.id, { include: [kept] })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+        expect(await storedFilters(row.id)).toEqual(before);
       });
     });
 
