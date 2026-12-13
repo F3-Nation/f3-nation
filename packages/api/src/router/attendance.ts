@@ -867,6 +867,132 @@ export const attendanceRouter = {
       return { success: true };
     }),
 
+  adjustCoQs: protectedProcedure
+    .input(
+      z
+        .object({
+          eventInstanceId: z.coerce.number().int().min(1).max(2147483647),
+          addUserIds: z
+            .array(z.coerce.number().int().min(1).max(2147483647))
+            .max(100),
+          removeUserIds: z
+            .array(z.coerce.number().int().min(1).max(2147483647))
+            .max(100),
+        })
+        .refine(
+          (input) =>
+            !input.addUserIds.some((id) => input.removeUserIds.includes(id)),
+          {
+            error: "A user cannot be both added and removed",
+          },
+        ),
+    )
+    .route({
+      method: "PATCH",
+      path: "/co-qs",
+      tags: ["attendance"],
+      summary: "Adjust planned Co-Qs",
+      description:
+        "Apply explicit planned Co-Q additions and removals without replacing the Q or unrelated attendance",
+    })
+    .output(
+      z.object({
+        success: z.boolean().describe("Always true; a failure throws an error"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      await assertEditorOnEventOrg({
+        ctx,
+        eventInstanceId: input.eventInstanceId,
+      });
+      return ctx.db
+        .transaction(async (tx) => {
+          const additions = [...new Set(input.addUserIds)].sort(
+            (a, b) => a - b,
+          );
+          if (additions.length) {
+            const users = await tx
+              .select({ id: schema.users.id })
+              .from(schema.users)
+              .where(
+                and(
+                  inArray(schema.users.id, additions),
+                  eq(schema.users.status, "active"),
+                ),
+              )
+              .orderBy(asc(schema.users.id))
+              .for("share");
+            if (users.length !== additions.length) {
+              throw new ORPCError("NOT_FOUND", {
+                message: "An added user is missing or inactive",
+              });
+            }
+          }
+          const removed = new Set(input.removeUserIds);
+          const affected = [...new Set([...additions, ...removed])].sort(
+            (a, b) => a - b,
+          );
+          for (const userId of affected) {
+            if (removed.has(userId)) {
+              await tx
+                .update(schema.attendance)
+                .set({ attendanceType: "pax" })
+                .where(
+                  and(
+                    eq(
+                      schema.attendance.eventInstanceId,
+                      input.eventInstanceId,
+                    ),
+                    eq(schema.attendance.userId, userId),
+                    eq(schema.attendance.isPlanned, true),
+                    eq(schema.attendance.attendanceType, "co_q"),
+                  ),
+                );
+            } else {
+              // Check the current role in the write; a concurrent Q must never be demoted.
+              await tx
+                .insert(schema.attendance)
+                .values({
+                  eventInstanceId: input.eventInstanceId,
+                  userId,
+                  isPlanned: true,
+                  attendanceType: "co_q",
+                })
+                .onConflictDoUpdate({
+                  target: [
+                    schema.attendance.userId,
+                    schema.attendance.isPlanned,
+                    schema.attendance.eventInstanceId,
+                  ],
+                  set: { attendanceType: "co_q" },
+                  setWhere: ne(schema.attendance.attendanceType, "q"),
+                });
+            }
+          }
+          await tx
+            .update(schema.eventInstances)
+            .set({ updated: new Date().toISOString() })
+            .where(eq(schema.eventInstances.id, input.eventInstanceId));
+          return { success: true };
+        })
+        .catch((error: unknown) => {
+          if (error instanceof ORPCError) throw error;
+          if (isForeignKeyViolationError(error)) {
+            throw new ORPCError("CONFLICT", {
+              message: "Attendance references a missing event or user",
+            });
+          }
+          logError(
+            "api.attendance.coqs_adjust_failed",
+            { eventInstanceId: input.eventInstanceId },
+            error,
+          );
+          throw new ORPCError("INTERNAL_SERVER_ERROR", {
+            message: "Failed to adjust Co-Qs",
+          });
+        });
+    }),
+
   /**
    * Assign Q and Co-Qs for an event instance
    * Replaces existing Q/Co-Q assignments with the provided users.

@@ -1272,7 +1272,9 @@ def test_preblast_coq_edits_reconcile_against_live_attendance(selected, live_ids
     service = MagicMock()
     service.build_update_command.side_effect = lambda _event, **kw: SimpleNamespace(name=kw["name"])
     service.save_event_update.side_effect = lambda command, **kw: persisted.update(title=command.name)
-    service.assign_qs.side_effect = lambda event_id, q_id, coqs: persisted.update(coqs=coqs)
+    service.adjust_coqs.side_effect = lambda event_id, added, removed: persisted.update(
+        coqs=[uid for uid in persisted["coqs"] if uid not in removed] + added
+    )
     body = {
         "view": {
             "id": "V_EDITOR",
@@ -1318,7 +1320,10 @@ def test_preblast_coq_edits_reconcile_against_live_attendance(selected, live_ids
     if selected == ["U_OLD"]:
         service.assign_qs.assert_not_called()
     else:
-        service.assign_qs.assert_called_once_with(1, 100, expected)
+        service.adjust_coqs.assert_called_once_with(
+            1, [400] if "U_NEW" in selected else [], [200] if not selected else []
+        )
+        attendance.return_value.get_planned_for_event_instance.assert_not_called()
 
 
 @pytest.mark.parametrize("refresh_fails", [True, False])

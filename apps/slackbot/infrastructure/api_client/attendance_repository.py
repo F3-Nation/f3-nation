@@ -124,6 +124,16 @@ class ApiAttendanceRepository:
             json=payload,
         )
 
+    def adjust_coqs(self, event_instance_id: int, add_user_ids: list[int], remove_user_ids: list[int]) -> None:
+        self._client.patch(
+            "/v1/attendance/co-qs",
+            json={
+                "eventInstanceId": event_instance_id,
+                "addUserIds": add_user_ids,
+                "removeUserIds": remove_user_ids,
+            },
+        )
+
 
 _repo: ApiAttendanceRepository | None = None
 

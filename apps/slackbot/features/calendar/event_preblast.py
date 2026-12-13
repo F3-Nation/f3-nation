@@ -724,26 +724,21 @@ def handle_event_preblast_edit(
             return
 
         try:
-            planned_attendance = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
-            q_user_id = next(
-                (
-                    attendance.user_id
-                    for attendance in planned_attendance
-                    if attendance.attendance_type == Attendance_Type.q
-                ),
-                None,
-            )
             if initial_coqs is not None:
-                removed_ids = {
-                    str(user_id) for slack_id, user_id in initial_coqs.items() if slack_id not in coq_slack_ids
-                }
-                live_coqs = [
-                    attendance.user_id
-                    for attendance in planned_attendance
-                    if attendance.attendance_type == Attendance_Type.co_q and str(attendance.user_id) not in removed_ids
-                ]
-                coq_user_ids = list(dict.fromkeys([*live_coqs, *coq_user_ids]))
-            svc.assign_qs(event_instance_id, q_user_id, coq_user_ids)
+                removed_ids = [user_id for slack_id, user_id in initial_coqs.items() if slack_id not in coq_slack_ids]
+                svc.adjust_coqs(event_instance_id, coq_user_ids, removed_ids)
+            else:
+                planned_attendance = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
+                q_user_id = next(
+                    (
+                        attendance.user_id
+                        for attendance in planned_attendance
+                        if attendance.attendance_type == Attendance_Type.q
+                    ),
+                    None,
+                )
+                svc.assign_qs(event_instance_id, q_user_id, coq_user_ids)
+
         except Exception as e:
             logger.error(f"Error assigning Co-Qs for event {event_instance_id}: {e}")
             coq_failure_detail = (

@@ -4147,6 +4147,82 @@
         ]
       }
     },
+    "/v1/attendance/co-qs": {
+      "patch": {
+        "description": "Apply explicit planned Co-Q additions and removals without replacing the Q or unrelated attendance",
+        "operationId": "attendance.adjustCoQs",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "addUserIds": {
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 100,
+                    "type": "array"
+                  },
+                  "eventInstanceId": {
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "removeUserIds": {
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 100,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "eventInstanceId",
+                  "addUserIds",
+                  "removeUserIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "description": "Always true; a failure throws an error",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Adjust planned Co-Qs",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
     "/v1/attendance/event-instance/{eventInstanceId}": {
       "get": {
         "description": "Get all attendance records for an event instance with user info and types",

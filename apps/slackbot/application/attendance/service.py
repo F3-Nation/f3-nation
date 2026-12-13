@@ -38,3 +38,10 @@ class AttendanceService:
             int(q_user_id) if q_user_id is not None else None,
             [int(user_id) for user_id in co_q_user_ids],
         )
+
+    def adjust_coqs(
+        self, event_instance_id: int | str, add_user_ids: list[int | str], remove_user_ids: list[int | str]
+    ) -> None:
+        self._repository.adjust_coqs(
+            int(event_instance_id), [int(uid) for uid in add_user_ids], [int(uid) for uid in remove_user_ids]
+        )
