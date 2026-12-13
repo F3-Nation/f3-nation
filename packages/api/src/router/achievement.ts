@@ -197,20 +197,32 @@ const storedClauseKeys = (
   );
 };
 
+type FilterClause = NonNullable<AutoFilters[FilterKind]>[number];
+
+/** A submitted clause allowed only because it is already stored on its list. */
+interface StoredClauseUse {
+  kind: FilterKind;
+  clause: FilterClause;
+}
+
+const inactiveAoMessage = "A filter names an AO this achievement can't use";
+
 /**
  * Event types and tags must be active and nation-wide or the achievement's
  * region's own; an AO must be active and, for a region's achievement, somewhere
  * below that region. A nation-wide achievement may use only nation-wide types
  * and tags. A clause already stored on the same list may be resubmitted
  * unchanged while its AO is inactive, so unrelated edits remain possible after
- * the AO is deactivated; its AO must still be in range.
+ * the AO is deactivated; its AO must still be in range. Returns the clauses
+ * that relied on that exception, to check again against the locked row.
  */
 const assertFilterReferences = async (
   ctx: Context,
   filters: AutoFilters,
   orgId: number | null,
   storedFilters: unknown,
-) => {
+): Promise<StoredClauseUse[]> => {
+  const storedUses: StoredClauseUse[] = [];
   const clauses = [...(filters.include ?? []), ...(filters.exclude ?? [])];
   const typeIds = [...new Set(clauses.flatMap((c) => c.event_type_id ?? []))];
   const tagIds = [...new Set(clauses.flatMap((c) => c.event_tag_id ?? []))];
@@ -287,9 +299,23 @@ const assertFilterReferences = async (
           isActive === undefined ||
           (!isActive && !storedKeys.has(clauseKey(clause)))
         ) {
-          throw badRequest("A filter names an AO this achievement can't use");
+          throw badRequest(inactiveAoMessage);
         }
+        if (!isActive) storedUses.push({ kind, clause });
       }
+    }
+  }
+  return storedUses;
+};
+
+/** Each clause must still be stored on its list in the locked row. */
+const assertClausesStillStored = (
+  storedUses: StoredClauseUse[],
+  storedFilters: unknown,
+) => {
+  for (const { kind, clause } of storedUses) {
+    if (!storedClauseKeys(storedFilters, kind).has(clauseKey(clause))) {
+      throw badRequest(inactiveAoMessage);
     }
   }
 };
@@ -474,8 +500,9 @@ export const achievementRouter = {
           throw badRequest("Name is required");
         }
       }
+      let storedUses: StoredClauseUse[] = [];
       if (fields.autoFilters) {
-        await assertFilterReferences(
+        storedUses = await assertFilterReferences(
           ctx,
           fields.autoFilters,
           orgId,
@@ -538,6 +565,9 @@ export const achievementRouter = {
         }
 
         assertImageUrl(fields.imageUrl, existing?.imageUrl);
+        // The stored-clause exception was checked before the lock; a save
+        // committed since may have removed the clause.
+        assertClausesStillStored(storedUses, existing?.autoFilters);
 
         const [saved] = existing
           ? await tx

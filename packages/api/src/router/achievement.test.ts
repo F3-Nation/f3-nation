@@ -1122,6 +1122,48 @@ describe("Achievement Router", () => {
         });
         expect(await storedFilters(row.id)).toEqual(before);
       });
+
+      it("rejects the unchanged clause once another save removes it first", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let locked!: () => void;
+        const removed = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+
+        let blockerPid = 0;
+        const removing = db.transaction(async (tx) => {
+          await tx
+            .update(schema.achievements)
+            .set({ autoFilters: {} })
+            .where(eq(schema.achievements.id, row.id));
+          blockerPid = await backendPid(tx);
+          locked();
+          await gate;
+        });
+        try {
+          // `removing` settles first only if its setup failed, so that failure
+          // surfaces here instead of as a test timeout.
+          await Promise.race([removed, removing]);
+          const outcome = save(row.id, { include: [kept] }).then(
+            () => "saved",
+            (error: unknown) => error,
+          );
+          await waitForLockWait(blockerPid);
+          release();
+          await removing;
+
+          expect(await outcome).toMatchObject({ code: "BAD_REQUEST" });
+          expect(await storedFilters(row.id)).toEqual({});
+        } finally {
+          release();
+          await removing.catch(() => undefined);
+        }
+      });
     });
 
     it("lets a nation admin change and delete a nation-wide achievement", async () => {
