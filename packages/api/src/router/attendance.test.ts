@@ -2022,6 +2022,164 @@ describe("Attendance Router", () => {
     });
   });
 
+  describe("roster transaction interleavings", () => {
+    const withLockedAttendance = async (
+      id: number,
+      run: (pid: number, release: () => void) => Promise<void>,
+    ) => {
+      let ready!: () => void;
+      let release!: () => void;
+      let pid = 0;
+      const locked = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const holder = db.transaction(async (tx) => {
+        const [backend] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        pid = backend!.pid;
+        await tx
+          .select()
+          .from(schema.attendance)
+          .where(eq(schema.attendance.id, id))
+          .for("update");
+        ready();
+        await released;
+      });
+      try {
+        await Promise.race([locked, holder]);
+        await run(pid, release);
+      } finally {
+        release();
+        await holder;
+      }
+    };
+    const waitForBlocked = async (minimum: number) => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const [blocked] = await db.execute<{
+          count: number;
+        }>(sql`SELECT count(*)::int AS count FROM pg_stat_activity
+          WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid)) > 0`);
+        if (blocked && blocked.count >= minimum) return;
+        if (Date.now() > deadline)
+          throw new Error("Roster call did not reach its blocked write");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+
+    it("serializes delta and full-roster calls whose row orders disagree", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const first = await createTestUser();
+      const second = await createTestUser();
+      if (!event || !first || !second) throw new Error("missing fixture");
+      const secondRow = await createAttendanceOfType(
+        event.id,
+        second.id,
+        "co_q",
+      );
+      const firstRow = await createAttendanceOfType(event.id, first.id, "co_q");
+      expect(first.id).toBeLessThan(second.id);
+      expect(secondRow.id).toBeLessThan(firstRow.id);
+      await withLockedAttendance(firstRow.id, async (_pid, release) => {
+        const client = createTestClient();
+        const delta = client.attendance
+          .adjustCoQs({
+            eventInstanceId: event.id,
+            addUserIds: [],
+            removeUserIds: [first.id, second.id],
+          })
+          .then(
+            (value) => ({ value }),
+            (error: unknown) => ({ error }),
+          );
+        let roster: Promise<unknown> | undefined;
+        try {
+          await waitForBlocked(1);
+          roster = client.attendance
+            .assignQAndCoQs({
+              eventInstanceId: event.id,
+              coQUserIds: [second.id],
+            })
+            .then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+          await waitForBlocked(2);
+          release();
+          expect(await delta).toEqual({ value: { success: true } });
+          expect(await roster).toEqual({ value: { success: true } });
+        } finally {
+          release();
+          await delta;
+          if (roster) await roster;
+        }
+      });
+      expect(await getAttendanceType(firstRow.id)).toBe("pax");
+      expect(await getAttendanceType(secondRow.id)).toBe("co_q");
+    });
+
+    it.each(["delta", "roster"] as const)(
+      "rolls back %s writes after an event moves out of the authorized org",
+      async (kind) => {
+        const { ao: source } = await createTestAO();
+        const { ao: destination } = await createTestAO();
+        if (!source || !destination) throw new Error("missing AO");
+        const event = await createTestEventInstance(source.id);
+        const user = await createTestUser();
+        if (!event || !user) throw new Error("missing fixture");
+        const row = await createAttendanceOfType(event.id, user.id, "co_q");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: source.id, orgName: source.name }),
+        );
+        await withLockedAttendance(row.id, async (_pid, release) => {
+          const client = createTestClient();
+          const call =
+            kind === "delta"
+              ? client.attendance.adjustCoQs({
+                  eventInstanceId: event.id,
+                  addUserIds: [],
+                  removeUserIds: [user.id],
+                })
+              : client.attendance.assignQAndCoQs({
+                  eventInstanceId: event.id,
+                  coQUserIds: [],
+                });
+          const pending = call.then(
+            (value) => ({ value }),
+            (error: unknown) => ({ error }),
+          );
+          try {
+            await waitForBlocked(1);
+            await db
+              .update(schema.eventInstances)
+              .set({ orgId: destination.id })
+              .where(eq(schema.eventInstances.id, event.id));
+            release();
+            expect(await pending).toMatchObject({
+              error: { code: "CONFLICT" },
+            });
+          } finally {
+            release();
+            await pending;
+          }
+        });
+        expect(await getAttendanceType(row.id)).toBe("co_q");
+        const [moved] = await db
+          .select({ orgId: schema.eventInstances.orgId })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, event.id));
+        expect(moved?.orgId).toBe(destination.id);
+      },
+    );
+  });
+
   describe("adjustCoQs", () => {
     it("changes only explicit planned Co-Qs and preserves Q and unrelated records", async () => {
       await mockAuthWithSession(await createAdminSession());

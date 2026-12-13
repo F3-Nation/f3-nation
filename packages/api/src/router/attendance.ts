@@ -373,6 +373,39 @@ const refuseSecondPlannedQ =
     });
   };
 
+// Roster writers must serialize before taking row locks, even when their row orders differ.
+async function lockPlannedRoster(
+  db: Pick<AppDb, "execute">,
+  eventInstanceId: number,
+): Promise<void> {
+  await db.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext('attendance.roster'), ${eventInstanceId})`,
+  );
+}
+
+async function finishRosterEdit(
+  db: Pick<AppDb, "update">,
+  eventInstanceId: number,
+  authorizedOrgId: number,
+): Promise<void> {
+  const [written] = await db
+    .update(schema.eventInstances)
+    .set({ updated: new Date().toISOString() })
+    .where(
+      and(
+        eq(schema.eventInstances.id, eventInstanceId),
+        eq(schema.eventInstances.orgId, authorizedOrgId),
+      ),
+    )
+    .returning({ id: schema.eventInstances.id });
+  if (!written) {
+    throw new ORPCError("CONFLICT", {
+      message:
+        "Event ownership changed while saving attendance; reopen the form and try again",
+    });
+  }
+}
+
 /**
  * Attendance Router
  * Manages attendance records for event instances.
@@ -901,12 +934,13 @@ export const attendanceRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      await assertEditorOnEventOrg({
+      const { orgId: authorizedOrgId } = await assertEditorOnEventOrg({
         ctx,
         eventInstanceId: input.eventInstanceId,
       });
       return ctx.db
         .transaction(async (tx) => {
+          await lockPlannedRoster(tx, input.eventInstanceId);
           const additions = [...new Set(input.addUserIds)].sort(
             (a, b) => a - b,
           );
@@ -969,10 +1003,7 @@ export const attendanceRouter = {
                 });
             }
           }
-          await tx
-            .update(schema.eventInstances)
-            .set({ updated: new Date().toISOString() })
-            .where(eq(schema.eventInstances.id, input.eventInstanceId));
+          await finishRosterEdit(tx, input.eventInstanceId, authorizedOrgId);
           return { success: true };
         })
         .catch((error: unknown) => {
@@ -1022,16 +1053,15 @@ export const attendanceRouter = {
     .handler(async ({ context: ctx, input }) => {
       const { eventInstanceId, qUserId, coQUserIds } = input;
 
-      await assertEditorOnEventOrg({
+      const { orgId: authorizedOrgId } = await assertEditorOnEventOrg({
         ctx,
         eventInstanceId,
         message: "You are not authorized to assign Q and Co-Qs",
       });
 
       const assigned = ctx.db.transaction(async (tx) => {
-        // Lock every existing planned record for this event up front, in id
-        // order, so a concurrent call for the same event waits here instead
-        // of locking the same rows in another order and deadlocking
+        await lockPlannedRoster(tx, eventInstanceId);
+        // Keep the replacement roster stable until all assignments are written.
         const existingAttendance = await tx
           .select({
             id: schema.attendance.id,
@@ -1084,11 +1114,7 @@ export const attendanceRouter = {
           });
         }
 
-        // Update event instance timestamp to trigger calendar refresh
-        await tx
-          .update(schema.eventInstances)
-          .set({ updated: new Date().toISOString() })
-          .where(eq(schema.eventInstances.id, eventInstanceId));
+        await finishRosterEdit(tx, eventInstanceId, authorizedOrgId);
 
         return { success: true };
       });

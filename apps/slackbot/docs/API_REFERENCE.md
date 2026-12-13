@@ -134,5 +134,8 @@ Preblast editors send only explicit Co-Q additions and removals through the
 attendance delta operation. The API checks editor access on the event's org
 and applies the changes transactionally without replacing unrelated attendance
 or the primary Q. The full-roster assignment operation remains available for
-callers that intentionally replace assignments. Behavior and verification are
+callers that intentionally replace assignments. Both roster-edit operations
+serialize per event and return `CONFLICT` if the event moves out of the
+originally authorized org before commit, rolling back attendance changes.
+Behavior and verification are
 specified in [preblast editing](../../../docs/specs/slack-preblast-editing.md).
