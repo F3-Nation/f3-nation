@@ -58,6 +58,7 @@ describe("RegionsClient", () => {
   afterEach(() => {
     cleanup();
     letterParam = null;
+    push.mockClear();
   });
 
   const regions = [
@@ -84,6 +85,17 @@ describe("RegionsClient", () => {
       "href",
       "/boone",
     );
+  });
+
+  it("opens the clicked region when several suggestions match", () => {
+    render(<RegionsClient regions={regions} />);
+    const input = screen.getByLabelText("Search regions");
+
+    fireEvent.change(input, { target: { value: "US" } });
+    fireEvent.click(screen.getByRole("option", { name: /Boone/ }));
+
+    expect(push).toHaveBeenCalledExactlyOnceWith("/boone");
+    expect(input).toBeDisabled();
   });
 
   it("highlights a single search match so Enter opens it", () => {
