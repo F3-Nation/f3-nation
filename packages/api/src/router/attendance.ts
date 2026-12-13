@@ -401,7 +401,7 @@ async function finishRosterEdit(
   eventInstanceId: number,
   authorizedOrgId: number,
 ): Promise<void> {
-  const [written] = await db
+  await db
     .update(schema.eventInstances)
     .set({ updated: new Date().toISOString() })
     .where(
@@ -409,14 +409,7 @@ async function finishRosterEdit(
         eq(schema.eventInstances.id, eventInstanceId),
         eq(schema.eventInstances.orgId, authorizedOrgId),
       ),
-    )
-    .returning({ id: schema.eventInstances.id });
-  if (!written) {
-    throw new ORPCError("CONFLICT", {
-      message:
-        "Event ownership changed while saving attendance; reopen the form and try again",
-    });
-  }
+    );
 }
 
 /**
