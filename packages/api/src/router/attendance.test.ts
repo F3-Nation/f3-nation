@@ -2057,6 +2057,64 @@ describe("Attendance Router", () => {
         await holder;
       }
     };
+    const withPendingEventChange = async (
+      eventId: number,
+      destinationOrgId: number | undefined,
+      run: (pid: number, release: () => void) => Promise<void>,
+    ) => {
+      let ready!: () => void;
+      let release!: () => void;
+      let pid = 0;
+      const locked = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const holder = db.transaction(async (tx) => {
+        const [backend] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        pid = backend!.pid;
+        await tx
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, eventId))
+          .for("update");
+        ready();
+        await released;
+        if (destinationOrgId === undefined) {
+          await tx
+            .delete(schema.eventInstances)
+            .where(eq(schema.eventInstances.id, eventId));
+        } else {
+          await tx
+            .update(schema.eventInstances)
+            .set({ orgId: destinationOrgId })
+            .where(eq(schema.eventInstances.id, eventId));
+        }
+      });
+      try {
+        await Promise.race([locked, holder]);
+        await run(pid, release);
+      } finally {
+        release();
+        await holder;
+      }
+    };
+    const waitForBlockedBy = async (pid: number) => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const [blocked] = await db.execute<{ count: number }>(sql`
+          SELECT count(*)::int AS count FROM pg_stat_activity
+          WHERE datname=current_database() AND ${pid} = ANY(pg_blocking_pids(pid))`);
+        if (blocked && blocked.count > 0) return;
+        if (Date.now() > deadline)
+          throw new Error("Roster call did not block on the event owner");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+
     const waitForBlocked = async (minimum: number) => {
       const deadline = Date.now() + 5000;
       for (;;) {
@@ -2138,38 +2196,38 @@ describe("Attendance Router", () => {
         await mockAuthWithSession(
           createEditorSession({ orgId: source.id, orgName: source.name }),
         );
-        await withLockedAttendance(row.id, async (_pid, release) => {
-          const client = createTestClient();
-          const call =
-            kind === "delta"
-              ? client.attendance.adjustCoQs({
-                  eventInstanceId: event.id,
-                  addUserIds: [],
-                  removeUserIds: [user.id],
-                })
-              : client.attendance.assignQAndCoQs({
-                  eventInstanceId: event.id,
-                  coQUserIds: [],
-                });
-          const pending = call.then(
-            (value) => ({ value }),
-            (error: unknown) => ({ error }),
-          );
-          try {
-            await waitForBlocked(1);
-            await db
-              .update(schema.eventInstances)
-              .set({ orgId: destination.id })
-              .where(eq(schema.eventInstances.id, event.id));
-            release();
-            expect(await pending).toMatchObject({
-              error: { code: "CONFLICT" },
-            });
-          } finally {
-            release();
-            await pending;
-          }
-        });
+        await withPendingEventChange(
+          event.id,
+          destination.id,
+          async (pid, release) => {
+            const client = createTestClient();
+            const call =
+              kind === "delta"
+                ? client.attendance.adjustCoQs({
+                    eventInstanceId: event.id,
+                    addUserIds: [],
+                    removeUserIds: [user.id],
+                  })
+                : client.attendance.assignQAndCoQs({
+                    eventInstanceId: event.id,
+                    coQUserIds: [],
+                  });
+            const pending = call.then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+            try {
+              await waitForBlockedBy(pid);
+              release();
+              expect(await pending).toMatchObject({
+                error: { code: "CONFLICT" },
+              });
+            } finally {
+              release();
+              await pending;
+            }
+          },
+        );
         expect(await getAttendanceType(row.id)).toBe("co_q");
         const [moved] = await db
           .select({ orgId: schema.eventInstances.orgId })
@@ -2178,6 +2236,111 @@ describe("Attendance Router", () => {
         expect(moved?.orgId).toBe(destination.id);
       },
     );
+    describe("roster saves racing cascading event deletion", () => {
+      it.each(["delta", "roster"] as const)(
+        "finishes %s before a later cascading deletion",
+        async (kind) => {
+          await mockAuthWithSession(await createAdminSession());
+          const { ao } = await createTestAO();
+          if (!ao) throw new Error("missing AO");
+          const event = await createTestEventInstance(ao.id);
+          const user = await createTestUser();
+          if (!event || !user) throw new Error("missing fixture");
+          const row = await createAttendanceOfType(event.id, user.id, "co_q");
+          await withLockedAttendance(row.id, async (_pid, release) => {
+            const client = createTestClient();
+            const pending = (
+              kind === "delta"
+                ? client.attendance.adjustCoQs({
+                    eventInstanceId: event.id,
+                    addUserIds: [],
+                    removeUserIds: [user.id],
+                  })
+                : client.attendance.assignQAndCoQs({
+                    eventInstanceId: event.id,
+                    coQUserIds: [],
+                  })
+            ).then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+            let deleted: Promise<unknown> | undefined;
+            try {
+              await waitForBlocked(1);
+              deleted = db
+                .delete(schema.eventInstances)
+                .where(eq(schema.eventInstances.id, event.id))
+                .returning({ id: schema.eventInstances.id })
+                .then(
+                  (value) => ({ value }),
+                  (error: unknown) => ({ error }),
+                );
+              await waitForBlocked(2);
+              release();
+              expect(await pending).toEqual({ value: { success: true } });
+              expect(await deleted).toEqual({ value: [{ id: event.id }] });
+            } finally {
+              release();
+              await pending;
+              if (deleted) await deleted;
+            }
+          });
+          expect(await getAttendanceType(row.id)).toBeUndefined();
+        },
+      );
+
+      it.each(["delta", "roster"] as const)(
+        "refuses %s without aborting the deletion",
+        async (kind) => {
+          await mockAuthWithSession(await createAdminSession());
+          const { ao } = await createTestAO();
+          if (!ao) throw new Error("missing AO");
+          const event = await createTestEventInstance(ao.id);
+          const user = await createTestUser();
+          if (!event || !user) throw new Error("missing fixture");
+          const row = await createAttendanceOfType(event.id, user.id, "co_q");
+          await withPendingEventChange(
+            event.id,
+            undefined,
+            async (pid, release) => {
+              const client = createTestClient();
+              const pending = (
+                kind === "delta"
+                  ? client.attendance.adjustCoQs({
+                      eventInstanceId: event.id,
+                      addUserIds: [],
+                      removeUserIds: [user.id],
+                    })
+                  : client.attendance.assignQAndCoQs({
+                      eventInstanceId: event.id,
+                      coQUserIds: [],
+                    })
+              ).then(
+                (value) => ({ value }),
+                (error: unknown) => ({ error }),
+              );
+              try {
+                await waitForBlockedBy(pid);
+                release();
+                expect(await pending).toMatchObject({
+                  error: { code: "CONFLICT" },
+                });
+              } finally {
+                release();
+                await pending;
+              }
+            },
+          );
+          expect(await getAttendanceType(row.id)).toBeUndefined();
+          expect(
+            await db
+              .select({ id: schema.eventInstances.id })
+              .from(schema.eventInstances)
+              .where(eq(schema.eventInstances.id, event.id)),
+          ).toEqual([]);
+        },
+      );
+    });
   });
 
   describe("adjustCoQs", () => {

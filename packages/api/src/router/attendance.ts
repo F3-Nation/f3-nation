@@ -373,14 +373,27 @@ const refuseSecondPlannedQ =
     });
   };
 
-// Roster writers must serialize before taking row locks, even when their row orders differ.
+// Serialize roster writers, then lock the parent before attendance to match cascading deletion.
 async function lockPlannedRoster(
-  db: Pick<AppDb, "execute">,
+  db: Pick<AppDb, "execute" | "select">,
   eventInstanceId: number,
+  authorizedOrgId: number,
 ): Promise<void> {
   await db.execute(
     sql`SELECT pg_advisory_xact_lock(hashtext('attendance.roster'), ${eventInstanceId})`,
   );
+  // NO KEY UPDATE leaves foreign-key checks free to take KEY SHARE.
+  const [event] = await db
+    .select({ orgId: schema.eventInstances.orgId })
+    .from(schema.eventInstances)
+    .where(eq(schema.eventInstances.id, eventInstanceId))
+    .for("no key update");
+  if (event?.orgId !== authorizedOrgId) {
+    throw new ORPCError("CONFLICT", {
+      message:
+        "Event ownership changed while saving attendance; reopen the form and try again",
+    });
+  }
 }
 
 async function finishRosterEdit(
@@ -940,7 +953,7 @@ export const attendanceRouter = {
       });
       return ctx.db
         .transaction(async (tx) => {
-          await lockPlannedRoster(tx, input.eventInstanceId);
+          await lockPlannedRoster(tx, input.eventInstanceId, authorizedOrgId);
           const additions = [...new Set(input.addUserIds)].sort(
             (a, b) => a - b,
           );
@@ -1060,7 +1073,7 @@ export const attendanceRouter = {
       });
 
       const assigned = ctx.db.transaction(async (tx) => {
-        await lockPlannedRoster(tx, eventInstanceId);
+        await lockPlannedRoster(tx, eventInstanceId, authorizedOrgId);
         // Keep the replacement roster stable until all assignments are written.
         const existingAttendance = await tx
           .select({

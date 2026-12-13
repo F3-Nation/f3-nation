@@ -135,7 +135,9 @@ attendance delta operation. The API checks editor access on the event's org
 and applies the changes transactionally without replacing unrelated attendance
 or the primary Q. The full-roster assignment operation remains available for
 callers that intentionally replace assignments. Both roster-edit operations
-serialize per event and return `CONFLICT` if the event moves out of the
-originally authorized org before commit, rolling back attendance changes.
+serialize per event and lock the event before attendance to coordinate with
+cascading deletion. They return `CONFLICT` if the locked event is missing or
+no longer belongs to the originally authorized org, without partial attendance
+changes.
 Behavior and verification are
 specified in [preblast editing](../../../docs/specs/slack-preblast-editing.md).

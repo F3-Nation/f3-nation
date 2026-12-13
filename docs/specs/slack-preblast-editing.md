@@ -27,9 +27,10 @@ attendance while respecting Slack's presentation limits.
   without partial attendance changes. Each delta list is bounded to 100 IDs.
 - Delta and full-roster edits acquire the same per-event transaction lock before
   attendance row locks, so differing row orders cannot deadlock the two paths.
-- Both roster-edit operations require the event's org at commit to match the
-  org authorized for the request. If the final ownership check finds a moved
-  or missing event, `CONFLICT` rolls back all attendance changes.
+- Both roster-edit operations lock the event before attendance, matching
+  cascading event deletion. They verify its authorized org under the event
+  lock and retain that lock through the timestamp update and commit. A moved
+  or missing event returns `CONFLICT` without partial attendance changes.
 - Forms without a baseline retain full-roster assignment behavior.
 
 ## Authorization
