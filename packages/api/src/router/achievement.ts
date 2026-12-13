@@ -163,22 +163,44 @@ const assertImageUrl = (
   }
 };
 
+/** AO ids named by an achievement's stored filters, however they were saved. */
+const storedAoIds = (storedFilters: unknown): Set<number> => {
+  const ids = new Set<number>();
+  if (!storedFilters || typeof storedFilters !== "object") return ids;
+  const { include, exclude } = storedFilters as Record<string, unknown>;
+  for (const list of [include, exclude]) {
+    if (!Array.isArray(list)) continue;
+    for (const clause of list as unknown[]) {
+      const aoId =
+        clause && typeof clause === "object"
+          ? (clause as Record<string, unknown>).ao_org_id
+          : undefined;
+      if (typeof aoId === "number") ids.add(aoId);
+    }
+  }
+  return ids;
+};
+
 /**
  * Event types and tags must be active and nation-wide or the achievement's
  * region's own; an AO must be active and, for a region's achievement, somewhere
- * below that region. A nation-wide achievement may use only nation-wide types and tags.
+ * below that region. A nation-wide achievement may use only nation-wide types
+ * and tags. An AO already in the stored filters may be resubmitted unchanged,
+ * so unrelated edits remain possible after it is deactivated.
  */
 const assertFilterReferences = async (
   ctx: Context,
   filters: AutoFilters,
   orgId: number | null,
+  storedFilters: unknown,
 ) => {
   const clauses = [...(filters.include ?? []), ...(filters.exclude ?? [])];
   const typeIds = [...new Set(clauses.flatMap((c) => c.event_type_id ?? []))];
   const tagIds = [...new Set(clauses.flatMap((c) => c.event_tag_id ?? []))];
+  const keptAoIds = storedAoIds(storedFilters);
   const aoIds = [
     ...new Set(clauses.flatMap((c) => (c.ao_org_id ? [c.ao_org_id] : []))),
-  ];
+  ].filter((id) => !keptAoIds.has(id));
   const usableBy = (specificOrgId: number | null, isActive: boolean) =>
     isActive && (specificOrgId === null || specificOrgId === orgId);
 
@@ -389,9 +411,13 @@ export const achievementRouter = {
       // save never waits for a second pool connection while holding one. They
       // need no lock: an achievement's org can't change.
       let orgId: number | null;
+      let storedFilters: unknown = null;
       if (id) {
         const [stored] = await ctx.db
-          .select({ specificOrgId: schema.achievements.specificOrgId })
+          .select({
+            specificOrgId: schema.achievements.specificOrgId,
+            autoFilters: schema.achievements.autoFilters,
+          })
           .from(schema.achievements)
           .where(eq(schema.achievements.id, id));
         if (!stored) {
@@ -400,6 +426,7 @@ export const achievementRouter = {
           });
         }
         orgId = stored.specificOrgId;
+        storedFilters = stored.autoFilters;
         if (specificOrgId !== undefined && specificOrgId !== orgId) {
           throw badRequest("An achievement's org can't be changed");
         }
@@ -423,7 +450,12 @@ export const achievementRouter = {
         }
       }
       if (fields.autoFilters) {
-        await assertFilterReferences(ctx, fields.autoFilters, orgId);
+        await assertFilterReferences(
+          ctx,
+          fields.autoFilters,
+          orgId,
+          storedFilters,
+        );
       }
 
       // The achievement row (or, for a create, its region) stays locked until

@@ -1018,6 +1018,46 @@ describe("Achievement Router", () => {
       });
     });
 
+    it("accepts a stored AO filter sent back after the AO is deactivated, but not a new inactive AO", async () => {
+      const region = await createOrg("region");
+      const keptAo = await createOrg("ao", { parentId: region.id });
+      const otherAo = await createOrg("ao", {
+        parentId: region.id,
+        isActive: false,
+      });
+      const stored = { include: [{ ao_org_id: keptAo.id }] };
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        ...autoFields,
+        autoFilters: stored,
+      });
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, keptAo.id));
+      await editorOf(region);
+
+      await createTestClient().achievement.crupdate({
+        id: row.id,
+        name: "Kept AO",
+        autoFilters: stored,
+      });
+      expect(await readAchievement(row.id)).toMatchObject({
+        name: "Kept AO",
+        autoFilters: stored,
+      });
+
+      await expect(
+        createTestClient().achievement.crupdate({
+          id: row.id,
+          autoFilters: {
+            include: [{ ao_org_id: keptAo.id }, { ao_org_id: otherAo.id }],
+          },
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await readAchievement(row.id))?.autoFilters).toEqual(stored);
+    });
+
     it("lets a nation admin change and delete a nation-wide achievement", async () => {
       const row = await insertAchievement({ specificOrgId: null });
       await mockAuthWithSession(await createAdminSession());
