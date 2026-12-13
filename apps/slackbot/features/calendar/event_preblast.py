@@ -448,6 +448,7 @@ def build_event_preblast_form(
     region_record: SlackSettings,
     event_instance_id: int = None,
     update_view_id: str = None,
+    refresh_in_place: bool = False,
 ):
     """Build and show the preblast edit/view form."""
     if not update_view_id:
@@ -468,31 +469,45 @@ def build_event_preblast_form(
         )
     except Exception as e:
         log_error_event(logger, "slack.preblast.form_build_failed", e, event_instance_id=event_instance_id)
-        # Update the loading screen with an error message so it doesn't stay stuck
         from slack_sdk.models.blocks import SectionBlock
-        from slack_sdk.models.blocks.basic_components import MarkdownTextObject
+        from slack_sdk.models.blocks.basic_components import PlainTextObject
 
         from utilities.slack.sdk_orm import SdkBlockView
 
-        error_view = SdkBlockView(
-            blocks=[
-                SectionBlock(
-                    text=MarkdownTextObject(
-                        text=(
-                            ":warning: Unable to load the preblast form. Close this window and try again. "
-                            "If the problem continues, contact your regional admin."
-                        )
-                    )
-                ),
-            ]
+        message = (
+            "Unable to refresh the preblast form. Your draft remains in the editor. "
+            "Try again; if the problem continues, contact your regional admin."
+            if refresh_in_place
+            else "Unable to load the preblast form. Close this window and try again. "
+            "If the problem continues, contact your regional admin."
         )
-        error_view.update_modal(
-            client=client,
-            view_id=loading_view_id,
-            title_text="Error",
-            callback_id=actions.EVENT_PREBLAST_CALLBACK_ID,
-            submit_button_text="None",
-        )
+        if not refresh_in_place:
+            error_view = SdkBlockView(blocks=[SectionBlock(text=PlainTextObject(text=":warning: " + message))])
+            try:
+                error_view.update_modal(
+                    client=client,
+                    view_id=loading_view_id,
+                    title_text="Error",
+                    callback_id=actions.EVENT_PREBLAST_CALLBACK_ID,
+                    submit_button_text="None",
+                    raise_on_error=True,
+                )
+                return
+            except Exception as recovery_error:
+                log_error_event(
+                    logger, "slack.preblast.recovery_failed", recovery_error, event_instance_id=event_instance_id
+                )
+        user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+        if user_id:
+            try:
+                client.chat_postMessage(channel=user_id, text=message)
+            except Exception as notification_error:
+                log_error_event(
+                    logger,
+                    "slack.preblast.notification_failed",
+                    notification_error,
+                    event_instance_id=event_instance_id,
+                )
 
 
 def _build_and_show_preblast_form(
@@ -1410,6 +1425,7 @@ def handle_event_preblast_action(
                     region_record,
                     event_instance_id=event_instance_id,
                     update_view_id=view_id,
+                    refresh_in_place=True,
                 )
                 return
         elif action_id == actions.EVENT_PREBLAST_TAKE_Q:
@@ -1480,6 +1496,7 @@ def handle_event_preblast_action(
             region_record,
             event_instance_id=event_instance_id,
             update_view_id=view_id,
+            refresh_in_place=True,
         )
 
     else:

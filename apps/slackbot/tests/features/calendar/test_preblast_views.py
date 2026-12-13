@@ -1057,13 +1057,13 @@ def test_long_location_labels_serialize_without_changing_ids_or_names(length, se
     assert locations == [{"id": 1, "name": "L" * length}, {"id": 2, "name": "Ordinary park"}]
 
 
-@pytest.mark.parametrize("failure", ["build", "update"])
+@pytest.mark.parametrize("failure", ["build", "update", "double_update"])
 def test_preblast_failure_replaces_loading_with_private_serializable_error(failure):
     client = MagicMock()
     logger = MagicMock()
     error = RuntimeError("SENSITIVE_EXCEPTION_DETAIL")
-    if failure == "update":
-        client.views_update.side_effect = [error, {"ok": True}]
+    if failure in {"update", "double_update"}:
+        client.views_update.side_effect = [error, error if failure == "double_update" else {"ok": True}]
     region = MagicMock(spec=SlackSettings)
     region.org_id = 10
     info = PreblastInfo(event_record=_event(location_id=1), attendance_records=[], preblast_blocks=[], action_blocks=[])
@@ -1083,7 +1083,7 @@ def test_preblast_failure_replaces_loading_with_private_serializable_error(failu
         locations.return_value.get_org_locations.return_value = []
         tags.return_value.get_all_tags_for_org.return_value = []
         event_preblast.build_event_preblast_form(
-            {}, client, logger, {}, region, event_instance_id=1, update_view_id="V_LOADING"
+            {"user": {"id": "U_ACTOR"}}, client, logger, {}, region, event_instance_id=1, update_view_id="V_LOADING"
         )
     payload = client.views_update.call_args.kwargs
     assert payload["view_id"] == "V_LOADING"
@@ -1094,9 +1094,14 @@ def test_preblast_failure_replaces_loading_with_private_serializable_error(failu
         "If the problem continues, contact your regional admin."
     )
     assert "SENSITIVE_EXCEPTION_DETAIL" not in str(payload)
+    if failure == "double_update":
+        assert client.chat_postMessage.call_args.kwargs["channel"] == "U_ACTOR"
+        assert "SENSITIVE_EXCEPTION_DETAIL" not in str(client.chat_postMessage.call_args)
+    else:
+        client.chat_postMessage.assert_not_called()
 
     logger.exception.assert_not_called()
-    fields = logger.log.call_args.kwargs["extra"]["json_fields"]
+    fields = logger.log.call_args_list[0].kwargs["extra"]["json_fields"]
     assert fields["event"] == "slack.preblast.form_build_failed"
     assert fields["event_instance_id"] == 1
     assert fields["error_type"] == "RuntimeError"
@@ -1122,3 +1127,130 @@ def test_sdk_modal_update_preserves_default_suppression_and_can_propagate(propag
     else:
         assert form.update_modal(client, "V_LOADING", "Preblast", "preblast") is None
     assert client.views_update.call_args.kwargs["view_id"] == "V_LOADING"
+
+
+@pytest.mark.parametrize(
+    ("action_id", "kept"),
+    [
+        (actions.EVENT_PREBLAST_HC, False),
+        (actions.EVENT_PREBLAST_UN_HC, False),
+        (actions.EVENT_PREBLAST_UN_HC, True),
+        (actions.EVENT_PREBLAST_TAKE_Q, False),
+        (actions.EVENT_PREBLAST_REMOVE_Q, False),
+    ],
+)
+@pytest.mark.parametrize("failure", ["build", "update"])
+def test_failed_action_refresh_preserves_editor_and_notifies_privately(action_id, kept, failure):
+    from contextlib import ExitStack
+
+    client = MagicMock()
+    client.views_update.side_effect = RuntimeError("SENSITIVE_REFRESH_DETAIL")
+    body = {
+        "user": {"id": "U_ACTOR"},
+        "actions": [{"action_id": action_id}],
+        "view": {
+            "id": "V_EDITOR",
+            "private_metadata": '{"event_instance_id":1}',
+            "state": {
+                "values": {
+                    actions.EVENT_PREBLAST_TITLE: {
+                        actions.EVENT_PREBLAST_TITLE: {"type": "plain_text_input", "value": "Unsaved draft"}
+                    }
+                }
+            },
+        },
+    }
+    info = PreblastInfo(event_record=_event(), attendance_records=[], preblast_blocks=[], action_blocks=[])
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=8)))
+        service = stack.enter_context(patch.object(event_preblast, "_build_preblast_service"))
+        service.return_value.remove_hc.return_value = object() if kept else None
+        stack.enter_context(
+            patch.object(
+                event_preblast,
+                "build_preblast_info",
+                return_value=info,
+                side_effect=RuntimeError("SENSITIVE_REFRESH_DETAIL") if failure == "build" else None,
+            )
+        )
+        stack.enter_context(patch.object(event_preblast, "get_preblast_channel", return_value=None))
+        types = stack.enter_context(patch.object(event_preblast, "_build_event_type_service"))
+        types.return_value.get_all_event_types_for_org.return_value = []
+        locations = stack.enter_context(patch("application.location.service.LocationService"))
+        locations.return_value.get_org_locations.return_value = []
+        tags = stack.enter_context(patch("application.event_tag.service.EventTagService"))
+        tags.return_value.get_all_tags_for_org.return_value = []
+        stack.enter_context(patch("infrastructure.api_client.get_api_location_repository"))
+        stack.enter_context(patch("infrastructure.api_client.get_api_event_tag_repository"))
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock(org_id=10))
+    assert client.views_update.call_count == (0 if failure == "build" else 1)
+    notice = client.chat_postMessage.call_args.kwargs
+    assert notice["channel"] == "U_ACTOR"
+    assert "draft" in notice["text"].lower()
+    assert "SENSITIVE_REFRESH_DETAIL" not in str(notice)
+    assert (
+        body["view"]["state"]["values"][actions.EVENT_PREBLAST_TITLE][actions.EVENT_PREBLAST_TITLE]["value"]
+        == "Unsaved draft"
+    )
+
+
+def test_failed_warning_view_notifies_privately_without_logging_response(caplog):
+    from slack_sdk.errors import SlackApiError
+
+    client = MagicMock()
+    client.views_update.side_effect = SlackApiError(
+        "SENSITIVE_RESPONSE", {"error": "invalid_arguments", "detail": "SENSITIVE_RESPONSE"}
+    )
+    import logging
+
+    logger = logging.getLogger("preblast_recovery_test")
+    with patch.object(event_preblast, "build_preblast_info", side_effect=RuntimeError("SENSITIVE_BUILD")):
+        event_preblast.build_event_preblast_form(
+            {"user": {"id": "U_ACTOR"}},
+            client,
+            logger,
+            {},
+            MagicMock(),
+            event_instance_id=1,
+            update_view_id="V_LOADING",
+        )
+    assert client.views_update.call_count == 1
+    notice = client.chat_postMessage.call_args.kwargs
+    assert notice["channel"] == "U_ACTOR"
+    assert "try again" in notice["text"].lower()
+    assert "SENSITIVE" not in str(notice)
+    assert "SENSITIVE" not in caplog.text
+    record = next(
+        r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.preblast.recovery_failed"
+    )
+    assert record.json_fields["slack_error"] == "invalid_arguments"
+
+
+@pytest.mark.parametrize("refresh_in_place", [False, True])
+def test_failed_private_notice_logs_safely_without_replacing_editor(refresh_in_place, caplog):
+    import logging
+
+    from slack_sdk.errors import SlackApiError
+
+    client = MagicMock()
+    error = SlackApiError("SENSITIVE_NOTICE", {"error": "invalid_arguments", "detail": "SENSITIVE_NOTICE"})
+    client.views_update.side_effect = error
+    client.chat_postMessage.side_effect = error
+    with patch.object(event_preblast, "build_preblast_info", side_effect=RuntimeError("SENSITIVE_BUILD")):
+        event_preblast.build_event_preblast_form(
+            {"user_id": "U_ACTOR"},
+            client,
+            logging.getLogger("preblast_notice_test"),
+            {},
+            MagicMock(),
+            event_instance_id=1,
+            update_view_id="V_EDITOR",
+            refresh_in_place=refresh_in_place,
+        )
+    assert client.views_update.call_count == (0 if refresh_in_place else 1)
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U_ACTOR"
+    assert "SENSITIVE" not in caplog.text
+    record = next(
+        r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.preblast.notification_failed"
+    )
+    assert record.json_fields["slack_error"] == "invalid_arguments"
