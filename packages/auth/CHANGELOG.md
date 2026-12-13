@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.3](https://github.com/F3-Nation/f3-nation/compare/pkg-auth@0.3.2...pkg-auth@0.3.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **auth:** declare Next.js and React as peer dependencies ([#2025](https://github.com/F3-Nation/f3-nation/issues/2025)) ([5c33f33](https://github.com/F3-Nation/f3-nation/commit/5c33f33e6c8312bd6ff58d62e5b82fd43cd27e10))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.14.0
+    * @acme/env bumped to 0.4.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/shared bumped to 0.10.0
+
 ## [0.3.2](https://github.com/F3-Nation/f3-nation/compare/pkg-auth@0.3.1...pkg-auth@0.3.2) (2026-11-29)
 
 
