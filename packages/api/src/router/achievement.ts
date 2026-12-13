@@ -163,30 +163,47 @@ const assertImageUrl = (
   }
 };
 
-/** AO ids named by an achievement's stored filters, however they were saved. */
-const storedAoIds = (storedFilters: unknown): Set<number> => {
-  const ids = new Set<number>();
-  if (!storedFilters || typeof storedFilters !== "object") return ids;
-  const { include, exclude } = storedFilters as Record<string, unknown>;
-  for (const list of [include, exclude]) {
-    if (!Array.isArray(list)) continue;
-    for (const clause of list as unknown[]) {
-      const aoId =
-        clause && typeof clause === "object"
-          ? (clause as Record<string, unknown>).ao_org_id
-          : undefined;
-      if (typeof aoId === "number") ids.add(aoId);
-    }
-  }
-  return ids;
+type FilterKind = "include" | "exclude";
+
+/**
+ * A clause as a comparable string: keys sorted, and a true/false F indicator
+ * read as the 1/0 the API takes, so a stored clause matches its resubmission.
+ */
+const clauseKey = (clause: Record<string, unknown>) =>
+  JSON.stringify(
+    Object.keys(clause)
+      .sort()
+      .map((key) => {
+        const value = clause[key];
+        return [key, typeof value === "boolean" ? Number(value) : value];
+      }),
+  );
+
+/** The stored filters' clauses on one list, as clause keys. */
+const storedClauseKeys = (
+  storedFilters: unknown,
+  kind: FilterKind,
+): Set<string> => {
+  if (!storedFilters || typeof storedFilters !== "object") return new Set();
+  const list = (storedFilters as Record<string, unknown>)[kind];
+  if (!Array.isArray(list)) return new Set();
+  return new Set(
+    (list as unknown[])
+      .filter(
+        (clause): clause is Record<string, unknown> =>
+          !!clause && typeof clause === "object" && !Array.isArray(clause),
+      )
+      .map(clauseKey),
+  );
 };
 
 /**
  * Event types and tags must be active and nation-wide or the achievement's
  * region's own; an AO must be active and, for a region's achievement, somewhere
  * below that region. A nation-wide achievement may use only nation-wide types
- * and tags. An AO already in the stored filters may be resubmitted unchanged,
- * so unrelated edits remain possible after it is deactivated.
+ * and tags. A clause already stored on the same list may be resubmitted
+ * unchanged while its AO is inactive, so unrelated edits remain possible after
+ * the AO is deactivated; its AO must still be in range.
  */
 const assertFilterReferences = async (
   ctx: Context,
@@ -197,10 +214,9 @@ const assertFilterReferences = async (
   const clauses = [...(filters.include ?? []), ...(filters.exclude ?? [])];
   const typeIds = [...new Set(clauses.flatMap((c) => c.event_type_id ?? []))];
   const tagIds = [...new Set(clauses.flatMap((c) => c.event_tag_id ?? []))];
-  const keptAoIds = storedAoIds(storedFilters);
   const aoIds = [
     ...new Set(clauses.flatMap((c) => (c.ao_org_id ? [c.ao_org_id] : []))),
-  ].filter((id) => !keptAoIds.has(id));
+  ];
   const usableBy = (specificOrgId: number | null, isActive: boolean) =>
     isActive && (specificOrgId === null || specificOrgId === orgId);
 
@@ -250,21 +266,30 @@ const assertFilterReferences = async (
     const regionOrgIds =
       orgId === null ? null : await getDescendantOrgIds(ctx.db, [orgId]);
     const rows = await ctx.db
-      .select({ id: schema.orgs.id })
+      .select({ id: schema.orgs.id, isActive: schema.orgs.isActive })
       .from(schema.orgs)
       .where(
         and(
           inArray(schema.orgs.id, aoIds),
           eq(schema.orgs.orgType, "ao"),
-          eq(schema.orgs.isActive, true),
           regionOrgIds === null
             ? undefined
             : inArray(schema.orgs.id, regionOrgIds),
         ),
       );
-    const usable = new Set(rows.map((r) => r.id));
-    if (aoIds.some((id) => !usable.has(id))) {
-      throw badRequest("A filter names an AO this achievement can't use");
+    const inRange = new Map(rows.map((r) => [r.id, r.isActive]));
+    for (const kind of ["include", "exclude"] as const) {
+      const storedKeys = storedClauseKeys(storedFilters, kind);
+      for (const clause of filters[kind] ?? []) {
+        if (!clause.ao_org_id) continue;
+        const isActive = inRange.get(clause.ao_org_id);
+        if (
+          isActive === undefined ||
+          (!isActive && !storedKeys.has(clauseKey(clause)))
+        ) {
+          throw badRequest("A filter names an AO this achievement can't use");
+        }
+      }
     }
   }
 };

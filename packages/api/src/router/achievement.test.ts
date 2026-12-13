@@ -1018,44 +1018,96 @@ describe("Achievement Router", () => {
       });
     });
 
-    it("accepts a stored AO filter sent back after the AO is deactivated, but not a new inactive AO", async () => {
-      const region = await createOrg("region");
-      const keptAo = await createOrg("ao", { parentId: region.id });
-      const otherAo = await createOrg("ao", {
-        parentId: region.id,
-        isActive: false,
-      });
-      const stored = { include: [{ ao_org_id: keptAo.id }] };
-      const row = await insertAchievement({
-        specificOrgId: region.id,
-        ...autoFields,
-        autoFilters: stored,
-      });
-      await db
-        .update(schema.orgs)
-        .set({ isActive: false })
-        .where(eq(schema.orgs.id, keptAo.id));
-      await editorOf(region);
-
-      await createTestClient().achievement.crupdate({
-        id: row.id,
-        name: "Kept AO",
-        autoFilters: stored,
-      });
-      expect(await readAchievement(row.id)).toMatchObject({
-        name: "Kept AO",
-        autoFilters: stored,
-      });
-
-      await expect(
-        createTestClient().achievement.crupdate({
-          id: row.id,
+    describe("a stored clause naming an AO that is no longer usable", () => {
+      const setUp = async () => {
+        const otherRegion = await createOrg("region");
+        const region = await createOrg("region");
+        const ao = await createOrg("ao", { parentId: region.id });
+        const eventType = await createEventType(region.id);
+        const otherType = await createEventType(region.id);
+        const row = await insertAchievement({
+          specificOrgId: region.id,
+          ...autoFields,
           autoFilters: {
-            include: [{ ao_org_id: keptAo.id }, { ao_org_id: otherAo.id }],
+            include: [
+              {
+                ao_org_id: ao.id,
+                event_type_id: [eventType.id],
+                first_f_ind: true,
+              },
+            ],
           },
-        }),
-      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-      expect((await readAchievement(row.id))?.autoFilters).toEqual(stored);
+        });
+        const kept = {
+          event_type_id: [eventType.id],
+          first_f_ind: 1 as const,
+          ao_org_id: ao.id,
+        };
+        await editorOf(region);
+        return { otherRegion, ao, otherType, row, kept };
+      };
+
+      const deactivate = (aoId: number) =>
+        db
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, aoId));
+
+      const rejects = async (rowId: number, autoFilters: object) => {
+        const before = (await readAchievement(rowId))?.autoFilters;
+        await expect(
+          createTestClient().achievement.crupdate({ id: rowId, autoFilters }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect((await readAchievement(rowId))?.autoFilters).toEqual(before);
+      };
+
+      it("accepts the unchanged clause after the AO is deactivated", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        await createTestClient().achievement.crupdate({
+          id: row.id,
+          name: "Kept AO",
+          autoFilters: { include: [kept] },
+        });
+        expect(await readAchievement(row.id)).toMatchObject({
+          name: "Kept AO",
+          autoFilters: { include: [kept] },
+        });
+      });
+
+      it("rejects a new clause reusing the deactivated AO", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        await rejects(row.id, { include: [kept, { ao_org_id: ao.id }] });
+      });
+
+      it("rejects the unchanged clause moved to the other list", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        await rejects(row.id, { exclude: [kept] });
+      });
+
+      it("rejects the clause with a changed condition", async () => {
+        const { ao, otherType, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        await rejects(row.id, {
+          include: [{ ...kept, event_type_id: [otherType.id] }],
+        });
+      });
+
+      it("rejects the unchanged clause after the AO leaves the region", async () => {
+        const { otherRegion, ao, row, kept } = await setUp();
+        await db
+          .update(schema.orgs)
+          .set({ parentId: otherRegion.id })
+          .where(eq(schema.orgs.id, ao.id));
+
+        await rejects(row.id, { include: [kept] });
+      });
     });
 
     it("lets a nation admin change and delete a nation-wide achievement", async () => {
