@@ -57,6 +57,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 describe("useUpcomingInstances with a real QueryClient", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    captureException.mockReturnValue({ uuid: "captured-event" });
     // Reports are deduped per query for the life of the page, so start each
     // test from a recovered query.
     clearQueryErrorReport("map.upcoming_instances.fetch_failed");

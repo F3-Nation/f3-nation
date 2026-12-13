@@ -44,10 +44,13 @@ export function reportQueryError(
   // and same shape as global-error.tsx's guard.
   try {
     // PostHog takes flat properties rather than Sentry's `tags` bag.
-    posthog.captureException(error, { event });
-    // Only a capture that went through uses up the report: after a throw, the
-    // next failed retry gets to try again.
-    reportedQueries.add(queryKey);
+    const captured = posthog.captureException(error, { event });
+    // Only a capture accepted by posthog-js uses up the report: if
+    // captureException throws or returns undefined (for example under
+    // client-side rate limiting), the next failed retry gets to try again.
+    if (captured !== undefined) {
+      reportedQueries.add(queryKey);
+    }
   } catch {
     // Swallowed deliberately, and without a console.error: unlike the
     // reporter's own failure paths (docs/OBSERVABILITY_PLAN.md §6), this is

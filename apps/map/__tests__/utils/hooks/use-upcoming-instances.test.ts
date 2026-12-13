@@ -24,7 +24,11 @@ const { captureException, queryCalls, queryResult } = vi.hoisted(() => {
   const queryResult: { current: QueryResult } = {
     current: { data: undefined, dataUpdatedAt: 0, isError: false, error: null },
   };
-  return { captureException: vi.fn(), queryCalls, queryResult };
+  return {
+    captureException: vi.fn(() => ({ uuid: "captured-event" })),
+    queryCalls,
+    queryResult,
+  };
 });
 
 vi.mock("posthog-js", () => ({ default: { captureException } }));

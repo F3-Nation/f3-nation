@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
   lookupFailed: false,
   lookupSucceeded: false,
   lookupError: undefined as Error | undefined,
-  captureException: vi.fn(),
+  captureException: vi.fn(() => ({ uuid: "captured-event" })),
   queryOptions: [] as {
     input: { locationId: number };
     enabled: boolean;

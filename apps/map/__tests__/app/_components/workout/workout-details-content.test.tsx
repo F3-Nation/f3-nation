@@ -33,7 +33,7 @@ const { queryStates, enabledCalls, captureException } = vi.hoisted(() => ({
     enabled?: boolean;
     throwOnError?: boolean;
   }[],
-  captureException: vi.fn(),
+  captureException: vi.fn(() => ({ uuid: "captured-event" })),
 }));
 
 // One fake query per oRPC procedure the panel calls, keyed by the tag its

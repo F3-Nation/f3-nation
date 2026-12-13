@@ -18,7 +18,11 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { captureException } = vi.hoisted(() => ({ captureException: vi.fn() }));
+const { captureException } = vi.hoisted(() => ({
+  captureException: vi.fn<() => { uuid: string } | undefined>(() => ({
+    uuid: "captured-event",
+  })),
+}));
 
 vi.mock("posthog-js", () => ({ default: { captureException } }));
 vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
@@ -201,5 +205,23 @@ describe("reportQueryError", () => {
 
     expect(captureException).toHaveBeenCalledTimes(2);
     expect(captureException).toHaveBeenLastCalledWith(retry, { event: EVENT });
+  });
+
+  it("tries again on the next failure when captureException returns undefined", () => {
+    captureException.mockReturnValueOnce(undefined);
+
+    const dropped = new Error("rate limited");
+    reportQueryError(dropped, EVENT);
+    const retry = new Error("retry");
+    reportQueryError(retry, EVENT);
+    reportQueryError(new Error("later retry"), EVENT);
+
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenNthCalledWith(1, dropped, {
+      event: EVENT,
+    });
+    expect(captureException).toHaveBeenNthCalledWith(2, retry, {
+      event: EVENT,
+    });
   });
 });
