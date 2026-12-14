@@ -102,6 +102,16 @@ def pinned_projects(filt):
     return sorted(found) if len(found) == total else None
 
 
+group_terms = ['resource.label.project_id="%s"' % p for p in other_projects]
+or_group = 'metric.type="x" AND (%s)' % " OR ".join(group_terms)
+and_group = 'metric.type="x" AND (%s)' % " AND ".join(group_terms)
+if pinned_projects(or_group) != other_projects:
+    errors.append("an OR group of the other projects is not read as those projects")
+if pinned_projects(and_group) is not None:
+    errors.append("an AND group of the other projects is accepted as a project pin")
+if pinned_projects('metric.type="x" AND resource.label.project_id="f3-slackbot"') != ["f3-slackbot"]:
+    errors.append("a single project equality is not read as that project")
+
 repeated = json.loads((root / "policies" / "repeated-app-error.json").read_text())
 if repeated["notificationChannels"] != []:
     errors.append("repeated policy must not bake in a channel id")
