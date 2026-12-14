@@ -13,29 +13,87 @@
 
 **Homepage has no Staging.** Merging the release PR published the Homepage straight to **production** (apps.f3nation.com).
 
-Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`.
+Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step.
 
 ## Who's who
 
-| Role          | What they do                                                                                                                                                                                                                                                                                                                                                                                                           | Person                 |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| Release lead  | Runs any database migration, approves Production, and makes the go/no-go call. The only person who deploys the apps or migrates the database.                                                                                                                                                                                                                                                                          | @taterhead247 (Tackle) |
-| Monitor       | Watches logs and dashboards, runs the read-only database checks, and runs the test plan                                                                                                                                                                                                                                                                                                                                | @BigGillyStyle (Crash) |
-| Refresh admin | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)    |
+| Role            | What they do                                                                                                                                                                                                                                                                                                                                                                                                           | Person                     |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Release lead    | Runs every step in this plan: settings, deploy approvals, the migration and its checks, testing, and the go/no-go call                                                                                                                                                                                                                                                                                                 | @taterhead247 (Tackle)     |
+| Deploy approver | Only for a deploy run the Release lead started or re-ran: GitHub doesn't let anyone approve a deployment they triggered. Any one person listed for that app                                                                                                                                                                                                                                                            | {{EACH_APP_AND_APPROVERS}} |
+| Refresh admin   | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)        |
 
+<!-- Deploy approver (Production only): one line per released app, from its <app>-production environment, leaving out the Release lead. -->
 <!-- Keep the Refresh admin row only when the plan has the re-grant item. -->
 
 **Slack channel:** `#monorepo`. Announce the start there.
 
 ## Stop rule
 
-If anything under **Stop if** happens, post in `#monorepo` and pause. Don't approve any Production deployment. The Release lead and Monitor decide together what to do next, and only the Release lead deploys or migrates.
+If anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more Production deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
 
 ---
 
 ## Checklist
 
 ### Step 0: Before you start
+
+- [ ] **Check your access** before anything else. Owner: Release lead
+
+  ```bash
+  {{ACCESS_CHECK_BLOCK}}
+  ```
+
+  - **Stop if:** any line prints `false`. Don't work around it: hand the release to someone who has that access, and say so in `#monorepo`.
+
+<!-- OPTIONAL (only if the plan has a database step): -->
+
+- [ ] **Start the database proxy** in a second terminal and leave it running until the release is done. The first time on a machine, run `gcloud auth application-default login` before it. Owner: Release lead
+
+  ```bash
+  {{PROXY_COMMAND}}
+  ```
+
+  Every database block in this plan connects with `psql "service={{PG_SERVICE}}"`. If `~/.pg_service.conf` has no `[{{PG_SERVICE}}]` entry yet, add one with your own read-only login, and put its password in `~/.pgpass` (`127.0.0.1:{{PROXY_PORT}}:{{DATABASE_NAME}}:<login>:<password>`, then `chmod 600 ~/.pgpass`):
+
+  ```ini
+  [{{PG_SERVICE}}]
+  host=127.0.0.1
+  port={{PROXY_PORT}}
+  dbname={{DATABASE_NAME}}
+  user=your-read-only-login
+  ```
+
+  Then check it:
+
+  ```bash
+  pg_isready -h 127.0.0.1 -p {{PROXY_PORT}} >/dev/null && echo "proxy ready: true" || echo "proxy ready: false"
+  psql "service={{PG_SERVICE}}" -X -Atc "SELECT current_database() = '{{DATABASE_NAME}}'" | grep -qx t && echo "read-only login connects: true" || echo "read-only login connects: false"
+  ```
+
+  - **Stop if:** the proxy exits or either line prints `false`.
+
+<!-- OPTIONAL (Production only; one item per app in the release deployed by its stacks): -->
+
+- [ ] **Check {{APP}}'s Production stack.** Its deploy applies `{{STACK_DIR}}`, so that stack must already hold the live service, and nothing else may be waiting in it. Owner: Release lead
+
+  ```bash
+  gcloud storage cat gs://f3-tofu-state/{{STACK_DIR}}/default.tfstate 2>/dev/null | jq -e '(.resources // []) | length > 0' >/dev/null && echo "{{APP}} stack has state: true" || echo "{{APP}} stack has state: false"
+  OPEN=$(gh issue list -R F3-Nation/f3-nation --state open --author app/github-actions --search '"Infrastructure drift: live state differs from infra/" in:title' --json number --jq '.[0].number // empty')
+  REPORT=$(test -z "$OPEN" || gh issue view "$OPEN" -R F3-Nation/f3-nation --json body,comments --jq '[.body] + [.comments[] | select(.author.login == "github-actions") | .body] | last') && ! grep -q '`{{STACK_KEY}}`' <<<"$REPORT" && echo "{{APP}} stack has no drift: true" || echo "{{APP}} stack has no drift: false"
+  ```
+
+  - **Stop if:** either line prints `false`. With no state, the deploy would try to create the service from scratch and fail; with drift, it would also apply whatever is drifting. Settle it in `#monorepo` before approving the deploy.
+
+<!-- OPTIONAL (Production only, when a released deploy workflow reads repository or environment secrets or variables): -->
+
+- [ ] **Check the deploys' GitHub secrets and variables exist.** Names only; this never reads a value. Owner: Release lead
+
+  ```bash
+  {{SECRETS_AND_VARIABLES_CHECK}}
+  ```
+
+  - **Stop if:** any line prints `false`. Add the missing secret or variable before approving that app's deploy.
 
 <!-- OPTIONAL (Production only): -->
 
@@ -85,46 +143,22 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
 
 - [ ] **Announce the start** in `#monorepo`. Owner: Release lead
 
-<!-- OPTIONAL (only if there is a migration): -->
-
-- [ ] **Confirm database access.** The Release lead can read the migration login; the Monitor can connect read-only to `{{DATABASE_NAME}}` (the next check starts by confirming the database). Owner: Release lead
-
-  ```bash
-  gcloud secrets versions access latest --secret {{MIGRATE_SECRET: MIGRATE_DATABASE_URL_STAGING or MIGRATE_DATABASE_URL_PROD}} --project f3data >/dev/null && echo "migration login readable: true" || echo "migration login readable: false"
-  ```
-
 <!-- OPTIONAL (only if the migration can refuse data): Production adds "Run it a day early" to the Overview. -->
 
-- [ ] **Run the pre-migration checks** in `psql` connected read-only to `{{DATABASE_NAME}}`. Owner: Monitor
+- [ ] **Run the pre-migration checks.** Owner: Release lead
 
-  ```sql
+  ```bash
+  psql "service={{PG_SERVICE}}" -X -v ON_ERROR_STOP=1 <<'SQL'
   SET default_transaction_read_only = on;
   -- Expect: t.
   SELECT current_database() = '{{DATABASE_NAME}}' AS right_database;
   -- Expect: all_ok = t. {{WHAT_A_NONZERO_DETAIL_MEANS}}
   {{PRE_CHECK_QUERY}}
+  SQL
   ```
 
   - **Expected:** every result is `t`.
   - **Stop if:** any is `f`. Don't migrate.
-
-<!-- OPTIONAL (only if a migration merges, moves or deletes rows): -->
-
-- [ ] **Back up the rows the migration changes.** Keep the file in restricted storage, never in Slack or the repo: {{WHAT_IT_HOLDS}}. Owner: Release lead
-
-  In `psql` connected to `{{DATABASE_NAME}}`:
-
-  ```
-  {{BACKUP_COPY_COMMAND}}
-  ```
-
-  Then, in the shell, from the folder `psql` ran in:
-
-  ```bash
-  {{BACKUP_FILE_CHECK}}
-  ```
-
-  - **Stop if:** the export fails or the check prints `false`.
 
 <!-- OPTIONAL (only if the release needs a setting changed before or while it deploys; one item per setting): -->
 
@@ -155,12 +189,25 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
   {{APPROVE_AND_WATCH_LOOP}}
   ```
 
-  - **Watch** (Monitor): each service shows a new Ready revision.
+  - **Watch:** each service shows a new Ready revision.
   - **Stop if:** any line prints `false`.
 
 <!-- OPTIONAL (only if there is a migration). Production: place it per the order in the Overview. -->
 
 ### Step 3: Run the database migration (~5 min)
+
+<!-- OPTIONAL (Production only, when deploys are approved before the migration): -->
+
+- [ ] **Check the deploys the migration needs finished green.** Owner: Release lead
+
+  ```bash
+  for RUN in {{RUNS_THE_MIGRATION_NEEDS}}; do
+    test "$(gh run view "$RUN" -R F3-Nation/f3-nation --json status,conclusion --jq '.status + "/" + .conclusion')" = completed/success \
+      && echo "run $RUN green: true" || echo "run $RUN green: false"
+  done
+  ```
+
+  - **Stop if:** any line prints `false`. Don't migrate until every run is green.
 
 - [ ] **Check out this release.** Owner: Release lead
 
@@ -178,19 +225,25 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
 
   - **Stop if:** any line prints `false`, or fetch, checkout or install fails.
 
-- [ ] **Start the database proxy** in a second terminal and leave it running. The first time on a machine, run `gcloud auth application-default login` before it. Owner: Release lead
-
-  ```bash
-  {{PROXY_COMMAND}}
-  ```
-
-  Back in the first terminal:
+- [ ] **Check the database proxy from Step 0 is still running.** Owner: Release lead
 
   ```bash
   pg_isready -h 127.0.0.1 -p {{PROXY_PORT}} >/dev/null && echo "proxy ready: true" || echo "proxy ready: false"
   ```
 
-  - **Stop if:** the proxy exits or the check prints `false`.
+  - **If it prints `false`:** start it again in its terminal, then re-run the check.
+
+<!-- OPTIONAL (only if a migration merges, moves or deletes rows): -->
+
+- [ ] **Back up the rows the migration changes,** right before it runs, so the copy holds every row it will touch: {{WHAT_IT_HOLDS}}. The file goes in `.personal/`, which git ignores; never put it in Slack or anywhere else in the repo. Owner: Release lead
+
+  ```bash
+  mkdir -p .personal && chmod 700 .personal
+  {{BACKUP_COPY_COMMAND}}
+  {{BACKUP_FILE_CHECK}}
+  ```
+
+  - **Stop if:** the export fails or the check prints `false`.
 
 - [ ] **Run the migration.** It reads the database login from Secret Manager, checks the checkout's migrations are main's and agree with the database, lists the pending migrations, and asks you to type the database name. Owner: Release lead
 
@@ -201,18 +254,32 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
   - **Expected:** it lists {{EACH_MIGRATION_IN_THIS_RELEASE}} as pending, nothing else; lines starting `note:` are informational. Type `{{DATABASE_NAME}}` and it prints `Done: {{DATABASE_NAME}} is at <that migration>.` On Production it then says whether it started the Staging refresh image rebuild (Step 5 uses that). If nothing is pending, the migration already ran: go on to the check.
   - **Stop if:** it prints `REFUSED`, or lists a migration this release doesn't include. Don't work around a refusal: post it in `#monorepo` and pause.
 
-- [ ] **Check the migration** in `psql` connected read-only to `{{DATABASE_NAME}}`. Owner: Monitor
+  - **If it fails with `deadlock detected` or `lock timeout`:** nothing was applied, and it's safe to run again **once**. If the retry fails the same way, live traffic is holding the tables: use the quiet-window item below. Any other error: stop.
 
-  ```sql
+<!-- OPTIONAL (only when live services write to the tables the migration changes): -->
+
+- [ ] **Only if the retry failed on a lock: migrate in a quiet window.** This sets {{SERVICES_TO_PAUSE}} to accept only internal traffic for about a minute, so their writes stop; requests in that minute fail ({{WHAT_USERS_SEE}}). The block puts each service back to its old setting when it ends, even if the migration fails. Type the database name when asked, as before. Owner: Release lead
+
+  ```bash
+  {{QUIET_WINDOW_BLOCK}}
+  ```
+
+  - **Stop if:** any `reopened` line prints `false`: set that service's ingress back by hand right away (`gcloud run services update <service> --project <project> --region us-central1 --ingress all`), then stop.
+
+- [ ] **Check the migration.** Owner: Release lead
+
+  ```bash
+  psql "service={{PG_SERVICE}}" -X -v ON_ERROR_STOP=1 <<'SQL'
   SET default_transaction_read_only = on;
   -- Expect: t.
   SELECT current_database() = '{{DATABASE_NAME}}' AS right_database;
   -- Expect: all_ok = t.
   {{CHECK_QUERY}}
+  SQL
   ```
 
   - **Expected:** every result is `t`. {{WHAT_IS_BROKEN_UNTIL_NOW_AND_FIXED_AFTER}}
-  - **Stop if:** the migration shows an error, or any result is `f`. A `lock timeout` error is safe to retry **once**; any other error, or a second failure, stop.
+  - **Stop if:** the migration shows an error, or any result is `f`.
 
 - [ ] **Return to your branch.** Owner: Release lead
 
@@ -224,8 +291,8 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
 
 <!-- scripts/check-filed-plans.sh finds the link by "Staging test plan, #<n>"; change both together. -->
 
-- [ ] **Work through the Staging test plan, #{{TEST_PLAN_ISSUE}}.** Owner: Monitor
-  - **Watch** (Monitor): keep the app error logs streaming. Post any new error not on the [known-noise list](#known-noise-ignore-these) in `#monorepo` with the time and what you were doing. {{ANYTHING_ELSE_TO_WATCH}}
+- [ ] **Work through the Staging test plan, #{{TEST_PLAN_ISSUE}},** with any volunteers who claimed sections there. Owner: Release lead
+  - **Watch:** keep the app error logs streaming. Post any new error not on the [known-noise list](#known-noise-ignore-these) in `#monorepo` with the time and what you were doing. {{ANYTHING_ELSE_TO_WATCH}}
 
 <!-- OPTIONAL (Production only, when there is a migration; keep the re-grant item only when a migration has needs_refresh_setup): -->
 
@@ -298,7 +365,7 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
 
 ### Step 6: Let it run, then decide
 
-- [ ] **Let Staging run for 24–48 hours,** checking the app error logs once a day. Owner: Monitor
+- [ ] **Let Staging run for 24–48 hours,** checking the app error logs once a day. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
 
 <!-- OPTIONAL (follow-ups the release needs that aren't part of the deploy; one item each, with its command, check and rollback): -->
@@ -327,7 +394,7 @@ If anything under **Stop if** happens, post in `#monorepo` and pause. Don't appr
 
 ## If something goes wrong
 
-- **One app (Cloud Run service) misbehaves:** discuss it in `#monorepo` first. If rolling back makes sense, the Release lead sends traffic back to the revision before this release (set `SERVICE` and `PROJECT` from the [Monitoring reference](#monitoring-reference)):
+- **One app (Cloud Run service) misbehaves:** post it in `#monorepo` first. If rolling back makes sense, the Release lead sends traffic back to the revision before this release (set `SERVICE` and `PROJECT` from the [Monitoring reference](#monitoring-reference)):
 
   ```bash
   SERVICE=service-name PROJECT=project-id

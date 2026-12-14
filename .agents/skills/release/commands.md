@@ -32,6 +32,32 @@ release commit (`git show <release_sha>:.github/workflows/deploy-<app>.yml`):
 - A shell block runs from the repository root unless it says otherwise, and
   never prints a secret: read a secret only to test it exists
   (`… >/dev/null && echo …`).
+- A token or password the person supplies is read with `read -rs NAME`, never
+  a `NAME=paste-…` line, which leaves it in the shell history and on screen.
+  The step says where to get it: which page, cookie or Secret Manager secret,
+  and which account can read it.
+
+## The access check
+
+The plan's first item checks, with one `true` or `false` line each, that the
+Release lead can do everything the plan asks of them, so a missing grant
+stops the release before anything changes:
+
+- `gcloud` is signed in, and each Google Cloud project the plan reads or
+  changes is readable: `gcloud run services list --project <project>
+--region us-central1 --limit 1 >/dev/null`, or `gcloud projects describe
+<project>` for a project without Cloud Run.
+- For a Production plan, the Release lead is a required reviewer of each
+  released app's `<app>-production` environment:
+  `gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null'`.
+- With a migration, the migration login's secret is readable
+  (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
+- With a stacks-deployed app in a Production plan, its state bucket is
+  readable (the stack check in Step 0 reads it).
+
+The read-only `psql` login is checked in the next item, once the proxy is up.
+When the skill drafts the plan interactively, it runs this block for the
+person asking and stops there if any line prints `false`.
 
 ## Checks print true or false
 
@@ -58,6 +84,27 @@ step's **Expected** and **Stop if** lines name the output.
 
 ## Database blocks
 
+- Every SQL block is a shell block that runs `psql` on the database the
+  Step 0 proxy reaches, through the person's own `~/.pg_service.conf` entry
+  (`service=prod` for Production, `service=staging` for Staging):
+
+  ```bash
+  psql "service=prod" -X -v ON_ERROR_STOP=1 <<'SQL'
+  SET default_transaction_read_only = on;
+  SELECT current_database() = 'f3_prod' AS right_database;
+  SQL
+  ```
+
+  The heredoc is quoted (`<<'SQL'`) so the shell leaves `$` and backticks in
+  the SQL alone. Only the migration and the default-privileges fix below
+  use the migration login.
+
+- Checks run as the person's own read-only login, so write and test them
+  with that login, never an admin's. A read-only login may lack `EXECUTE`
+  on the app's own functions: check the tables directly. Compare an enum
+  column as text (`status::text = 'archived'`): before the migration adds a
+  value, comparing the column with it as an enum errors instead of printing
+  `f`.
 - Each block starts with `SET default_transaction_read_only = on;` unless
   it's the migration itself, and its first check is
   `SELECT current_database() = '<database>' AS right_database;`.
@@ -70,9 +117,62 @@ step's **Expected** and **Stop if** lines name the output.
   object. Effective-privilege functions such as `has_table_privilege` answer
   through role membership, and app logins can belong to broad roles, so they
   pass whatever was granted.
-- A row backup writes exactly the rows the migration changes, to a file name
-  that says the database and migration, followed by a shell check that the
-  file starts with the table's header and a `chmod 600`.
+- A row backup runs right before the migration, in the migration step, so
+  rows written since the plan started are in it. It writes exactly the rows
+  the migration changes with `\copy` from the repository root, to
+  `.personal/<database>-<migration>-<table>.csv` (`.personal/` is
+  gitignored), then a shell check that the file starts with the table's
+  header and a `chmod 600`:
+
+  ```bash
+  psql "service=prod" -X -v ON_ERROR_STOP=1 -c "\copy (SELECT * FROM public.example WHERE …) TO '.personal/f3_prod-0042_example-example.csv' WITH (FORMAT csv, HEADER)"
+  head -n 1 .personal/f3_prod-0042_example-example.csv | grep -q '^id,' && chmod 600 .personal/f3_prod-0042_example-example.csv && echo "backup written: true" || echo "backup written: false"
+  ```
+
+### Migrating under live traffic
+
+A migration that takes a lock on a table the apps write to can fail with
+`deadlock detected` or `lock timeout`. Either one rolls the migration back,
+so one retry is safe. When the retry fails too, the plan's quiet-window item
+stops the writes for about a minute: it sets each service that writes to
+those tables to internal-only ingress, waits for in-flight requests, checks
+that no other session holds a lock on the tables, migrates, and restores each
+service's ingress in an `EXIT` trap. The parentheses run the block in a
+subshell, so the trap fires as soon as the block ends:
+
+```bash
+(
+  PAIRS="f3-api:f3-api-app f3-slackbot:f3-slackbot"
+  RESTORE=""
+  for P in $PAIRS; do
+    ING=$(gcloud run services describe "${P%%:*}" --project "${P##*:}" --region us-central1 \
+      --format='value(metadata.annotations."run.googleapis.com/ingress")') || exit 1
+    RESTORE="$RESTORE $P:${ING:-all}"
+  done
+  trap 'for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null 2>&1 && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
+  for P in $PAIRS; do
+    gcloud run services update "${P%%:*}" --project "${P##*:}" --region us-central1 --ingress internal --quiet >/dev/null || exit 1
+  done
+  sleep 20
+  psql "service=prod" -X -Atc "SELECT count(*) = 0 FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.pid <> pg_backend_pid() AND l.relation IN ('public.example'::regclass)" | grep -qx t \
+    && echo "tables free: true" || { echo "tables free: false"; exit 1; }
+  pnpm db:migrate:prod
+)
+```
+
+List the services from what writes to the tables (API routes, the Slack
+bot, scheduled jobs), and say in the item what users see while it runs. A
+stack-deployed service's ingress is put back by the trap, so the drift run
+sees no change.
+
+### Long-running scripts
+
+A release step that runs a script over production data (a repair, a
+backfill) gets a timed dry run on Staging while the plan is drafted. The step
+says how long it took as **Expected:** `~N min`, runs the script under
+`timeout` at three times that, and its **Stop if** names the timeout. When
+Staging's data is too small to time it, say so and give the row count it
+will touch instead.
 
 ### The migration login's default privileges
 
@@ -141,6 +241,32 @@ Every manual change the release needs gets three blocks:
 When the order matters (a setting the new app needs, a domain moving
 between services), the step says when to run it and what's broken in
 between.
+
+### Secrets and variables the deploys read
+
+Each released app's deploy workflow (`.github/workflows/deploy-<app>.yml` at
+the release commit, and any reusable workflow it calls) names the GitHub
+secrets and variables it reads as `secrets.NAME` and `vars.NAME`,
+leaving out `GITHUB_TOKEN`, which GitHub gives every run, a name read with
+a fallback (`${{ vars.NAME || 'false' }}`), and a name only a step the app
+doesn't run reads (`TOFU_APPLY_SA` is read only when the workflow passes
+`infra_stack`). Step 0 checks that each one exists, by name, in the
+repository, the organization (shared with the repository) or the app's
+`<app>-production` environment. Listing them needs admin access to the
+repository; it never reads a value:
+
+```bash
+NAMES=$( { gh api --paginate repos/<owner>/<repo>/actions/secrets --jq '.secrets[].name' \
+  && gh api --paginate repos/<owner>/<repo>/environments/<env>/secrets --jq '.secrets[].name' \
+  && gh api --paginate repos/<owner>/<repo>/actions/variables --jq '.variables[].name' \
+  && gh api --paginate repos/<owner>/<repo>/environments/<env>/variables --jq '.variables[].name' \
+  && gh api --paginate repos/<owner>/<repo>/actions/organization-secrets --jq '.secrets[].name' \
+  && gh api --paginate repos/<owner>/<repo>/actions/organization-variables --jq '.variables[].name'; } ) \
+  && echo "names readable: true" || echo "names readable: false"
+for NAME in POSTHOG_KEY WIF_PROVIDER WIF_SA; do
+  grep -qx "$NAME" <<<"$NAMES" && echo "$NAME set: true" || echo "$NAME set: false"
+done
+```
 
 A secret's value is never written in the issue or passed through
 `--update-env-vars`. It's added as a new Secret Manager version read from a
