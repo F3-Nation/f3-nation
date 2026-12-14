@@ -12,7 +12,6 @@ import {
   assertDumpMatchesManifest,
   assertMigration,
   assertTarListing,
-  checkRestoreScript,
   createLoadDb,
   applyArgs,
   BUILD_ARGS,
@@ -420,9 +419,11 @@ const TAR_LISTING = [
 const URL_LOCAL = "postgresql://f3local:f3local@localhost:5433/f3nation";
 const SCRIPT_LINES = [
   "\\restrict k",
+  "ALTER TABLE public.orgs DISABLE TRIGGER ALL;",
   "COPY public.orgs (id, name) FROM stdin;",
   "1\tF3",
   "\\.",
+  "ALTER TABLE public.orgs ENABLE TRIGGER ALL;",
   "\\unrestrict k",
 ];
 const ok = { code: 0, stdout: "", stderr: "" };
@@ -577,14 +578,6 @@ describe("runLoad", () => {
     expect(deps.docker).toHaveBeenCalledWith(restores[0], "/tmp/x/restore.sql");
   });
 
-  it("loads a download without comparing it to a pinned hash", async () => {
-    const { deps } = harness();
-    await expect(runLoad({ ...ARGS, yes: true }, deps)).resolves.toMatchObject({
-      tables: 2,
-    });
-    expect(deps).not.toHaveProperty("sha256File");
-  });
-
   it("refuses a restore script that fails the check, before psql runs", async () => {
     const { deps, restores } = harness();
     deps.readLines = () => [
@@ -593,7 +586,7 @@ describe("runLoad", () => {
       "\\unrestrict k",
     ];
     await expect(runLoad({ ...ARGS, yes: true }, deps)).rejects.toThrow(
-      /restore script has an unexpected line 2/,
+      /restore script has a statement on line 2\b/,
     );
     expect(restores).toEqual([]);
     expect(deps.rmTmp).toHaveBeenCalledWith("/tmp/x");
@@ -1013,129 +1006,6 @@ while [ $# -gt 0 ]; do [ "$1" = -f ] && cp "$2" "${dir}/psql.sql"; shift; done`,
         NATION_CHECK_SQL,
         "",
       ].join("\n"),
-    );
-  });
-});
-
-describe("checkRestoreScript", () => {
-  // The shape pg_restore 18 writes for `--data-only --disable-triggers`.
-  const realShape = (body: string[] = []) => [
-    "--",
-    "-- PostgreSQL database dump",
-    "--",
-    "",
-    "\\restrict AbC123",
-    "",
-    "-- Dumped from database version 18.7",
-    "SET statement_timeout = 0;",
-    "SET client_encoding = 'UTF8';",
-    "SET standard_conforming_strings = on;",
-    "SELECT pg_catalog.set_config('search_path', '', false);",
-    "SET check_function_bodies = false;",
-    "SET xmloption = content;",
-    "SET client_min_messages = warning;",
-    "SET row_security = off;",
-    "SET SESSION AUTHORIZATION DEFAULT;",
-    "",
-    "--",
-    "-- Data for Name: orgs; Type: TABLE DATA; Schema: public; Owner: -",
-    "--",
-    "",
-    "ALTER TABLE public.orgs DISABLE TRIGGER ALL;",
-    "",
-    "COPY public.orgs (id, name) FROM stdin;",
-    "1\tF3 Nation",
-    "2\t\\N",
-    "\\.",
-    "",
-    "ALTER TABLE public.orgs ENABLE TRIGGER ALL;",
-    ...body,
-    "",
-    "-- PostgreSQL database dump complete",
-    "",
-    "\\unrestrict AbC123",
-    "",
-  ];
-
-  it("accepts the script pg_restore writes for the manifest's tables", async () => {
-    await expect(
-      checkRestoreScript(realShape(), manifest()),
-    ).resolves.toBeUndefined();
-  });
-
-  it("reads quoted identifiers and lines from an async source", async () => {
-    const m = manifest({
-      tables: { "public.order": { rows: 1, columns: ["id", "Name"] } },
-    });
-    async function* lines() {
-      await Promise.resolve();
-      yield "\\restrict k";
-      yield 'ALTER TABLE ONLY public."order" DISABLE TRIGGER ALL;';
-      yield 'COPY public."order" (id, "Name") FROM stdin;';
-      yield "1\tx";
-      yield "\\.";
-      yield "\\unrestrict k";
-    }
-    await expect(checkRestoreScript(lines(), m)).resolves.toBeUndefined();
-  });
-
-  const injected: [string, string[]][] = [
-    ["SQL after a block of rows", ["DROP TABLE public.users;"]],
-    ["a COPY from a program", ["COPY public.orgs (id) FROM PROGRAM 'id';"]],
-    [
-      "a COPY into another table",
-      ["COPY public.roles (id) FROM stdin;", "\\."],
-    ],
-    [
-      "a COPY of an unlisted column",
-      ["COPY public.orgs (id, x) FROM stdin;", "\\."],
-    ],
-    [
-      "a second statement on a SET line",
-      ["SET row_security = off; DROP TABLE x;"],
-    ],
-    [
-      "a SET of an unlisted parameter",
-      ["SET session_replication_role = replica;"],
-    ],
-    ["a DO block", ["DO $$ BEGIN PERFORM 1; END $$;"]],
-    ["a psql command", ["\\! touch /tmp/pwned"]],
-    [
-      "a trigger change on another table",
-      ["ALTER TABLE public.roles DISABLE TRIGGER ALL;"],
-    ],
-  ];
-  it.each(injected)("refuses %s, naming only its line", async (_, body) => {
-    const err = await checkRestoreScript(realShape(body), manifest()).catch(
-      (e: unknown) => e,
-    );
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toMatch(
-      /^The snapshot's restore script has an unexpected line 30\b/,
-    );
-    expect((err as Error).message).not.toContain(body[0]);
-  });
-
-  it("refuses a script that ends inside a block of rows", async () => {
-    await expect(
-      checkRestoreScript(
-        ["\\restrict k", "COPY public.orgs (id) FROM stdin;", "1"],
-        manifest(),
-      ),
-    ).rejects.toThrow(/ends inside the rows for public\.orgs/);
-  });
-
-  it.each([
-    ["no restrict line", ["SET row_security = off;"]],
-    ["no matching unrestrict line", ["\\restrict k", "\\unrestrict other"]],
-    ["a second restrict line", ["\\restrict k", "\\restrict k"]],
-    [
-      "lines after unrestrict",
-      ["\\restrict k", "\\unrestrict k", "SET row_security = off;"],
-    ],
-  ])("refuses a script with %s", async (_, lines) => {
-    await expect(checkRestoreScript(lines, manifest())).rejects.toThrow(
-      /restore script/,
     );
   });
 });

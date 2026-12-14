@@ -10,8 +10,8 @@
  * a schema mismatch, a restore script that fails its check or a failing
  * restore all leave the database as it was.
  *
- * The published tar is not pinned: anyone who can publish can replace it, so
- * the loader treats it as untrusted and checks everything it unpacks.
+ * Anyone who can publish can replace the published tar, so the loader treats
+ * it as untrusted and checks everything it unpacks.
  */
 import { sql } from "drizzle-orm/sql";
 import pgConnectionString from "pg-connection-string";
@@ -24,6 +24,7 @@ import { LOCAL_PG_CONTAINER } from "./local-docker";
 import { LOCAL_SEED_REGION_NAMES } from "./local-seed-lib/data";
 import { resetAllSequences } from "./local-seed-lib/sequences";
 import { DISPOSABLE_MARKER, DISPOSABLE_REMEDY } from "./migrate-guards";
+import { checkRestoreScript } from "./restore-script-check";
 
 export const SNAPSHOT_URL =
   "https://storage.googleapis.com/f3-public-images/dev-snapshots/f3-dev-snapshot.tar";
@@ -213,113 +214,6 @@ export function assertDumpMatchesManifest(
 }
 
 /**
- * The restore script is built from the dump, which is untrusted, and psql
- * runs it as a superuser. It is checked line by line against the shapes
- * `pg_restore --data-only --disable-triggers` writes, so a crafted dump can
- * only ever supply rows for the manifest's own tables and columns.
- */
-export async function checkRestoreScript(
-  lines: Iterable<string> | AsyncIterable<string>,
-  manifest: SnapshotManifest,
-): Promise<void> {
-  const refuse = (why: string) =>
-    new Error(`The snapshot's restore script ${why}; not loading it.`);
-  // psql refuses every backslash command between \restrict and \unrestrict
-  // with the same key, which the dump can't know.
-  let key: string | null = null;
-  let unrestricted = false;
-  let copying: string | null = null;
-  let n = 0;
-  for await (const line of lines) {
-    n++;
-    if (copying) {
-      if (line === "\\.") copying = null;
-      continue;
-    }
-    if (line === "" || /^--(?: .*)?$/.test(line)) continue;
-    const restrict = /^\\restrict ([A-Za-z0-9]+)$/.exec(line);
-    if (restrict && key === null) {
-      key = restrict[1] ?? null;
-      continue;
-    }
-    if (key !== null && !unrestricted && line === `\\unrestrict ${key}`) {
-      unrestricted = true;
-      continue;
-    }
-    if (key === null) throw refuse("does not start with \\restrict");
-    if (unrestricted) throw refuse(`has an unexpected line ${n}`);
-    if (isAllowedSetting(line)) continue;
-    const triggers = TRIGGERS_LINE.exec(line);
-    if (triggers && tableOf(triggers[1], manifest)) continue;
-    const copy = COPY_LINE.exec(line);
-    const table = copy && tableOf(copy[1], manifest);
-    if (copy && table && columnsFit(copy[2] ?? "", manifest.tables[table])) {
-      copying = table;
-      continue;
-    }
-    throw refuse(`has an unexpected line ${n}`);
-  }
-  if (copying) throw refuse(`ends inside the rows for ${copying}`);
-  if (key === null) throw refuse("does not start with \\restrict");
-  if (!unrestricted) throw refuse("has no matching \\unrestrict line");
-}
-
-/** Session settings pg_restore writes at the top of a data-only script. */
-const RESTORE_SETTINGS = new Set([
-  "check_function_bodies",
-  "client_encoding",
-  "client_min_messages",
-  "default_table_access_method",
-  "default_tablespace",
-  "idle_in_transaction_session_timeout",
-  "lock_timeout",
-  "row_security",
-  "standard_conforming_strings",
-  "statement_timeout",
-  "transaction_timeout",
-  "xmloption",
-]);
-
-function isAllowedSetting(line: string): boolean {
-  if (
-    line === "SET SESSION AUTHORIZATION DEFAULT;" ||
-    line === "SELECT pg_catalog.set_config('search_path', '', false);"
-  ) {
-    return true;
-  }
-  const set = /^SET ([a-z_]+) = ('[A-Za-z0-9_-]*'|[A-Za-z0-9_]+);$/.exec(line);
-  return set !== null && RESTORE_SETTINGS.has(set[1] ?? "");
-}
-
-const IDENT = String.raw`(?:[a-z_][a-z0-9_$]*|"(?:[^"]|"")+")`;
-const TRIGGERS_LINE = new RegExp(
-  String.raw`^ALTER TABLE (?:ONLY )?public\.(${IDENT}) (?:DISABLE|ENABLE) TRIGGER ALL;$`,
-);
-const COPY_LINE = new RegExp(
-  String.raw`^COPY public\.(${IDENT}) \((${IDENT}(?:, ${IDENT})*)\) FROM stdin;$`,
-);
-
-const unquote = (ident: string) =>
-  ident.startsWith('"') ? ident.slice(1, -1).replaceAll('""', '"') : ident;
-
-/** The manifest key for a table named in the script, if the manifest lists it. */
-function tableOf(
-  ident: string | undefined,
-  manifest: SnapshotManifest,
-): string | null {
-  const key = tableKey(unquote(ident ?? ""));
-  return key in manifest.tables ? key : null;
-}
-
-function columnsFit(
-  list: string,
-  table: { columns: string[] } | undefined,
-): boolean {
-  const names = list.match(new RegExp(IDENT, "g")) ?? [];
-  return names.every((c) => table?.columns.includes(unquote(c)) ?? false);
-}
-
-/**
  * Tables a migration dropped. A snapshot that lists one missing locally needs
  * replacing with a newer snapshot: migrating can't bring the table back.
  */
@@ -447,7 +341,8 @@ export const LIST_ARGS = [...EXEC_STDIN, CONTAINER, "pg_restore", "-l"];
  * TABLE DATA entries, the ones checked against the manifest, are restored:
  * that leaves out large objects, and SEQUENCE SET, whose setval survives a
  * rollback (the loader resets sequences after the commit instead). The script
- * reaches the database only through APPLY_SCRIPT, after checkRestoreScript.
+ * reaches the database only through APPLY_SCRIPT, after checkRestoreScript
+ * (restore-script-check.ts).
  * tooling/scripts/src/obfuscate-db.verify.ts replays these steps to check a
  * published file; change both together.
  */

@@ -7,7 +7,6 @@ import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createInterface as createLineReader } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
@@ -162,12 +161,19 @@ export async function readText(
   return readFile(file, "utf8");
 }
 
-/** The file's lines without their line endings, read as they are needed. */
-export function readLines(file: string): AsyncIterable<string> {
-  return createLineReader({
-    input: createReadStream(file, "utf8"),
-    crlfDelay: Number.POSITIVE_INFINITY,
-  });
+/**
+ * The file's lines, split only at "\n" as psql splits a script, read as
+ * they are needed. A "\r" stays in its line; a final line without "\n" is
+ * still yielded.
+ */
+export async function* readLines(file: string): AsyncIterable<string> {
+  let rest = "";
+  for await (const chunk of createReadStream(file, "utf8")) {
+    const parts = (rest + String(chunk)).split("\n");
+    rest = parts.pop() ?? "";
+    yield* parts;
+  }
+  if (rest !== "") yield rest;
 }
 
 export const rmTmp = (dir: string) => rm(dir, { recursive: true, force: true });

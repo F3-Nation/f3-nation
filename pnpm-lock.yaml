@@ -2581,6 +2581,9 @@ importers:
 
   tooling/scripts:
     devDependencies:
+      '@acme/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@acme/eslint-config':
         specifier: workspace:*
         version: link:../eslint

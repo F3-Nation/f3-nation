@@ -208,13 +208,13 @@ describe("files and prompt", () => {
     await expect(readText(path.join(dir, "a"))).rejects.toThrow();
   });
 
-  it("readLines yields each line without its line ending", async () => {
+  it("readLines splits only at \\n, as psql does", async () => {
     const dir = await mkTmp();
     const file = path.join(dir, "script.sql");
-    await writeFile(file, "one\r\n\ntwo\n");
+    await writeFile(file, "one\r\n\ntwo\rthree\nlast");
     const lines: string[] = [];
     for await (const line of readLines(file)) lines.push(line);
-    expect(lines).toEqual(["one", "", "two"]);
+    expect(lines).toEqual(["one\r", "", "two\rthree", "last"]);
     await rmTmp(dir);
   });
 
