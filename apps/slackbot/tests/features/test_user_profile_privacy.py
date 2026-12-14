@@ -68,7 +68,7 @@ def submit(monkeypatch):
     monkeypatch.setattr(user, "get_user", MagicMock(return_value=SimpleNamespace(user_id=42)))
     save = MagicMock(return_value={"user": {"id": 42}})
     monkeypatch.setattr(user, "save_profile", save)
-    upload = MagicMock(return_value=(["https://example.test/user-avatars/42.png"], [], ["SYNTHETIC_FILE"], []))
+    upload = MagicMock(return_value=(["https://example.test/user-avatars/42.png"], [], ["SYNTHETIC_FILE"], [], []))
     monkeypatch.setattr(user, "upload_files_to_storage", upload)
     send_error = MagicMock()
     monkeypatch.setattr(user, "send_error_response", send_error)
@@ -183,7 +183,7 @@ def test_user_form_clears_empty_optional_fields_and_sends_no_avatar(submit):
 
 
 def test_user_form_keeps_avatar_saves_profile_and_tells_user_when_photo_upload_fails(submit):
-    submit.upload.return_value = ([], [], [], [])
+    submit.upload.return_value = ([], [], [], [], [])
 
     result = submit.run(_full_form_values())
 
@@ -266,7 +266,7 @@ def test_user_form_logs_why_the_api_refused_without_input_values(submit, detail,
 
 
 def test_user_form_refused_save_never_uploads_the_photo_or_reports_it(submit):
-    submit.upload.return_value = ([], [], [], [])
+    submit.upload.return_value = ([], [], [], [], [])
     submit.save.side_effect = F3ApiError(
         400,
         '{"code":"BAD_REQUEST","status":400,"message":"Home region must be an active region with active ancestors"}',

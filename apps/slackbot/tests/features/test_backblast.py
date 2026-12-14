@@ -154,7 +154,7 @@ def test_backblast_does_not_write_or_post_with_unlinked_member(submission_body, 
     submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
         actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_TEST"}]}
     }
-    posting_context.upload_files.return_value = ([], [], [], [])
+    posting_context.upload_files.return_value = ([], [], [], [], [])
     posting_context.get_user.side_effect = UnlinkedSlackIdentityError()
     with pytest.raises(UnlinkedSlackIdentityError):
         handle_backblast_post(submission_body, posting_context.client, MagicMock(), {}, region_record)
@@ -1345,3 +1345,68 @@ def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting
     assert fields["qUserId"] == 1
     assert fields["coQUserIds"] == [2]
     assert sorted(fields["paxUserIds"]) == [1, 2, 3]
+
+
+def _dm_texts(posting_context) -> list[str]:
+    return [
+        call.kwargs["text"]
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs.get("channel") == "U_TEST"
+    ]
+
+
+def _attach_backblast_photo(submission_body, photo: dict) -> None:
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+        actions.BACKBLAST_FILE: {"type": "file_input", "files": [photo]}
+    }
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+@pytest.mark.parametrize(
+    ("failed_files", "expected"),
+    [
+        (
+            [{"id": "F1", "name": "workout <!channel>.jpg"}],
+            "Your backblast was saved, but this image couldn't be saved: workout &lt;!channel&gt;.jpg.",
+        ),
+        (
+            [{"id": "F1", "name": "one`photo.jpg"}, {"id": "F2", "title": "two.jpg"}],
+            "Your backblast was saved, but these images couldn't be saved: one'photo.jpg, two.jpg.",
+        ),
+        (
+            [{"id": "F9"}],
+            "Your backblast was saved, but this image couldn't be saved: F9.",
+        ),
+    ],
+)
+def test_failed_backblast_photo_is_still_saved_and_names_the_image(
+    submission_body, posting_context, region_record, send, failed_files, expected
+):
+    _attach_backblast_photo(submission_body, failed_files[0])
+    posting_context.upload_files.return_value = ([], [], [file["id"] for file in failed_files], [], failed_files)
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert "files" not in fields["meta"]
+    assert expected in _dm_texts(posting_context)
+    channels = [call.kwargs["channel"] for call in posting_context.client.chat_postMessage.call_args_list]
+    if send == "Send now":
+        assert "C_TEST" in channels
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_saved_backblast_photo_does_not_warn(submission_body, posting_context, region_record, send):
+    photo = {"id": "F_OK", "name": "workout.jpg", "filetype": "jpg", "mimetype": "image/jpeg"}
+    _attach_backblast_photo(submission_body, photo)
+    posting_context.upload_files.return_value = (
+        ["https://cdn.example/F_OK.jpg"],
+        [],
+        ["F_OK"],
+        ["https://cdn.example/F_OK_low.jpg"],
+        [],
+    )
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert fields["meta"]["files"] == ["https://cdn.example/F_OK.jpg"]
+    assert all("couldn't be saved" not in text for text in _dm_texts(posting_context))

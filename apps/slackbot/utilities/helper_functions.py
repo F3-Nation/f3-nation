@@ -1063,20 +1063,22 @@ def upload_files_to_storage(
     bucket_name: str,
     file_name: str = None,
     enforce_png: bool = False,
-) -> Tuple[List[str], List[Dict[str, Any]], List[str], List[str]]:
+) -> Tuple[List[str], List[Dict[str, Any]], List[str], List[str], List[Dict[str, Any]]]:
     """Copy Slack-hosted files into storage under ``bucket_name`` (a storage directory).
 
     Returns the stored files' public URLs, email attachments (``content`` and ``meta``),
-    the Slack file ids, and the public URLs of the low-resolution copies. A file that
-    fails is logged and left out of every list except the Slack file ids, which hold
-    every input file. Copies of it already stored are deleted only when ``file_name``
-    is unset; under a caller-chosen ``file_name`` they stay, because they replace an
-    object a saved URL may point to.
+    the Slack file ids, the public URLs of the low-resolution copies, and the input
+    files that could not be stored. A file that fails is logged and left out of the
+    URL and attachment lists. The Slack file ids hold every input file. Copies of a
+    failed file already stored are deleted only when ``file_name`` is unset; under a
+    caller-chosen ``file_name`` they stay, because they replace an object a saved URL
+    may point to.
     """
     file_list = []
     file_send_list = []
     file_ids = [file["id"] for file in files]
     low_res_file_list = []
+    failed_files: List[Dict[str, Any]] = []
     from PIL import Image
 
     for file in files or []:
@@ -1170,6 +1172,7 @@ def upload_files_to_storage(
             )
         except Exception as e:
             logger.error(f"Error uploading file: {e}")
+            failed_files.append(file)
             # A caller-chosen file_name replaces an object a saved URL may already point
             # to, so only per-upload names (Slack file IDs) are safe to delete.
             for name in stored_names if file_name is None else []:
@@ -1180,7 +1183,7 @@ def upload_files_to_storage(
                 except Exception as cleanup_error:
                     logger.error(f"Error deleting partially uploaded file {name}: {cleanup_error}")
 
-    return file_list, file_send_list, file_ids, low_res_file_list
+    return file_list, file_send_list, file_ids, low_res_file_list, failed_files
 
 
 def highest_resolution_thumb(file: Dict[str, Any]) -> str:

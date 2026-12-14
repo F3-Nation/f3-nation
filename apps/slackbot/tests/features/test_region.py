@@ -16,7 +16,7 @@ def test_region_edit_unlinked_admin_does_not_upload_or_save(monkeypatch):
     body = {"view": {"blocks": [], "state": {"values": {action: {action: value} for action, value in fields.items()}}}}
     db_manager = MagicMock()
     monkeypatch.setattr(region, "DbManager", db_manager)
-    upload = MagicMock(return_value=(["https://example.test/logo.png"], [], [], []))
+    upload = MagicMock(return_value=(["https://example.test/logo.png"], [], [], [], []))
     monkeypatch.setattr(region, "upload_files_to_storage", upload)
     monkeypatch.setattr(region, "get_user", MagicMock(side_effect=UnlinkedSlackIdentityError()))
     client = MagicMock()

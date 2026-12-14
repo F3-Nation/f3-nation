@@ -48,6 +48,7 @@ from utilities.database.special_queries import (
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
+    escape_mrkdwn,
     fix_from_llm_tags,
     get_location_display_name,
     get_pax,
@@ -976,6 +977,31 @@ def _save_or_report(
         return None
 
 
+def _backblast_image_label(file: dict) -> str:
+    """A file's name, safe to show in the error view.
+
+    The message fallback is mrkdwn, so a name like ``<!channel>`` would notify the
+    channel, and the error view shows the message inside a code span, which a
+    backtick would close.
+    """
+    raw = str(file.get("name") or file.get("title") or file["id"])
+    return escape_mrkdwn(raw.replace("`", "'"))
+
+
+def _failed_backblast_images_message(failed_files: list[dict]) -> str:
+    """What the user is told when a saved backblast is missing one or more photos."""
+    names = ", ".join(_backblast_image_label(file) for file in failed_files)
+    if len(failed_files) == 1:
+        return f"Your backblast was saved, but this image couldn't be saved: {names}."
+    return f"Your backblast was saved, but these images couldn't be saved: {names}."
+
+
+def _report_failed_backblast_images(body: dict, client: WebClient, failed_files: list[dict]) -> None:
+    """Tell the user which photos were not stored, once the backblast itself was saved."""
+    if failed_files:
+        send_error_response(body, client, _failed_backblast_images_message(failed_files))
+
+
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     create_or_edit = "create" if safe_get(body, "view", "callback_id") == actions.BACKBLAST_CALLBACK_ID else "edit"
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
@@ -1046,8 +1072,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     db_users: List[SlackUser] = [get_user(p, region_record, client, logger) for p in all_pax]
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
+    failed_files: list[dict] = []
     if files:
-        file_list, file_send_list, file_ids, low_rez_file_list = upload_files_to_storage(
+        file_list, file_send_list, file_ids, low_rez_file_list, failed_files = upload_files_to_storage(
             files=files,
             logger=logger,
             client=client,
@@ -1320,6 +1347,7 @@ COUNT: {count}
             text=f"Your backblast for *{title}* has been saved but not posted yet. "
             f"To post it later, use the /backblast command and select the event from your recent Qs.",
         )
+        _report_failed_backblast_images(body, client, failed_files)
         return
 
     def send_email() -> None:
@@ -1445,6 +1473,7 @@ COUNT: {count}
             channel=user_id,
             text="Your backblast has been saved to the database but a Slack channel has not been configured for your AO, so it cannot be posted to Slack. The Slack channel can be set by an admin in `/f3-nation-settings` -> Calendar Settings -> Manage AOs.",  # noqa: E501
         )
+    _report_failed_backblast_images(body, client, failed_files)
     event_instance_id = saved["eventInstanceId"]
 
     # A new event's id exists only once it's saved, and the Edit button needs it.

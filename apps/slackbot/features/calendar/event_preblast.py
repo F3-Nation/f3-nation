@@ -792,7 +792,7 @@ def _upload_preblast_image(
     """
     source_file_id = safe_get(file_obj, "id")
     try:
-        file_list, _, _, low_rez_file_list = upload_files_to_storage(
+        file_list, _, _, low_rez_file_list, _failed_files = upload_files_to_storage(
             files=[file_obj],
             client=client,
             logger=logger,

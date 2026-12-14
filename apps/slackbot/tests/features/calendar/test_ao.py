@@ -427,7 +427,7 @@ def test_edit_description_reaches_api_through_raw_submission(description, expect
         patch("features.calendar.ao._build_ao_service", return_value=service),
         patch(
             "features.calendar.ao.upload_files_to_storage",
-            return_value=(["https://example.com/logo.png"], None, None, None),
+            return_value=(["https://example.com/logo.png"], None, None, None, []),
         ),
         patch("features.calendar.ao.trigger_map_revalidation"),
         patch("features.calendar.ao.post_bot_log"),
@@ -492,7 +492,7 @@ def test_create_empty_description_preserves_create_payload(with_logo):
         patch("features.calendar.ao._build_ao_service", return_value=AoService(ApiAoRepository(client))),
         patch(
             "features.calendar.ao.upload_files_to_storage",
-            return_value=(["https://example.com/logo.png"], None, None, None),
+            return_value=(["https://example.com/logo.png"], None, None, None, []),
         ),
         patch("features.calendar.ao.trigger_map_revalidation"),
         patch("features.calendar.ao.post_bot_log"),
