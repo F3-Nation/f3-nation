@@ -1286,10 +1286,12 @@ async function verifySnapshotMode(
         : `missing or empty: ${emptyAttendance.join(", ")}`,
     );
 
-    // Must replay RESTORE_SCRIPT in packages/db/src/load-snapshot-lib.ts
-    // (change both together), into a seeded database: only the dump's TABLE
-    // DATA entries, as data-only SQL with triggers off behind a TRUNCATE …
-    // CASCADE of the manifest's tables, applied by psql in one transaction.
+    // Must replay BUILD_SCRIPT and APPLY_SCRIPT in
+    // packages/db/src/load-snapshot-lib.ts (change both together), into a
+    // seeded database: only the dump's TABLE DATA entries, as data-only SQL
+    // with triggers off behind a TRUNCATE … CASCADE of the manifest's tables,
+    // applied by psql in one transaction. The loader's checkRestoreScript is
+    // not replayed: this dump is the one the job just built.
     // With triggers off Postgres checks no FK, so check every one here.
     const loadUrl = dbUrl(SNAPSHOT_LOAD_DB);
     const dumpFile = path.join(extracted, "snapshot.dump");

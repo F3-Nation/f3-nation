@@ -10,6 +10,7 @@ import {
   fetchToFile,
   mkTmp,
   rmTmp,
+  readLines,
   readText,
   runProc,
 } from "./load-snapshot-io";
@@ -54,6 +55,35 @@ describe("runProc", () => {
       process.execPath,
       ["-e", "process.stdin.pipe(process.stdout)"],
       path.join(dir, "missing.dump"),
+    );
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/ENOENT/);
+    await rmTmp(dir);
+  });
+
+  it("writes stdout to a file when one is given, keeping stderr", async () => {
+    const dir = await mkTmp();
+    const input = path.join(dir, "in.txt");
+    const out = path.join(dir, "out.txt");
+    await writeFile(input, "a\nb\n");
+    const r = await runProc(
+      process.execPath,
+      ["-e", "process.stdin.pipe(process.stdout); console.error('note')"],
+      input,
+      out,
+    );
+    expect(r).toEqual({ code: 0, stdout: "", stderr: "note\n" });
+    expect(await readFile(out, "utf8")).toBe("a\nb\n");
+    await rmTmp(dir);
+  });
+
+  it("fails when stdout can't be written to its file", async () => {
+    const dir = await mkTmp();
+    const r = await runProc(
+      process.execPath,
+      ["-e", "console.log('x')"],
+      undefined,
+      path.join(dir, "missing", "out.txt"),
     );
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/ENOENT/);
@@ -176,6 +206,16 @@ describe("files and prompt", () => {
     expect(await readText(path.join(dir, "b"))).toBe("data");
     await rmTmp(dir);
     await expect(readText(path.join(dir, "a"))).rejects.toThrow();
+  });
+
+  it("readLines yields each line without its line ending", async () => {
+    const dir = await mkTmp();
+    const file = path.join(dir, "script.sql");
+    await writeFile(file, "one\r\n\ntwo\n");
+    const lines: string[] = [];
+    for await (const line of readLines(file)) lines.push(line);
+    expect(lines).toEqual(["one", "", "two"]);
+    await rmTmp(dir);
   });
 
   it("readText refuses a file over the cap", async () => {

@@ -343,27 +343,9 @@ production operations:
    ([Rebuild the image](#rebuild-the-image-after-a-prod-migration)).
 2. Execute the job with `--args=--snapshot-only` and confirm the execution's
    logs contain `DEV SNAPSHOT: OK`.
-3. Attach the tar's `manifest.json` and the job log's leak-scan output to the
-   tracking issue for the data-privacy reviewer's sign-off.
-4. Update the pin from the object that job wrote. Its log line
-   `uploaded gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar` includes
-   the generation. Download that generation and hash those bytes. A
-   `--snapshot-out` tar is a separate local archive: the option does not
-   upload it, and its export time makes the digest differ, so it is not the
-   pin.
 
-   ```bash
-   gcloud storage cp \
-     "gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar#GENERATION" \
-     /tmp/f3-dev-snapshot.tar
-   shasum -a 256 /tmp/f3-dev-snapshot.tar
-   ```
-
-   Replace the single line in `packages/db/src/f3-dev-snapshot.sha256` with
-   that sha256, then open a PR. `pnpm db:load:snapshot` refuses a download
-   whose hash does not match that file, so a publish without this step
-   breaks every local load. Record the generation in the PR. Do not change
-   bucket IAM there.
+`pnpm db:load:snapshot` and `preview-snapshot` previews load the new tar from
+the moment the job uploads it.
 
 The scoped-access check (a write outside `dev-snapshots/` is refused) was
 done once when the grant was first applied, and is recorded on the pull
@@ -371,10 +353,10 @@ request that added it.
 
 **Publishing is public.** The job writes straight to a world-readable
 bucket, and the URL is in this public repo, so the tar is downloadable from
-the moment step 2 finishes; sign-off happens after that, and not announcing
-the link is the only thing holding it back. If the leak scan was wrong, delete
-the object right away (`gcloud storage rm`, as a bucket admin) and fix the
-cause before publishing again. If the bucket has object versioning on,
+the moment step 2 finishes. The leak scan, which runs before the upload, is
+the only privacy check. If it was wrong, delete the object right away
+(`gcloud storage rm`, as a bucket admin) and fix the cause before publishing
+again. If the bucket has object versioning on,
 earlier generations stay readable by generation number until they are
 deleted.
 
@@ -389,8 +371,11 @@ to that URL, which developers then restore into their local databases:
 members of `STAGING_REFRESH_RUNNERS` (the IAM members passed to
 `setup.sh`, see [How to refresh staging](#how-to-refresh-staging); job overrides can set the command's
 environment and arguments), whoever can push the job's image, and anyone
-with token-creator rights on the service account. The tar carries no
-signature beyond its manifest, so keep those groups small.
+with token-creator rights on the service account. Keep those groups small.
+The tar carries no signature, so the loader treats it as untrusted: it
+checks the restore script built from the dump line by line and refuses
+anything but rows for the manifest's own tables and columns, so a crafted
+tar can fill a local database with bad rows but can't run other SQL.
 
 Outside Cloud Run the snapshot is never uploaded. Pass an absolute
 `--snapshot-out <file>` to write it locally instead:
@@ -399,8 +384,8 @@ Outside Cloud Run the snapshot is never uploaded. Pass an absolute
 pnpm -F @acme/scripts staging-refresh -- --snapshot-only --snapshot-out /tmp/f3-dev-snapshot.tar
 ```
 
-That file is not uploaded. Do not hash it into
-`packages/db/src/f3-dev-snapshot.sha256`.
+That file is not uploaded. Load it with
+`pnpm db:load:snapshot --file /tmp/f3-dev-snapshot.tar`.
 
 `--snapshot-only` refuses `--yes`, `--dry-run`, `--reuse-existing-stash`,
 `--skip-slackbot-restart` and `--allow-staging-db`, and a refresh refuses
