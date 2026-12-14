@@ -13,17 +13,17 @@
 
 **Homepage has no Staging.** Merging the release PR published the Homepage straight to **production** (apps.f3nation.com).
 
-Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step.
+Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step except the Staging refresh re-grant.
 
 ## Who's who
 
 | Role            | What they do                                                                                                                                                                                                                                                                                                                                                                                                           | Person                     |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Release lead    | Runs every step in this plan: settings, deploy approvals, the migration and its checks, testing, and the go/no-go call                                                                                                                                                                                                                                                                                                 | @taterhead247 (Tackle)     |
-| Deploy approver | Only for a deploy run the Release lead started or re-ran: GitHub doesn't let anyone approve a deployment they triggered. Any one person listed for that app                                                                                                                                                                                                                                                            | {{EACH_APP_AND_APPROVERS}} |
+| Release lead    | Runs every step in this plan except the refresh re-grant: settings, deploy approvals, the migration and its checks, testing, and the go/no-go call                                                                                                                                                                                                                                                                     | @taterhead247 (Tackle)     |
+| Deploy approver | Only for a deploy run the Release lead started or re-ran, in an environment that blocks approving your own deployment. Any one person listed for that app                                                                                                                                                                                                                                                              | {{EACH_APP_AND_APPROVERS}} |
 | Refresh admin   | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)        |
 
-<!-- Deploy approver (Production only): one line per released app, from its <app>-production environment, leaving out the Release lead. -->
+<!-- Deploy approver: Production only; delete the row in a Staging plan. One line per released app whose <app>-production environment has prevent_self_review on, listing its reviewers other than the Release lead. -->
 <!-- Keep the Refresh admin row only when the plan has the re-grant item. -->
 
 **Slack channel:** `#monorepo`. Announce the start there.
@@ -44,7 +44,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   {{ACCESS_CHECK_BLOCK}}
   ```
 
-  - **Stop if:** any line prints `false`. Don't work around it: hand the release to someone who has that access, and say so in `#monorepo`.
+  - **Stop if:** any line prints anything but `true`, or a line is missing. Don't work around it: hand the release to someone who has that access, and say so in `#monorepo`.
 
 <!-- OPTIONAL (only if the plan has a database step): -->
 
@@ -78,12 +78,15 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 - [ ] **Check {{APP}}'s Production stack.** Its deploy applies `{{STACK_DIR}}`, so that stack must already hold the live service, and nothing else may be waiting in it. Owner: Release lead
 
   ```bash
-  gcloud storage cat gs://f3-tofu-state/{{STACK_DIR}}/default.tfstate 2>/dev/null | jq -e '(.resources // []) | length > 0' >/dev/null && echo "{{APP}} stack has state: true" || echo "{{APP}} stack has state: false"
-  OPEN=$(gh issue list -R F3-Nation/f3-nation --state open --author app/github-actions --search '"Infrastructure drift: live state differs from infra/" in:title' --json number --jq '.[0].number // empty')
-  REPORT=$(test -z "$OPEN" || gh issue view "$OPEN" -R F3-Nation/f3-nation --json body,comments --jq '[.body] + [.comments[] | select(.author.login == "github-actions") | .body] | last') && ! grep -q '`{{STACK_KEY}}`' <<<"$REPORT" && echo "{{APP}} stack has no drift: true" || echo "{{APP}} stack has no drift: false"
+  gcloud storage cat gs://f3-tofu-state/{{STACK_STATE_PREFIX}}/default.tfstate | jq -e '(.resources // []) | length > 0' >/dev/null && echo "{{APP}} stack has state: true" || echo "{{APP}} stack has state: false"
+  OPEN=$(gh api --paginate 'repos/F3-Nation/f3-nation/issues?state=open&per_page=100' \
+      | jq -rs '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "Infrastructure drift: live state differs from infra/")] | first | .number // empty') \
+    && REPORT=$(test -z "$OPEN" || gh issue view "$OPEN" -R F3-Nation/f3-nation --json body,comments --jq '[.body] + [.comments[] | select(.author.login == "github-actions") | .body] | last') \
+    && ! grep -q '`{{STACK_KEY}}`' <<<"$REPORT" && ! grep -q 'ended with' <<<"$REPORT" \
+    && echo "{{APP}} stack has no drift: true" || echo "{{APP}} stack has no drift: false"
   ```
 
-  - **Stop if:** either line prints `false`. With no state, the deploy would try to create the service from scratch and fail; with drift, it would also apply whatever is drifting. Settle it in `#monorepo` before approving the deploy.
+  - **Stop if:** either line prints `false`. With no state, the deploy would try to create the service from scratch and fail; with drift, or a drift run that failed, it would also apply whatever is drifting. Settle it in `#monorepo` before approving the deploy.
 
 <!-- OPTIONAL (Production only, when a released deploy workflow reads repository or environment secrets or variables): -->
 
@@ -239,11 +242,10 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   ```bash
   mkdir -p .personal && chmod 700 .personal
-  {{BACKUP_COPY_COMMAND}}
-  {{BACKUP_FILE_CHECK}}
+  {{BACKUP_BLOCK}}
   ```
 
-  - **Stop if:** the export fails or the check prints `false`.
+  - **Stop if:** the block prints `false`. It writes and checks the file in one chain, so a re-run never passes on an older file.
 
 - [ ] **Run the migration.** It reads the database login from Secret Manager, checks the checkout's migrations are main's and agree with the database, lists the pending migrations, and asks you to type the database name. Owner: Release lead
 
@@ -264,7 +266,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   {{QUIET_WINDOW_BLOCK}}
   ```
 
-  - **Stop if:** any `reopened` line prints `false`: set that service's ingress back by hand right away (`gcloud run services update <service> --project <project> --region us-central1 --ingress all`), then stop.
+  - **Stop if:** any `reopened` line prints `false`, or the block ended without one `reopened` line per service (the terminal closed, or the laptop slept). Set each such service back by hand right away to the value its `ingress was:` line printed (`gcloud run services update <service> --project <project> --region us-central1 --ingress <that value>`), then stop.
 
 - [ ] **Check the migration.** Owner: Release lead
 

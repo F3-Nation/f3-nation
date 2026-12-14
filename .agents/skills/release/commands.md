@@ -49,7 +49,7 @@ stops the release before anything changes:
 <project>` for a project without Cloud Run.
 - For a Production plan, the Release lead is a required reviewer of each
   released app's `<app>-production` environment:
-  `gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null'`.
+  `test "$(gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null')" = true && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
 - With a migration, the migration login's secret is readable
   (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
 - With a stacks-deployed app in a Production plan, its state bucket is
@@ -57,7 +57,7 @@ stops the release before anything changes:
 
 The read-only `psql` login is checked in the next item, once the proxy is up.
 When the skill drafts the plan interactively, it runs this block for the
-person asking and stops there if any line prints `false`.
+person asking and stops there unless every line prints `true`.
 
 ## Checks print true or false
 
@@ -105,9 +105,12 @@ step's **Expected** and **Stop if** lines name the output.
   column as text (`status::text = 'archived'`): before the migration adds a
   value, comparing the column with it as an enum errors instead of printing
   `f`.
-- Each block starts with `SET default_transaction_read_only = on;` unless
-  it's the migration itself, and its first check is
-  `SELECT current_database() = '<database>' AS right_database;`.
+- Each heredoc block starts with `SET default_transaction_read_only = on;`
+  unless it's the migration itself, and its first check is
+  `SELECT current_database() = '<database>' AS right_database;`. A one-line
+  `psql -c` (a backup, the quiet window's lock check) skips both: it runs
+  through the same read-only service entry, which already names the
+  database.
 - Combine a step's checks into one row: each detail as its own column and an
   `all_ok` column that is true only when every detail is as expected. A
   comment above the query names what to expect.
@@ -121,13 +124,23 @@ step's **Expected** and **Stop if** lines name the output.
   rows written since the plan started are in it. It writes exactly the rows
   the migration changes with `\copy` from the repository root, to
   `.personal/<database>-<migration>-<table>.csv` (`.personal/` is
-  gitignored), then a shell check that the file starts with the table's
-  header and a `chmod 600`:
+  gitignored), and in the same chain checks the header, compares the file's
+  row count with a count of the same rows, and runs `chmod 600`:
 
   ```bash
-  psql "service=prod" -X -v ON_ERROR_STOP=1 -c "\copy (SELECT * FROM public.example WHERE …) TO '.personal/f3_prod-0042_example-example.csv' WITH (FORMAT csv, HEADER)"
-  head -n 1 .personal/f3_prod-0042_example-example.csv | grep -q '^id,' && chmod 600 .personal/f3_prod-0042_example-example.csv && echo "backup written: true" || echo "backup written: false"
+  F=.personal/f3_prod-0042_example-example.csv
+  N=$(psql "service=prod" -X -Atc "SELECT count(*) FROM public.example WHERE …") \
+    && psql "service=prod" -X -v ON_ERROR_STOP=1 -c "\copy (SELECT * FROM public.example WHERE …) TO '$F' WITH (FORMAT csv, HEADER)" \
+    && head -n 1 "$F" | grep -q '^id,' && test "$(($(wc -l <"$F") - 1))" = "$N" && chmod 600 "$F" \
+    && echo "backup written ($N rows): true" || echo "backup written: false"
   ```
+
+  A row with a newline in a text column makes `wc -l` count more lines than
+  rows; when the table has such columns, count with `psql`'s own
+  `\copy … TO STDOUT` piped to `wc -l` against the same query instead. The
+  backup can hold personal data: the plan's "Later" step deletes the file
+  once the release is settled (Production: after the Go comment's 7 days
+  pass without a rollback), with a check that it's gone.
 
 ### Migrating under live traffic
 
@@ -146,10 +159,11 @@ subshell, so the trap fires as soon as the block ends:
   RESTORE=""
   for P in $PAIRS; do
     ING=$(gcloud run services describe "${P%%:*}" --project "${P##*:}" --region us-central1 \
-      --format='value(metadata.annotations."run.googleapis.com/ingress")') || exit 1
-    RESTORE="$RESTORE $P:${ING:-all}"
+      --format='value(metadata.annotations."run.googleapis.com/ingress")') && [ -n "$ING" ] || exit 1
+    echo "${P%%:*} ingress was: $ING"
+    RESTORE="$RESTORE $P:$ING"
   done
-  trap 'for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null 2>&1 && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
+  trap 'for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
   for P in $PAIRS; do
     gcloud run services update "${P%%:*}" --project "${P##*:}" --region us-central1 --ingress internal --quiet >/dev/null || exit 1
   done
@@ -160,19 +174,34 @@ subshell, so the trap fires as soon as the block ends:
 )
 ```
 
-List the services from what writes to the tables (API routes, the Slack
-bot, scheduled jobs), and say in the item what users see while it runs. A
+The example is Production's. In a plan, `PAIRS` holds the plan's own
+environment's services and projects, the lock check uses
+`service={{PG_SERVICE}}`, and the last line is the plan's migrate command
+(`pnpm db:migrate:staging` or `pnpm db:migrate:prod`). List the services
+from what writes to the tables (API routes, the Slack bot), and say in the
+item what users see while it runs. Internal-only ingress stops only HTTP
+traffic: a Cloud Run job or Cloud Scheduler call that writes to the tables
+keeps running, so name any such writer in the item and pause it the same
+way, or wait for a window when it doesn't run. A
 stack-deployed service's ingress is put back by the trap, so the drift run
 sees no change.
 
 ### Long-running scripts
 
 A release step that runs a script over production data (a repair, a
-backfill) gets a timed dry run on Staging while the plan is drafted. The step
-says how long it took as **Expected:** `~N min`, runs the script under
-`timeout` at three times that, and its **Stop if** names the timeout. When
-Staging's data is too small to time it, say so and give the row count it
-will touch instead.
+backfill) says how long it should take, and what to do when it doesn't
+finish:
+
+- **Timing it.** Interactive runs only: time the script on Staging with its
+  own dry-run or read-only mode. When it has none, don't run it; give a
+  read-only `SELECT count(*)` of the rows it will touch, and say it wasn't
+  timed. Unattended runs say it wasn't timed.
+- **The step** gives the time as **Expected:** `~N min` and runs the script
+  under `timeout` at three times that (`gtimeout` on macOS, from
+  `brew install coreutils`). Its **Stop if** names the timeout.
+- **After a timeout,** the step says what the script leaves behind: whether
+  it commits as it goes or in one transaction, whether running it again
+  picks up where it stopped, and the check that shows how far it got.
 
 ### The migration login's default privileges
 
@@ -247,7 +276,9 @@ between.
 Each released app's deploy workflow (`.github/workflows/deploy-<app>.yml` at
 the release commit, and any reusable workflow it calls) names the GitHub
 secrets and variables it reads as `secrets.NAME` and `vars.NAME`,
-leaving out `GITHUB_TOKEN`, which GitHub gives every run, a name read with
+leaving out `GITHUB_TOKEN`, which GitHub gives every run, the names a
+reusable workflow declares under `on.workflow_call.secrets` (check the
+caller's `secrets.NAME` that feeds each one instead), a name read with
 a fallback (`${{ vars.NAME || 'false' }}`), and a name only a step the app
 doesn't run reads (`TOFU_APPLY_SA` is read only when the workflow passes
 `infra_stack`). Step 0 checks that each one exists, by name, in the
