@@ -26,6 +26,7 @@ import {
   truncateSql,
   validateSourceUrl,
 } from "./load-snapshot-lib";
+import { SNAPSHOT_TABLES } from "./snapshot-tables";
 import { DISPOSABLE_MARKER } from "./migrate-guards";
 
 vi.mock("./lib/logging", () => ({ logInfo: vi.fn(), logWarn: vi.fn() }));
@@ -181,7 +182,7 @@ describe("parseManifest", () => {
       "an injected column",
       JSON.stringify({
         ...manifest(),
-        tables: { "public.x": { rows: 1, columns: ["id; --"] } },
+        tables: { "public.orgs": { rows: 1, columns: ["id; --"] } },
       }),
       /malformed/,
     ],
@@ -189,12 +190,37 @@ describe("parseManifest", () => {
       "a table with no columns",
       JSON.stringify({
         ...manifest(),
-        tables: { "public.x": { rows: 1, columns: [] } },
+        tables: { "public.orgs": { rows: 1, columns: [] } },
       }),
       /malformed/,
     ],
+    [
+      "a public table the snapshot never holds",
+      JSON.stringify({
+        ...manifest(),
+        tables: {
+          "public.orgs": { rows: 1, columns: ["id"] },
+          "public.api_keys": { rows: 1, columns: ["id"] },
+        },
+      }),
+      /"public\.api_keys" is not a snapshot table/,
+    ],
   ])("rejects %s", (_, raw, message) => {
     expect(() => parseManifest(raw)).toThrow(message);
+  });
+
+  it("accepts every snapshot table, and a table a migration retired", () => {
+    const tables = Object.fromEntries(
+      [...SNAPSHOT_TABLES, "public.attendance_types"].map((t) => [
+        t,
+        { rows: 1, columns: ["id"] },
+      ]),
+    );
+    expect(
+      Object.keys(
+        parseManifest(JSON.stringify({ ...manifest(), tables })).tables,
+      ),
+    ).toHaveLength(SNAPSHOT_TABLES.length + 1);
   });
 
   it("rejects a manifest with too many tables", () => {

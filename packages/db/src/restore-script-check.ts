@@ -4,11 +4,13 @@
  * untrusted, so every line must have one of the shapes
  * `pg_restore --data-only --disable-triggers` writes, and the rows may only
  * go to the manifest's own tables and columns. CI's obfuscate-db verify
- * (tooling/scripts) runs the same check on a snapshot the pipeline builds, so
- * a Postgres upgrade that changes what pg_restore writes fails CI instead of
- * every load.
+ * (tooling/scripts) runs the same check on a snapshot it builds with its own
+ * pg_restore, so a pg_restore change that CI's client picks up fails CI
+ * instead of every load. Upgrade that client and the Postgres image the
+ * loader runs in together.
  *
- * Feed it lines split only at "\n", as psql splits them (see `splitLines`).
+ * Feed it lines split only at "\n", as psql splits them (see `readLines` in
+ * load-snapshot-io.ts).
  */
 
 /** The part of a snapshot manifest the check reads. */

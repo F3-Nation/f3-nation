@@ -25,6 +25,7 @@ import { LOCAL_SEED_REGION_NAMES } from "./local-seed-lib/data";
 import { resetAllSequences } from "./local-seed-lib/sequences";
 import { DISPOSABLE_MARKER, DISPOSABLE_REMEDY } from "./migrate-guards";
 import { checkRestoreScript } from "./restore-script-check";
+import { SNAPSHOT_TABLES } from "./snapshot-tables";
 
 export const SNAPSHOT_URL =
   "https://storage.googleapis.com/f3-public-images/dev-snapshots/f3-dev-snapshot.tar";
@@ -160,6 +161,11 @@ export function parseManifest(raw: string): SnapshotManifest {
   for (const name of names) {
     if (!TABLE_KEY.test(name)) {
       throw manifestError(`"${name}" is not a public table name`);
+    }
+    // The loader truncates every table the manifest lists, so only the
+    // tables a snapshot holds may be named.
+    if (!SNAPSHOT_TABLES.includes(name) && !RETIRED_TABLES.has(name)) {
+      throw manifestError(`"${name}" is not a snapshot table`);
     }
     const table = TableSchema.safeParse(tables[name]);
     if (!table.success) {
