@@ -25,7 +25,10 @@
 -- IF NOT EXISTS. The last block verifies, and never alters, that every key
 -- audit history depends on is present with the right constraint type and
 -- columns, and that both lookup indexes are valid, so the migration can never
--- be recorded as applied against a schema that lacks one.
+-- be recorded as applied against a schema that lacks one. The repairs lock the
+-- Codex tables, so the lock wait is bounded: on a timeout the migration rolls
+-- back and can be rerun once the blocking transaction ends.
+SET LOCAL lock_timeout = '3s';--> statement-breakpoint
 DO $$
 DECLARE
 	tbl text;
@@ -116,6 +119,7 @@ DECLARE
 	existing text;
 	existing_is_constraint boolean;
 	existing_deferrable boolean;
+	existing_adoptable boolean;
 	other_keys text;
 	columns text;
 	bad bigint;
@@ -187,6 +191,8 @@ BEGIN
 			FROM pg_constraint c
 			WHERE c.conrelid = (SELECT oid FROM pg_class WHERE relnamespace = 'codex'::regnamespace AND relname = spec.tbl)
 			  AND c.contype IN ('p', 'u') AND c.condeferrable AND c.conname <> spec.conname
+			  -- The redundant pair constraint on entry_tags is dropped below.
+			  AND NOT (spec.tbl = 'entry_tags' AND c.conname = 'unique_entry_tag')
 			  AND (
 				SELECT array_agg(a.attname::text ORDER BY a.attname::text)
 				FROM unnest(c.conkey) AS k(attnum)
@@ -214,7 +220,12 @@ BEGIN
 				SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype = 'u'
 			), (
 				SELECT c.condeferrable FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype = 'u' LIMIT 1
-			), oc.cols INTO existing, existing_is_constraint, existing_deferrable, existing_cols
+			), oc.cols, NOT EXISTS (
+				SELECT 1 FROM generate_series(0, i.indnkeyatts - 1) AS g(n)
+				JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[g.n]
+				JOIN pg_opclass o ON o.oid = i.indclass[g.n]
+				WHERE i.indoption[g.n] <> 0 OR i.indcollation[g.n] <> a.attcollation OR NOT o.opcdefault
+			) INTO existing, existing_is_constraint, existing_deferrable, existing_cols, existing_adoptable
 			FROM pg_index i
 			JOIN pg_class ic ON ic.oid = i.indexrelid
 			CROSS JOIN LATERAL (
@@ -234,14 +245,16 @@ BEGIN
 				-- does a DEFERRABLE key, but the verification below needs the
 				-- declared order and a NOT DEFERRABLE key, so a rename cannot fix
 				-- either: install the declared key first, then drop the old one.
-				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0046 expects constraint % on (%). As the schema owner run: % and rerun.',
+				-- The same goes for an index with non-default ordering, operator
+				-- class or collation, which USING INDEX refuses.
+				RAISE EXCEPTION 'codex.%: unique % % already covers (%) but migration 0046 expects constraint % on (%). As the schema owner run: % and rerun.%',
 					spec.tbl,
 					CASE WHEN existing_is_constraint THEN 'constraint' ELSE 'index' END,
 					existing, array_to_string(existing_cols, ', '), spec.conname, array_to_string(spec.cols, ', '),
 					CASE
 						WHEN existing_cols = spec.cols AND existing_is_constraint AND NOT existing_deferrable
 							THEN format('ALTER TABLE codex.%I RENAME CONSTRAINT %I TO %I', spec.tbl, existing, spec.conname)
-						WHEN existing_cols = spec.cols AND NOT existing_is_constraint
+						WHEN existing_cols = spec.cols AND NOT existing_is_constraint AND existing_adoptable
 							THEN format('ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE USING INDEX %I', spec.tbl, spec.conname, existing)
 						ELSE format('BEGIN; ALTER TABLE codex.%I ADD CONSTRAINT %I UNIQUE (%s); %s; COMMIT',
 							spec.tbl, spec.conname,
@@ -250,6 +263,9 @@ BEGIN
 								THEN format('ALTER TABLE codex.%I DROP CONSTRAINT %I', spec.tbl, existing)
 								ELSE format('DROP INDEX codex.%I', existing)
 							END)
+					END,
+					CASE WHEN existing_adoptable THEN ''
+						ELSE ' The old index orders or compares differently, so check that nothing relies on that before dropping it.'
 					END;
 			END IF;
 		END IF;
@@ -322,6 +338,8 @@ BEGIN
 			  AND ic.relname = spec.idx AND tc.relname = spec.tbl
 			  AND ic.relam = (SELECT oid FROM pg_am WHERE amname = 'btree')
 			  AND i.indnatts = 1 AND i.indpred IS NULL AND i.indisvalid
+			  AND NOT i.indisunique AND i.indoption[0] = 0 AND i.indcollation[0] = a.attcollation
+			  AND (SELECT o.opcdefault FROM pg_opclass o WHERE o.oid = i.indclass[0])
 			  AND a.attname = spec.col
 		) THEN
 			CONTINUE;
@@ -330,7 +348,7 @@ BEGIN
 			SELECT 1 FROM pg_class c
 			WHERE c.relnamespace = 'codex'::regnamespace AND c.relname = spec.idx
 		) THEN
-			RAISE EXCEPTION 'codex.% exists but is not a valid btree index on codex.%(%). Drop or rename it as the schema owner and rerun.',
+			RAISE EXCEPTION 'codex.% exists but is not a valid btree index on codex.%(%) that is non-unique with default ordering, operator class and collation. Drop or rename it as the schema owner and rerun.',
 				spec.idx, spec.tbl, spec.col;
 		END IF;
 		EXECUTE format('CREATE INDEX %I ON codex.%I USING btree (%I)', spec.idx, spec.tbl, spec.col);
@@ -419,6 +437,8 @@ BEGIN
 		  AND ic.relname = expected.idx AND tc.relname = expected.tbl
 		  AND ic.relam = (SELECT oid FROM pg_am WHERE amname = 'btree')
 		  AND i.indnatts = 1 AND i.indpred IS NULL AND i.indisvalid
+		  AND NOT i.indisunique AND i.indoption[0] = 0 AND i.indcollation[0] = a.attcollation
+		  AND (SELECT o.opcdefault FROM pg_opclass o WHERE o.oid = i.indclass[0])
 		  AND a.attname = expected.col
 	);
 	IF missing IS NOT NULL THEN

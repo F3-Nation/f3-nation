@@ -442,6 +442,9 @@ describe("migration 0046_codex_schema", () => {
     ["partial", "(tag_id) WHERE tag_id <> ''"],
     ["multi-column", "(tag_id, entry_id)"],
     ["hash", "USING hash (tag_id)"],
+    ["descending", "(tag_id DESC)"],
+    ["non-default operator class", "(tag_id text_pattern_ops)"],
+    ["non-default collation", '(tag_id COLLATE "C")'],
   ] as const;
   const createTagIndex = (definition: string) =>
     db.exec(
@@ -458,6 +461,53 @@ describe("migration 0046_codex_schema", () => {
       );
     },
   );
+
+  it("refuses a unique index under a lookup index name", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "CREATE UNIQUE INDEX idx_entry_tags_tag_id ON codex.entry_tags (tag_id)",
+    );
+    await expect(migrate()).rejects.toThrow(
+      /codex\.idx_entry_tags_tag_id exists but is not a valid btree index/,
+    );
+  });
+
+  it("bounds how long the repairs wait for a lock", async () => {
+    await db.transaction(async (tx) => {
+      await tx.exec(STATEMENTS[0]!);
+      const { rows } = await tx.query("SHOW lock_timeout");
+      expect(rows).toEqual([{ lock_timeout: "3s" }]);
+    });
+  });
+
+  it("replaces a descending unique index instead of adopting it", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "CREATE UNIQUE INDEX tags_name_idx ON codex.tags (name DESC)",
+    );
+    const error = await migrate().then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    const repair =
+      "BEGIN; ALTER TABLE codex.tags ADD CONSTRAINT tags_name_unique UNIQUE (name); DROP INDEX codex.tags_name_idx; COMMIT";
+    expect(error?.message).toContain(repair);
+    expect(error?.message).not.toContain("USING INDEX");
+    await db.exec(repair);
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
+
+  it("drops a DEFERRABLE unique_entry_tag beside the declared primary key", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(`
+      ALTER TABLE codex.entry_tags DROP CONSTRAINT unique_entry_tag;
+      ALTER TABLE codex.entry_tags ADD CONSTRAINT entry_tags_pkey PRIMARY KEY (entry_id, tag_id);
+      ALTER TABLE codex.entry_tags ADD CONSTRAINT unique_entry_tag UNIQUE (entry_id, tag_id) DEFERRABLE;
+    `);
+    await migrate();
+    expect(await constraints()).toEqual(EXPECTED_CONSTRAINTS);
+  });
 
   it("refuses an expected index name that sits on another column", async () => {
     await db.exec(LEGACY_SCHEMA);
