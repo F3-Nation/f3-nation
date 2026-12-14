@@ -24,6 +24,7 @@ import { Button } from "@acme/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@acme/ui/dialog";
@@ -206,6 +207,7 @@ export default function UserModal({
     sessionUserId: session?.id,
     editableOrgs: orgs.orgs,
   });
+  const showManageAccess = !!user?.id;
 
   // The API lets only nation admins change an existing user's email.
   const canChangeEmail = !user?.id || isNationAdminFromSession(session ?? null);
@@ -318,6 +320,16 @@ export default function UserModal({
             {data.id == null ? "Add" : !canEditUser ? "View" : "Edit"} User
           </DialogTitle>
         </DialogHeader>
+
+        {accessibleOrgs && !canEditUser && (
+          <DialogDescription className="rounded-md border border-border bg-muted px-3 py-2 text-foreground">
+            {user?.homeRegionId == null
+              ? "Only nation admins and editors can edit the profile of a user with no home region."
+              : "Only admins and editors of this user's home region, or of an org above it, can edit their profile."}
+            {showManageAccess &&
+              " The Manage Access button is available below."}
+          </DialogDescription>
+        )}
 
         {isMemberMissing && (
           <p role="alert" className="text-destructive">
@@ -623,12 +635,6 @@ export default function UserModal({
               </div>
 
               <div className="mb-4 w-full px-2">
-                {!canEditUser && (
-                  <p className="pb-2 text-center text-sm text-muted-foreground">
-                    You do not have permission to edit this user. You can only
-                    modify users whose home region you manage.
-                  </p>
-                )}
                 <div className="flex space-x-4 pt-4">
                   <Button
                     type="button"
@@ -654,7 +660,7 @@ export default function UserModal({
                   )}
                 </div>
               </div>
-              {user?.id && (
+              {showManageAccess && (
                 <>
                   <div className="w-full border-t border-border" />
                   <div className="mb-4 w-full px-2">
