@@ -161,19 +161,40 @@ export async function readText(
   return readFile(file, "utf8");
 }
 
+/** Longer than any row pg_restore writes for the snapshot's tables. */
+const MAX_LINE_LENGTH = 16 * 1024 * 1024;
+
 /**
  * The file's lines, split only at "\n" as psql splits a script, read as
  * they are needed. A "\r" stays in its line; a final line without "\n" is
- * still yielded.
+ * still yielded. A line longer than `maxLength` characters is refused, so a
+ * crafted script can't make the reader hold or rescan one huge line.
  */
-export async function* readLines(file: string): AsyncIterable<string> {
-  let rest = "";
+export async function* readLines(
+  file: string,
+  maxLength = MAX_LINE_LENGTH,
+): AsyncIterable<string> {
+  let pieces: string[] = [];
+  let length = 0;
   for await (const chunk of createReadStream(file, "utf8")) {
-    const parts = (rest + String(chunk)).split("\n");
-    rest = parts.pop() ?? "";
-    yield* parts;
+    const parts = String(chunk).split("\n");
+    const tail = parts.pop() ?? "";
+    for (const part of parts) {
+      pieces.push(part);
+      yield pieces.join("");
+      pieces = [];
+      length = 0;
+    }
+    pieces.push(tail);
+    length += tail.length;
+    if (length > maxLength) {
+      throw new Error(
+        `The snapshot's restore script has a line longer than ${maxLength} characters; not loading it.`,
+      );
+    }
   }
-  if (rest !== "") yield rest;
+  const last = pieces.join("");
+  if (last !== "") yield last;
 }
 
 export const rmTmp = (dir: string) => rm(dir, { recursive: true, force: true });

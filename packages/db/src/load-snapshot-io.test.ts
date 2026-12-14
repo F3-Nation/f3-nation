@@ -218,6 +218,23 @@ describe("files and prompt", () => {
     await rmTmp(dir);
   });
 
+  it("readLines joins a line split across chunks, and refuses one past the limit", async () => {
+    const dir = await mkTmp();
+    const file = path.join(dir, "script.sql");
+    const long = "x".repeat(200_000);
+    await writeFile(file, `a\n${long}\nb\n`);
+    const lines: string[] = [];
+    for await (const line of readLines(file)) lines.push(line);
+    expect(lines).toEqual(["a", long, "b"]);
+    const read = async () => {
+      for await (const _ of readLines(file, 100_000)) void _;
+    };
+    await expect(read()).rejects.toThrow(
+      "The snapshot's restore script has a line longer than 100000 characters; not loading it.",
+    );
+    await rmTmp(dir);
+  });
+
   it("readText refuses a file over the cap", async () => {
     const dir = await mkTmp();
     const file = path.join(dir, "big.json");

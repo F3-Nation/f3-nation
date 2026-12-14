@@ -1331,6 +1331,10 @@ async function verifySnapshotMode(
       refusal === null,
       refusal ?? "every line has a shape pg_restore writes",
     );
+    // The loader never runs a script it refuses, so neither does this replay.
+    if (refusal !== null) {
+      throw new Error(`the loader would refuse this snapshot: ${refusal}`);
+    }
     writeFileSync(
       loadSql,
       "SET client_min_messages = warning;\n" +

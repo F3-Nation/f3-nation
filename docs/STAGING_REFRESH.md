@@ -344,8 +344,9 @@ production operations:
 2. Execute the job with `--args=--snapshot-only` and confirm the execution's
    logs contain `DEV SNAPSHOT: OK`.
 
-`pnpm db:load:snapshot` and `preview-snapshot` previews load the new tar from
-the moment the job uploads it.
+From the moment the job uploads the tar, `pnpm db:load:snapshot` and new
+`preview-snapshot` builds use it. A preview already deployed keeps the
+snapshot baked into its database image until it's rebuilt.
 
 The scoped-access check (a write outside `dev-snapshots/` is refused) was
 done once when the grant was first applied, and is recorded on the pull
@@ -353,7 +354,8 @@ request that added it.
 
 **Publishing is public.** The job writes straight to a world-readable
 bucket, and the URL is in this public repo, so the tar is downloadable from
-the moment step 2 finishes. The leak scan, which runs before the upload, is
+the moment the job uploads it, before it prints `DEV SNAPSHOT: OK`. The
+leak scan, which runs before the upload, is
 the only privacy check. If it was wrong, delete the object right away
 (`gcloud storage rm`, as a bucket admin) and fix the cause before publishing
 again. If the bucket has object versioning on,
