@@ -139,7 +139,7 @@ function VerifyEmailFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
             alt="F3 Nation Logo"
             width={100}
             height={100}
-            priority
+            preload
           />
           <h1 className="text-3xl font-bold">Enter your code</h1>
           <p className="text-base text-muted-foreground">

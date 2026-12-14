@@ -337,7 +337,7 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
               alt="F3 Nation Logo"
               width={100}
               height={100}
-              priority
+              preload
             />
             <h1 className="text-3xl font-bold">Create Your Account</h1>
             <p className="text-center text-base text-muted-foreground">
