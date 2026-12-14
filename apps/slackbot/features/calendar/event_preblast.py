@@ -34,6 +34,7 @@ from features import backblast, connect
 from features.calendar import get_preblast_action_blocks
 from features.calendar.preblast_views import PreblastViews
 from infrastructure.api_client import (
+    F3ApiNotFoundError,
     get_api_attendance_repository,
     get_api_event_instance_repository,
     get_api_event_type_repository,
@@ -468,6 +469,15 @@ def build_event_preblast_form(
             update_view_id,
         )
     except Exception as e:
+        if (
+            isinstance(e, SlackApiError)
+            and e.response.get("error") == "not_found"
+            and (getattr(e.response, "api_url", None) or "").endswith("/views.update")
+        ):
+            log_error_event(
+                logger, "slack.preblast.view_gone", e, level=logging.WARNING, event_instance_id=event_instance_id
+            )
+            return
         log_error_event(logger, "slack.preblast.form_build_failed", e, event_instance_id=event_instance_id)
         from slack_sdk.models.blocks import SectionBlock
         from slack_sdk.models.blocks.basic_components import PlainTextObject
@@ -696,6 +706,8 @@ def handle_event_preblast_edit(
         photo_note = "The photo was not saved. " if image_upload_failed else ""
         coq_slack_ids = form_data.get(actions.EVENT_PREBLAST_COQS) or []
         coq_user_ids: list[int | str] = []
+        added_slack_ids: list[str] = []
+        removed_slack_ids: list[str] = []
         unresolved_coq_slack_ids: list[str] = []
         for slack_id in coq_slack_ids:
             if initial_coqs is not None and slack_id in initial_coqs:
@@ -703,6 +715,7 @@ def handle_event_preblast_edit(
             try:
                 user = get_user(slack_id, region_record, client, logger)
                 coq_user_ids.append(user.user_id)
+                added_slack_ids.append(slack_id)
             except Exception as e:
                 unresolved_coq_slack_ids.append(str(slack_id))
                 logger.error(f"Error resolving Co-Q {slack_id} for event {event_instance_id}: {e}")
@@ -726,7 +739,17 @@ def handle_event_preblast_edit(
         try:
             if initial_coqs is not None:
                 removed_ids = [user_id for slack_id, user_id in initial_coqs.items() if slack_id not in coq_slack_ids]
-                svc.adjust_coqs(event_instance_id, coq_user_ids, removed_ids)
+                overlap = set(coq_user_ids) & set(removed_ids)
+                added_slack_ids = [
+                    sid for sid, uid in zip(added_slack_ids, coq_user_ids, strict=True) if uid not in overlap
+                ]
+                coq_user_ids = [uid for uid in coq_user_ids if uid not in overlap]
+                removed_slack_ids = [
+                    sid for sid, uid in initial_coqs.items() if sid not in coq_slack_ids and uid not in overlap
+                ]
+                removed_ids = [uid for uid in removed_ids if uid not in overlap]
+                if coq_user_ids or removed_ids:
+                    svc.adjust_coqs(event_instance_id, coq_user_ids, removed_ids)
             else:
                 planned_attendance = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
                 q_user_id = next(
@@ -741,18 +764,35 @@ def handle_event_preblast_edit(
 
         except Exception as e:
             logger.error(f"Error assigning Co-Qs for event {event_instance_id}: {e}")
-            coq_failure_detail = (
-                "These Co-Qs were not assigned: " + ", ".join(f"<@{slack_id}>" for slack_id in coq_slack_ids)
-                if coq_slack_ids
-                else "Existing Co-Qs were not cleared."
+            if initial_coqs is not None:
+                parts = []
+                if added_slack_ids:
+                    parts.append("Not added: " + ", ".join(f"<@{sid}>" for sid in added_slack_ids) + ".")
+                if removed_slack_ids:
+                    parts.append("Not removed: " + ", ".join(f"<@{sid}>" for sid in removed_slack_ids) + ".")
+                coq_failure_detail = " ".join(parts)
+            else:
+                coq_failure_detail = (
+                    "These Co-Qs were not assigned: " + ", ".join(f"<@{slack_id}>" for slack_id in coq_slack_ids)
+                    if coq_slack_ids
+                    else "Existing Co-Qs were not cleared."
+                )
+            retry_guidance = (
+                "A selected Co-Q account is missing or inactive; remove it from the picker before saving."
+                if initial_coqs is not None
+                and isinstance(e, F3ApiNotFoundError)
+                and "An added user is missing or inactive" in e.detail
+                else "Please reopen the form and try again."
+            )
+            failure_detail = (
+                f"{retry_guidance} {coq_failure_detail}"
+                if initial_coqs is not None
+                else f"{coq_failure_detail} {retry_guidance}"
             )
             update_submission_wait_view(
                 client=client,
                 title="Co-Qs not saved",
-                text=(
-                    f"{photo_note}Preblast details were saved, but Co-Qs were not updated. "
-                    f"{coq_failure_detail} Please reopen the form and try again."
-                ),
+                text=(f"{photo_note}Preblast details were saved, but Co-Qs were not updated. {failure_detail}"),
                 level=constants.AlertLevel.ERROR,
                 logger=logger,
                 view_id=submission_view_id,

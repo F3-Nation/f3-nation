@@ -130,14 +130,15 @@ from the backup afterwards. The Slack app setup itself is in the
 
 ## Planned Co-Q edits
 
-Preblast editors send only explicit Co-Q additions and removals through the
-attendance delta operation. The API checks editor access on the event's org
-and applies the changes transactionally without replacing unrelated attendance
-or the primary Q. The full-roster assignment operation remains available for
-callers that intentionally replace assignments. Both roster-edit operations
-serialize per event and lock the event before attendance to coordinate with
-cascading deletion. They return `CONFLICT` if the locked event is missing or
-no longer belongs to the originally authorized org, without partial attendance
-changes.
-Behavior and verification are
-specified in [preblast editing](../../../docs/specs/slack-preblast-editing.md).
+Preblast saves send explicit Co-Q additions and removals through
+`attendance.adjustCoQs`, relative to the Co-Q baseline stored in the modal's
+private metadata; a submission without a baseline uses
+`attendance.assignQAndCoQs`. `adjustCoQs` checks editor access on the event's
+org and applies the changes transactionally without replacing unrelated
+attendance or the primary Q. `assignQAndCoQs` replaces the whole Q and Co-Q
+roster, for callers that intend that. Both operations lock the event row before
+attendance to serialize roster edits and coordinate with cascading deletion.
+They return `CONFLICT` if the locked event is missing or no longer belongs to
+the originally authorized org, without partial attendance changes. Behavior
+and verification are specified in
+[preblast editing](../../../docs/specs/slack-preblast-editing.md).

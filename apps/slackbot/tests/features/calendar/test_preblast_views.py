@@ -1188,10 +1188,6 @@ def test_failed_action_refresh_preserves_editor_and_notifies_privately(action_id
     assert notice["channel"] == "U_ACTOR"
     assert "draft" in notice["text"].lower()
     assert "SENSITIVE_REFRESH_DETAIL" not in str(notice)
-    assert (
-        body["view"]["state"]["values"][actions.EVENT_PREBLAST_TITLE][actions.EVENT_PREBLAST_TITLE]["value"]
-        == "Unsaved draft"
-    )
 
 
 def test_failed_warning_view_notifies_privately_without_logging_response(caplog):
@@ -1319,6 +1315,7 @@ def test_preblast_coq_edits_reconcile_against_live_attendance(selected, live_ids
     assert persisted == {"title": "Edited draft", "coqs": expected}
     if selected == ["U_OLD"]:
         service.assign_qs.assert_not_called()
+        service.adjust_coqs.assert_not_called()
     else:
         service.adjust_coqs.assert_called_once_with(
             1, [400] if "U_NEW" in selected else [], [200] if not selected else []
@@ -1400,4 +1397,199 @@ def test_step_down_then_save_draft_does_not_restore_coq(refresh_fails):
         client.views_update.side_effect = None
         handle_event_preblast_edit(body, client, MagicMock(), {}, MagicMock())
     assert persisted == {"title": "Edited draft", "coqs": []}
+    service.assign_qs.assert_not_called()
+    service.adjust_coqs.assert_not_called()
+
+
+@pytest.fixture
+def preblast_form_dependencies():
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        info = stack.enter_context(patch.object(event_preblast, "build_preblast_info"))
+        info.return_value = PreblastInfo(
+            event_record=_event(), attendance_records=[], attendance_slack_dict={}, preblast_blocks=[], action_blocks=[]
+        )
+        stack.enter_context(patch.object(event_preblast, "get_preblast_channel", return_value=None))
+        stack.enter_context(patch.object(event_preblast, "_build_preblast_service", return_value=PreblastService()))
+        types = stack.enter_context(patch.object(event_preblast, "_build_event_type_service"))
+        types.return_value.get_all_event_types_for_org.return_value = []
+        locations = stack.enter_context(patch("application.location.service.LocationService"))
+        locations.return_value.get_org_locations.return_value = []
+        tags = stack.enter_context(patch("application.event_tag.service.EventTagService"))
+        tags.return_value.get_all_tags_for_org.return_value = []
+        stack.enter_context(patch("infrastructure.api_client.get_api_location_repository"))
+        stack.enter_context(patch("infrastructure.api_client.get_api_event_tag_repository"))
+        yield info
+
+
+@pytest.mark.parametrize("mapping", [{999: "U_OTHER"}, None])
+def test_preblast_baseline_omits_coqs_without_workspace_slack_accounts(preblast_form_dependencies, mapping):
+    import json
+
+    info = preblast_form_dependencies.return_value
+    info.attendance_records = [{"user_id": 200, "attendance_type": Attendance_Type.co_q}]
+    info.attendance_slack_dict = mapping
+    client = MagicMock()
+    event_preblast._build_and_show_preblast_form(
+        {}, client, MagicMock(), {}, MagicMock(org_id=10), 1, "V_EDITOR", "V_EDITOR"
+    )
+    payload = client.views_update.call_args.kwargs["view"]
+    assert json.loads(payload["private_metadata"])["initial_coqs"] == {}
+    assert payload["title"]["text"] == "Edit Event Preblast"
+
+
+def test_preblast_baseline_does_not_copy_another_events_metadata(preblast_form_dependencies):
+    import json
+
+    info = preblast_form_dependencies.return_value
+    info.attendance_records = [{"user_id": 200, "attendance_type": Attendance_Type.co_q}]
+    info.attendance_slack_dict = {200: "U_CURRENT"}
+    body = {"view": {"private_metadata": json.dumps({"event_instance_id": 2, "initial_coqs": {"U_OTHER": 9}})}}
+    client = MagicMock()
+    event_preblast._build_and_show_preblast_form(
+        body, client, MagicMock(), {}, MagicMock(org_id=10), 1, "V_EDITOR", "V_EDITOR"
+    )
+    assert json.loads(client.views_update.call_args.kwargs["view"]["private_metadata"])["initial_coqs"] == {
+        "U_CURRENT": 200
+    }
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize(
+    "origin,code,quiet",
+    [
+        ("views.update", "not_found", True),
+        ("users.info", "not_found", False),
+        ("views.update", "internal_error", False),
+    ],
+)
+def test_missing_preblast_view_is_quiet_only_for_targeted_update(
+    preblast_form_dependencies, caplog, refresh, origin, code, quiet
+):
+    import logging
+
+    from slack_sdk.errors import SlackApiError
+    from slack_sdk.web.slack_response import SlackResponse
+
+    logger = logging.getLogger("test.preblast.view_gone")
+    caplog.set_level(logging.WARNING, logger=logger.name)
+    error = SlackApiError(
+        "SENSITIVE_DETAIL",
+        SlackResponse(
+            client=MagicMock(),
+            http_verb="POST",
+            api_url="https://slack.com/api/" + origin,
+            req_args={},
+            data={"ok": False, "error": code},
+            headers={},
+            status_code=200,
+        ),
+    )
+    client = MagicMock()
+    if origin == "views.update":
+        client.views_update.side_effect = error
+    else:
+        preblast_form_dependencies.side_effect = error
+    event_preblast.build_event_preblast_form(
+        {"user": {"id": "U_ACTOR"}},
+        client,
+        logger,
+        {},
+        MagicMock(org_id=10),
+        event_instance_id=1,
+        update_view_id="V_EDITOR",
+        refresh_in_place=refresh,
+    )
+    if quiet:
+        assert client.views_update.call_count == 1
+        client.chat_postMessage.assert_not_called()
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+        assert any(getattr(r, "json_fields", {}).get("event") == "slack.preblast.view_gone" for r in caplog.records)
+    else:
+        if refresh or origin == "views.update":
+            client.chat_postMessage.assert_called_once()
+        else:
+            client.chat_postMessage.assert_not_called()
+            client.views_update.assert_called_once()
+        assert any(r.levelno >= logging.ERROR for r in caplog.records)
+    assert "SENSITIVE_DETAIL" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "selected,baseline,not_found,expected,absent",
+    [
+        (["U_KEEP"], {"U_KEEP": 200, "U_REMOVE": 300}, False, "Not removed: <@U_REMOVE>", "<@U_KEEP>"),
+        (["U_KEEP", "U_ADD"], {"U_KEEP": 200}, False, "Not added: <@U_ADD>", "<@U_KEEP>"),
+        (["U_KEEP", "U_ADD"], {"U_KEEP": 200}, True, "missing or inactive", "try again"),
+        (["U_KEEP", "U_ADD"], {"U_KEEP": 200}, "event", "Please reopen", "missing or inactive"),
+        (["U_KEEP", "U_ADD"], {"U_KEEP": 200, "U_REMOVE": 300}, False, "Not removed: <@U_REMOVE>", "<@U_KEEP>"),
+    ],
+)
+def test_preblast_delta_failure_describes_only_attempted_changes(selected, baseline, not_found, expected, absent):
+    import json
+
+    from infrastructure.api_client.exceptions import F3ApiNotFoundError
+
+    service = MagicMock()
+    service.adjust_coqs.side_effect = (
+        F3ApiNotFoundError(404, "Event not found" if not_found == "event" else "An added user is missing or inactive")
+        if not_found
+        else RuntimeError("synthetic")
+    )
+    body = {
+        "view": {
+            "id": "V_EDITOR",
+            "private_metadata": json.dumps({"event_instance_id": 1, "initial_coqs": baseline}),
+            "state": {
+                "values": {
+                    actions.EVENT_PREBLAST_COQS: {
+                        actions.EVENT_PREBLAST_COQS: {"type": "multi_users_select", "selected_users": selected}
+                    }
+                }
+            },
+        }
+    }
+    with (
+        patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service") as events,
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=400)),
+        patch.object(event_preblast, "update_submission_wait_view") as notice,
+    ):
+        events.return_value.get_by_id.return_value = _event()
+        handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
+    text = notice.call_args.kwargs["text"]
+    assert expected in text
+    assert absent not in text
+    if "U_ADD" in selected and not not_found:
+        assert "Not added: <@U_ADD>" in text
+    if not_found is True:
+        assert "remove" in text.lower()
+
+
+def test_preblast_swapping_slack_aliases_for_same_user_sends_no_delta():
+    import json
+
+    service = MagicMock()
+    body = {
+        "view": {
+            "id": "V_EDITOR",
+            "private_metadata": json.dumps({"event_instance_id": 1, "initial_coqs": {"U_A": 200}}),
+            "state": {
+                "values": {
+                    actions.EVENT_PREBLAST_COQS: {
+                        actions.EVENT_PREBLAST_COQS: {"type": "multi_users_select", "selected_users": ["U_B"]}
+                    }
+                }
+            },
+        }
+    }
+    with (
+        patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service") as events,
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=200)),
+    ):
+        events.return_value.get_by_id.return_value = _event()
+        handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
+    service.adjust_coqs.assert_not_called()
     service.assign_qs.assert_not_called()

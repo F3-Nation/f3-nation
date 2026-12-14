@@ -373,15 +373,12 @@ const refuseSecondPlannedQ =
     });
   };
 
-// Serialize roster writers, then lock the parent before attendance to match cascading deletion.
+// The event row serializes roster writers; lock it before attendance to match cascading deletion.
 async function lockPlannedRoster(
-  db: Pick<AppDb, "execute" | "select">,
+  db: Pick<AppDb, "select">,
   eventInstanceId: number,
   authorizedOrgId: number,
 ): Promise<void> {
-  await db.execute(
-    sql`SELECT pg_advisory_xact_lock(hashtext('attendance.roster'), ${eventInstanceId})`,
-  );
   // NO KEY UPDATE leaves foreign-key checks free to take KEY SHARE.
   const [event] = await db
     .select({ orgId: schema.eventInstances.orgId })

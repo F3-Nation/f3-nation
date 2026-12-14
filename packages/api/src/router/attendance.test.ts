@@ -2344,6 +2344,29 @@ describe("Attendance Router", () => {
   });
 
   describe("adjustCoQs", () => {
+    it("moves the event timestamp when adding a planned Co-Q", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const user = await createTestUser();
+      if (!event || !user) throw new Error("missing fixture");
+      const readUpdated = async () => {
+        const [row] = await db
+          .select({ updated: schema.eventInstances.updated })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, event.id));
+        return row!.updated;
+      };
+      const before = await readUpdated();
+      await createTestClient().attendance.adjustCoQs({
+        eventInstanceId: event.id,
+        addUserIds: [user.id],
+        removeUserIds: [],
+      });
+      expect(await readUpdated()).not.toEqual(before);
+    });
+
     it("changes only explicit planned Co-Qs and preserves Q and unrelated records", async () => {
       await mockAuthWithSession(await createAdminSession());
       const { ao } = await createTestAO();
