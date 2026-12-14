@@ -49,18 +49,34 @@ const mapProps = vi.hoisted(() => ({
   onSelectionChange: undefined as undefined | ((orgId: number | null) => void),
 }));
 
+interface MockTableProps {
+  viewSwitcher?: React.ReactNode;
+  initialOrgIds?: readonly number[];
+  onMapFocusChange?: (orgId: number | null) => void;
+  initialTableOptions?: {
+    showPositions: true;
+    showRoles: true;
+    positionIds: readonly number[];
+    roleKeys: readonly string[];
+    showOpen: boolean;
+    showOpenRoles: boolean;
+    showNearestRoles: boolean;
+  };
+  onTableOptionsChange?: (options: {
+    showPositions: true;
+    showRoles: true;
+    positionIds: readonly number[];
+    roleKeys: readonly string[];
+    showOpen: boolean;
+    showOpenRoles: boolean;
+    showNearestRoles: boolean;
+  }) => void;
+}
 const tableProps = vi.hoisted(() => ({
-  latest: null as null | {
-    initialOrgIds?: readonly number[];
-    onMapFocusChange?: (orgId: number | null) => void;
-  },
+  latest: null as null | MockTableProps,
 }));
 vi.mock("./org-table", () => ({
-  OrgTable: (props: {
-    viewSwitcher?: React.ReactNode;
-    initialOrgIds?: readonly number[];
-    onMapFocusChange?: (orgId: number | null) => void;
-  }) => {
+  OrgTable: (props: MockTableProps) => {
     tableProps.latest = props;
     return (
       <div>
@@ -171,5 +187,51 @@ describe("OrgDirectory", () => {
     render(<OrgDirectory />);
     fireEvent.click(screen.getByRole("button", { name: "Map" }));
     expect(window.location.search).toBe("");
+  });
+});
+
+describe("OrgDirectory Table options", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "./");
+  });
+  afterEach(cleanup);
+
+  it("reads the Position filter and Show open positions from the URL and keeps them across a Map trip", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "?view=table&orgs=2&positions=4,9&open=1",
+    );
+    render(<OrgDirectory />);
+    expect(tableProps.latest?.initialTableOptions).toEqual({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [4, 9],
+      showOpen: true,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
+    tableProps.latest!.onTableOptionsChange!({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [9],
+      showOpen: false,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Map" }));
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(tableProps.latest?.initialTableOptions).toEqual({
+      showPositions: true,
+      showRoles: true,
+      positionIds: [9],
+      showOpen: false,
+      roleKeys: [],
+      showNearestRoles: false,
+      showOpenRoles: false,
+    });
+    expect(window.location.search).toBe("?view=table&positions=9");
   });
 });
