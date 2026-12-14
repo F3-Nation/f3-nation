@@ -6,7 +6,7 @@ from slack_sdk.errors import SlackApiError
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-from utilities.builders import send_error_response
+from utilities.builders import send_error_response, update_submission_wait_view
 from utilities.slack import actions
 
 
@@ -91,3 +91,21 @@ def test_send_error_response_targets_app_mention_user():
         "Account link required.",
     )
     assert client.chat_postMessage.call_args.kwargs["channel"] == "U_MENTION"
+
+
+def test_submission_wait_view_default_keeps_short_alert_and_no_detail_blocks():
+    from utilities import constants
+
+    for length in (199, 201):
+        client = MagicMock()
+        update_submission_wait_view(
+            client=client,
+            logger=MagicMock(),
+            title="Error",
+            level=constants.AlertLevel.ERROR,
+            text="x" * length,
+            view_id="V_WAIT",
+        )
+        view = client.views_update.call_args.kwargs["view"].to_dict()
+        assert [block["type"] for block in view["blocks"]] == ["alert", "divider", "context"]
+        assert view["blocks"][0]["text"]["text"] == ("x" * 199 if length == 199 else "x" * 197 + "...")

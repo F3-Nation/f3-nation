@@ -1558,7 +1558,7 @@ def test_preblast_delta_failure_describes_only_attempted_changes(selected, basel
     ):
         events.return_value.get_by_id.return_value = _event()
         handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
-    text = notice.call_args.kwargs["text"]
+    text = notice.call_args.kwargs["text"] + " " + " ".join(notice.call_args.kwargs.get("detail_sections", []))
     assert expected in text
     assert absent not in text
     if "U_ADD" in selected and not not_found:
@@ -1593,3 +1593,109 @@ def test_preblast_swapping_slack_aliases_for_same_user_sends_no_delta():
         handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
     service.adjust_coqs.assert_not_called()
     service.assign_qs.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "selected,added,removed",
+    [
+        (["U_A", "U_B"], [], []),
+        (["U_B"], [], []),
+        (["U_A", "U_B", "U_NEW"], [400], []),
+        (["U_NEW"], [400], [200]),
+        ([], [], [200]),
+    ],
+)
+def test_preblast_alias_changes_do_not_restore_a_stepped_down_f3_user(selected, added, removed):
+    import json
+
+    persisted = {"coqs": []}
+    service = MagicMock()
+    service.adjust_coqs.side_effect = lambda _event, adds, removes: persisted.update(
+        coqs=[uid for uid in persisted["coqs"] if uid not in removes] + adds
+    )
+    body = {
+        "view": {
+            "id": "V_EDITOR",
+            "private_metadata": json.dumps({"event_instance_id": 1, "initial_coqs": {"U_A": 200}}),
+            "state": {
+                "values": {
+                    actions.EVENT_PREBLAST_COQS: {
+                        actions.EVENT_PREBLAST_COQS: {"type": "multi_users_select", "selected_users": selected}
+                    }
+                }
+            },
+        }
+    }
+    with (
+        patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service") as events,
+        patch.object(
+            event_preblast,
+            "get_user",
+            side_effect=lambda sid, *_: SimpleNamespace(user_id={"U_B": 200, "U_NEW": 400}[sid]),
+        ),
+    ):
+        events.return_value.get_by_id.return_value = _event()
+        handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
+    assert persisted["coqs"] == added
+    if added or removed:
+        service.adjust_coqs.assert_called_once_with(1, added, removed)
+    else:
+        service.adjust_coqs.assert_not_called()
+    service.assign_qs.assert_not_called()
+
+
+@pytest.mark.parametrize("count", [5, 100])
+@pytest.mark.parametrize("missing_account", [False, True])
+def test_preblast_delta_error_serializes_complete_bounded_member_sections(count, missing_account):
+    import json
+
+    from infrastructure.api_client.exceptions import F3ApiNotFoundError
+
+    added = ["U_ADD_" + str(i).zfill(34) for i in range(count)]
+    removed = ["U_REMOVE_" + str(i).zfill(34) for i in range(count)]
+    service = MagicMock()
+    service.adjust_coqs.side_effect = (
+        F3ApiNotFoundError(404, "An added user is missing or inactive")
+        if missing_account
+        else RuntimeError("synthetic")
+    )
+    body = {
+        "view": {
+            "id": "V_EDITOR",
+            "private_metadata": json.dumps(
+                {"event_instance_id": 1, "initial_coqs": {sid: 2000 + i for i, sid in enumerate(removed)}}
+            ),
+            "state": {
+                "values": {
+                    actions.EVENT_PREBLAST_COQS: {
+                        actions.EVENT_PREBLAST_COQS: {"type": "multi_users_select", "selected_users": added}
+                    }
+                }
+            },
+        }
+    }
+    client = MagicMock()
+    with (
+        patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service") as events,
+        patch.object(
+            event_preblast, "get_user", side_effect=lambda sid, *_: SimpleNamespace(user_id=1000 + added.index(sid))
+        ),
+    ):
+        events.return_value.get_by_id.return_value = _event()
+        handle_event_preblast_edit(body, client, MagicMock(), {}, MagicMock())
+    client.views_update.assert_called_once()
+    sent = client.views_update.call_args.kwargs["view"]
+    payload = sent.to_dict() if hasattr(sent, "to_dict") else sent
+    assert payload["title"]["text"] == "Co-Qs not saved"
+    text_blocks = [b["text"]["text"] for b in payload["blocks"] if "text" in b and isinstance(b["text"], dict)]
+    assert len(text_blocks[0]) <= 200
+    assert "Co-Qs were not updated" in text_blocks[0]
+    if missing_account:
+        assert "missing or inactive" in text_blocks[0]
+    all_text = "\n".join(text_blocks)
+    assert "Not added:" in all_text and "Not removed:" in all_text
+    for sid in added + removed:
+        assert sum(block.count(f"<@{sid}>") for block in text_blocks) == 1
+    assert all(len(text) <= 3000 for text in text_blocks)

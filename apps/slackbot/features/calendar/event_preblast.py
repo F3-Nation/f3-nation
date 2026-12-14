@@ -738,16 +738,16 @@ def handle_event_preblast_edit(
 
         try:
             if initial_coqs is not None:
-                removed_ids = [user_id for slack_id, user_id in initial_coqs.items() if slack_id not in coq_slack_ids]
-                overlap = set(coq_user_ids) & set(removed_ids)
+                baseline_user_ids = set(initial_coqs.values())
+                selected_user_ids = set(coq_user_ids) | {
+                    uid for sid, uid in initial_coqs.items() if sid in coq_slack_ids
+                }
+                removed_ids = [uid for uid in initial_coqs.values() if uid not in selected_user_ids]
                 added_slack_ids = [
-                    sid for sid, uid in zip(added_slack_ids, coq_user_ids, strict=True) if uid not in overlap
+                    sid for sid, uid in zip(added_slack_ids, coq_user_ids, strict=True) if uid not in baseline_user_ids
                 ]
-                coq_user_ids = [uid for uid in coq_user_ids if uid not in overlap]
-                removed_slack_ids = [
-                    sid for sid, uid in initial_coqs.items() if sid not in coq_slack_ids and uid not in overlap
-                ]
-                removed_ids = [uid for uid in removed_ids if uid not in overlap]
+                coq_user_ids = [uid for uid in coq_user_ids if uid not in baseline_user_ids]
+                removed_slack_ids = [sid for sid, uid in initial_coqs.items() if uid in removed_ids]
                 if coq_user_ids or removed_ids:
                     svc.adjust_coqs(event_instance_id, coq_user_ids, removed_ids)
             else:
@@ -764,13 +764,19 @@ def handle_event_preblast_edit(
 
         except Exception as e:
             logger.error(f"Error assigning Co-Qs for event {event_instance_id}: {e}")
+            detail_sections = []
             if initial_coqs is not None:
-                parts = []
-                if added_slack_ids:
-                    parts.append("Not added: " + ", ".join(f"<@{sid}>" for sid in added_slack_ids) + ".")
-                if removed_slack_ids:
-                    parts.append("Not removed: " + ", ".join(f"<@{sid}>" for sid in removed_slack_ids) + ".")
-                coq_failure_detail = " ".join(parts)
+                for label, slack_ids in (("Not added:", added_slack_ids), ("Not removed:", removed_slack_ids)):
+                    section = label
+                    for sid in slack_ids:
+                        mention = f" <@{sid}>"
+                        if len(section) + len(mention) > 3000:
+                            detail_sections.append(section)
+                            section = label
+                        section += mention
+                    if slack_ids:
+                        detail_sections.append(section)
+                coq_failure_detail = ""
             else:
                 coq_failure_detail = (
                     "These Co-Qs were not assigned: " + ", ".join(f"<@{slack_id}>" for slack_id in coq_slack_ids)
@@ -784,15 +790,12 @@ def handle_event_preblast_edit(
                 and "An added user is missing or inactive" in e.detail
                 else "Please reopen the form and try again."
             )
-            failure_detail = (
-                f"{retry_guidance} {coq_failure_detail}"
-                if initial_coqs is not None
-                else f"{coq_failure_detail} {retry_guidance}"
-            )
+            failure_detail = retry_guidance if initial_coqs is not None else f"{coq_failure_detail} {retry_guidance}"
             update_submission_wait_view(
                 client=client,
                 title="Co-Qs not saved",
                 text=(f"{photo_note}Preblast details were saved, but Co-Qs were not updated. {failure_detail}"),
+                detail_sections=detail_sections,
                 level=constants.AlertLevel.ERROR,
                 logger=logger,
                 view_id=submission_view_id,

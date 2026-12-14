@@ -60,17 +60,20 @@ attendance while respecting Slack's presentation limits.
 - **AC-11** — GIVEN a submission carries no Co-Q baseline WHEN saved THEN it
   uses full-roster assignment for the picker selection, keeping the current Q.
 - **AC-12** — GIVEN a delta save fails WHEN the editor receives guidance THEN
-  it names only attempted additions and removals. An added account reported
+  it names only attempted additions and removals in bounded member-detail
+  sections, separate from the short alert. An added account reported
   missing or inactive gets account-correction guidance rather than a retry
   that cannot fix that condition.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                                            | Allowed                                                               | Explicitly denied                                  |
-| ------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
-| Adjust planned Co-Qs (`attendance.adjustCoQs`)    | Editors of the event's owning org, checked again under the event lock | Unauthenticated callers; editors of unrelated orgs |
-| Replace Q and Co-Qs (`attendance.assignQAndCoQs`) | Editors of the event's owning org, checked again under the event lock | Unauthenticated callers; editors of unrelated orgs |
+| Action                                            | Allowed                                                              | Explicitly denied                                  |
+| ------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
+| Adjust planned Co-Qs (`attendance.adjustCoQs`)    | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
+| Replace Q and Co-Qs (`attendance.assignQAndCoQs`) | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
 
+Under the event lock, both operations compare the event's current org with
+its initially authorized org. They do not re-read the caller's role grants.
 Slack membership alone does not grant event-editing rights.
 
 ## 6. Out of scope / non-goals
