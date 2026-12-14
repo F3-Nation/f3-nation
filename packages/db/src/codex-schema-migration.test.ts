@@ -559,7 +559,7 @@ describe("migration 0046_codex_schema", () => {
       await db.exec(`
         CREATE ROLE app_codex;
         CREATE ROLE migrator LOGIN;
-        GRANT CREATE ON DATABASE postgres TO migrator, app_codex;
+        GRANT CREATE ON DATABASE postgres TO migrator;
       `);
       if (member) await db.exec("GRANT app_codex TO migrator");
       await db.exec("SET ROLE migrator");

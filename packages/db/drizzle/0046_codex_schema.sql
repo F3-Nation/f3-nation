@@ -5,11 +5,11 @@
 --     Codex dump): the first block creates the schema, tables, indexes and
 --     constraints, then hands ownership of the schema and tables to app_codex
 --     when that role exists, matching how prod owns them. That needs CREATE on
---     the database, membership in app_codex for the migration role, and CREATE
---     on the database for app_codex (a schema owner must hold it). Other roles
---     reach the new tables through default privileges, like any other object a
---     migration creates (docs/db-migrations.md, "Database roles"). Without an
---     app_codex role the migration role keeps ownership.
+--     the database and membership in app_codex for the migration role;
+--     app_codex needs no database grant. Other roles reach the new tables
+--     through default privileges, like any other object a migration creates
+--     (docs/db-migrations.md, "Database roles"). Without an app_codex role the
+--     migration role keeps ownership.
 --   * codex present but missing a constraint or index (a database provisioned
 --     from the Codex dump): the second block adds what is missing. ALTER TABLE
 --     and CREATE INDEX need ownership of the codex tables, which the migration

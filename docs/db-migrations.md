@@ -199,16 +199,9 @@ GRANT CREATE ON DATABASE f3_staging TO db_migrator;   -- f3_prod on prod
 ```
 
 On a database that has an `app_codex` role but no `codex` schema, migration
-`0046_codex_schema` hands the new schema to `app_codex`. Postgres allows that
-only while `app_codex` holds `CREATE` on the database, so grant it before the
-migration and revoke it afterward (ownership of `codex` stays with
-`app_codex`):
-
-```sql
-GRANT CREATE ON DATABASE f3_staging TO app_codex;      -- f3_prod on prod
--- After migration 0046_codex_schema succeeds:
-REVOKE CREATE ON DATABASE f3_staging FROM app_codex;
-```
+`0046_codex_schema` hands the new schema to `app_codex`. The grants above are
+enough: Postgres checks `CREATE` on the database for the login that runs
+`ALTER SCHEMA ... OWNER TO` (`db_migrator`), not for the new owner.
 
 The `db_migrator` login's URL (ending exactly in `/f3_staging` or `/f3_prod`) goes into
 `MIGRATE_DATABASE_URL_STAGING` / `MIGRATE_DATABASE_URL_PROD`. If a migration
