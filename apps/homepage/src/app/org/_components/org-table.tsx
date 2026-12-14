@@ -352,6 +352,13 @@ export function OrgTable({
         const found = aos.orgs.filter((o) => pendingAoIdsRef.current.has(o.id));
         if (found.length === 0) return;
         for (const o of found) pendingAoIdsRef.current.delete(o.id);
+        // A link AO whose own lookup failed is restored all the same.
+        setAoLookupFailed((cur) =>
+          withoutIds(
+            cur,
+            found.map((o) => o.id),
+          ),
+        );
         const orgById = new Map(
           [...base.orgs, ...aos.orgs].map((o) => [o.id, o]),
         );
@@ -647,6 +654,8 @@ export function OrgTable({
   const selectAo = useCallback(
     (ao: AoSearchResult): boolean => {
       if (!data) return false;
+      // Picking a link AO whose lookup failed settles that failure.
+      setAoLookupFailed((cur) => withoutIds(cur, [ao.id]));
       const loaded = data.orgById.get(ao.id);
       if (loaded) {
         selectOrg(loaded);
