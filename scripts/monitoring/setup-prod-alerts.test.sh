@@ -74,19 +74,33 @@ echo "PASS: staging, preview, nonprod, sandbox, and f3-nation-dev are refused"
 
 # --- committed definitions ---
 
-python3 - "$script_dir" <<'PY'
+python3 - "$script_dir" "$project_list" <<'PY'
 import json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 errors = []
+# Alert policies refuse != and functions such as one_of() on project_id, so
+# "every production project but f3-slackbot" is an OR of equalities. It must
+# list exactly the projects the script adds to the metrics scope.
+other_projects = sorted(p for p in sys.argv[2].split() if p != "f3-slackbot")
+
+
+def pinned_projects(filt):
+    return sorted(re.findall(r'resource\.label\.project_id="([^"]+)"', filt))
+
+
 repeated = json.loads((root / "policies" / "repeated-app-error.json").read_text())
 if repeated["notificationChannels"] != []:
     errors.append("repeated policy must not bake in a channel id")
 for condition in repeated["conditions"]:
     threshold = condition["conditionThreshold"]
-    if 'project_id="f3-slackbot"' in threshold["filter"]:
+    if "project_id!=" in threshold["filter"] or "project_id=one_of" in threshold["filter"]:
+        errors.append("%s uses a project filter alert policies refuse" % condition["displayName"])
+        continue
+    pinned = pinned_projects(threshold["filter"])
+    if pinned == ["f3-slackbot"]:
         want = 29
-    elif 'project_id!="f3-slackbot"' in threshold["filter"]:
+    elif pinned == other_projects:
         want = 4
     else:
         errors.append("condition %s has no project pin" % condition["displayName"])
@@ -104,9 +118,10 @@ if modes != {"EVALUATION_MISSING_DATA_INACTIVE"}:
 pairs = set()
 for condition in repeated["conditions"]:
     filt = condition["conditionThreshold"]["filter"]
-    if 'project_id="f3-slackbot"' in filt:
+    pinned = pinned_projects(filt)
+    if pinned == ["f3-slackbot"]:
         scope = "slackbot"
-    elif 'project_id!="f3-slackbot"' in filt:
+    elif pinned == other_projects:
         scope = "other"
     else:
         continue
