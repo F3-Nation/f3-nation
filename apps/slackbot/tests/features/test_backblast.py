@@ -17,6 +17,7 @@ from f3_data_models.models import (
     Series_Exception,
     User,
 )
+from slack_sdk.errors import SlackApiError
 
 from features import backblast
 from features.backblast import (
@@ -27,6 +28,7 @@ from features.backblast import (
     handle_missing_backblasts_overflow,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from utilities import helper_functions, storage
 from utilities.slack import actions, forms
 
 
@@ -552,7 +554,14 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
 
 
 def _post_downrange_backblast(
-    submission_body, posting_context, region_record, monkeypatch, client_for_team, meta, saved_meta=None
+    submission_body,
+    posting_context,
+    region_record,
+    monkeypatch,
+    client_for_team,
+    meta,
+    saved_meta=None,
+    photo_metadata=None,
 ):
     """Edit a backblast whose two PAX come from home regions (100, 200) that both accept cross-posts."""
     event_record = SimpleNamespace(
@@ -565,7 +574,7 @@ def _post_downrange_backblast(
     )
     submission_body["view"]["callback_id"] = actions.BACKBLAST_EDIT_CALLBACK_ID
     submission_body["view"]["private_metadata"] = json.dumps(
-        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456"}
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456", **(photo_metadata or {})}
     )
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
         del submission_body["view"]["state"]["values"][action]
@@ -851,6 +860,7 @@ def _post_scheduled_backblast(
     region_record,
     *,
     meta=None,
+    photo_metadata=None,
     edit=False,
     send="Send now",
     logger=None,
@@ -873,7 +883,7 @@ def _post_scheduled_backblast(
         actions.BACKBLAST_EDIT_CALLBACK_ID if edit else actions.BACKBLAST_CALLBACK_ID
     )
     submission_body["view"]["private_metadata"] = json.dumps(
-        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456"}
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456", **(photo_metadata or {})}
     )
     values = submission_body["view"]["state"]["values"]
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
@@ -1410,3 +1420,296 @@ def test_saved_backblast_photo_does_not_warn(submission_body, posting_context, r
 
     assert fields["meta"]["files"] == ["https://cdn.example/F_OK.jpg"]
     assert all("couldn't be saved" not in text for text in _dm_texts(posting_context))
+
+
+@pytest.fixture
+def backblast_photo(submission_body, posting_context, monkeypatch):
+    photo = {
+        "id": "F_NEW",
+        "name": "workout.jpg",
+        "filetype": "jpg",
+        "mimetype": "image/jpeg",
+        "url_private_download": "https://example.invalid/full",
+        "thumb_480": "https://example.invalid/thumb",
+    }
+    _attach_backblast_photo(submission_body, photo)
+    posting_context.upload_files.side_effect = helper_functions.upload_files_to_storage
+    downloads = {photo["url_private_download"]: b"new photo", photo["thumb_480"]: b"new preview"}
+
+    def download(url, **kwargs):
+        return SimpleNamespace(content=downloads[url], ok=True, raise_for_status=lambda: None)
+
+    objects = {}
+    failed_writes = set()
+
+    def write(directory, name, data, content_type):
+        if name in failed_writes:
+            raise OSError("Storage unavailable")
+        objects[name] = data
+        return f"https://cdn.example/{directory}/{name}"
+
+    monkeypatch.setattr(helper_functions.requests, "get", download)
+    monkeypatch.setattr(storage, "write_bytes", write)
+    monkeypatch.setattr(storage, "delete", lambda directory, name: objects.pop(name))
+    return SimpleNamespace(objects=objects, failed_writes=failed_writes)
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+@pytest.mark.parametrize("uploads", ["success", "failure", "mixed"])
+def test_backblast_photo_save_and_notification(
+    submission_body, posting_context, region_record, backblast_photo, send, uploads
+):
+    if uploads == "failure":
+        backblast_photo.failed_writes.add("42.jpg")
+    elif uploads == "mixed":
+        # The picker allows one photo. A batch exercises the mapping from successful URLs to Slack IDs.
+        files = submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE][actions.BACKBLAST_FILE]["files"]
+        files.append({**files[0], "id": "F_BAD", "name": "lost.png", "filetype": "png", "mimetype": "image/png"})
+        backblast_photo.failed_writes.add("42.png")
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    posts = [
+        c.kwargs for c in posting_context.client.chat_postMessage.call_args_list if c.kwargs["channel"] == "C_TEST"
+    ]
+    assert len(posts) == int(send == "Send now")
+    warnings = [text for text in _dm_texts(posting_context) if "couldn't be saved" in text]
+    if uploads == "failure":
+        assert backblast_photo.objects == {}
+        assert "files" not in fields["meta"]
+        assert warnings == ["Your backblast was saved, but this image couldn't be saved: workout.jpg."]
+    else:
+        assert backblast_photo.objects == {"42.jpg": b"new photo", "42_low_res.png": b"new preview"}
+        assert fields["meta"]["files"] == ["https://cdn.example/event_instance_images/42.jpg"]
+        assert fields["meta"]["file_ids"] == ["F_NEW"]
+        if uploads == "mixed":
+            assert warnings == ["Your backblast was saved, but this image couldn't be saved: lost.png."]
+        else:
+            assert warnings == []
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_refused_backblast_never_claims_the_photo_was_the_only_failure(
+    submission_body, posting_context, region_record, backblast_photo, send
+):
+    backblast_photo.failed_writes.add("42.jpg")
+    posting_context.save.side_effect = F3ApiError(400, '{"message":"Refused"}')
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    [message] = _dm_texts(posting_context)
+    assert message.startswith("Your backblast could not be saved: Refused.")
+    assert "workout.jpg" not in message
+    assert posting_context.client.chat_delete.call_count == int(send == "Send now")
+
+
+@pytest.mark.parametrize("thumbnail_only", [False, True])
+def test_edit_reports_which_copy_failed_and_keeps_the_matching_photo(
+    submission_body, posting_context, region_record, backblast_photo, thumbnail_only
+):
+    full = "https://cdn.example/event_instance_images/42.jpg"
+    thumb = "https://cdn.example/event_instance_images/42_low_res.png"
+    previous = {"files": [full], "file_ids": ["F_OLD"], actions.BACKBLAST_FILE + "_low_rez": [thumb]}
+    backblast_photo.objects.update({"42.jpg": b"old photo", "42_low_res.png": b"old preview"})
+    backblast_photo.failed_writes.add("42_low_res.png" if thumbnail_only else "42.jpg")
+
+    fields = _post_scheduled_backblast(
+        submission_body, posting_context, region_record, edit=True, photo_metadata=previous
+    )
+
+    [message] = _dm_texts(posting_context)
+    update = posting_context.client.chat_update.call_args.kwargs
+    images = [block["image_url"] for block in update["blocks"] if block["type"] == "image"]
+    assert fields["meta"]["files"] == [full]
+    if thumbnail_only:
+        assert backblast_photo.objects["42.jpg"] == b"new photo"
+        assert fields["meta"]["file_ids"] == ["F_NEW"]
+        assert images == []
+        assert message == (
+            "Your backblast was saved. We saved the full-size image workout.jpg but couldn't save its preview."
+        )
+    else:
+        assert backblast_photo.objects["42.jpg"] == b"old photo"
+        assert fields["meta"]["file_ids"] == ["F_OLD"]
+        assert images == [thumb]
+        assert message == "Your backblast was saved, but this image couldn't be saved: workout.jpg."
+
+
+def test_failed_replacement_retries_rejected_preview_on_the_same_message(
+    submission_body, posting_context, region_record, backblast_photo, monkeypatch
+):
+    full = "https://cdn.example/event_instance_images/42.jpg"
+    thumb = "https://cdn.example/event_instance_images/42_low_res.png"
+    previous = {"files": [full], "file_ids": ["F_OLD"], actions.BACKBLAST_FILE + "_low_rez": [thumb]}
+    backblast_photo.failed_writes.add("42.jpg")
+    client = posting_context.client
+    downrange = MagicMock()
+    downrange.chat_postMessage.return_value = {"ts": "999.000"}
+    record = MagicMock()
+    monkeypatch.setattr(backblast, "record_downrange_posts", record)
+    next_edit = copy.deepcopy(submission_body)
+
+    def update(**kwargs):
+        if any(block.get("image_url") == thumb for block in kwargs["blocks"]):
+            raise SlackApiError("unavailable preview", response={"error": "invalid_blocks"})
+        return {"channel": kwargs["channel"], "ts": kwargs["ts"], "message": {"blocks": kwargs["blocks"]}}
+
+    client.chat_update.side_effect = update
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team: downrange,
+        {},
+        photo_metadata=previous,
+    )
+    fields = _saved_fields(posting_context)
+
+    first, retry = [call.kwargs for call in client.chat_update.call_args_list]
+    assert first["ts"] == retry["ts"] == "123.456"
+    assert first["channel"] == retry["channel"] == "C_TEST"
+    assert any(block.get("image_url") == thumb for block in first["blocks"])
+    assert retry["blocks"][:2] == first["blocks"][:2]
+    assert [block["type"] for block in retry["blocks"]] == ["section", "rich_text", "actions"]
+    payload = retry["metadata"]["event_payload"]
+    [button] = [e for e in retry["blocks"][-1]["elements"] if e["action_id"] == actions.BACKBLAST_EDIT_BUTTON]
+    assert json.loads(button["value"]) == payload
+    assert fields["meta"]["files"] == payload[actions.BACKBLAST_FILE] == [full]
+    assert fields["meta"]["file_ids"] == payload["file_ids"] == ["F_OLD"]
+    assert not payload[actions.BACKBLAST_FILE + "_low_rez"]
+    assert fields["backblastRich"] == retry["blocks"][:-1]
+    client.chat_postMessage.assert_called_once()
+    assert _dm_texts(posting_context) == ["Your backblast was saved, but this image couldn't be saved: workout.jpg."]
+    assert downrange.chat_postMessage.call_count == 2
+    for call in downrange.chat_postMessage.call_args_list:
+        assert thumb not in json.dumps(call.kwargs)
+
+    next_edit["view"]["state"]["values"][actions.BACKBLAST_FILE][actions.BACKBLAST_FILE]["files"] = []
+    posting_context.save.reset_mock()
+    client.reset_mock()
+    _post_downrange_backblast(
+        next_edit,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team: downrange,
+        {"downrange_posts": record.call_args.args[1]},
+        photo_metadata=payload,
+    )
+    assert _saved_fields(posting_context)["meta"] == fields["meta"]
+    client.chat_update.assert_called_once()
+    assert thumb not in json.dumps(client.chat_update.call_args.kwargs)
+    client.chat_postMessage.assert_not_called()
+    assert downrange.chat_update.call_count == 2
+    for call in downrange.chat_update.call_args_list:
+        assert thumb not in json.dumps(call.kwargs)
+
+
+def test_failed_replacement_still_reposts_when_the_original_message_is_gone(
+    submission_body, posting_context, region_record, backblast_photo
+):
+    backblast_photo.failed_writes.add("42.jpg")
+    previous = {
+        "files": ["https://cdn.example/42.jpg"],
+        "file_ids": ["F_OLD"],
+        actions.BACKBLAST_FILE + "_low_rez": ["https://cdn.example/42_low_res.png"],
+    }
+    client = posting_context.client
+    client.chat_update.side_effect = SlackApiError("gone", response={"error": "message_not_found"})
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, photo_metadata=previous)
+
+    client.chat_update.assert_called_once()
+    assert [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list] == ["C_TEST", "U_TEST"]
+
+
+@pytest.mark.parametrize("send", ["Save and send later", "Send now"])
+def test_rejected_save_confirmation_still_warns_the_submitter(
+    submission_body, posting_context, region_record, backblast_photo, caplog, send
+):
+    _with_q_co_q_and_pax(submission_body, posting_context)
+    backblast_photo.failed_writes.add("42.jpg")
+    if send == "Send now":
+        posting_context.ao_record.meta = {}
+    client = posting_context.client
+    client.chat_postMessage.side_effect = [
+        SlackApiError("private details", response={"error": "channel_not_found"}),
+        {},
+    ]
+    logger = logging.getLogger("tests.backblast_notification")
+    with patch.object(backblast, "post_bot_log") as bot_log, caplog.at_level(logging.WARNING, logger=logger.name):
+        fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send, logger=logger)
+
+    assert fields["backblastTs"] is None
+    assert [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list] == ["U_TEST", "U_TEST"]
+    confirmation, warning = _dm_texts(posting_context)
+    assert "saved" in confirmation and "workout.jpg" not in confirmation
+    assert warning == "Your backblast was saved, but this image couldn't be saved: workout.jpg."
+    assert bot_log.call_count == int(send == "Send now")
+    [record] = [r for r in caplog.records if "slack.backblast.confirmation_failed" in r.getMessage()]
+    assert record.json_fields["event_instance_id"] == 42
+    assert record.json_fields["slack_error"] == "channel_not_found"
+    assert "private details" not in caplog.text and "workout.jpg" not in caplog.text
+
+
+def test_invalid_photo_mime_cannot_overwrite_the_previous_photo_or_report_two_outcomes(
+    submission_body, posting_context, region_record, backblast_photo
+):
+    files = submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE][actions.BACKBLAST_FILE]["files"]
+    files[0]["mimetype"] = ""
+    backblast_photo.objects["42.jpg"] = b"old photo"
+    backblast_photo.failed_writes.add("42_low_res.png")
+    previous = {"files": ["https://cdn.example/event_instance_images/42.jpg"], "file_ids": ["F_OLD"]}
+
+    fields = _post_scheduled_backblast(
+        submission_body, posting_context, region_record, edit=True, photo_metadata=previous
+    )
+
+    assert _dm_texts(posting_context) == ["Your backblast was saved, but this image couldn't be saved: workout.jpg."]
+    assert backblast_photo.objects == {"42.jpg": b"old photo"}
+    assert fields["meta"] == previous
+
+
+def test_rejected_photo_warning_does_not_interrupt_unscheduled_post(
+    submission_body, posting_context, region_record, backblast_photo, caplog
+):
+    backblast_photo.failed_writes.add("F_NEW.jpg")
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, is_active=True, specific_org_id=None
+    )
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_SEND_OPTIONS][actions.BACKBLAST_SEND_OPTIONS]["selected_option"] = {"value": "Send now"}
+    region_record.email_enabled = 1
+    region_record.email_password = "unused"
+    region_record.postie_format = False
+    region_record.email_server = region_record.email_user = region_record.email_to = "unused"
+    region_record.email_server_port = 587
+    client = posting_context.client
+
+    def post(**kwargs):
+        if kwargs["channel"] == "U_TEST":
+            raise SlackApiError("private details", response={"error": "channel_not_found"})
+        return {"channel": "C_TEST", "ts": "999.000", "message": {"blocks": kwargs["blocks"]}}
+
+    client.chat_postMessage.side_effect = post
+    logger = logging.getLogger("tests.backblast_notification")
+    with (
+        patch.object(backblast, "post_bot_log") as bot_log,
+        patch.object(backblast, "sendmail") as mail,
+        patch.dict(os.environ, {"PASSWORD_ENCRYPT_KEY": "unused"}),
+        patch.object(backblast, "Fernet"),
+        caplog.at_level(logging.WARNING, logger=logger.name),
+    ):
+        handle_backblast_post(submission_body, client, logger, {}, region_record)
+
+    posting_context.save.assert_called_once()
+    assert _dm_texts(posting_context) == ["Your backblast was saved, but this image couldn't be saved: workout.jpg."]
+    client.chat_update.assert_called_once()
+    assert client.chat_update.call_args.kwargs["metadata"]["event_payload"]["event_instance_id"] == 42
+    mail.send.assert_called_once()
+    bot_log.assert_called_once()
+    [record] = [r for r in caplog.records if "slack.backblast.image_warning_failed" in r.getMessage()]
+    assert record.json_fields["event_instance_id"] == 42
+    assert record.json_fields["slack_error"] == "channel_not_found"
+    assert "private details" not in caplog.text and "workout.jpg" not in caplog.text

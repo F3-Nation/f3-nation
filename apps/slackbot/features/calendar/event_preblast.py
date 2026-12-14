@@ -41,7 +41,7 @@ from infrastructure.api_client import (
 from utilities import constants, storage
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form, update_submission_wait_view
-from utilities.constants import LEADER_ATTENDANCE_TYPES
+from utilities.constants import LEADER_ATTENDANCE_TYPES, SLACK_BLOCK_REJECTION_ERRORS
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import (
     get_admin_users,
@@ -840,7 +840,6 @@ def _insert_preblast_image(blocks: list[dict[str, Any]], meta: dict[str, Any] | 
         blocks.insert(-1, image_block)
 
 
-SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
 SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
 
 

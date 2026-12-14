@@ -476,6 +476,19 @@ def test_upload_files_to_storage_reports_only_the_file_that_failed(monkeypatch, 
     assert failed == [bad]
 
 
+@pytest.mark.parametrize("mimetype", ["", "image", "/jpeg", "image/", "image/jpeg/png"])
+def test_invalid_mime_is_rejected_before_any_upload(emulator, slack_downloads, mimetype):
+    slack_downloads["https://files.slack.com/F5"] = b"photo"
+    file = {"id": "F5", "filetype": "jpg", "mimetype": mimetype, "url_private_download": "https://files.slack.com/F5"}
+
+    result = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
+    )
+
+    assert result == ([], [], ["F5"], [], [file])
+    assert emulator.calls == []
+
+
 def test_upload_files_to_storage_deletes_stored_copy_when_a_later_write_fails(monkeypatch, slack_downloads):
     slack_downloads["https://files.slack.com/F5"] = b"full"
     slack_downloads["https://files.slack.com/F5/thumb_480"] = b"thumb"
@@ -508,7 +521,10 @@ def test_upload_files_to_storage_deletes_stored_copy_when_a_later_write_fails(mo
     assert deleted == [("event_instance_images", "F5.jpg")]
 
 
-def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(monkeypatch, slack_downloads):
+@pytest.mark.parametrize("accept_full_size", [False, True])
+def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(
+    monkeypatch, slack_downloads, accept_full_size
+):
     slack_downloads["https://files.slack.com/F6"] = b"full"
     slack_downloads["https://files.slack.com/F6/thumb_480"] = b"thumb"
     written, deleted = [], []
@@ -529,11 +545,27 @@ def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(monk
         "thumb_480": "https://files.slack.com/F6/thumb_480",
     }
 
-    file_list, send_list, _, low_res, failed = helper_functions.upload_files_to_storage(
-        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="user-avatars", file_name="42"
+    failed_previews = []
+    file_list, send_list, file_ids, low_res, failed = helper_functions.upload_files_to_storage(
+        [file],
+        SimpleNamespace(token="xoxb"),
+        MagicMock(),
+        bucket_name="user-avatars",
+        file_name="42",
+        on_thumbnail_write_failure=failed_previews.append if accept_full_size else None,
     )
 
-    assert (file_list, send_list, low_res) == ([], [], [])
-    assert failed == [file]
+    assert file_ids == ["F6"]
+    assert low_res == []
+    if accept_full_size:
+        assert failed_previews == [file]
+        assert failed == []
+        assert file_list == ["https://storage.googleapis.com/f3-public-images/user-avatars/42.jpg"]
+        assert send_list == [
+            {"content": b"full", "meta": {"filename": "42.jpg", "maintype": "image", "subtype": "jpeg"}}
+        ]
+    else:
+        assert (file_list, send_list) == ([], [])
+        assert failed == [file]
     assert written == [("user-avatars", "42.jpg")]
     assert deleted == []

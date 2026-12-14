@@ -9,7 +9,7 @@ import re
 import threading
 import traceback
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from logging import Logger
@@ -1063,6 +1063,7 @@ def upload_files_to_storage(
     bucket_name: str,
     file_name: str = None,
     enforce_png: bool = False,
+    on_thumbnail_write_failure: Callable[[dict], None] | None = None,
 ) -> Tuple[List[str], List[Dict[str, Any]], List[str], List[str], List[Dict[str, Any]]]:
     """Copy Slack-hosted files into storage under ``bucket_name`` (a storage directory).
 
@@ -1072,7 +1073,9 @@ def upload_files_to_storage(
     URL and attachment lists. The Slack file ids hold every input file. Copies of a
     failed file already stored are deleted only when ``file_name`` is unset; under a
     caller-chosen ``file_name`` they stay, because they replace an object a saved URL
-    may point to.
+    may point to. Callers that can use the full-size image without a preview can
+    supply ``on_thumbnail_write_failure``. A failed thumbnail write then passes the
+    Slack file to that callback and keeps the full-size URL and attachment.
     """
     file_list = []
     file_send_list = []
@@ -1147,15 +1150,25 @@ def upload_files_to_storage(
                     img.save(buffer, format=img_format, quality=95, optimize=True)
                     content = buffer.getvalue()
 
-            # Nothing is added to the returned lists until every copy is stored, so a
-            # failure never returns a thumbnail without its full-size file.
+            # Validate the attachment before overwriting a saved photo or reporting a failed preview.
+            media_type = file_mimetype.partition(";")[0].strip()
+            if not re.fullmatch(r"[^/\s]+/[^/\s]+", media_type):
+                raise ValueError("Invalid upload MIME type")
+            maintype, subtype = media_type.split("/")
             file_url = storage.write_bytes(bucket_name, current_file_name, content, file_mimetype)
             stored_names.append(current_file_name)
             low_res_url = None
             if low_res_content is not None:
                 low_res_name = f"{file_id}_low_res.png"
-                low_res_url = storage.write_bytes(bucket_name, low_res_name, low_res_content, "image/png")
-                stored_names.append(low_res_name)
+                try:
+                    low_res_url = storage.write_bytes(bucket_name, low_res_name, low_res_content, "image/png")
+                except Exception as error:
+                    if on_thumbnail_write_failure is None:
+                        raise
+                    log_error_event(logger, "slack.upload.thumbnail_write_failed", error)
+                    on_thumbnail_write_failure(file)
+                else:
+                    stored_names.append(low_res_name)
 
             file_list.append(file_url)
             if low_res_url is not None:
@@ -1165,8 +1178,8 @@ def upload_files_to_storage(
                     "content": content,
                     "meta": {
                         "filename": current_file_name,
-                        "maintype": file_mimetype.split("/")[0],
-                        "subtype": file_mimetype.split("/")[1],
+                        "maintype": maintype,
+                        "subtype": subtype,
                     },
                 }
             )

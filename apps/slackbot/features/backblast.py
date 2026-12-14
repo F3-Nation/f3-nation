@@ -1,5 +1,6 @@
 import copy
 import json
+import logging
 import os
 import time
 from collections import defaultdict
@@ -25,7 +26,9 @@ from f3_data_models.models import (
     User_Status,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
+from slack_sdk.web.slack_response import SlackResponse
 from sqlalchemy import case, literal, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import func
@@ -996,10 +999,44 @@ def _failed_backblast_images_message(failed_files: list[dict]) -> str:
     return f"Your backblast was saved, but these images couldn't be saved: {names}."
 
 
-def _report_failed_backblast_images(body: dict, client: WebClient, failed_files: list[dict]) -> None:
-    """Tell the user which photos were not stored, once the backblast itself was saved."""
-    if failed_files:
-        send_error_response(body, client, _failed_backblast_images_message(failed_files))
+def _confirm_backblast_save(client: WebClient, logger: Logger, event_instance_id: int, user_id: str, text: str) -> None:
+    try:
+        client.chat_postMessage(channel=user_id, text=text)
+    except Exception as error:
+        # The photo warning and any remaining deliveries are independent of the confirmation.
+        log_error_event(
+            logger,
+            "slack.backblast.confirmation_failed",
+            error,
+            level=logging.WARNING,
+            event_instance_id=event_instance_id,
+        )
+
+
+def _report_failed_backblast_images(
+    body: dict,
+    client: WebClient,
+    logger: Logger,
+    event_instance_id: int,
+    failed_files: list[dict],
+    failed_previews: list[dict],
+) -> None:
+    if not failed_files and not failed_previews:
+        return
+    message = _failed_backblast_images_message(failed_files) if failed_files else "Your backblast was saved."
+    for file in failed_previews:
+        message += f" We saved the full-size image {_backblast_image_label(file)} but couldn't save its preview."
+    try:
+        send_error_response(body, client, message)
+    except Exception as error:
+        # The save has committed. A rejected DM must not stop the Edit button update or delivery.
+        log_error_event(
+            logger,
+            "slack.backblast.image_warning_failed",
+            error,
+            level=logging.WARNING,
+            event_instance_id=event_instance_id,
+        )
 
 
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -1073,6 +1110,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
     failed_files: list[dict] = []
+    failed_previews: list[dict] = []
     if files:
         file_list, file_send_list, file_ids, low_rez_file_list, failed_files = upload_files_to_storage(
             files=files,
@@ -1080,7 +1118,11 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             client=client,
             bucket_name="event_instance_images",
             file_name=str(event_instance_id) if event_instance_id else None,
+            # A write to the event's stable URL has already replaced the full-size photo.
+            on_thumbnail_write_failure=failed_previews.append if event_instance_id else None,
         )
+        failed_ids = {file["id"] for file in failed_files}
+        file_ids = [file_id for file_id in file_ids if file_id not in failed_ids]
     elif safe_get(metadata, actions.BACKBLAST_FILE, 0):
         file_list = safe_get(metadata, actions.BACKBLAST_FILE)
         file_send_list = []
@@ -1103,8 +1145,11 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     if create_or_edit == "edit":
         message_channel = safe_get(metadata, "channel_id")
         message_ts = safe_get(metadata, "message_ts")
-        file_list = safe_get(metadata, "files") if not file_list else file_list
-        file_ids = safe_get(metadata, "file_ids") if not file_ids else file_ids
+        restoring_photo = bool(failed_files) and not file_list
+        if not file_list:
+            file_list = safe_get(metadata, "files") or []
+            file_ids = safe_get(metadata, "file_ids") or []
+            low_rez_file_list = safe_get(metadata, actions.BACKBLAST_FILE + "_low_rez") or []
     else:
         message_channel = None
         message_ts = None
@@ -1341,13 +1386,15 @@ COUNT: {count}
         if saved is None:
             return
 
-        # Notify user that backblast was saved but not posted
-        client.chat_postMessage(
-            channel=user_id,
-            text=f"Your backblast for *{title}* has been saved but not posted yet. "
-            f"To post it later, use the /backblast command and select the event from your recent Qs.",
+        _confirm_backblast_save(
+            client,
+            logger,
+            saved["eventInstanceId"],
+            user_id,
+            f"Your backblast for *{escape_mrkdwn(title)}* has been saved but not posted yet. "
+            "To post it later, use the /backblast command and select the event from your recent Qs.",
         )
-        _report_failed_backblast_images(body, client, failed_files)
+        _report_failed_backblast_images(body, client, logger, saved["eventInstanceId"], failed_files, failed_previews)
         return
 
     def send_email() -> None:
@@ -1408,9 +1455,9 @@ COUNT: {count}
             action_text = "saved (no channel)"
     elif create_or_edit == "edit":
         text = (f"{moleskin_text_w_names}\n\nUse the 'New Backblast' button to create a new backblast")[:1500]
-        try:
-            edited_in_place = True
-            res = client.chat_update(
+
+        def update_message() -> SlackResponse:
+            return client.chat_update(
                 channel=message_channel,
                 ts=message_ts,
                 text=text,
@@ -1419,20 +1466,35 @@ COUNT: {count}
                 blocks=blocks,
                 metadata={"event_type": "backblast", "event_payload": backblast_data},
             )
-            logger.debug("\nBackblast updated in Slack! \n{}".format(post_msg))
-        except Exception as e:
-            logger.warning(f"Error updating backblast message in Slack, posting a new one: {e}")
-            res = client.chat_postMessage(
-                channel=destination_channel,
-                text=text,
-                username=f"{q_name} (via F3 Nation)",
-                icon_url=q_url,
-                blocks=blocks,
-                metadata={"event_type": "backblast", "event_payload": backblast_data},
-            )
-            # A replacement is a new post: a refused save takes it down like one.
-            edited_in_place = False
-            posted_message = res
+
+        edited_in_place = True
+        try:
+            res = update_message()
+        except Exception as error:
+            if (
+                restoring_photo
+                and isinstance(error, SlackApiError)
+                and safe_get(error.response, "error") in constants.SLACK_BLOCK_REJECTION_ERRORS
+                and any(block.get("type") == "image" for block in blocks)
+            ):
+                # The Edit button serializes the photo metadata, so rebuild it without the rejected preview.
+                low_rez_file_list = []
+                backblast_data = {**backblast_data, actions.BACKBLAST_FILE + "_low_rez": low_rez_file_list}
+                blocks = message_blocks(with_edit=bool(event_instance_id))
+                res = update_message()
+            else:
+                log_error_event(logger, "slack.backblast.update_failed", error, level=logging.WARNING)
+                res = client.chat_postMessage(
+                    channel=destination_channel,
+                    text=text,
+                    username=f"{q_name} (via F3 Nation)",
+                    icon_url=q_url,
+                    blocks=blocks,
+                    metadata={"event_type": "backblast", "event_payload": backblast_data},
+                )
+                # A replacement is a new post and a refused save takes it down like one.
+                edited_in_place = False
+                posted_message = res
         action_text = "edited"
     backblast_parsed = f"""Backblast! {title}
 Date: {the_date}
@@ -1468,13 +1530,18 @@ COUNT: {count}
     if saved is None:
         return
 
-    if res is None:
-        client.chat_postMessage(
-            channel=user_id,
-            text="Your backblast has been saved to the database but a Slack channel has not been configured for your AO, so it cannot be posted to Slack. The Slack channel can be set by an admin in `/f3-nation-settings` -> Calendar Settings -> Manage AOs.",  # noqa: E501
-        )
-    _report_failed_backblast_images(body, client, failed_files)
     event_instance_id = saved["eventInstanceId"]
+    if res is None:
+        _confirm_backblast_save(
+            client,
+            logger,
+            event_instance_id,
+            user_id,
+            "Your backblast has been saved to the database but a Slack channel has not been configured for your AO, "
+            "so it cannot be posted to Slack. The Slack channel can be set by an admin in "
+            "`/f3-nation-settings` -> Calendar Settings -> Manage AOs.",
+        )
+    _report_failed_backblast_images(body, client, logger, event_instance_id, failed_files, failed_previews)
 
     # A new event's id exists only once it's saved, and the Edit button needs it.
     if not backblast_data.get("event_instance_id") and destination_channel and create_or_edit == "create":
