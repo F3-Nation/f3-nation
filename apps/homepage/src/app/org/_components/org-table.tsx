@@ -20,7 +20,7 @@ import type {
   OrgType,
   PositionDef,
 } from "../_lib/types";
-import { fetchLeadership, fetchLeadershipAos } from "../_lib/api";
+import { fetchLeadership, fetchLeadershipAos, fetchOrgById } from "../_lib/api";
 import { fuzzyScore } from "../_lib/geo-utils";
 import {
   downloadCsv,
@@ -226,6 +226,28 @@ const PINNED_OPTIONS = [
 const mapLayers = (layers: readonly OrgType[]): OrgType[] =>
   layers.filter((t) => t !== "ao");
 
+/** At most this many AO ids from one link are looked up to find their region. */
+export const MAX_AO_LOOKUPS = 5;
+
+/** The checked region of an AO looked up by id, if it is an AO in one. */
+async function lookUpAoRegion(
+  id: number,
+  orgById: ReadonlyMap<number, Org>,
+): Promise<Org | undefined> {
+  try {
+    const detail = await fetchOrgById(id);
+    if (detail.orgType !== "ao" || detail.parentId == null) return undefined;
+    const region = orgById.get(detail.parentId);
+    return region?.orgType === "region" ? region : undefined;
+  } catch (err) {
+    // A 404 is a link to an AO that doesn't exist (or is inactive).
+    if (!(err instanceof Error && err.message.startsWith("API 404"))) {
+      captureException(err, { aoId: id });
+    }
+    return undefined;
+  }
+}
+
 export function OrgTable({
   viewSwitcher,
   initialOrgIds = [],
@@ -254,6 +276,11 @@ export function OrgTable({
   const pendingAoIdsRef = useRef(new Map<number, number | null>());
   // Bumped to retry a failed region the visitor asks for again.
   const [aoRetry, setAoRetry] = useState(0);
+  // Link AO ids looked up to find their region, and those still being looked
+  // up (kept in the URL meanwhile); bumped when a batch of lookups ends.
+  const aoLookedUpRef = useRef(new Set<number>());
+  const aoLookingUpRef = useRef(new Set<number>());
+  const [aoLookupsDone, setAoLookupsDone] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -344,6 +371,49 @@ export function OrgTable({
   const aoLoading = !!base && aoUnloaded.some((id) => !aoFailed.has(id));
   const aoResolved = aoUnloaded.length === 0;
 
+  // A link's AO ids that no checked region's AOs hold (a link naming an AO but
+  // not its region): look up each AO's region and check it, and the AO load
+  // above then checks the AO. Drop an id that isn't an AO in a known region.
+  useEffect(() => {
+    if (!base || !aoResolved) return;
+    const ids = [...pendingAoIdsRef.current]
+      .filter(
+        ([id, regionId]) => regionId == null && !aoLookedUpRef.current.has(id),
+      )
+      .map(([id]) => id);
+    if (ids.length === 0) return;
+    for (const id of ids) aoLookedUpRef.current.add(id);
+    const lookups = ids.slice(0, MAX_AO_LOOKUPS);
+    for (const id of lookups) aoLookingUpRef.current.add(id);
+    for (const id of ids.slice(MAX_AO_LOOKUPS))
+      pendingAoIdsRef.current.delete(id);
+    const orgById = new Map(base.orgs.map((o) => [o.id, o]));
+    void Promise.all(lookups.map((id) => lookUpAoRegion(id, orgById)))
+      .then((regions) => {
+        const found: Org[] = [];
+        lookups.forEach((id, i) => {
+          // Clear filters while it was looked up drops the pick.
+          if (!pendingAoIdsRef.current.has(id)) return;
+          const region = regions[i];
+          if (region) {
+            pendingAoIdsRef.current.set(id, region.id);
+            found.push(region);
+          } else {
+            pendingAoIdsRef.current.delete(id);
+          }
+        });
+        if (found.length === 0) return;
+        const layers = getFilterLayers(orgById);
+        setFilters((f) =>
+          found.reduce((acc, r) => checkOrg(acc, r, layers, orgById), f),
+        );
+      })
+      .finally(() => {
+        for (const id of lookups) aoLookingUpRef.current.delete(id);
+        setAoLookupsDone((n) => n + 1);
+      });
+  }, [base, aoResolved]);
+
   // Picks the data doesn't have (a stale link, or AO ones while no region is
   // checked) are set aside, not dropped: they return with their AOs.
   const shownOptions = useMemo((): TableOptions => {
@@ -391,17 +461,17 @@ export function OrgTable({
   useEffect(() => {
     if (!data) return;
     // Until every checked region's AOs are in, keep the link's AO picks (and
-    // AO position or role picks) in it, so a refresh or retry can restore them.
+    // AO position or role picks) in it, so a refresh or retry can restore them;
+    // likewise an AO whose region is still being looked up.
     const orgIds = checkedOrgIds(filters, data.layers);
-    const pending = aoResolved
-      ? []
-      : [...pendingAoIdsRef.current.keys()].filter(
-          (id) => !orgIds.includes(id),
-        );
+    const pending = [...pendingAoIdsRef.current.keys()].filter(
+      (id) =>
+        !orgIds.includes(id) && (!aoResolved || aoLookingUpRef.current.has(id)),
+    );
     writeTableUrlState([...orgIds, ...pending], urlOptions);
     // The Map can't open on an AO, so its filter doesn't pick the Map's org.
     onMapFocusChange?.(mapFocusOrgId(filters, mapLayers(data.layers)));
-  }, [data, filters, urlOptions, aoResolved, onMapFocusChange]);
+  }, [data, filters, urlOptions, aoResolved, aoLookupsDone, onMapFocusChange]);
 
   useEffect(() => {
     onTableOptionsChange?.(options);

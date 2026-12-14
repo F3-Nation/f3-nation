@@ -291,8 +291,24 @@ describe("Org Chart Router", () => {
       expect(result.id).toBe(sector.id);
       expect(result.name).toBe(sector.name);
       expect(result.orgType).toBe("sector");
+      expect(result.parentId).toBe(nation.id);
       expect(result.positions).toBeDefined();
       expect(Array.isArray(result.positions)).toBe(true);
+    });
+
+    it("returns an AO's region as its parentId", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      const ao = await createOrg({ orgType: "ao", parentId: region!.id });
+
+      const result = await createTestClient().orgChart.byId({ orgId: ao!.id });
+
+      expect(result.orgType).toBe("ao");
+      expect(result.parentId).toBe(region!.id);
     });
 
     it("lists the org's active holders of active positions", async () => {
