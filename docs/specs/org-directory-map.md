@@ -450,9 +450,14 @@ unpopulated tier for one branch requires no per-level code.
   naming an AO without its region) is looked up to find its region, up to 5
   per link, and that region is checked, then the AO once loaded. An id that
   isn't found, isn't an AO, or whose region isn't listed is dropped, as are
-  ids past the first 5. Until every checked region's AOs are in, and while an
-  AO's region is being looked up, the URL keeps the link's AO ids, so a
-  refresh or retry can still restore them. An AO picked in search (AC-29)
+  ids past the first 5, and one whose region, or an org above it, the
+  visitor unchecked (so it isn't checked again). While a lookup runs, the count line
+  shows "· Loading AOs…", Download CSV is disabled, and Clear filters is
+  offered (it drops the pending AO). If a lookup fails (not a missing AO),
+  the count line adds "· Couldn't find a linked AO; refresh to retry" and
+  Download CSV stays disabled. Until every checked region's AOs are in, and
+  while an AO's region is being looked up or its lookup has failed, the URL
+  keeps the link's AO ids, so a refresh or retry can still restore them. An AO picked in search (AC-29)
   checks its region, then the AO once loaded, unless the region is unchecked
   or Clear filters runs first; an AO of a region loaded earlier is checked at
   once, with no new request. AO positions or roles picked while no region is
@@ -625,7 +630,7 @@ unpopulated tier for one branch requires no per-level code.
   1 to 2147483647 is a validation error, and the OpenAPI spec states those
   bounds. `GET /v1/org-chart/{orgId}` also returns the org's `parentId` (null
   at the top of the tree), which the Table uses to find an AO's region
-  (AC-46).
+  (AC-46); an `orgId` outside 1 to 2147483647 is a validation error.
 
 ## 5. Roles & authorization (RBAC)
 

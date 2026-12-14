@@ -16847,7 +16847,9 @@
             "required": true,
             "schema": {
               "description": "The unique identifier of the organization",
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],

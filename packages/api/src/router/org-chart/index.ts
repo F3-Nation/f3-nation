@@ -468,6 +468,9 @@ export const orgChartRouter = {
       z.object({
         orgId: z.coerce
           .number()
+          .int()
+          .min(1)
+          .max(2_147_483_647)
           .describe("The unique identifier of the organization"),
       }),
     )

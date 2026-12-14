@@ -398,6 +398,16 @@ describe("Org Chart Router", () => {
       ).rejects.toThrow();
     });
 
+    it("rejects an id outside 1 to 2147483647 as a validation error", async () => {
+      await mockAuthWithSession(null);
+      const client = createTestClient();
+      for (const orgId of [0, -1, 1.5, 2_147_483_648]) {
+        await expect(client.orgChart.byId({ orgId })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+      }
+    });
+
     it("serves an active org to an anonymous caller", async () => {
       await mockAuthWithSession(null);
       const nation = await getOrCreateF3NationOrg();

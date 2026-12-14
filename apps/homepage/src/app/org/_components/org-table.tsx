@@ -29,6 +29,7 @@ import {
   NO_PAX_LISTED,
 } from "../_lib/leadership-csv";
 import {
+  ancestors,
   buildRows,
   checkedOrgIds,
   checkOrg,
@@ -229,24 +230,33 @@ const mapLayers = (layers: readonly OrgType[]): OrgType[] =>
 /** At most this many AO ids from one link are looked up to find their region. */
 export const MAX_AO_LOOKUPS = 5;
 
-/** The checked region of an AO looked up by id, if it is an AO in one. */
+/**
+ * Resolve a linked AO's parent region, so a link can omit the region without
+ * losing the AO: the region (from the base data), "missing" when the id isn't
+ * an AO in a listed region, or "failed" when the lookup itself failed (worth
+ * retrying).
+ */
 async function lookUpAoRegion(
   id: number,
   orgById: ReadonlyMap<number, Org>,
-): Promise<Org | undefined> {
+): Promise<Org | "missing" | "failed"> {
   try {
     const detail = await fetchOrgById(id);
-    if (detail.orgType !== "ao" || detail.parentId == null) return undefined;
+    if (detail.orgType !== "ao" || detail.parentId == null) return "missing";
     const region = orgById.get(detail.parentId);
-    return region?.orgType === "region" ? region : undefined;
+    return region?.orgType === "region" ? region : "missing";
   } catch (err) {
     // A 404 is a link to an AO that doesn't exist (or is inactive).
-    if (!(err instanceof Error && err.message.startsWith("API 404"))) {
-      captureException(err, { aoId: id });
+    if (err instanceof Error && err.message.startsWith("API 404")) {
+      return "missing";
     }
-    return undefined;
+    captureException(err, { aoId: id });
+    return "failed";
   }
 }
+
+const withIds = (set: ReadonlySet<number>, ids: readonly number[]) =>
+  new Set([...set, ...ids]);
 
 export function OrgTable({
   viewSwitcher,
@@ -276,11 +286,21 @@ export function OrgTable({
   const pendingAoIdsRef = useRef(new Map<number, number | null>());
   // Bumped to retry a failed region the visitor asks for again.
   const [aoRetry, setAoRetry] = useState(0);
-  // Link AO ids looked up to find their region, and those still being looked
-  // up (kept in the URL meanwhile); bumped when a batch of lookups ends.
+  // Link AO ids already looked up to find their region; those still being
+  // looked up, and those whose lookup failed (both kept in the URL, so a
+  // refresh retries them); and orgs the visitor unchecked (at any level),
+  // which a lookup must not check again.
   const aoLookedUpRef = useRef(new Set<number>());
+  const [aoLookingUp, setAoLookingUp] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
+  const [aoLookupFailed, setAoLookupFailed] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
+  // Mirrors aoLookingUp at once, for the URL write in the same render pass.
   const aoLookingUpRef = useRef(new Set<number>());
-  const [aoLookupsDone, setAoLookupsDone] = useState(0);
+  const uncheckedOrgsRef = useRef(new Set<number>());
+  const prevCheckedOrgsRef = useRef<ReadonlySet<number>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -361,6 +381,18 @@ export function OrgTable({
     }
   }, [checkedRegionIds]);
 
+  // Orgs the visitor unchecks, at any level (one by one or with a filter's
+  // Clear), are remembered until checked again, so a link AO's region lookup
+  // doesn't check that region, or an org above it, again.
+  useEffect(() => {
+    const checked = new Set(Object.values(filters).flat());
+    for (const id of prevCheckedOrgsRef.current) {
+      if (!checked.has(id)) uncheckedOrgsRef.current.add(id);
+    }
+    for (const id of checked) uncheckedOrgsRef.current.delete(id);
+    prevCheckedOrgsRef.current = checked;
+  }, [filters]);
+
   const data = useMemo(
     () => (base ? mergeData(base, aoByRegion, checkedRegionIds) : null),
     [base, aoByRegion, checkedRegionIds],
@@ -368,12 +400,16 @@ export function OrgTable({
   // Checked regions whose AOs aren't in yet: loading, or failed.
   const aoUnloaded = checkedRegionIds.filter((id) => !aoByRegion.has(id));
   const aoError = aoUnloaded.some((id) => aoFailed.has(id));
-  const aoLoading = !!base && aoUnloaded.some((id) => !aoFailed.has(id));
+  const aoLoading =
+    (!!base && aoUnloaded.some((id) => !aoFailed.has(id))) ||
+    aoLookingUp.size > 0;
   const aoResolved = aoUnloaded.length === 0;
 
-  // A link's AO ids that no checked region's AOs hold (a link naming an AO but
-  // not its region): look up each AO's region and check it, and the AO load
-  // above then checks the AO. Drop an id that isn't an AO in a known region.
+  // Resolve missing parent regions so the per-region AO load can restore an
+  // AO-only link: a link AO id that no checked region's AOs hold gets its
+  // region looked up and checked, and that region's AO load checks the AO.
+  // Drop an id that isn't an AO in a listed region, or whose region the
+  // visitor unchecked; keep one whose lookup failed, so a refresh retries it.
   useEffect(() => {
     if (!base || !aoResolved) return;
     const ids = [...pendingAoIdsRef.current]
@@ -384,34 +420,45 @@ export function OrgTable({
     if (ids.length === 0) return;
     for (const id of ids) aoLookedUpRef.current.add(id);
     const lookups = ids.slice(0, MAX_AO_LOOKUPS);
-    for (const id of lookups) aoLookingUpRef.current.add(id);
     for (const id of ids.slice(MAX_AO_LOOKUPS))
       pendingAoIdsRef.current.delete(id);
+    for (const id of lookups) aoLookingUpRef.current.add(id);
+    setAoLookingUp((cur) => withIds(cur, lookups));
     const orgById = new Map(base.orgs.map((o) => [o.id, o]));
-    void Promise.all(lookups.map((id) => lookUpAoRegion(id, orgById)))
-      .then((regions) => {
+    void Promise.all(lookups.map((id) => lookUpAoRegion(id, orgById))).then(
+      (results) => {
         const found: Org[] = [];
+        const failed: number[] = [];
         lookups.forEach((id, i) => {
           // Clear filters while it was looked up drops the pick.
           if (!pendingAoIdsRef.current.has(id)) return;
-          const region = regions[i];
-          if (region) {
-            pendingAoIdsRef.current.set(id, region.id);
-            found.push(region);
-          } else {
+          const result = results[i]!;
+          if (result === "failed") {
+            failed.push(id);
+          } else if (
+            result === "missing" ||
+            [result, ...ancestors(result, orgById)].some((o) =>
+              uncheckedOrgsRef.current.has(o.id),
+            )
+          ) {
             pendingAoIdsRef.current.delete(id);
+          } else {
+            pendingAoIdsRef.current.set(id, result.id);
+            found.push(result);
           }
         });
+        for (const id of lookups) aoLookingUpRef.current.delete(id);
+        setAoLookingUp((cur) => withoutIds(cur, lookups));
+        if (failed.length > 0) {
+          setAoLookupFailed((cur) => withIds(cur, failed));
+        }
         if (found.length === 0) return;
         const layers = getFilterLayers(orgById);
         setFilters((f) =>
           found.reduce((acc, r) => checkOrg(acc, r, layers, orgById), f),
         );
-      })
-      .finally(() => {
-        for (const id of lookups) aoLookingUpRef.current.delete(id);
-        setAoLookupsDone((n) => n + 1);
-      });
+      },
+    );
   }, [base, aoResolved]);
 
   // Picks the data doesn't have (a stale link, or AO ones while no region is
@@ -466,12 +513,23 @@ export function OrgTable({
     const orgIds = checkedOrgIds(filters, data.layers);
     const pending = [...pendingAoIdsRef.current.keys()].filter(
       (id) =>
-        !orgIds.includes(id) && (!aoResolved || aoLookingUpRef.current.has(id)),
+        !orgIds.includes(id) &&
+        (!aoResolved ||
+          aoLookingUpRef.current.has(id) ||
+          aoLookupFailed.has(id)),
     );
     writeTableUrlState([...orgIds, ...pending], urlOptions);
     // The Map can't open on an AO, so its filter doesn't pick the Map's org.
     onMapFocusChange?.(mapFocusOrgId(filters, mapLayers(data.layers)));
-  }, [data, filters, urlOptions, aoResolved, aoLookupsDone, onMapFocusChange]);
+  }, [
+    data,
+    filters,
+    urlOptions,
+    aoResolved,
+    aoLookingUp,
+    aoLookupFailed,
+    onMapFocusChange,
+  ]);
 
   useEffect(() => {
     onTableOptionsChange?.(options);
@@ -647,7 +705,10 @@ export function OrgTable({
 
   const layers = useMemo(() => data?.layers ?? [], [data]);
   // Clear filters also shows while a pinned checkbox is off its default.
+  // A link AO still being looked up, or whose lookup failed, counts too.
   const hasFilters =
+    aoLookingUp.size > 0 ||
+    aoLookupFailed.size > 0 ||
     shownOptions.positionIds.length > 0 ||
     shownOptions.roleKeys.length > 0 ||
     PINNED_OPTIONS.some((k) => options[k] !== DEFAULT_TABLE_OPTIONS[k]) ||
@@ -787,6 +848,9 @@ export function OrgTable({
                 type="button"
                 onClick={() => {
                   pendingAoIdsRef.current.clear();
+                  aoLookingUpRef.current.clear();
+                  setAoLookingUp(new Set());
+                  setAoLookupFailed(new Set());
                   setFilters({});
                   setOptions(DEFAULT_TABLE_OPTIONS);
                 }}
@@ -825,6 +889,12 @@ export function OrgTable({
                       · Couldn&apos;t load AOs; check the region again to retry
                     </span>
                   )}
+                  {aoLookupFailed.size > 0 && (
+                    <span className="text-[#b3261e]">
+                      {" "}
+                      · Couldn&apos;t find a linked AO; refresh to retry
+                    </span>
+                  )}
                 </p>
                 {/* Not offered in the portrait-phone accordion. */}
                 {!phonePortrait && (
@@ -832,7 +902,12 @@ export function OrgTable({
                     type="button"
                     // Not until the AOs a link names are in (or while they
                     // failed): the rows would be missing them.
-                    disabled={visibleRows.length === 0 || aoLoading || aoError}
+                    disabled={
+                      visibleRows.length === 0 ||
+                      aoLoading ||
+                      aoError ||
+                      aoLookupFailed.size > 0
+                    }
                     onClick={() =>
                       downloadCsv(
                         leadershipCsv(visibleRows),
