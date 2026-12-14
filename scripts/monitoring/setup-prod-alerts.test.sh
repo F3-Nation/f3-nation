@@ -81,12 +81,25 @@ root = Path(sys.argv[1])
 errors = []
 # Alert policies refuse != and functions such as one_of() on project_id, so
 # "every production project but f3-slackbot" is an OR of equalities. It must
-# list exactly the projects the script adds to the metrics scope.
+# list every other project the script lists: the metrics scope plus f3data,
+# the scoping project.
 other_projects = sorted(p for p in sys.argv[2].split() if p != "f3-slackbot")
+PROJECT_EQ = r'resource\.label\.project_id="[^"]+"'
+PROJECT_GROUP = re.compile(r"\((%s(?:\s+OR\s+%s)*)\)" % (PROJECT_EQ, PROJECT_EQ))
 
 
 def pinned_projects(filt):
-    return sorted(re.findall(r'resource\.label\.project_id="([^"]+)"', filt))
+    """The projects a filter matches, or None unless it pins them as one
+    equality or one parenthesized group of equalities joined only by OR."""
+    total = filt.count("project_id")
+    groups = PROJECT_GROUP.findall(filt)
+    if len(groups) == 1:
+        found = re.findall(r'project_id="([^"]+)"', groups[0])
+    elif not groups and total == 1:
+        found = re.findall(r'resource\.label\.project_id="([^"]+)"', filt)
+    else:
+        return None
+    return sorted(found) if len(found) == total else None
 
 
 repeated = json.loads((root / "policies" / "repeated-app-error.json").read_text())
