@@ -51,6 +51,8 @@ locals {
   services = setunion(local.adopted_services, toset([
     # Lets the plan list the project's service accounts.
     "iam.googleapis.com",
+    # Enabling iam.googleapis.com enables this one too, as a dependency.
+    "iamcredentials.googleapis.com",
   ]))
 }
 
