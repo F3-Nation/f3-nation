@@ -205,14 +205,24 @@ BEGIN
 			CONTINUE;
 		END IF;
 		IF existing IS NOT NULL THEN
-			RAISE EXCEPTION 'codex.% has primary key % but migration 0046 expects %. Rename it as the schema owner (ALTER TABLE codex.% RENAME CONSTRAINT % TO %) and rerun.',
-				spec.tbl, existing, spec.conname, format('%I', spec.tbl), format('%I', existing), format('%I', spec.conname);
+			-- A rename only helps when the key already has the declared columns
+			-- in order and is NOT DEFERRABLE; otherwise the same-name check above
+			-- would stop the rerun, so tell the operator to drop it instead.
+			IF existing_cols = spec.cols AND NOT existing_deferrable THEN
+				RAISE EXCEPTION 'codex.% has primary key % but migration 0046 expects %. Rename it as the schema owner (ALTER TABLE codex.% RENAME CONSTRAINT % TO %) and rerun.',
+					spec.tbl, existing, spec.conname, format('%I', spec.tbl), format('%I', existing), format('%I', spec.conname);
+			END IF;
+			RAISE EXCEPTION 'codex.% has primary key % on (%)% but migration 0046 expects % on (%), NOT DEFERRABLE. As the schema owner drop it (ALTER TABLE codex.% DROP CONSTRAINT %) and rerun.',
+				spec.tbl, existing, array_to_string(existing_cols, ', '),
+				CASE WHEN existing_deferrable THEN ' DEFERRABLE' ELSE '' END,
+				spec.conname, array_to_string(spec.cols, ', '), format('%I', spec.tbl), format('%I', existing);
 		END IF;
 
 		-- A unique constraint or index over the same columns under another name
 		-- already enforces the key; adding a second one would be maintained on
-		-- every write. A constraint is renamed; a bare index is adopted with
-		-- USING INDEX, since renaming it alone creates no constraint.
+		-- every write. The migration refuses, and its hint names the fix: rename
+		-- a constraint, adopt a bare index with USING INDEX (renaming an index
+		-- creates no constraint), or replace the key when neither works.
 		IF spec.contype = 'u' THEN
 			existing_is_constraint := NULL;
 			existing_deferrable := NULL;
@@ -270,9 +280,9 @@ BEGIN
 			END IF;
 		END IF;
 
-		-- ADD PRIMARY KEY / UNIQUE fails on NULL or duplicate values with an
-		-- error that names neither the table nor the rows; check first so the
-		-- operator knows what to repair.
+		-- ADD PRIMARY KEY / UNIQUE on bad data fails with an error whose detail
+		-- quotes the offending key value, which can be an email; check first so
+		-- the operator gets the table, columns and a row count instead.
 		SELECT string_agg(format('%I', c), ', ') INTO columns FROM unnest(spec.cols) AS c;
 		IF spec.contype = 'p' THEN
 			EXECUTE format('SELECT count(*) FROM codex.%I WHERE %s',

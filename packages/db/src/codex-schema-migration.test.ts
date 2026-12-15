@@ -141,6 +141,50 @@ describe("migration 0046_codex_schema", () => {
     expect(await indexes()).toEqual(EXPECTED_INDEXES);
   });
 
+  it("bootstraps the column types and nullability the snapshot records", async () => {
+    await migrate();
+    const snapshot = JSON.parse(
+      readFileSync(
+        new URL("../drizzle/meta/0046_snapshot.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      tables: Record<
+        string,
+        {
+          name: string;
+          columns: Record<string, { type: string; notNull: boolean }>;
+        }
+      >;
+    };
+    // The snapshot spells types the way drizzle-kit does; format_type spells
+    // them the way Postgres does.
+    const postgresType = (type: string) =>
+      type === "serial"
+        ? "integer"
+        : type === "timestamp"
+          ? "timestamp without time zone"
+          : type.replace(/^varchar/, "character varying");
+    const expected = Object.entries(snapshot.tables)
+      .filter(([key]) => key.startsWith("codex."))
+      .map(([, t]) => t)
+      .flatMap((t) =>
+        Object.entries(t.columns).map(
+          ([name, c]) =>
+            `${t.name}.${name} ${postgresType(c.type)} ${c.notNull ? "NOT NULL" : "NULL"}`,
+        ),
+      )
+      .sort();
+    const { rows } = await db.query<{ col: string }>(`
+      SELECT c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+        || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE ' NULL' END AS col
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+      WHERE c.relnamespace = 'codex'::regnamespace AND c.relkind = 'r'
+        AND a.attnum > 0 AND NOT a.attisdropped
+      ORDER BY 1`);
+    expect(rows.map((r) => r.col).sort()).toEqual(expected);
+  });
+
   it("is a no-op on a second run", async () => {
     await migrate();
     await db.exec(
@@ -191,6 +235,36 @@ describe("migration 0046_codex_schema", () => {
     );
     // Nothing else was touched: the first failure aborts the block.
     expect(await indexes()).toEqual([]);
+  });
+
+  it("says to drop, not rename, a primary key over other columns", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "ALTER TABLE codex.tags ADD CONSTRAINT codex_tags_pkey PRIMARY KEY (name)",
+    );
+    const error = await migrate().then(
+      () => null,
+      (e: unknown) => String(e),
+    );
+    expect(error).toMatch(/DROP CONSTRAINT codex_tags_pkey/);
+    expect(error).toMatch(
+      /on \(name\) but migration 0046 expects tags_pkey on \(id\)/,
+    );
+    expect(error).not.toMatch(/RENAME CONSTRAINT/);
+  });
+
+  it("says to drop, not rename, a DEFERRABLE primary key under another name", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "ALTER TABLE codex.entries ADD CONSTRAINT entries_id_key PRIMARY KEY (id) DEFERRABLE",
+    );
+    const error = await migrate().then(
+      () => null,
+      (e: unknown) => String(e),
+    );
+    expect(error).toMatch(/entries_id_key on \(id\) DEFERRABLE/);
+    expect(error).toMatch(/DROP CONSTRAINT entries_id_key/);
+    expect(error).not.toMatch(/RENAME CONSTRAINT/);
   });
 
   it("names the table and column when NULLs block a primary key", async () => {

@@ -36,9 +36,10 @@ export const COLUMN_SNAPSHOT_PATH = fileURLToPath(
 // bookkeeping and the refresh_keep* holding schemas that staging-api-keys.ts
 // / staging-slack.ts create on staging (the verify harness plays staging too,
 // so they exist there during the run). `codex` is excluded because migration
-// 0046 creates it on every migrated database, but its submitter PII
-// (user_submissions name and email) is unclassified and staging-refresh.ts's
-// DUMP_SCHEMAS never copies it: adding codex there requires removing it here.
+// 0046 creates it on every migrated database, but its PII (user_submissions
+// submitter name and email, admins.email) is unclassified and
+// staging-refresh.ts's DUMP_SCHEMAS never copies it: adding codex there
+// requires removing it here.
 export const COVERAGE_EXCLUDED_SCHEMAS = [
   "pg_catalog",
   "information_schema",
