@@ -1,7 +1,8 @@
 """Forward analytics ERROR logs to PostHog error tracking.
 
 A silent no-op unless ``POSTHOG_KEY`` is set and ``ANALYTICS_ENVIRONMENT`` is
-``production`` or ``nonprod``. The payload is the log event name, the
+``production`` or ``nonprod``. A client that fails to start logs one warning
+with the exception type and leaves reporting off. The payload is the log event name, the
 exception type, the category ``JsonLogger`` already prints, and the product
 when it is one of the published products. The exception message, SQL, rows,
 and other context stay in Cloud Logging.
@@ -61,9 +62,12 @@ def install_error_tracking() -> bool:
             flush_interval=1.0,
             timeout=3.0,
         )
-    except Exception:
+    except Exception as error:  # Optional integration boundary: the ETL runs without reporting.
+        from .logging import JsonLogger
+
         _client = None
         _enabled = False
+        JsonLogger().warning("analytics.error_tracking.install_failed", error_type=type(error).__name__)
         return False
     atexit.register(flush_error_tracking)
     _install_sigterm_flush()

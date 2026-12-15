@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import io
+import json
+import sys
+from types import SimpleNamespace
 
 import pytest
 
+import analytics.cli as cli
 from analytics.error_tracking import install_error_tracking, report_logged_error
 from analytics.logging import JsonLogger
 
@@ -42,17 +46,60 @@ def test_install_is_a_noop_without_a_key(monkeypatch, client):
     assert client == []
 
 
-def test_install_stays_off_when_the_client_cannot_start(monkeypatch):
-    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
-    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
-    monkeypatch.setattr("analytics.error_tracking._client", None)
-    monkeypatch.setattr("analytics.error_tracking._enabled", False)
+def test_install_stays_off_when_the_client_cannot_start(monkeypatch, client, capsys):
+    secret = "phc_test rejected by https://proxy.internal"
+    registered: list[object] = []
 
     def boom(*_args, **_kwargs):
-        raise RuntimeError("sender failed")
+        raise RuntimeError(secret)
 
     monkeypatch.setattr("analytics.error_tracking.Posthog", boom)
+    monkeypatch.setattr("analytics.error_tracking.atexit.register", registered.append)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+
     assert install_error_tracking() is False
+
+    from analytics import error_tracking
+
+    assert error_tracking._client is None
+    assert error_tracking._enabled is False
+    assert registered == []
+    assert json.loads(capsys.readouterr().out) == {
+        "level": "WARNING",
+        "event": "analytics.error_tracking.install_failed",
+        "context": {"error_type": "RuntimeError"},
+    }
+    report_logged_error(event="analytics.etl.cli_failed", error=RuntimeError("x"), detail="runtime_error")
+    assert client == []
+
+
+def test_cli_runs_the_command_when_the_client_cannot_start(monkeypatch, client, capsys):
+    ran: list[str] = []
+
+    def boom(*_args, **_kwargs):
+        raise OSError("can't start new thread")
+
+    class _Connection:
+        def close(self) -> None:
+            ran.append("closed")
+
+    def connect(_settings):
+        ran.append("connected")
+        return _Connection()
+
+    monkeypatch.setattr("analytics.error_tracking.Posthog", boom)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    monkeypatch.setattr(cli, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(environment="production")))
+    monkeypatch.setattr(cli, "select_materializations", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(cli, "connect", connect)
+    monkeypatch.setattr(sys, "argv", ["analytics-etl", "preflight"])
+
+    assert cli.main() == 0
+    assert ran == ["connected", "closed"]
+    events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
+    assert events == ["analytics.error_tracking.install_failed", "analytics.etl.preflight_succeeded"]
 
 
 def test_install_is_a_noop_outside_cloud_run(monkeypatch, client):

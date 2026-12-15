@@ -129,5 +129,8 @@ class JsonLogger:
     def info(self, event: str, **context: Any) -> None:
         self._write("INFO", event, context)
 
+    def warning(self, event: str, **context: Any) -> None:
+        self._write("WARNING", event, context)
+
     def error(self, event: str, error: BaseException | None = None, **context: Any) -> None:
         self._write("ERROR", event, context, error)
