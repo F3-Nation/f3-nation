@@ -2,7 +2,7 @@ from datetime import timedelta
 from logging import Logger
 from typing import List
 
-from f3_data_models.models import EventInstance, Org, Org_Type
+from f3_data_models.models import EventInstance, Org, Org_Type, Series_Exception
 from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
 from sqlalchemy import or_
@@ -54,6 +54,7 @@ def update_canvas(body: dict, client: WebClient, logger: Logger, context: dict, 
             <= current_date_cst() + timedelta(days=region_record.special_events_post_days or 7),
             EventInstance.is_active,
             EventInstance.highlight,
+            or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
         ],
         joinedloads=[EventInstance.org],
     )
