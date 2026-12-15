@@ -92,12 +92,14 @@ class JsonLogger:
         if not _EVENT.fullmatch(event):
             raise ValueError(f"invalid log event: {event}")
         record: dict[str, Any] = {"level": level, "event": event, "context": _safe(context)}
+        detail = "logged_error"
         if error is not None:
             error_record: dict[str, Any] = {
                 "type": type(error).__name__,
                 "module": type(error).__module__,
                 "detail": _safe_error_detail(error),
             }
+            detail = error_record["detail"]
             frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else ()
             if frames:
                 frame = frames[-1]
@@ -110,6 +112,17 @@ class JsonLogger:
         stream = self._stream or (sys.stderr if level == "ERROR" else sys.stdout)
         stream.write(json.dumps(record, separators=(",", ":"), default=str) + "\n")
         stream.flush()
+        if level == "ERROR":
+            # Imported here so a missing optional client cannot break logging import.
+            from .error_tracking import report_logged_error
+
+            product = context.get("product")
+            report_logged_error(
+                event=event,
+                error=error,
+                detail=detail,
+                product=product if isinstance(product, str) else None,
+            )
 
     def info(self, event: str, **context: Any) -> None:
         self._write("INFO", event, context)
