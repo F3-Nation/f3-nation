@@ -41,7 +41,8 @@ job's refreshed image references and posting timestamp from being saved.
 - **AC-1** — GIVEN a positive Special Days Out value N WHEN a calendar post is
   built THEN highlighted events dated from today through N days ahead
   (inclusive) are eligible and later events are excluded, with today taken as
-  the current Central date.
+  the current Central date. Closed events are left out; events with any other
+  series exception, or none, are listed.
 - **AC-2** — GIVEN a blank or absent setting WHEN a calendar post is built THEN
   the setting applies no upper date cutoff.
 - **AC-3** — GIVEN a zero setting WHEN a calendar post is built THEN neither
@@ -107,10 +108,11 @@ oRPC procedure tier.
 
 The menu-access row describes the settings-menu UI gate; the General Calendar
 Settings submit callback does not check admin status itself. The calendar post
-and Calendar Images select events of the configured region and its immediate
-child organizations; Nearby Special Events selects highlighted, not-closed
-events of any org within the chosen distance, leaving out other regions'
-private events and events of their inactive AOs or regions (AC-9).
+and Calendar Images select highlighted, not-closed events of the configured
+region and its immediate child organizations; Nearby Special Events selects
+highlighted, not-closed events of any org within the chosen distance, leaving
+out other regions' private events and events of their inactive AOs or regions
+(AC-9).
 
 ## 6. Out of scope / non-goals
 
@@ -122,6 +124,8 @@ private events and events of their inactive AOs or regions (AC-9).
 
 - Exercise empty, excluded, inclusive-boundary, blank, missing, zero, and
   over-cap inputs through both block-builder query paths (AC-1 through AC-5).
+- Run the region's special-event filters against closed, different-time and
+  no-exception events; assert only the closed ones are left out (AC-1).
 - Place an earlier same-day event after enough later events to fill the cap;
   assert date takes precedence over time and earlier same-day events are included
   before later ones (AC-5).
