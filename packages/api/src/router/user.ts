@@ -2,10 +2,10 @@ import { getTableColumns } from "drizzle-orm";
 import { lockHomeRegion } from "../lib/lock-home-region";
 import { rejectStravaMetadata } from "../lib/user-metadata";
 import chunk from "lodash/chunk";
-import { and, eq, inArray, schema, sql } from "@acme/db";
+import { and, asc, eq, inArray, ne, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ERRORS } from "@acme/shared/app/errors";
-import { isValidEmail } from "@acme/shared/app/functions";
+import { isValidEmail, queryBooleanSchema } from "@acme/shared/app/functions";
 import {
   ROLE_ORG_TYPES,
   roleAllowedOnOrgType,
@@ -207,6 +207,11 @@ export const userRouter = {
           .describe(
             "Include personally identifiable information (email, phone, emergency contacts). Only available if requester is an editor or admin of the user's home region (the nation, for a user with none) or an org above it.",
           ),
+        includeSlackIds: queryBooleanSchema
+          .default(false)
+          .describe(
+            "Include linked Slack workspace and member IDs across regions, independently of PII access.",
+          ),
       }),
     )
     .route({
@@ -219,7 +224,24 @@ export const userRouter = {
     })
     .output(
       z.object({
-        user: userDetailOutputSchema.nullable(),
+        user: userDetailOutputSchema
+          .extend({
+            slackUsers: z
+              .array(
+                z.object({
+                  slackTeamId: z.string().describe("Slack workspace ID"),
+                  slackUserId: z
+                    .string()
+                    .describe("Slack member ID in this workspace"),
+                }),
+              )
+              .optional()
+              .describe(
+                "Linked Slack accounts excluding bots and USLACKBOT, ordered by workspace ID then member ID. Omitted unless includeSlackIds is true. Empty if none qualify.",
+              ),
+          })
+          .nullable()
+          .describe("The requested user, or null if the ID does not exist"),
         includePii: z.boolean().describe("Whether PII fields are included"),
       }),
     )
@@ -228,12 +250,33 @@ export const userRouter = {
         ? await checkUserPiiAccess({ ctx, userId: input.id })
         : false;
 
-      return buildSingleUserQuery({
+      const result = await buildSingleUserQuery({
         ctx,
         whereCondition: eq(schema.users.id, input.id),
         includePii,
         includeListFields: true,
       });
+      if (!input.includeSlackIds || !result.user) return result;
+
+      const slackUsers = await ctx.db
+        .select({
+          slackTeamId: schema.slackUsers.slackTeamId,
+          slackUserId: schema.slackUsers.slackId,
+        })
+        .from(schema.slackUsers)
+        .where(
+          and(
+            eq(schema.slackUsers.userId, result.user.id),
+            eq(schema.slackUsers.isBot, false),
+            ne(schema.slackUsers.slackId, "USLACKBOT"),
+          ),
+        )
+        .orderBy(
+          asc(schema.slackUsers.slackTeamId),
+          asc(schema.slackUsers.slackId),
+        );
+
+      return { ...result, user: { ...result.user, slackUsers } };
     }),
   byEmail: editorProcedure
     .input(

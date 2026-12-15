@@ -17,9 +17,17 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { eq, schema } from "@acme/db";
+import { eq, inArray, schema } from "@acme/db";
 import type { OrgType } from "@acme/shared/app/enums";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
 import {
   cleanup,
   createAdminSession,
@@ -140,6 +148,144 @@ describe("user profile and PII scope", () => {
     for (const orgId of createdOrgIds.reverse()) {
       await cleanup.org(orgId).catch(() => undefined);
     }
+  });
+
+  describe("user.byId Slack identities", () => {
+    const addAccounts = async (
+      accounts: Pick<
+        typeof schema.slackUsers.$inferInsert,
+        "userId" | "slackTeamId" | "slackId" | "isBot"
+      >[],
+    ) => {
+      const rows = await db
+        .insert(schema.slackUsers)
+        .values(
+          accounts.map((account) => ({
+            ...account,
+            userName: "Slack Member",
+            email: `${uniqueId()}@example.test`,
+            isAdmin: false,
+            isOwner: false,
+            stravaAthleteId: 42,
+          })),
+        )
+        .returning({ id: schema.slackUsers.id });
+      onTestFinished(async () => {
+        await db.delete(schema.slackUsers).where(
+          inArray(
+            schema.slackUsers.id,
+            rows.map(({ id }) => id),
+          ),
+        );
+      });
+    };
+
+    it("returns the same ordered IDs across unmapped workspaces with or without profile access", async () => {
+      const target = await createUser({ homeRegionId: regionY.id });
+      const other = await createUser();
+      const teamA = `TA${target.id}`;
+      const teamB = `TB${target.id}`;
+      const member = { userId: target.id, slackTeamId: teamA, isBot: false };
+      await addAccounts([
+        { ...member, slackTeamId: teamB, slackId: "U1" },
+        { ...member, slackId: "W3" },
+        { ...member, slackId: "U2" },
+        { ...member, slackId: "UBOT", isBot: true },
+        { ...member, slackId: "USLACKBOT" },
+        { ...member, userId: other.id, slackId: "U4" },
+        { ...member, userId: null, slackId: "U5" },
+      ]);
+      const input = {
+        id: target.id,
+        includeSlackIds: true,
+        includePii: true,
+      };
+      await mockAuthWithSession(sessionWithRole(regionX, "editor"));
+      const result = await createTestClient().user.byId(input);
+
+      expect(result.user?.slackUsers).toStrictEqual([
+        { slackTeamId: teamA, slackUserId: "U2" },
+        { slackTeamId: teamA, slackUserId: "W3" },
+        { slackTeamId: teamB, slackUserId: "U1" },
+      ]);
+      expect(result.includePii).toBe(false);
+      expect(result.user).not.toHaveProperty("email");
+      expect(result.user).not.toHaveProperty("emailVerified");
+      expect(result.user).not.toHaveProperty("phone");
+      expect(result.user).not.toHaveProperty("emergencyContact");
+      expect(result.user).not.toHaveProperty("emergencyPhone");
+      expect(result.user).not.toHaveProperty("emergencyNotes");
+
+      await mockAuthWithSession(sessionWithRole(regionY, "admin"));
+      const local = await createTestClient().user.byId(input);
+      expect(local.user?.slackUsers).toStrictEqual(result.user?.slackUsers);
+      expect(local).toMatchObject({
+        includePii: true,
+        user: { id: target.id, email: target.email, phone: target.phone },
+      });
+    });
+
+    it("returns an empty list when every linked account is a bot", async () => {
+      const target = await createUser({ homeRegionId: regionX.id });
+      const account = { userId: target.id, slackTeamId: `T${target.id}` };
+      await addAccounts([
+        { ...account, slackId: "UBOT", isBot: true },
+        { ...account, slackId: "USLACKBOT", isBot: false },
+      ]);
+      await mockAuthWithSession(sessionWithRole(regionX, "admin"));
+
+      const result = await createTestClient().user.byId({
+        id: target.id,
+        includeSlackIds: true,
+        includePii: false,
+      });
+
+      expect(result.user?.slackUsers).toStrictEqual([]);
+      expect(result.includePii).toBe(false);
+      expect(result.user).not.toHaveProperty("email");
+    });
+
+    it("adds one ID-only query when requested for an existing user", async () => {
+      const { id } = await createUser({ homeRegionId: regionX.id });
+      await mockAuthWithSession(sessionWithRole(regionX, "editor"));
+      const client = createTestClient();
+      const connection = globalThis.db;
+      if (!connection) throw new Error("Test database was not initialized");
+      const queries = vi.spyOn(connection.$client, "unsafe");
+      onTestFinished(() => queries.mockRestore());
+      const slackReads = () =>
+        queries.mock.calls.filter(([query]) => query.includes("slack_users"));
+
+      const original = await client.user.byId({ id });
+      const profileQueryCount = queries.mock.calls.length;
+      expect(original.user).toMatchObject({ id, f3Name: "Original" });
+      expect(original.user).not.toHaveProperty("slackUsers");
+      expect(original.user).not.toHaveProperty("email");
+      expect(original.includePii).toBe(false);
+      await expect(
+        client.user.byId({ id, includeSlackIds: false }),
+      ).resolves.toStrictEqual(original);
+      await expect(
+        client.user.byId({ id: 2147483647, includeSlackIds: true }),
+      ).resolves.toStrictEqual({ user: null, includePii: false });
+      expect(slackReads()).toHaveLength(0);
+
+      queries.mockClear();
+      await expect(
+        client.user.byId({ id, includeSlackIds: true }),
+      ).resolves.toStrictEqual({
+        ...original,
+        user: { ...original.user, slackUsers: [] },
+      });
+      expect(queries.mock.calls).toHaveLength(profileQueryCount + 1);
+      const reads = slackReads();
+      expect(reads).toHaveLength(1);
+      const [query, params] = reads[0]!;
+      expect(query).toMatch(
+        /^select "slack_team_id", "slack_id" from "slack_users" where /i,
+      );
+      expect(params).toContain(id);
+    });
   });
 
   describe("a user with no home region who holds a role on the caller's org", () => {

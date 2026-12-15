@@ -6,6 +6,7 @@ import { eq, inArray, schema } from "@acme/db";
 import type { FixtureApiKey } from "../fixtures/api-keys";
 import { createApiKey } from "../fixtures/api-keys";
 import { sessionCookie } from "../fixtures/cookies";
+import { createFixtureUser } from "../fixtures/users";
 import { rpcResponse } from "../rpc-client";
 import { req, target } from "../transport";
 
@@ -107,6 +108,16 @@ describe.runIf(target.sharesDatabase)("boolean query options", () => {
     apiKey = await createApiKey({
       roles: [{ orgId: orgIds[0]!, roleName: "editor" }],
     });
+    await db.insert(schema.slackUsers).values({
+      userId: apiKey.ownerId,
+      slackTeamId: `T${apiKey.ownerId}`,
+      slackId: "UMEMBER",
+      userName: "Slack Member",
+      email: `${uniqueId()}@example.test`,
+      isAdmin: false,
+      isOwner: false,
+      isBot: false,
+    });
 
     for (const [label, isActive, specificOrgId] of [
       ["First", true, orgIds[0]!],
@@ -189,11 +200,131 @@ describe.runIf(target.sharesDatabase)("boolean query options", () => {
     if (eventIds.length) {
       await db.delete(schema.events).where(inArray(schema.events.id, eventIds));
     }
-    await apiKey?.cleanup();
+    if (apiKey) {
+      await db
+        .delete(schema.slackUsers)
+        .where(eq(schema.slackUsers.userId, apiKey.ownerId));
+      await apiKey.cleanup();
+    }
     if (orgIds.length) {
       await db.delete(schema.orgs).where(inArray(schema.orgs.id, orgIds));
     }
   });
+
+  const expectSlackAccounts = (body: unknown, id: number, enabled: boolean) => {
+    expect(body).toMatchObject({ user: { id }, includePii: false });
+    expect(body).not.toHaveProperty("user.email");
+    if (enabled) {
+      expect(body).toHaveProperty("user.slackUsers", [
+        { slackTeamId: `T${id}`, slackUserId: "UMEMBER" },
+      ]);
+    } else {
+      expect(body).not.toHaveProperty("user.slackUsers");
+    }
+  };
+
+  it.each([...booleanCases, [undefined, false]] as const)(
+    "selects linked accounts with REST includeSlackIds=%s",
+    async (value, enabled) => {
+      const id = apiKey!.ownerId;
+      const res = await rest(
+        `/v1/user/id/${id}`,
+        value === undefined ? {} : { includeSlackIds: value },
+      );
+      expect(res.status).toBe(200);
+      expectSlackAccounts(await res.json(), id, enabled);
+    },
+  );
+
+  it("returns only the target's Slack IDs and withholds PII for a cross-region editor key", async () => {
+    const member = await createFixtureUser();
+    try {
+      await db
+        .update(schema.users)
+        .set({
+          homeRegionId: orgIds[1]!,
+          emailVerified: new Date().toISOString(),
+          phone: "2025550101",
+          emergencyContact: "Fixture Contact",
+          emergencyPhone: "2025550102",
+          emergencyNotes: "Fixture notes",
+        })
+        .where(eq(schema.users.id, member.userId));
+
+      const account = {
+        userId: member.userId,
+        userName: "Slack Target",
+        email: member.email,
+        isAdmin: false,
+        isOwner: false,
+        isBot: false,
+      };
+      const teamA = `TA${member.userId}`;
+      const teamB = `TB${member.userId}`;
+      await db.insert(schema.slackUsers).values([
+        { ...account, slackTeamId: teamB, slackId: "UTARGET2" },
+        { ...account, slackTeamId: teamA, slackId: "UTARGET1" },
+      ]);
+
+      const res = await rest(`/v1/user/id/${member.userId}`, {
+        includeSlackIds: "true",
+        includePii: "true",
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { user: { slackUsers: unknown } };
+      expect(body).toMatchObject({
+        user: { id: member.userId, homeRegionId: orgIds[1] },
+        includePii: false,
+      });
+      expect(body.user.slackUsers).toStrictEqual([
+        { slackTeamId: teamA, slackUserId: "UTARGET1" },
+        { slackTeamId: teamB, slackUserId: "UTARGET2" },
+      ]);
+      for (const field of [
+        "email",
+        "emailVerified",
+        "phone",
+        "emergencyContact",
+        "emergencyPhone",
+        "emergencyNotes",
+      ]) {
+        expect(body.user).not.toHaveProperty(field);
+      }
+    } finally {
+      await db
+        .delete(schema.slackUsers)
+        .where(eq(schema.slackUsers.userId, member.userId));
+      await member.cleanup();
+    }
+  });
+
+  it.each([true, false])(
+    "preserves native RPC includeSlackIds=%s",
+    async (includeSlackIds) => {
+      const id = apiKey!.ownerId;
+      const res = await rpcResponse(
+        (client) => client.user.byId({ id, includeSlackIds }),
+        headers(),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { json: unknown };
+      expectSlackAccounts(body.json, id, includeSlackIds);
+    },
+  );
+
+  it.each(["yes", "True", ""])(
+    "rejects invalid REST includeSlackIds=%s",
+    async (value) => {
+      const res = await rest(`/v1/user/id/${apiKey!.ownerId}`, {
+        includeSlackIds: value,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        code: "BAD_REQUEST",
+        data: { issues: [{ path: ["includeSlackIds"] }] },
+      });
+    },
+  );
 
   it.each(booleanCases)(
     "sorts events with REST desc=%s",
