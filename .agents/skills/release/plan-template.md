@@ -79,8 +79,8 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   ```bash
   gcloud storage cat gs://f3-tofu-state/{{STACK_STATE_PREFIX}}/default.tfstate | jq -e '(.resources // []) | length > 0' >/dev/null && echo "{{APP}} stack has state: true" || echo "{{APP}} stack has state: false"
-  OPEN=$(gh api --paginate 'repos/F3-Nation/f3-nation/issues?state=open&per_page=100' \
-      | jq -rs '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "Infrastructure drift: live state differs from infra/")] | first | .number // empty') \
+  ISSUES=$(gh api --paginate 'repos/F3-Nation/f3-nation/issues?state=open&per_page=100') \
+    && OPEN=$(jq -rs '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "Infrastructure drift: live state differs from infra/")] | first | .number // empty' <<<"$ISSUES") \
     && REPORT=$(test -z "$OPEN" || gh issue view "$OPEN" -R F3-Nation/f3-nation --json body,comments --jq '[.body] + [.comments[] | select(.author.login == "github-actions") | .body] | last') \
     && ! grep -q '`{{STACK_KEY}}`' <<<"$REPORT" && ! grep -q 'ended with' <<<"$REPORT" \
     && echo "{{APP}} stack has no drift: true" || echo "{{APP}} stack has no drift: false"
@@ -238,14 +238,13 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 <!-- OPTIONAL (only if a migration merges, moves or deletes rows): -->
 
-- [ ] **Back up the rows the migration changes,** right before it runs, so the copy holds every row it will touch: {{WHAT_IT_HOLDS}}. The file goes in `.personal/`, which git ignores; never put it in Slack or anywhere else in the repo. Owner: Release lead
+- [ ] **Back up the rows the migration changes,** right before it runs, so the copy holds every row it will touch: {{WHAT_IT_HOLDS}}. The file goes in `.personal/`, which git ignores; never put it in Slack or anywhere else in the repo. Run this again before every migration attempt. Owner: Release lead
 
   ```bash
-  mkdir -p .personal && chmod 700 .personal
   {{BACKUP_BLOCK}}
   ```
 
-  - **Stop if:** the block prints `false`. It writes and checks the file in one chain, so a re-run never passes on an older file.
+  - **Stop if:** the block prints `false`. It replaces the file only when the new copy checks out, so a failed run never leaves a partial file in its place.
 
 - [ ] **Run the migration.** It reads the database login from Secret Manager, checks the checkout's migrations are main's and agree with the database, lists the pending migrations, and asks you to type the database name. Owner: Release lead
 
@@ -256,11 +255,11 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   - **Expected:** it lists {{EACH_MIGRATION_IN_THIS_RELEASE}} as pending, nothing else; lines starting `note:` are informational. Type `{{DATABASE_NAME}}` and it prints `Done: {{DATABASE_NAME}} is at <that migration>.` On Production it then says whether it started the Staging refresh image rebuild (Step 5 uses that). If nothing is pending, the migration already ran: go on to the check.
   - **Stop if:** it prints `REFUSED`, or lists a migration this release doesn't include. Don't work around a refusal: post it in `#monorepo` and pause.
 
-  - **If it fails with `deadlock detected` or `lock timeout`:** nothing was applied, and it's safe to run again **once**. If the retry fails the same way, live traffic is holding the tables: use the quiet-window item below. Any other error: stop.
+  - **If it fails with `deadlock detected` or `lock timeout`:** nothing was applied. Run the backup above again, then the migration **once** more. If the retry fails the same way, live traffic is holding the tables: use the quiet-window item below. Any other error: stop.
 
 <!-- OPTIONAL (only when live services write to the tables the migration changes): -->
 
-- [ ] **Only if the retry failed on a lock: migrate in a quiet window.** This sets {{SERVICES_TO_PAUSE}} to accept only internal traffic for about a minute, so their writes stop; requests in that minute fail ({{WHAT_USERS_SEE}}). The block puts each service back to its old setting when it ends, even if the migration fails. Type the database name when asked, as before. Owner: Release lead
+- [ ] **Only if the retry failed on a lock: migrate in a quiet window.** This sets {{SERVICES_TO_PAUSE}} to accept only internal traffic, so their writes stop; requests meanwhile fail ({{WHAT_USERS_SEE}}). It takes the backup again while they're stopped, then migrates. Type the database name when asked, as before. The block puts each service back to its old setting when it ends, even if the migration fails, and ends itself after 5 minutes; a migration stopped that way rolls back. Owner: Release lead
 
   ```bash
   {{QUIET_WINDOW_BLOCK}}

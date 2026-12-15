@@ -215,17 +215,21 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
      `.github/workflows/infra.yml` (`<app>_production`).
    - `{{BACKUP_BLOCK}}`: the row backup in
      [Database blocks](commands.md#database-blocks), plus a "Later" item
-     that deletes the file.
+     that deletes the file. `{{QUIET_WINDOW_BLOCK}}` repeats it in full where
+     the example has `( umask 077; … )`, or drops that line when the plan
+     has no backup.
 
 9. **Check the drafts.**
    - Write each shell block to its own file, one file-tool call per block,
      then run `bash -n <file>` once per file. Use no loops, pipes or scripts:
      an unattended run's permissions refuse them.
-   - Interactive: run every SQL block, as
-     the person's own read-only login, against the nearest copy of the
-     target database you can reach (Staging for either plan; for a
-     Production plan, use `service=staging` and put `f3_staging` in
-     `right_database` for this test run only). Each pre-check must print
+   - Interactive: run every read-only check block (a pre-check or a
+     migration check, through `psql "service=…"` with
+     `default_transaction_read_only` on) as the person's own read-only
+     login, against Staging (`service=staging`; for a Production plan, put
+     `f3_staging` in `right_database` for this test run only). Never run a
+     backup, grant, migration or rollback while drafting: `bash -n` them
+     only. Each pre-check must print
      `t`. A post-migration check must print `f` on a database the migration
      hasn't reached and `t` on one it has; never loosen a check so it passes
      before the migration. Where practical, confirm a grant check can print

@@ -120,38 +120,65 @@ step's **Expected** and **Stop if** lines name the output.
   object. Effective-privilege functions such as `has_table_privilege` answer
   through role membership, and app logins can belong to broad roles, so they
   pass whatever was granted.
-- A row backup runs right before the migration, in the migration step, so
-  rows written since the plan started are in it. It writes exactly the rows
-  the migration changes with `\copy` from the repository root, to
+- A row backup runs right before each migration attempt, in the migration
+  step, so rows written since the plan started are in it. It writes exactly
+  the rows the migration changes with `\copy` from the repository root, to
   `.personal/<database>-<migration>-<table>.csv` (`.personal/` is
-  gitignored), and in the same chain checks the header, compares the file's
-  row count with a count of the same rows, and runs `chmod 600`:
+  gitignored). The block:
+  - stops before writing anything unless `.personal/` can be made private
+    (`chmod 700`), and writes with `umask 077` to a new temporary file;
+  - counts the rows and copies them in one read-only transaction, so live
+    writes can't make the two disagree;
+  - checks the header, and counts the file's records with Python's `csv`
+    module (a quoted field can hold a newline, so `wc -l` miscounts);
+  - renames the file into place only when both checks pass, and deletes
+    the temporary file otherwise;
+  - prints one true or false line, and exits non-zero on `false` so the
+    quiet window can stop on it.
 
   ```bash
-  F=.personal/f3_prod-0042_example-example.csv
-  N=$(psql "service=prod" -X -Atc "SELECT count(*) FROM public.example WHERE …") \
-    && psql "service=prod" -X -v ON_ERROR_STOP=1 -c "\copy (SELECT * FROM public.example WHERE …) TO '$F' WITH (FORMAT csv, HEADER)" \
-    && head -n 1 "$F" | grep -q '^id,' && test "$(($(wc -l <"$F") - 1))" = "$N" && chmod 600 "$F" \
-    && echo "backup written ($N rows): true" || echo "backup written: false"
+  (
+    umask 077
+    F=.personal/f3_prod-0042_example-example.csv
+    mkdir -p .personal && chmod 700 .personal && T=$(mktemp .personal/backup.XXXXXX) \
+      || { echo "backup written: false"; exit 1; }
+    trap 'rm -f "$T"' EXIT
+    N=$(psql "service=prod" -X -q -At -v ON_ERROR_STOP=1 <<SQL
+  BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+  SELECT count(*) FROM public.example WHERE …;
+  \copy (SELECT * FROM public.example WHERE …) TO '$T' WITH (FORMAT csv, HEADER)
+  COMMIT;
+  SQL
+    ) && head -n 1 "$T" | grep -q '^id,' \
+      && test "$(python3 -c 'import csv, sys; print(sum(1 for _ in csv.reader(open(sys.argv[1], newline=""))) - 1)' "$T")" = "$N" \
+      && mv -f "$T" "$F" && echo "backup written ($N rows): true" \
+      || { echo "backup written: false"; exit 1; }
+  )
   ```
 
-  A row with a newline in a text column makes `wc -l` count more lines than
-  rows; when the table has such columns, count with `psql`'s own
-  `\copy … TO STDOUT` piped to `wc -l` against the same query instead. The
-  backup can hold personal data: the plan's "Later" step deletes the file
-  once the release is settled (Production: after the Go comment's 7 days
-  pass without a rollback), with a check that it's gone.
+  The backup can hold personal data: the plan's "Later" step deletes the
+  file once the release is settled (Production: after the Go comment's 7
+  days pass without a rollback), with a check that it's gone.
 
 ### Migrating under live traffic
 
 A migration that takes a lock on a table the apps write to can fail with
 `deadlock detected` or `lock timeout`. Either one rolls the migration back,
-so one retry is safe. When the retry fails too, the plan's quiet-window item
-stops the writes for about a minute: it sets each service that writes to
-those tables to internal-only ingress, waits for in-flight requests, checks
-that no other session holds a lock on the tables, migrates, and restores each
-service's ingress in an `EXIT` trap. The parentheses run the block in a
-subshell, so the trap fires as soon as the block ends:
+so one retry is safe, after taking the backup again. When the retry fails
+too, the plan's quiet-window item stops the writes. It:
+
+- sets each service that writes to those tables to internal-only ingress;
+- waits for in-flight requests, and checks that no other session holds a
+  lock on the tables;
+- takes the backup again while the writers are stopped;
+- migrates, with a watchdog that ends the block after 5 minutes, so an
+  unanswered confirmation or a stuck migration can't keep the services
+  closed (the migration's transaction rolls back when it's stopped);
+- restores each service's ingress in an `EXIT` trap.
+
+The parentheses run the block in a subshell, which an interactive shell
+runs as its own process group, so the trap fires as soon as the block ends
+and the watchdog's `kill -TERM 0` reaches only the block:
 
 ```bash
 (
@@ -164,13 +191,21 @@ subshell, so the trap fires as soon as the block ends:
     RESTORE="$RESTORE $P:$ING"
   done
   trap 'for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
+  trap 'exit 1' INT TERM
   for P in $PAIRS; do
     gcloud run services update "${P%%:*}" --project "${P##*:}" --region us-central1 --ingress internal --quiet >/dev/null || exit 1
   done
+  ( sleep 300; echo "quiet window over 5 minutes: stopping it"; kill -TERM 0 ) &
+  WATCHDOG=$!
   sleep 20
   psql "service=prod" -X -Atc "SELECT count(*) = 0 FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.pid <> pg_backend_pid() AND l.relation IN ('public.example'::regclass)" | grep -qx t \
     && echo "tables free: true" || { echo "tables free: false"; exit 1; }
+  # The backup block from the migration step, unchanged:
+  ( umask 077; … ) || exit 1
   pnpm db:migrate:prod
+  STATUS=$?
+  kill "$WATCHDOG" 2>/dev/null
+  exit "$STATUS"
 )
 ```
 
@@ -232,8 +267,10 @@ SELECT NOT EXISTS (SELECT 1 FROM missing) AS migrator_defaults_ok,
   ARRAY(SELECT name FROM missing ORDER BY name) AS missing_logins;
 ```
 
-Beside the check, give the fix for a login it reports. It runs as the
-migration login itself, with the migration step's proxy running:
+Beside the check, give the fix for a login it reports. Only the Release
+lead runs it, during the release: it changes privileges, so the skill never
+runs it while drafting. It runs as the migration login itself, with the
+migration step's proxy running:
 `ALTER DEFAULT PRIVILEGES FOR ROLE db_migrator` needs membership in
 `db_migrator`, and on Production `db_migrator` is already a member of the
 operator's role, so granting that membership back is refused as circular.
@@ -274,30 +311,45 @@ between.
 ### Secrets and variables the deploys read
 
 Each released app's deploy workflow (`.github/workflows/deploy-<app>.yml` at
-the release commit, and any reusable workflow it calls) names the GitHub
-secrets and variables it reads as `secrets.NAME` and `vars.NAME`,
-leaving out `GITHUB_TOKEN`, which GitHub gives every run, the names a
-reusable workflow declares under `on.workflow_call.secrets` (check the
-caller's `secrets.NAME` that feeds each one instead), a name read with
-a fallback (`${{ vars.NAME || 'false' }}`), and a name only a step the app
-doesn't run reads (`TOFU_APPLY_SA` is read only when the workflow passes
-`infra_stack`). Step 0 checks that each one exists, by name, in the
-repository, the organization (shared with the repository) or the app's
-`<app>-production` environment. Listing them needs admin access to the
-repository; it never reads a value:
+the release commit, and any reusable workflow it calls) reads GitHub secrets
+as `secrets.NAME` and variables as `vars.NAME`. Leave out:
+
+- `GITHUB_TOKEN`, which GitHub gives every run;
+- a name read with a fallback (`${{ vars.NAME || 'false' }}`);
+- a name only a step the app doesn't run reads (`TOFU_APPLY_SA` is read only
+  when the workflow passes `infra_stack`);
+- the names a reusable workflow declares under `on.workflow_call.secrets`:
+  check the caller's `secrets.NAME` that feeds each one instead.
+
+Check each name in the namespace it's read from (a secret named like a
+variable doesn't count) and in the scopes the job reading it can see:
+
+- **Read by a job with no `environment:`**, such as a caller passing a secret
+  to a reusable workflow: the repository's and the organization's lists only.
+- **Read by a job in the `<app>-production` environment:** those lists and
+  the environment's own.
+
+Listing them needs admin access to the repository; it never reads a value.
+Every list must load, or the block prints `false`:
 
 ```bash
-NAMES=$( { gh api --paginate repos/<owner>/<repo>/actions/secrets --jq '.secrets[].name' \
-  && gh api --paginate repos/<owner>/<repo>/environments/<env>/secrets --jq '.secrets[].name' \
-  && gh api --paginate repos/<owner>/<repo>/actions/variables --jq '.variables[].name' \
-  && gh api --paginate repos/<owner>/<repo>/environments/<env>/variables --jq '.variables[].name' \
-  && gh api --paginate repos/<owner>/<repo>/actions/organization-secrets --jq '.secrets[].name' \
-  && gh api --paginate repos/<owner>/<repo>/actions/organization-variables --jq '.variables[].name'; } ) \
+REPO_SECRETS=$( { gh api --paginate repos/<owner>/<repo>/actions/secrets --jq '.secrets[].name' \
+  && gh api --paginate repos/<owner>/<repo>/actions/organization-secrets --jq '.secrets[].name'; } ) \
+  && ENV_SECRETS=$(gh api --paginate repos/<owner>/<repo>/environments/<env>/secrets --jq '.secrets[].name') \
+  && VARS=$( { gh api --paginate repos/<owner>/<repo>/actions/variables --jq '.variables[].name' \
+  && gh api --paginate repos/<owner>/<repo>/actions/organization-variables --jq '.variables[].name' \
+  && gh api --paginate repos/<owner>/<repo>/environments/<env>/variables --jq '.variables[].name'; } ) \
   && echo "names readable: true" || echo "names readable: false"
-for NAME in POSTHOG_KEY WIF_PROVIDER WIF_SA; do
-  grep -qx "$NAME" <<<"$NAMES" && echo "$NAME set: true" || echo "$NAME set: false"
+for NAME in POSTHOG_KEY; do
+  grep -qx "$NAME" <<<"$REPO_SECRETS" && echo "secret $NAME set: true" || echo "secret $NAME set: false"
+done
+for NAME in WIF_PROVIDER WIF_SA; do
+  grep -qx "$NAME" <<<"$VARS" && echo "variable $NAME set: true" || echo "variable $NAME set: false"
 done
 ```
+
+The first loop lists the secrets jobs with no environment read; a secret an
+environment job reads checks `$REPO_SECRETS` and `$ENV_SECRETS` together.
 
 A secret's value is never written in the issue or passed through
 `--update-env-vars`. It's added as a new Secret Manager version read from a
