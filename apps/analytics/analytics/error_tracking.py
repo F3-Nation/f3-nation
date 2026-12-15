@@ -141,7 +141,10 @@ def _install_sigterm_flush() -> None:
         if callable(previous):
             previous(signum, frame)
             return
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        os.kill(os.getpid(), signal.SIGTERM)
+        if previous is signal.SIG_IGN:
+            return
+        # The ETL is PID 1 in its container, where the kernel drops a SIGTERM
+        # that has the default action, so re-sending the signal would not stop it.
+        raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, handler)

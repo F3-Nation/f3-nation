@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import signal
 import sys
 from types import SimpleNamespace
 
@@ -100,6 +101,35 @@ def test_cli_runs_the_command_when_the_client_cannot_start(monkeypatch, client, 
     assert ran == ["connected", "closed"]
     events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
     assert events == ["analytics.error_tracking.install_failed", "analytics.etl.preflight_succeeded"]
+
+
+def _installed_sigterm_handler(monkeypatch, client, previous):
+    installed: dict[int, object] = {}
+    monkeypatch.setattr("analytics.error_tracking.signal.getsignal", lambda _signum: previous)
+    monkeypatch.setattr("analytics.error_tracking.signal.signal", installed.__setitem__)
+    monkeypatch.setattr("analytics.error_tracking.atexit.register", lambda _hook: None)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    assert install_error_tracking() is True
+    flushed: list[float] = []
+    monkeypatch.setattr(client[0], "flush", lambda timeout_seconds: flushed.append(timeout_seconds))
+    return installed[signal.SIGTERM], flushed
+
+
+def test_sigterm_flushes_then_exits_when_nothing_else_handles_it(monkeypatch, client):
+    handler, flushed = _installed_sigterm_handler(monkeypatch, client, signal.SIG_DFL)
+    with pytest.raises(SystemExit) as stopped:
+        handler(signal.SIGTERM, None)
+    assert stopped.value.code == 128 + signal.SIGTERM
+    assert len(flushed) == 1
+
+
+def test_sigterm_flushes_then_hands_over_to_an_earlier_handler(monkeypatch, client):
+    seen: list[int] = []
+    handler, flushed = _installed_sigterm_handler(monkeypatch, client, lambda signum, _frame: seen.append(signum))
+    handler(signal.SIGTERM, None)
+    assert len(flushed) == 1
+    assert seen == [signal.SIGTERM]
 
 
 def test_install_is_a_noop_outside_cloud_run(monkeypatch, client):
