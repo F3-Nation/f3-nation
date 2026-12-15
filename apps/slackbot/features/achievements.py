@@ -366,6 +366,8 @@ def _refused_for_kept_filter(error: F3ApiError, kept: Dict[str, list]) -> bool:
         message, issues = payload.get("message"), safe_get(payload, "data", "issues")
     except (ValueError, AttributeError):
         return False
+    if not (kept["include"] or kept["exclude"]):
+        return False
     match = FILTER_REFUSAL.fullmatch(str(message))
     if match:
         key = FILTER_REFUSAL_KEYS.get(match.group(1))

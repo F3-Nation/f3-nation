@@ -374,13 +374,22 @@ def test_a_refused_form_pick_with_only_a_kept_ao_clause_shows_the_apis_reason(bo
 
 @pytest.mark.parametrize("named,key", [("event type", "event_type_id"), ("event tag", "event_tag_id")])
 def test_a_refused_kept_clause_naming_an_event_type_or_tag_points_at_the_hidden_filter(bot, named, key):
-    bot.stored[5].auto_filters = {"include": [{"ao_org_id": 41, key: 7}], "exclude": []}
+    bot.stored[5].auto_filters = {"include": [{"ao_org_id": 41, key: [7]}], "exclude": []}
     message = f"A filter names an {named} this achievement can't use"
     bot.save.side_effect = F3ApiError(400, json.dumps({"code": "BAD_REQUEST", "message": message}))
 
     bot.submit(_form_values(), edit_id=5)
 
     assert bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_HIDDEN_FILTER_REFUSED
+
+
+def test_a_refused_filter_with_nothing_kept_shows_the_apis_reason(bot):
+    message = "A filter names an AO this achievement can't use"
+    bot.save.side_effect = F3ApiError(400, json.dumps({"code": "BAD_REQUEST", "message": message}))
+
+    bot.submit(_form_values(), edit_id=5)
+
+    assert bot.send_error.call_args.args[2] == message
 
 
 def test_a_refused_edit_with_kept_clauses_shows_a_reason_unrelated_to_filters(bot):
