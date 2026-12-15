@@ -67,6 +67,7 @@ def test_install_stays_off_when_the_client_cannot_start(monkeypatch, client, cap
     assert error_tracking._enabled is False
     assert registered == []
     assert json.loads(capsys.readouterr().out) == {
+        "severity": "WARNING",
         "level": "WARNING",
         "event": "analytics.error_tracking.install_failed",
         "context": {"error_type": "RuntimeError"},
@@ -193,6 +194,15 @@ def test_logger_error_reports_after_install(monkeypatch, client):
     assert "slow query" not in str(kwargs)
 
 
+@pytest.mark.parametrize("level", ["info", "warning", "error"])
+def test_every_log_line_carries_the_cloud_logging_severity(level):
+    stream = io.StringIO()
+    getattr(JsonLogger(stream=stream), level)("analytics.etl.checked")
+    record = json.loads(stream.getvalue())
+    assert record["severity"] == level.upper()
+    assert record["level"] == level.upper()
+
+
 def test_real_client_queues_an_exception_with_no_frames(monkeypatch):
     monkeypatch.setenv("POSTHOG_KEY", "phc_test")
     monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
@@ -210,12 +220,12 @@ def test_real_client_queues_an_exception_with_no_frames(monkeypatch):
 
     monkeypatch.setattr(error_tracking._client, "_enqueue", enqueue)
     secret = "SELECT email FROM users WHERE id = 9"
-    report_logged_error(
-        event="analytics.etl.cli_failed",
-        error=RuntimeError(secret),
-        detail="runtime_error",
-        product="analytics",
-    )
+    try:
+        raise RuntimeError(secret)
+    except RuntimeError as error:
+        caught = error
+    assert caught.__traceback__ is not None
+    JsonLogger(stream=io.StringIO()).error("analytics.etl.cli_failed", caught, product="analytics")
     assert len(queued) == 1
     message = queued[0]
     blob = str(message)

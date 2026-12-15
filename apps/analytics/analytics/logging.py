@@ -91,7 +91,8 @@ class JsonLogger:
     def _write(self, level: str, event: str, context: dict[str, Any], error: BaseException | None = None) -> None:
         if not _EVENT.fullmatch(event):
             raise ValueError(f"invalid log event: {event}")
-        record: dict[str, Any] = {"level": level, "event": event, "context": _safe(context)}
+        # Cloud Logging filters on "severity"; it does not read "level".
+        record: dict[str, Any] = {"severity": level, "level": level, "event": event, "context": _safe(context)}
         detail = "logged_error"
         if error is not None:
             error_record: dict[str, Any] = {
