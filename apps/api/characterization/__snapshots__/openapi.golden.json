@@ -26484,7 +26484,7 @@
             }
           },
           {
-            "allowEmptyValue": true,
+            "allowEmptyValue": false,
             "allowReserved": true,
             "in": "query",
             "name": "includeSlackIds",
