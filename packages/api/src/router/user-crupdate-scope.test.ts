@@ -31,14 +31,24 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-/** Allows the API-key usage log and forbids every other info log. */
+/**
+ * Allows one API-key usage log for a rejected crupdate and forbids every
+ * other info log. `asKey` always uses key id 1.
+ */
 function expectUsageLogOnly(apiKey: boolean) {
   if (!apiKey) {
     expect(mockLogInfo).not.toHaveBeenCalled();
     return;
   }
-  const events = mockLogInfo.mock.calls.map((call: unknown[]) => call[0]);
-  expect(events).toEqual(["api.auth.api_key_usage"]);
+  expect(mockLogInfo).toHaveBeenCalledTimes(1);
+  expect(mockLogInfo).toHaveBeenCalledWith(
+    "api.auth.api_key_usage",
+    expect.objectContaining({
+      apiKeyId: 1,
+      procedure: "user.crupdate",
+      status: 401,
+    }),
+  );
 }
 
 import type { Session } from "@acme/auth";
