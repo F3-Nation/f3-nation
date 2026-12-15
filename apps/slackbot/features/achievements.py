@@ -351,6 +351,24 @@ def _log_token(value) -> str:
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z_]{1,40}", value) else "?"
 
 
+FILTER_REFUSAL = re.compile(r"A filter names an (AO|event type|event tag) this achievement can't use")
+
+
+def _refused_for_filter(error: F3ApiError) -> bool:
+    """Whether the API refused the save because of a filter: one of its filter reasons, or a field issue under
+    autoFilters."""
+    try:
+        payload = json.loads(error.detail)
+        message, issues = payload.get("message"), safe_get(payload, "data", "issues")
+    except (ValueError, AttributeError):
+        return False
+    return (
+        bool(FILTER_REFUSAL.fullmatch(str(message)))
+        or isinstance(issues, list)
+        and any(isinstance(issue, dict) and safe_get(issue, "path", 0) == "autoFilters" for issue in issues)
+    )
+
+
 def _refusal(error: F3ApiError) -> tuple[str, str]:
     """For a refused save: the API's reason, or a general one when it gives none or reports field issues, and a
     log summary that names error codes and fields but never an input value."""
@@ -1054,7 +1072,7 @@ def handle_new_achievement_form(
         if error.status_code not in (400, 409):
             raise
         message, summary = _refusal(error)
-        if error.status_code == 400 and kept_any:
+        if error.status_code == 400 and kept_any and _refused_for_filter(error):
             message = ACHIEVEMENT_HIDDEN_FILTER_REFUSED
         logger.warning(
             f"slackbot.achievement.save_refused status={error.status_code} {summary} "
