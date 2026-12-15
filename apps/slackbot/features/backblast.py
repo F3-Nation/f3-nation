@@ -40,10 +40,10 @@ from utilities.constants import LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import (
     MissingBackblastQuery,
-    event_attendance_query,
     get_admin_users,
     get_aoq_users,
     missing_backblasts_query,
+    past_qs_awaiting_backblast,
 )
 from utilities.helper_functions import (
     REGION_RECORDS,
@@ -194,29 +194,8 @@ def backblast_middleware(
     else:
         user = get_user(safe_get(body, "user", "id") or safe_get(body, "user_id"), region_record, client, logger)
         user_id = user.user_id
-        event_records = event_attendance_query(
-            attendance_filter=[
-                Attendance.user_id == user_id,
-                Attendance.is_planned,
-                Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
-            ],
-            event_filter=[
-                EventInstance.start_date <= current_date_cst(),
-                EventInstance.backblast_ts.is_(None),
-                EventInstance.is_active,
-                or_(
-                    EventInstance.org_id == region_record.org_id,
-                    EventInstance.org.has(Org.parent_id == region_record.org_id),
-                ),
-                or_(
-                    EventInstance.meta.is_(None),
-                    func.coalesce(
-                        EventInstance.meta["backblast_reminder_dismissed"].as_boolean(),
-                        False,
-                    ).is_(False),
-                ),
-            ],
-        )
+        # Other regions' events are listed too: their Q writes the backblast from here (see other_region_backblast).
+        event_records = past_qs_awaiting_backblast(user_id, region_record.org_id, current_date_cst())
 
         if event_records:
             # sort by most recent date first
@@ -1484,127 +1463,177 @@ COUNT: {count}
         logger=logger,
     )
 
-    # ── Downrange cross-posting ────────────────────────────────────────────────
-    # Find PAX who have a home region different from the current region and cross-post
-    # backblasts to those regions if they have cross-posting enabled.
+    cross_post_downrange(
+        logger,
+        event_instance_id=event_instance_id,
+        event_region_id=region_record.org_id,
+        region_name=None,
+        user_ids=[u.user_id for u in db_users if u.user_id],
+        existing_posts=safe_get(event.meta if event else {}, "downrange_posts") or [],
+        update_existing=create_or_edit == "edit",
+        title=title,
+        the_date=the_date,
+        ao_name=event_org.name,
+        q_name=q_name,
+        coqs_names=the_coqs_names,
+        pax_names=pax_names,
+        fngs_formatted=fngs_formatted,
+        count=count,
+        custom_fields=custom_fields,
+        moleskin=moleskin_w_names,
+        image_urls=low_rez_file_list or [],
+        icon_url=q_url,
+        fallback_region_name=region_record.workspace_name,
+    )
 
-    all_user_ids = [u.user_id for u in db_users if u.user_id]
-    if all_user_ids:
-        pax_user_records = DbManager.find_records(
-            User,
-            [User.id.in_(all_user_ids), User.home_region_id.isnot(None)],
-        )
-        foreign_region_ids = {
-            u.home_region_id for u in pax_user_records if u.home_region_id and u.home_region_id != region_record.org_id
-        }
-        foreign_user_names: Dict[int, List[str]] = defaultdict(list)  # region_id -> list of f3_names
-        for u in pax_user_records:
-            if u.home_region_id and u.home_region_id != region_record.org_id:
-                foreign_user_names[u.home_region_id].append(u.f3_name)
 
-        existing_dr_posts = safe_get(event.meta if event else {}, "downrange_posts") or []
-        existing_by_team = {p["team_id"]: p for p in existing_dr_posts}
-        new_dr_posts = list(existing_by_team.values())  # preserve existing; updated in-place below
+def cross_post_downrange(
+    logger: Logger,
+    *,
+    event_instance_id: int,
+    event_region_id: int,
+    region_name: str | None,
+    user_ids: List[int],
+    existing_posts: List[dict],
+    update_existing: bool,
+    title: str,
+    the_date,
+    ao_name: str,
+    q_name: str,
+    coqs_names: str,
+    pax_names: str,
+    fngs_formatted: str,
+    count,
+    custom_fields: dict,
+    moleskin: dict,
+    image_urls: List[str],
+    icon_url: str | None,
+    fallback_region_name: str | None = None,
+) -> None:
+    """Post a copy of a backblast in the downrange channel of each attendee's home region other than the event's, for
+    the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
 
-        region_org = DbManager.get(Org, region_record.org_id)
-        region_name = region_org.name if region_org else region_record.workspace_name
+    `moleskin` must already name people and channels in plain text, since it is posted in other workspaces. With
+    `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region is best
+    effort: a failure there is logged and the rest still get theirs.
+    """
+    if not user_ids:
+        return
+    pax_user_records = DbManager.find_records(
+        User,
+        [User.id.in_(user_ids), User.home_region_id.isnot(None)],
+    )
+    foreign_region_ids = {
+        u.home_region_id for u in pax_user_records if u.home_region_id and u.home_region_id != event_region_id
+    }
+    foreign_user_names: Dict[int, List[str]] = defaultdict(list)  # region_id -> list of f3_names
+    for u in pax_user_records:
+        if u.home_region_id and u.home_region_id != event_region_id:
+            foreign_user_names[u.home_region_id].append(u.f3_name)
 
-        for home_region_id in foreign_region_ids:
-            ox = DbManager.find_first_record(Org_x_SlackSpace, [Org_x_SlackSpace.org_id == home_region_id])
-            if not ox:
+    existing_by_team = {p["team_id"]: p for p in existing_posts}
+    new_dr_posts = list(existing_by_team.values())  # preserve existing; updated in-place below
+
+    if region_name is None:
+        region_org = DbManager.get(Org, event_region_id)
+        region_name = region_org.name if region_org else fallback_region_name
+
+    for home_region_id in foreign_region_ids:
+        ox = DbManager.find_first_record(Org_x_SlackSpace, [Org_x_SlackSpace.org_id == home_region_id])
+        if not ox:
+            continue
+        dr_slack_space = DbManager.get(SlackSpace, ox.slack_space_id)
+        if not dr_slack_space:
+            continue
+
+        dr_settings = REGION_RECORDS.get(dr_slack_space.team_id)
+        if not dr_settings and dr_slack_space.settings:
+            try:
+                dr_settings = SlackSettings(**dr_slack_space.settings)
+            except Exception:
                 continue
-            dr_slack_space = DbManager.get(SlackSpace, ox.slack_space_id)
-            if not dr_slack_space:
-                continue
 
-            dr_settings = REGION_RECORDS.get(dr_slack_space.team_id)
-            if not dr_settings and dr_slack_space.settings:
-                try:
-                    dr_settings = SlackSettings(**dr_slack_space.settings)
-                except Exception:
-                    continue
+        if not dr_settings:
+            continue
+        if dr_settings.downrange_channel_posting != "enabled" or not dr_settings.downrange_channel:
+            continue
 
-            if not dr_settings:
-                continue
-            if dr_settings.downrange_channel_posting != "enabled" or not dr_settings.downrange_channel:
-                continue
-
-            cross_post_msg = f""":airplane: *Downrange! {title}*
+        cross_post_msg = f""":airplane: *Downrange! {title}*
 *DATE*: {the_date}
 *REGION*: {region_name}
-*AO*: {event_org.name}
-*Q*: {q_name}{the_coqs_names}
+*AO*: {ao_name}
+*Q*: {q_name}{coqs_names}
 *PAX*: {pax_names}
 *FNGs*: {fngs_formatted}
 *COUNT*: {count}"""
-            for field, value in custom_fields.items():
-                if (
-                    field not in ("files", "file_ids", "downrange_posts", META_WEATHER, META_GLOOM_MISERY_INDEX)
-                    and not field.endswith("_low_rez")
-                    and value
-                ):
-                    cross_post_msg += f"\n*{field}*: {str(value)}"
+        for field, value in custom_fields.items():
+            if (
+                field not in ("files", "file_ids", "downrange_posts", META_WEATHER, META_GLOOM_MISERY_INDEX)
+                and not field.endswith("_low_rez")
+                and value
+            ):
+                cross_post_msg += f"\n*{field}*: {str(value)}"
 
-            cross_blocks = [
-                slack_orm.SectionBlock(label=cross_post_msg).as_form_field(),
-                moleskin_w_names,
-            ]
+        cross_blocks = [
+            slack_orm.SectionBlock(label=cross_post_msg).as_form_field(),
+            moleskin,
+        ]
 
-            for url in low_rez_file_list or []:
-                cross_blocks.append(
-                    slack_orm.image_or_link_block(
-                        alt_text=title,
-                        image_url=url,
-                    ).as_form_field()
-                )
-
+        for url in image_urls:
             cross_blocks.append(
-                slack_orm.ContextBlock(
-                    element=slack_orm.ContextElement(
-                        initial_value=f"Cross-posted from *{region_name}* for PAX: {', '.join(foreign_user_names.get(home_region_id) or [])}"  # noqa: E501
-                    )
+                slack_orm.image_or_link_block(
+                    alt_text=title,
+                    image_url=url,
                 ).as_form_field()
             )
 
-            try:
-                dr_client = slack_client_for_team(dr_slack_space.team_id)
-                if dr_client is None:
-                    continue
-                existing_post = existing_by_team.get(dr_slack_space.team_id)
+        cross_blocks.append(
+            slack_orm.ContextBlock(
+                element=slack_orm.ContextElement(
+                    initial_value=f"Cross-posted from *{region_name}* for PAX: {', '.join(foreign_user_names.get(home_region_id) or [])}"  # noqa: E501
+                )
+            ).as_form_field()
+        )
 
-                if create_or_edit == "edit" and existing_post:
-                    dr_client.chat_update(
-                        channel=existing_post["channel"],
-                        ts=existing_post["ts"],
-                        text=cross_post_msg[:1500],
-                        username=f"{q_name} (via F3 Nation)",
-                        icon_url=q_url,
-                        blocks=cross_blocks,
-                    )
+        try:
+            dr_client = slack_client_for_team(dr_slack_space.team_id)
+            if dr_client is None:
+                continue
+            existing_post = existing_by_team.get(dr_slack_space.team_id)
+
+            if update_existing and existing_post:
+                dr_client.chat_update(
+                    channel=existing_post["channel"],
+                    ts=existing_post["ts"],
+                    text=cross_post_msg[:1500],
+                    username=f"{q_name} (via F3 Nation)",
+                    icon_url=icon_url,
+                    blocks=cross_blocks,
+                )
+            else:
+                dr_res = dr_client.chat_postMessage(
+                    channel=dr_settings.downrange_channel,
+                    text=cross_post_msg[:1500],
+                    username=f"{q_name} (via F3 Nation)",
+                    icon_url=icon_url,
+                    blocks=cross_blocks,
+                )
+                new_post_entry = {
+                    "team_id": dr_slack_space.team_id,
+                    "channel": dr_settings.downrange_channel,
+                    "ts": dr_res["ts"],
+                }
+                idx = next((i for i, p in enumerate(new_dr_posts) if p["team_id"] == dr_slack_space.team_id), None)
+                if idx is not None:
+                    new_dr_posts[idx] = new_post_entry
                 else:
-                    dr_res = dr_client.chat_postMessage(
-                        channel=dr_settings.downrange_channel,
-                        text=cross_post_msg[:1500],
-                        username=f"{q_name} (via F3 Nation)",
-                        icon_url=q_url,
-                        blocks=cross_blocks,
-                    )
-                    new_post_entry = {
-                        "team_id": dr_slack_space.team_id,
-                        "channel": dr_settings.downrange_channel,
-                        "ts": dr_res["ts"],
-                    }
-                    idx = next((i for i, p in enumerate(new_dr_posts) if p["team_id"] == dr_slack_space.team_id), None)
-                    if idx is not None:
-                        new_dr_posts[idx] = new_post_entry
-                    else:
-                        new_dr_posts.append(new_post_entry)
-            except Exception as e:
-                logger.warning(f"Downrange cross-post failed for team {dr_slack_space.team_id}: {e}")
-                time.sleep(1)
+                    new_dr_posts.append(new_post_entry)
+        except Exception as e:
+            logger.warning(f"Downrange cross-post failed for team {dr_slack_space.team_id}: {e}")
+            time.sleep(1)
 
-        if new_dr_posts:
-            record_downrange_posts(event_instance_id, new_dr_posts)
+    if new_dr_posts:
+        record_downrange_posts(event_instance_id, new_dr_posts)
 
 
 def handle_backblast_edit_button(

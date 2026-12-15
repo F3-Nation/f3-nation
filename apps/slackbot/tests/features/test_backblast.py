@@ -55,6 +55,7 @@ def region_record():
         backblast_destination_channel=None,
         strava_enabled=False,
         backblast_weather_enabled=None,
+        workspace_name="Test Workspace",
     )
 
 
@@ -177,7 +178,7 @@ def test_backblast_selector_emits_unscheduled_event_confirmation(region_record):
 
     with (
         patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
-        patch("features.backblast.event_attendance_query", return_value=[event]),
+        patch("features.backblast.past_qs_awaiting_backblast", return_value=[event]),
         patch("features.backblast.get_admin_users", return_value=[]),
         patch("features.backblast.get_aoq_users", return_value=[]),
     ):
