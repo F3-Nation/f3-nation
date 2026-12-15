@@ -219,7 +219,8 @@ for 30 days. Counts for one key over the last 7 days:
 gcloud logging read \
   'resource.type="cloud_run_revision" AND resource.labels.service_name="f3-api" AND jsonPayload.event="api.auth.api_key_usage" AND jsonPayload.apiKeyId=KEY_ID' \
   --project=f3-api-app --freshness=7d \
-  --format='value(jsonPayload.procedure,jsonPayload.status)'
+  --format='value(jsonPayload.procedure,jsonPayload.status)' |
+  sort | uniq -c
 ```
 
 ## The golden rule: never log secrets or PII
