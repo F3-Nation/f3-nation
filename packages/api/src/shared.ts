@@ -36,6 +36,7 @@ import {
   resolveDelegatedSession,
 } from "./acting-user";
 import { checkHasPermissionsOnOrg } from "./check-has-role-on-org";
+import { recordApiKeyUsage, statusFromError } from "./api-key-usage";
 import { toAuditSource } from "./audit-source";
 import { jwksFetchFailure } from "./jwks-failure";
 import { logError, logInfo, logWarn } from "./logger";
@@ -219,37 +220,60 @@ const base = os
     return next({ context });
   });
 
-const withSessionAndDb = base.use(async ({ context, next, path }) => {
-  const session = await getSession({ context });
-  const newContext: Context = { ...context, session, db };
-  const userId = toAuditUserId(session?.id);
-  if (session?.delegation) {
-    logInfo("api.auth.delegated_call", {
-      apiKeyId: session.delegation.apiKeyId,
-      actingUserId: session.id,
-      procedure: path.join("."),
-    });
-    // The acting user made the change. `changed_via` stays empty: the calling
-    // app is taken only from the key's own record, never from the client
-    // header, and keys don't record an app yet.
-    return runWithAuditContext({ userId, source: null }, () =>
-      next({ context: newContext }),
+const withSessionAndDb = base.use(
+  async ({ context, next, path }, input: unknown) => {
+    const session = await getSession({ context });
+    const newContext: Context = { ...context, session, db };
+    const userId = toAuditUserId(session?.id);
+
+    const finish = async <T>(run: () => T): Promise<Awaited<T>> => {
+      try {
+        const result = await run();
+        recordApiKeyUsage({ session, path, input, status: 200 });
+        return result;
+      } catch (err) {
+        recordApiKeyUsage({
+          session,
+          path,
+          input,
+          status: statusFromError(err),
+        });
+        throw err;
+      }
+    };
+
+    if (session?.delegation) {
+      logInfo("api.auth.delegated_call", {
+        apiKeyId: session.delegation.apiKeyId,
+        actingUserId: session.id,
+        procedure: path.join("."),
+      });
+      // The acting user made the change. `changed_via` stays empty: the calling
+      // app is taken only from the key's own record, never from the client
+      // header, and keys don't record an app yet.
+      return finish(() =>
+        runWithAuditContext({ userId, source: null }, () =>
+          next({ context: newContext }),
+        ),
+      );
+    }
+    // An unmarked cookie for user 1 may be a person or a Development Mode login.
+    const ambiguousLegacyIdentity =
+      userId === 1 && session?.devMode === undefined;
+    return finish(() =>
+      runWithAuditContext(
+        {
+          userId:
+            session?.apiKey || session?.devMode || ambiguousLegacyIdentity
+              ? null
+              : userId,
+          source: toAuditSource(context.reqHeaders?.get(Header.Client)),
+        },
+        () => next({ context: newContext }),
+      ),
     );
-  }
-  // An unmarked cookie for user 1 may be a person or a Development Mode login.
-  const ambiguousLegacyIdentity =
-    userId === 1 && session?.devMode === undefined;
-  return runWithAuditContext(
-    {
-      userId:
-        session?.apiKey || session?.devMode || ambiguousLegacyIdentity
-          ? null
-          : userId,
-      source: toAuditSource(context.reqHeaders?.get(Header.Client)),
-    },
-    () => next({ context: newContext }),
-  );
-});
+  },
+);
 
 /**
  * A middleware that does nothing at runtime and only sets the OpenAPI
