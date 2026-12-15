@@ -2,24 +2,29 @@
 
 A silent no-op unless ``POSTHOG_KEY`` is set and ``ANALYTICS_ENVIRONMENT`` is
 ``production`` or ``nonprod``. The payload is the log event name, the
-exception type, and the same category ``JsonLogger`` already prints. The
-exception message, SQL, rows, and other context stay in Cloud Logging.
+exception type, the category ``JsonLogger`` already prints, and the product
+when it is one of the published products. The exception message, SQL, rows,
+and other context stay in Cloud Logging.
 """
 
 from __future__ import annotations
 
 import atexit
 import os
+import signal
+from types import FrameType
 from typing import Any
 
 from posthog import Posthog
 
 from .materializations import PRODUCTS
 
-# Cloud Run sets production / nonprod (see deploy-analytics.yml). PostHog's
-# other apps use prod / staging.
+# Cloud Run sets production / nonprod (see deploy-analytics.yml). Map those
+# onto prod / staging so analytics issues use the same environment names as
+# the other apps in the shared PostHog project.
 _ENVIRONMENTS = {"production": "prod", "nonprod": "staging"}
 _APP = "analytics"
+_FLUSH_TIMEOUT_SECONDS = 2.0
 
 _client: Posthog | None = None
 _enabled = False
@@ -45,17 +50,23 @@ def install_error_tracking() -> bool:
         _enabled = True
         return True
     key, _environment = settings
+    try:
+        _client = Posthog(
+            key,
+            host=os.environ.get("POSTHOG_HOST") or "https://us.i.posthog.com",
+            disable_geoip=True,
+            enable_exception_autocapture=False,
+            capture_exception_code_variables=False,
+            flush_at=1,
+            flush_interval=1.0,
+            timeout=3.0,
+        )
+    except Exception:
+        _client = None
+        _enabled = False
+        return False
     atexit.register(flush_error_tracking)
-    _client = Posthog(
-        key,
-        host=os.environ.get("POSTHOG_HOST") or "https://us.i.posthog.com",
-        disable_geoip=True,
-        enable_exception_autocapture=False,
-        capture_exception_code_variables=False,
-        flush_at=1,
-        flush_interval=1.0,
-        timeout=3.0,
-    )
+    _install_sigterm_flush()
     _enabled = True
     return True
 
@@ -83,7 +94,7 @@ def report_logged_error(
         "error_detail": detail,
         "$process_person_profile": False,
     }
-    fingerprint = f"{event}:{type_name}:{detail}"
+    fingerprint = f"{event}:{type_name}:{detail}:{environment}"
     if product in _PRODUCTS:
         properties["product"] = product
         fingerprint = f"{fingerprint}:{product}"
@@ -112,6 +123,21 @@ def flush_error_tracking() -> None:
     if _client is None:
         return
     try:
-        _client.flush()
+        _client.flush(timeout_seconds=_FLUSH_TIMEOUT_SECONDS)
     except Exception:
         return
+
+
+def _install_sigterm_flush() -> None:
+    """Cloud Run stops a job with SIGTERM, which does not run atexit."""
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def handler(signum: int, frame: FrameType | None) -> None:
+        flush_error_tracking()
+        if callable(previous):
+            previous(signum, frame)
+            return
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, handler)

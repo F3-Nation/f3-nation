@@ -42,6 +42,19 @@ def test_install_is_a_noop_without_a_key(monkeypatch, client):
     assert client == []
 
 
+def test_install_stays_off_when_the_client_cannot_start(monkeypatch):
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    monkeypatch.setattr("analytics.error_tracking._client", None)
+    monkeypatch.setattr("analytics.error_tracking._enabled", False)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("sender failed")
+
+    monkeypatch.setattr("analytics.error_tracking.Posthog", boom)
+    assert install_error_tracking() is False
+
+
 def test_install_is_a_noop_outside_cloud_run(monkeypatch, client):
     monkeypatch.setenv("POSTHOG_KEY", "phc_test")
     monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "local")
@@ -75,7 +88,7 @@ def test_report_sends_the_event_and_type_not_the_message(monkeypatch, client):
     assert props["error_detail"] == "runtime_error"
     assert props["product"] == "pax-vault"
     assert props["$process_person_profile"] is False
-    assert props["$exception_fingerprint"].endswith(":pax-vault")
+    assert props["$exception_fingerprint"].endswith(":prod:pax-vault")
 
 
 def test_logger_error_does_not_report_when_tracking_is_off(monkeypatch, client):
@@ -99,7 +112,7 @@ def test_logger_error_reports_after_install(monkeypatch, client):
     assert kwargs["properties"]["environment"] == "staging"
     assert kwargs["properties"]["error_detail"] == "timeout_error"
     assert kwargs["properties"]["product"] == "analytics"
-    assert kwargs["properties"]["$exception_fingerprint"].endswith(":analytics")
+    assert kwargs["properties"]["$exception_fingerprint"].endswith(":staging:analytics")
     assert "slow query" not in str(kwargs)
 
 
@@ -137,4 +150,4 @@ def test_real_client_queues_an_exception_with_no_frames(monkeypatch):
     assert "stacktrace" not in entry
     assert "abs_path" not in blob
     assert props["product"] == "analytics"
-    assert props["$exception_fingerprint"].endswith(":analytics")
+    assert props["$exception_fingerprint"].endswith(":prod:analytics")

@@ -113,15 +113,18 @@ class JsonLogger:
         stream.write(json.dumps(record, separators=(",", ":"), default=str) + "\n")
         stream.flush()
         if level == "ERROR":
-            from .error_tracking import report_logged_error
+            try:
+                from .error_tracking import report_logged_error
 
-            product = context.get("product")
-            report_logged_error(
-                event=event,
-                error=error,
-                detail=detail,
-                product=product if isinstance(product, str) else None,
-            )
+                product = context.get("product")
+                report_logged_error(
+                    event=event,
+                    error=error,
+                    detail=detail,
+                    product=product if isinstance(product, str) else None,
+                )
+            except Exception:
+                return
 
     def info(self, event: str, **context: Any) -> None:
         self._write("INFO", event, context)
