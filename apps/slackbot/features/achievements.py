@@ -354,18 +354,26 @@ def _log_token(value) -> str:
 FILTER_REFUSAL = re.compile(r"A filter names an (AO|event type|event tag) this achievement can't use")
 
 
-def _refused_for_filter(error: F3ApiError) -> bool:
-    """Whether the API refused the save because of a filter: one of its filter reasons, or a field issue under
-    autoFilters."""
+FILTER_REFUSAL_KEYS = {"event type": "event_type_id", "event tag": "event_tag_id"}
+
+
+def _refused_for_kept_filter(error: F3ApiError, kept: Dict[str, list]) -> bool:
+    """Whether the API refused the save because of a clause the edit kept: an AO reason (the form never sends an
+    AO), an event type or tag reason when a kept clause names one, or a field issue under autoFilters. An event
+    type or tag reason with no kept clause naming one is about the form's own pick, so its reason is shown."""
     try:
         payload = json.loads(error.detail)
         message, issues = payload.get("message"), safe_get(payload, "data", "issues")
     except (ValueError, AttributeError):
         return False
-    return (
-        bool(FILTER_REFUSAL.fullmatch(str(message)))
-        or isinstance(issues, list)
-        and any(isinstance(issue, dict) and safe_get(issue, "path", 0) == "autoFilters" for issue in issues)
+    match = FILTER_REFUSAL.fullmatch(str(message))
+    if match:
+        key = FILTER_REFUSAL_KEYS.get(match.group(1))
+        if key is None:
+            return True
+        return any(isinstance(c, dict) and key in c for kind in ("include", "exclude") for c in kept[kind])
+    return isinstance(issues, list) and any(
+        isinstance(issue, dict) and safe_get(issue, "path", 0) == "autoFilters" for issue in issues
     )
 
 
@@ -1027,14 +1035,13 @@ def handle_new_achievement_form(
     edit_achievement_id = safe_convert(metadata.get("edit_achievement_id"), int)
 
     # An edit keeps the stored clauses the form has no controls for, so saving it doesn't drop them.
-    kept_any = False
+    kept: Dict[str, list] = {"include": [], "exclude": []}
     if edit_achievement_id and auto:
         stored = _find_achievement(edit_achievement_id)
         kept = _clauses_outside_form(stored.auto_filters if stored else None)
         auto_filters = {
             kind: [_numeric_f_indicators(c) for c in kept[kind]] + auto_filters[kind] for kind in ("include", "exclude")
         }
-        kept_any = bool(kept["include"] or kept["exclude"])
 
     try:
         if edit_achievement_id:
@@ -1072,7 +1079,7 @@ def handle_new_achievement_form(
         if error.status_code not in (400, 409):
             raise
         message, summary = _refusal(error)
-        if error.status_code == 400 and kept_any and _refused_for_filter(error):
+        if error.status_code == 400 and _refused_for_kept_filter(error, kept):
             message = ACHIEVEMENT_HIDDEN_FILTER_REFUSED
         logger.warning(
             f"slackbot.achievement.save_refused status={error.status_code} {summary} "
