@@ -280,9 +280,10 @@ BEGIN
 			END IF;
 		END IF;
 
-		-- ADD PRIMARY KEY / UNIQUE on bad data fails with an error whose detail
-		-- quotes the offending key value, which can be an email; check first so
-		-- the operator gets the table, columns and a row count instead.
+		-- ADD PRIMARY KEY / UNIQUE on duplicate values fails with an error whose
+		-- detail quotes the duplicated key, which can be an email; check first so
+		-- the operator gets the table, columns and a row count instead. The NULL
+		-- check gives a primary key the same kind of message.
 		SELECT string_agg(format('%I', c), ', ') INTO columns FROM unnest(spec.cols) AS c;
 		IF spec.contype = 'p' THEN
 			EXECUTE format('SELECT count(*) FROM codex.%I WHERE %s',

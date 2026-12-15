@@ -267,6 +267,22 @@ describe("migration 0046_codex_schema", () => {
     expect(error).not.toMatch(/RENAME CONSTRAINT/);
   });
 
+  it("says to drop, not rename, a primary key in the other column order", async () => {
+    await db.exec(LEGACY_SCHEMA);
+    await db.exec(
+      "ALTER TABLE codex.entry_tags ADD CONSTRAINT entry_tags_key PRIMARY KEY (tag_id, entry_id)",
+    );
+    const error = await migrate().then(
+      () => null,
+      (e: unknown) => String(e),
+    );
+    expect(error).toMatch(
+      /entry_tags_key on \(tag_id, entry_id\) but migration 0046 expects entry_tags_pkey on \(entry_id, tag_id\)/,
+    );
+    expect(error).toMatch(/DROP CONSTRAINT entry_tags_key/);
+    expect(error).not.toMatch(/RENAME CONSTRAINT/);
+  });
+
   it("names the table and column when NULLs block a primary key", async () => {
     await db.exec(LEGACY_SCHEMA);
     await db.exec(
