@@ -149,6 +149,7 @@ def run(
                 "analytics.etl.dataset_failed",
                 error,
                 run_id=run_id_value,
+                product=product,
                 materialization=definition.name,
                 phase=materialization_failure_phase(error),
                 **(artifact_state or artifact_observability(root, definition)),
@@ -163,6 +164,7 @@ def run(
                         "analytics.etl.connection_close_failed",
                         error,
                         run_id=run_id_value,
+                        product=product,
                         materialization=definition.name,
                         cleanup="connection_close",
                     )
@@ -170,6 +172,7 @@ def run(
         log.error(
             "analytics.etl.failed",
             run_id=run_id_value,
+            product=product,
             materialization="batch",
             dataset_count=len(failures),
             duration_ms=round((time.perf_counter() - started) * 1000, 3),
@@ -234,6 +237,7 @@ def run(
             event,
             error,
             run_id=run_id_value,
+            product=product,
             materialization="batch",
             pointer_outcome=outcome,
             pointer_committed=error.committed,
@@ -241,7 +245,13 @@ def run(
         raise BatchRunError(failures, cleanup_failures) from error
     except Exception as error:
         failures["batch"] = error
-        log.error("analytics.etl.release_failed", error, run_id=run_id_value, materialization="batch")
+        log.error(
+            "analytics.etl.release_failed",
+            error,
+            run_id=run_id_value,
+            product=product,
+            materialization="batch",
+        )
         raise BatchRunError(failures, cleanup_failures) from error
     if cleanup_failures:
         log.info(
