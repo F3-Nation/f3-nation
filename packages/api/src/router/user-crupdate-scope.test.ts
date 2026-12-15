@@ -31,6 +31,16 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
+/** API-key calls now log usage. These tests still forbid every other info log. */
+function expectUsageLogOnly(apiKey: boolean) {
+  if (!apiKey) {
+    expect(mockLogInfo).not.toHaveBeenCalled();
+    return;
+  }
+  const events = mockLogInfo.mock.calls.map((call: unknown[]) => call[0]);
+  expect(events).toEqual(["api.auth.api_key_usage"]);
+}
+
 import type { Session } from "@acme/auth";
 import { eq, schema, sql } from "@acme/db";
 import { mail } from "@acme/mail";
@@ -484,7 +494,7 @@ describe("user.crupdate org scoping", () => {
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
       expect((await readUser(target.id))?.homeRegionId).toBe(regionA.id);
-      expect(mockLogInfo).not.toHaveBeenCalled();
+      expectUsageLogOnly(apiKey);
     },
   );
 
@@ -522,7 +532,7 @@ describe("user.crupdate org scoping", () => {
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect((await readUser(target.id))?.homeRegionId).toBe(regionA.id);
-    expect(mockLogInfo).not.toHaveBeenCalled();
+    expectUsageLogOnly(true);
   });
 
   it("does not give an unrelated administrator the correction exception", async () => {
