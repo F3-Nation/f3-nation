@@ -13,8 +13,10 @@ from f3_data_models.models import (
     EventInstance,
     Org,
     Org_Type,
+    Series_Exception,
 )
 from f3_data_models.utils import DbManager
+from sqlalchemy import or_
 
 from utilities.database.orm import SlackSettings
 from utilities.slack import orm
@@ -65,6 +67,10 @@ def update_special_events():
                     EventInstance.start_date <= current_date_cst() + timedelta(days=number_of_days),
                     EventInstance.is_active,
                     EventInstance.highlight,
+                    or_(
+                        EventInstance.series_exception.is_(None),
+                        EventInstance.series_exception != Series_Exception.closed,
+                    ),
                 ],
                 joinedloads=[EventInstance.org],
             )

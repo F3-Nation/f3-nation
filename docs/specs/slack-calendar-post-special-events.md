@@ -107,12 +107,13 @@ oRPC procedure tier.
 | Run the scheduled calendar refresh                       | The job runtime with its configured database and Slack access                                                                                                                         | Users without access to run that job                                                             |
 
 The menu-access row describes the settings-menu UI gate; the General Calendar
-Settings submit callback does not check admin status itself. The calendar post
-and Calendar Images select highlighted, not-closed events of the configured
-region and its immediate child organizations; Nearby Special Events selects
-highlighted, not-closed events of any org within the chosen distance, leaving
-out other regions' private events and events of their inactive AOs or regions
-(AC-9).
+Settings submit callback does not check admin status itself. The calendar post,
+Calendar Images and the region canvas's Special Events section select
+highlighted, not-closed events of the configured region and its immediate child
+organizations; the scheduled post to the special-events channel also leaves out
+closed events. Nearby Special Events selects highlighted, not-closed events of
+any org within the chosen distance, leaving out other regions' private events
+and events of their inactive AOs or regions (AC-9).
 
 ## 6. Out of scope / non-goals
 
@@ -124,8 +125,9 @@ out other regions' private events and events of their inactive AOs or regions
 
 - Exercise empty, excluded, inclusive-boundary, blank, missing, zero, and
   over-cap inputs through both block-builder query paths (AC-1 through AC-5).
-- Run the region's special-event filters against closed, different-time and
-  no-exception events; assert only the closed ones are left out (AC-1).
+- Run the region's special-event filters (calendar post, canvas and scheduled
+  special-events post) against closed, different-time and no-exception events;
+  assert only the closed ones are left out (AC-1).
 - Place an earlier same-day event after enough later events to fill the cap;
   assert date takes precedence over time and earlier same-day events are included
   before later ones (AC-5).
