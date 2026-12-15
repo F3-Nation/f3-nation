@@ -1,0 +1,456 @@
+import json
+import os
+import sys
+from datetime import date
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org, User
+
+from features.calendar import other_region_backblast as orb
+from features.calendar import other_region_preblast as orp
+from infrastructure.api_client.exceptions import F3ApiError
+from utilities.slack import actions
+
+HOME_REGION = SimpleNamespace(org_id=1, team_id="T_HOME")
+TODAY = date(2026, 7, 1)
+TEMPLATE = {
+    "type": "rich_text",
+    "elements": [
+        {
+            "type": "rich_text_section",
+            "elements": [{"type": "text", "text": "brook template "}, {"type": "user", "user_id": "U_BROOK_9"}],
+        }
+    ],
+}
+
+
+def _brook_settings(**settings):
+    return SimpleNamespace(
+        **{
+            "org_id": 200,
+            "team_id": "T_200",
+            "default_backblast_destination": "specified_channel",
+            "backblast_destination_channel": "C_BROOK_BB",
+            "backblast_moleskin_template": TEMPLATE,
+            "backblast_weather_enabled": None,
+            "custom_fields": {"Coupons": {"name": "Coupons", "enabled": True}},
+            "bot_log_channel": "C_LOG",
+            **settings,
+        }
+    )
+
+
+def _attendance(user_id, attendance_type, f3_name, is_planned=True):
+    return SimpleNamespace(
+        user_id=user_id,
+        attendance_type=attendance_type,
+        is_planned=is_planned,
+        user=SimpleNamespace(id=user_id, f3_name=f3_name),
+    )
+
+
+USERS = {42: "Visitor", 43: "Co Visitor", 50: "Brook Pax", 51: "Far Pax"}
+
+
+@pytest.fixture
+def brook(monkeypatch):
+    """Event 7 is at Brook (region 200); the viewer (user 42) is in region 1's workspace and is its Q."""
+    state = SimpleNamespace(
+        settings=_brook_settings(),
+        target_client=MagicMock(),
+        event=SimpleNamespace(
+            id=7,
+            name="The Grind",
+            org_id=20,
+            org=SimpleNamespace(id=20, name="Brook AO", meta={"slack_channel_id": "C_BROOK_AO"}),
+            event_types=[SimpleNamespace(name="Bootcamp")],
+            start_date=TODAY,
+            location_id=4,
+            backblast_ts=None,
+            backblast_rich=None,
+            pax_count=None,
+            meta={"Coupons": "yes", "weather": {"status": "captured"}, "preblast_image": "x"},
+        ),
+        planned=[
+            _attendance(42, Attendance_Type.q, "Visitor"),
+            _attendance(43, Attendance_Type.co_q, "Co Visitor"),
+            _attendance(50, Attendance_Type.pax, "Brook Pax"),
+        ],
+        actual=[],
+        inactive=[],
+        is_q=True,
+        is_open=True,
+        region_id=200,
+        labels={42: "Visitor", 43: "<@U_BROOK_43>", 50: "<@U_BROOK_50>", 51: "Far Pax"},
+    )
+    state.target_client.chat_postMessage.return_value = {"channel": "C_BROOK_BB", "ts": "1700000000.000100"}
+    monkeypatch.setattr(orb, "current_date_cst", lambda: TODAY)
+    monkeypatch.setattr(orb, "get_event_region_id", lambda _id: state.region_id)
+    monkeypatch.setattr(orb, "is_event_open_to_other_regions", lambda _id: state.is_open)
+    monkeypatch.setattr(orb, "_user_is_q", lambda _id, user_id: state.is_q and user_id == 42)
+    monkeypatch.setattr(orb, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
+    monkeypatch.setattr(orb, "get_target_settings", lambda org_id, stored=False: state.settings)
+    monkeypatch.setattr(
+        orb, "slack_client_for_team", lambda team_id: state.target_client if team_id == "T_200" else None
+    )
+    monkeypatch.setattr(orb, "user_label_in_workspace", lambda user_id, team_id: state.labels[user_id])
+    state.save = MagicMock(return_value={"eventInstanceId": 7, "meta": {}})
+    monkeypatch.setattr(orb, "save_backblast", state.save)
+    monkeypatch.setattr(orb, "capture_backblast_weather", MagicMock(return_value=None))
+    state.upload = MagicMock(return_value=(["https://img/full.png"], [], ["F1"], ["https://img/low.png"]))
+    monkeypatch.setattr(orb, "upload_files_to_storage", state.upload)
+    state.bot_log = MagicMock()
+    monkeypatch.setattr(orb, "post_bot_log", state.bot_log)
+    state.cross_post = MagicMock()
+    monkeypatch.setattr(orb, "cross_post_downrange", state.cross_post)
+
+    def get(model, record_id, **_kwargs):
+        if model is EventInstance:
+            return state.event
+        if model is Org:
+            return SimpleNamespace(id=record_id, name="Brook")
+        if model is User:
+            return SimpleNamespace(id=record_id, f3_name=USERS.get(record_id), avatar_url="https://avatar")
+        return None
+
+    def find_records(model, filters, **_kwargs):
+        if model is Attendance:
+            planned = "is_planned IS true" in str(filters[1].compile(compile_kwargs={"literal_binds": True}))
+            return state.planned if planned else state.actual
+        if model is User:
+            if any("status" in str(f) for f in filters):
+                return state.inactive
+            ids = filters[0].right.value
+            return [SimpleNamespace(id=i, f3_name=USERS.get(i)) for i in ids]
+        return []
+
+    state.database = MagicMock()
+    state.database.get.side_effect = get
+    state.database.find_first_record.return_value = SimpleNamespace(slack_id="U_BROOK_42")
+    state.database.find_records.side_effect = find_records
+    monkeypatch.setattr(orb, "DbManager", state.database)
+    # Mentions written in either workspace resolve to no F3 name here, so they read "a PAX".
+    preblast_database = MagicMock()
+    preblast_database.find_join_records2.return_value = []
+    monkeypatch.setattr(orp, "DbManager", preblast_database)
+    return state
+
+
+def _open_body() -> dict:
+    return {"user": {"id": "U_ACTOR"}, "trigger_id": "TRIGGER", "view": {"id": "V_HOME"}}
+
+
+def _loading_client() -> MagicMock:
+    client = MagicMock()
+    client.views_push.return_value = {"ok": True, "view": {"id": "V_FORM"}}
+    return client
+
+
+def _opened_view(client) -> dict:
+    return client.views_update.call_args.kwargs["view"]
+
+
+def _block_ids(view) -> list[str]:
+    return [b.get("block_id") for b in view["blocks"]]
+
+
+# ── Opening the form ────────────────────────────────────────────────────────
+
+
+def test_the_q_gets_a_form_without_the_inputs_that_belong_to_one_workspace(brook):
+    client = _loading_client()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7)
+
+    assert "Loading" in json.dumps(client.views_push.call_args.kwargs["view"])
+    assert client.views_update.call_args.kwargs["view_id"] == "V_FORM"
+    view = _opened_view(client)
+    assert view["callback_id"] == actions.OTHER_REGION_BACKBLAST_CALLBACK_ID
+    assert json.loads(view["private_metadata"]) == {"event_instance_id": 7}
+    ids = _block_ids(view)
+    for kept in (
+        actions.BACKBLAST_TITLE,
+        actions.BACKBLAST_FILE,
+        actions.USER_OPTION_LOAD,
+        actions.BACKBLAST_NONSLACK_PAX,
+        actions.BACKBLAST_FNGS,
+        actions.BACKBLAST_COUNT,
+        actions.BACKBLAST_MOLESKIN,
+        actions.BACKBLAST_OPTIONS,
+        actions.BACKBLAST_SEND_OPTIONS,
+    ):
+        assert kept in ids
+    for left_out in (
+        actions.BACKBLAST_Q,
+        actions.BACKBLAST_COQ,
+        actions.BACKBLAST_PAX,
+        actions.BACKBLAST_EMAIL_SEND,
+        actions.BACKBLAST_AO,
+        actions.BACKBLAST_LOCATION,
+        actions.BACKBLAST_EVENT_TYPE,
+    ):
+        assert left_out not in ids
+    text = json.dumps(view)
+    # The Q and Co-Q are named, not picked; the planned HC starts the PAX list, picked by F3 name.
+    assert "*Q:* Visitor, Co Visitor" in text
+    pax = next(b for b in view["blocks"] if b.get("block_id") == actions.USER_OPTION_LOAD)
+    assert [o["value"] for o in pax["element"]["initial_options"]] == ["50"]
+    # The region's template, with its mention as text, since Brook's IDs don't resolve in this workspace.
+    assert "brook template " in text and "a PAX" in text and "U_BROOK_9" not in text
+    assert '"The Grind"' in text
+    brook.target_client.assert_not_called()
+
+
+def test_a_saved_backblast_starts_from_its_saved_attendees_and_text(brook):
+    brook.event.pax_count = 4
+    brook.event.backblast_rich = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": "header"}},
+        {
+            "type": "rich_text",
+            "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "saved"}]}],
+        },
+    ]
+    brook.actual = [_attendance(51, Attendance_Type.pax, "Far Pax", is_planned=False)]
+    client = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V_PICK")
+
+    client.views_push.assert_not_called()
+    assert client.views_update.call_args.kwargs["view_id"] == "V_PICK"
+    view = _opened_view(client)
+    pax = next(b for b in view["blocks"] if b.get("block_id") == actions.USER_OPTION_LOAD)
+    assert [o["value"] for o in pax["element"]["initial_options"]] == ["51"]
+    text = json.dumps(view)
+    assert "saved" in text and "brook template" not in text
+
+
+def test_a_region_with_nowhere_to_post_gets_a_form_that_only_saves(brook):
+    brook.settings = None
+    client = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V")
+
+    view = _opened_view(client)
+    assert actions.BACKBLAST_SEND_OPTIONS not in _block_ids(view)
+    assert "saved but not posted" in json.dumps(view)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda s: setattr(s, "is_q", False), orb.NOT_Q_TEXT),
+        (lambda s: setattr(s, "is_open", False), orb.NOT_OPEN_TEXT),
+        (lambda s: setattr(s, "region_id", 1), orb.NOT_OTHER_REGION_TEXT),
+        (lambda s: setattr(s, "region_id", None), orb.NOT_FOUND_TEXT),
+        (lambda s: setattr(s.event, "backblast_ts", 1700000000.0001), orb.ALREADY_POSTED_TEXT),
+        (lambda s: setattr(s.event, "start_date", date(2026, 7, 2)), orb.NOT_YET_TEXT),
+    ],
+    ids=["not_the_q", "private_or_closed", "own_region", "deleted", "already_posted", "not_yet"],
+)
+def test_a_member_who_may_not_write_it_is_told_why(brook, change, reason):
+    change(brook)
+    client = MagicMock()
+    logger = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, logger, HOME_REGION, 7, update_view_id="V")
+
+    assert json.dumps(_opened_view(client)["blocks"]) == json.dumps([orb._section(reason)])
+    logger.warning.assert_called_once_with("Refused another region's backblast on event instance 7")
+
+
+# ── Submitting it ───────────────────────────────────────────────────────────
+
+
+def _submit_body(send="Send now", pax=("50", "51"), moleskin=None, **extra_values) -> dict:
+    values = {
+        actions.BACKBLAST_TITLE: {"type": "plain_text_input", "value": "Hot & Heavy"},
+        actions.USER_OPTION_LOAD: {
+            "type": "multi_external_select",
+            "selected_options": [{"value": v} for v in pax],
+        },
+        actions.BACKBLAST_FNGS: {"type": "plain_text_input", "value": "Newbie"},
+        actions.BACKBLAST_NONSLACK_PAX: {"type": "plain_text_input", "value": None},
+        actions.BACKBLAST_MOLESKIN: {
+            "type": "rich_text_input",
+            "rich_text_value": moleskin
+            or {
+                "type": "rich_text",
+                "elements": [
+                    {
+                        "type": "rich_text_section",
+                        "elements": [
+                            {"type": "text", "text": "Great work "},
+                            {"type": "user", "user_id": "U_HOME_5"},
+                            {"type": "broadcast", "range": "channel"},
+                        ],
+                    }
+                ],
+            },
+        },
+        actions.BACKBLAST_SEND_OPTIONS: {"type": "radio_buttons", "selected_option": {"value": send}},
+        **extra_values,
+    }
+    return {
+        "user": {"id": "U_ACTOR"},
+        "submission_view_id": "V_WAIT",
+        "view": {
+            "id": "V_FORM",
+            "private_metadata": json.dumps({"event_instance_id": 7}),
+            "blocks": [],
+            "state": {"values": {k: {k: v} for k, v in values.items()}},
+        },
+    }
+
+
+def _result(client) -> tuple[str, str]:
+    view = client.views_update.call_args.kwargs["view"]
+    view = view.to_dict() if hasattr(view, "to_dict") else view
+    return view["title"]["text"], view["blocks"][0]["text"]["text"]
+
+
+def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    post = brook.target_client.chat_postMessage.call_args.kwargs
+    assert post["channel"] == "C_BROOK_BB"
+    assert post["username"] == "Visitor (via F3 Nation)"
+    header = post["blocks"][0]["text"]["text"]
+    # People with an account in Brook's Slack are mentioned there; the others are named.
+    assert "*Q*: Visitor, <@U_BROOK_43>" in header
+    assert "*PAX*: <@U_BROOK_50>, Far Pax, Newbie" in header
+    assert "*Backblast! Hot &amp; Heavy*" in header
+    assert "*COUNT*: 5" in header
+    # The region's own custom field value still shows.
+    assert "*Coupons*: yes" in header
+    posted_text = json.dumps(post["blocks"][1])
+    assert "U_HOME_5" not in posted_text and "a PAX" in posted_text
+    assert '"broadcast"' not in posted_text and "@channel" in posted_text
+    edit = json.loads(post["blocks"][-1]["elements"][0]["value"])
+    assert edit["event_instance_id"] == 7
+    assert edit[actions.BACKBLAST_Q] == "U_BROOK_42"
+
+    fields = brook.save.call_args.args[0]
+    assert fields["eventInstanceId"] == 7
+    assert fields["orgId"] == 20
+    assert fields["qUserId"] == 42
+    assert fields["coQUserIds"] == [43]
+    assert fields["paxUserIds"] == [50, 51]
+    assert fields["paxCount"] == 5 and fields["fngCount"] == 1
+    assert fields["backblastTs"] == 1700000000.0001
+    assert fields["locationId"] == 4
+    # The stored meta is kept, all but the weather the API keeps itself.
+    assert fields["meta"] == {"Coupons": "yes", "preblast_image": "x"}
+    assert "Q: Visitor, Co Visitor" in fields["backblast"]
+
+    assert brook.bot_log.call_args.kwargs["client"] is brook.target_client
+    assert brook.bot_log.call_args.kwargs["region_record"] is brook.settings
+    assert "by Visitor" in brook.bot_log.call_args.kwargs["text"]
+    downrange = brook.cross_post.call_args.kwargs
+    assert downrange["event_region_id"] == 200
+    assert downrange["region_name"] == "Brook"
+    assert downrange["user_ids"] == [42, 43, 50, 51]
+    assert downrange["custom_fields"] == {"Coupons": "yes"}
+    assert downrange["moleskin"] == post["blocks"][1]
+    assert _result(client)[0] == "Complete!"
+
+
+def test_save_and_send_later_saves_without_posting(brook):
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(
+        _submit_body(send="Save and send later"), client, MagicMock(), {}, HOME_REGION
+    )
+
+    brook.target_client.chat_postMessage.assert_not_called()
+    assert brook.save.call_args.args[0]["backblastTs"] is None
+    brook.cross_post.assert_not_called()
+    brook.bot_log.assert_not_called()
+    assert "post it later" in _result(client)[1]
+
+
+def test_a_photo_is_copied_from_the_members_workspace_and_posted(brook):
+    client = MagicMock()
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    assert brook.upload.call_args.kwargs["client"] is client
+    assert brook.save.call_args.args[0]["meta"]["files"] == ["https://img/full.png"]
+    assert "https://img/low.png" in json.dumps(brook.target_client.chat_postMessage.call_args.kwargs["blocks"])
+
+
+@pytest.mark.parametrize("settings", [None, "no_channel"])
+def test_a_region_with_nowhere_to_post_saves_and_says_so(brook, settings):
+    brook.settings = None if settings is None else _brook_settings(default_backblast_destination=None)
+    brook.event.org.meta = {}
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.save.assert_called_once()
+    brook.target_client.chat_postMessage.assert_not_called()
+    assert _result(client)[0] == "Not posted"
+
+
+def test_without_a_bot_client_the_backblast_is_saved_and_not_posted(brook):
+    brook.settings = _brook_settings(team_id="T_GONE")
+    client = MagicMock()
+    logger = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, logger, {}, HOME_REGION)
+
+    brook.save.assert_called_once()
+    assert _result(client)[0] == "Not posted"
+    logger.error.assert_called_once()
+
+
+def test_a_refused_save_takes_the_post_down_in_that_region(brook):
+    brook.save.side_effect = F3ApiError(400, '{"message": "Every attendee must be active."}')
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.target_client.chat_delete.assert_called_once_with(channel="C_BROOK_BB", ts="1700000000.000100")
+    title, text = _result(client)
+    assert title == "Backblast not saved"
+    assert "removed from Slack" in text
+    brook.cross_post.assert_not_called()
+    brook.bot_log.assert_not_called()
+
+
+def test_an_inactive_attendee_is_named_and_nothing_is_saved_or_posted(brook):
+    brook.inactive = [SimpleNamespace(id=51, f3_name="Far Pax")]
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.save.assert_not_called()
+    brook.target_client.chat_postMessage.assert_not_called()
+    assert "Far Pax" in _result(client)[1]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: setattr(s, "is_q", False),
+        lambda s: setattr(s, "is_open", False),
+        lambda s: setattr(s.event, "backblast_ts", 1700000000.0001),
+    ],
+    ids=["no_longer_the_q", "closed_since", "posted_since"],
+)
+def test_a_submission_that_is_no_longer_allowed_saves_and_posts_nothing(brook, change):
+    change(brook)
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.save.assert_not_called()
+    brook.target_client.chat_postMessage.assert_not_called()
+    assert _result(client)[0] == "Backblast not saved"

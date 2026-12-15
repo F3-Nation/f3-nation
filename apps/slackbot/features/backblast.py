@@ -42,6 +42,7 @@ from utilities.database.special_queries import (
     MissingBackblastQuery,
     get_admin_users,
     get_aoq_users,
+    get_event_region_id,
     missing_backblasts_query,
     past_qs_awaiting_backblast,
 )
@@ -576,6 +577,14 @@ def build_backblast_form(
     else:
         event_instance_id = safe_get(backblast_metadata, "event_instance_id")
     update_view_id = safe_get(body, actions.LOADING_ID) or safe_get(body, "view", "id")
+    if event_instance_id and get_event_region_id(event_instance_id) not in (None, region_record.org_id):
+        # Another region's event: its Q gets the form that posts in that region's Slack, which checks they are its Q.
+        from features.calendar.other_region_backblast import open_other_region_backblast_form
+
+        open_other_region_backblast_form(
+            body, client, logger, region_record, event_instance_id, update_view_id=update_view_id
+        )
+        return
 
     backblast_form = copy.deepcopy(forms.BACKBLAST_FORM)
     attendance_non_slack_users = []

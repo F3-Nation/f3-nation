@@ -5,7 +5,7 @@ import logging
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
@@ -37,6 +37,13 @@ def isolated_backblast_forms():
         patch.object(forms, "UNSCHEDULED_BACKBLAST_BLOCKS", copy.deepcopy(forms.UNSCHEDULED_BACKBLAST_BLOCKS)),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def own_region_events():
+    """Every event these tests open belongs to the workspace's own region (10)."""
+    with patch("features.backblast.get_event_region_id", return_value=10) as lookup:
+        yield lookup
 
 
 @pytest.fixture
@@ -723,6 +730,29 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
     elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
     assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
     assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]
+
+
+@pytest.mark.parametrize("action_id", [actions.BACKBLAST_FILL_SELECT, f"{actions.BACKBLAST_FILL_BUTTON}_42"])
+def test_another_regions_event_from_the_picker_opens_the_form_that_posts_there(
+    region_record, own_region_events, action_id
+):
+    own_region_events.return_value = 200
+    client = MagicMock()
+    body = {
+        "user": {"id": "U_Q"},
+        actions.LOADING_ID: "V_LOADING",
+        "actions": [{"action_id": action_id, "value": "42", "selected_option": {"value": "42"}}],
+    }
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.other_region_backblast.open_other_region_backblast_form") as open_form,
+    ):
+        build_backblast_form(body, client, MagicMock(), {}, region_record)
+
+    open_form.assert_called_once_with(body, client, ANY, region_record, 42, update_view_id="V_LOADING")
+    db_manager.get.assert_not_called()
+    client.views_update.assert_not_called()
 
 
 def test_notify_q_on_an_event_closed_since_the_list_tells_the_admin_and_logs_the_skip(caplog):

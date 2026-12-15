@@ -38,6 +38,7 @@ from features.calendar.event_preblast import (
     post_hc_thread_reply,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
+from features.calendar.other_region_backblast import open_other_region_backblast_form
 from features.calendar.other_region_preblast import (
     foreign_references_as_text,
     open_other_region_preblast_form,
@@ -423,13 +424,16 @@ def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
 
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
-    region's event never offers admin actions, and offers Take Q only when that region allows it."""
+    region's event never offers admin actions, offers Take Q only when that region allows it, and offers its Q Edit
+    Backblast from the event's date on."""
     option_names: list[str] = []
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
         option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
+        if event.user_q and event.event.start_date <= current_date_cst():
+            option_names.append("Edit Backblast")
         return option_names
     if not event.planned_qs:
         option_names.append("Take Q")
@@ -1133,7 +1137,7 @@ def handle_assign_q_form(
 
 
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
-OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
+OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast", "Edit Backblast"}
 Q_TAKEN_TEXT = "Someone has already taken this Q."
 ASSIGN_Q_TAKEN_TEXT = "Someone else took this Q while you were assigning it, so nothing was changed. Please try again."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
@@ -1385,8 +1389,8 @@ def _handle_other_region_event(
     action: str,
     event_region_id: int,
 ):
-    """HC, Un-HC, Take Q, or read or edit the preblast of another region's event, updating its post in that region's
-    Slack."""
+    """HC, Un-HC, Take Q, read or edit the preblast, or write the backblast of another region's event, updating its
+    post in that region's Slack."""
     if action == "Event Closed":
         return  # The menu item a closed event shows; it does nothing.
     if action not in OTHER_REGION_ACTIONS:
@@ -1399,6 +1403,9 @@ def _handle_other_region_event(
         return
     if action == "Edit Preblast":
         open_other_region_preblast_form(body, client, logger, region_record, event_instance_id)
+        return
+    if action == "Edit Backblast":
+        open_other_region_backblast_form(body, client, logger, region_record, event_instance_id)
         return
 
     if action == "View Preblast":

@@ -11,7 +11,8 @@ regions' events in the same list. They can HC, Un-HC and take an open Q on
 another region's event without joining that region's Slack, and the event's
 preblast post and HC thread in that region's own workspace stay current. The
 Q of another region's event writes and posts its preblast, or takes themself
-off the Q, from their own workspace too.
+off the Q, from their own workspace too, and once the event has happened writes
+and posts its backblast there, with a copy in each visiting PAX's home region.
 "Show only my events" lists the member's HCs and Qs in every region. Each
 region decides whether PAX from other regions may take its Qs this way.
 
@@ -23,8 +24,12 @@ region decides whether PAX from other regions may take its Qs this way.
   - `apps/slackbot/features/calendar/other_region_preblast.py` (the
     preblast form for another region's event, its save and its Take myself
     off Q button)
+  - `apps/slackbot/features/calendar/other_region_backblast.py` (the
+    backblast form for another region's event and its save)
   - `apps/slackbot/features/calendar/event_preblast.py` (`send_preblast`, the
     `/preblast` menu)
+  - `apps/slackbot/features/backblast.py` (the `/backblast` picker,
+    `cross_post_downrange`)
   - `apps/slackbot/features/calendar/nearby_events.py` (`get_nearby_regions`,
     `get_target_settings`)
   - `apps/slackbot/utilities/database/special_queries.py`
@@ -45,6 +50,9 @@ region decides whether PAX from other regions may take its Qs this way.
 - As the Q of another region's event, I want to write its preblast, or take
   myself off the Q, from my own Slack so that I don't have to join that
   region's Slack to lead there.
+- As the Q of another region's event, I want to write and post its backblast
+  from my own Slack, picking its PAX by F3 name, so that the workout is
+  recorded without my joining that region's Slack.
 - As a region admin, I want to decide whether PAX from other regions can take
   our open Qs from their own calendars.
 
@@ -94,7 +102,8 @@ region decides whether PAX from other regions may take its Qs this way.
   only: Take Q (when the Q is open and that region allows it, see AC-14), HC
   or Un-HC (neither when the member is its Q or a Co-Q, see AC-11 of
   [`slack-calendar-modal-capacity.md`](slack-calendar-modal-capacity.md)),
-  and Edit Preblast when the member is its Q or View Preblast otherwise. A
+  and Edit Preblast when the member is its Q or View Preblast otherwise, then
+  Edit Backblast when the member is its Q and the event's date has come. A
   closed event in another region offers only Event Closed.
 - **AC-11** — GIVEN the member HCs, Un-HCs or takes the Q of another region's
   event WHEN the action completes THEN the attendance is recorded, the
@@ -153,6 +162,44 @@ region decides whether PAX from other regions may take its Qs this way.
 - **AC-13f** — GIVEN the event's region is on Slack but its workspace has no
   bot client WHEN the form of AC-13a is submitted to send THEN the preblast is
   saved and the member is told it couldn't be posted.
+- **AC-13g** — GIVEN Edit Backblast on another region's event, or that event
+  chosen from the member's `/backblast` picker, WHEN the member is its Q or
+  Co-Q, its date has come and its backblast isn't posted THEN a backblast form
+  opens in the member's workspace with its title, photo, the event's AO, date,
+  event type and Q and Co-Qs as text, a PAX picker that finds active users by
+  F3 name, untaggable PAX, FNGs, count, moleskine, the PAX Vault option and the
+  choice to send it now or save it to send later. It has no Q, Co-Q, Slack
+  user, AO, location, event type, custom field or email inputs. The PAX picker
+  starts with the event's planned HCs, or with the saved attendees once a
+  backblast is saved. The moleskine starts from the saved backblast, or else
+  the event region's template, with mentions and channel links shown as F3
+  names and plain text as AC-13a describes. When that region is not on Slack
+  or has no channel for the backblast, the form says it will be saved but not
+  posted.
+- **AC-13h** — GIVEN the form of AC-13g WHEN submitted THEN the backblast is
+  saved with the event's planned Q as its Q (the member when there is none),
+  its other planned Qs as Co-Qs and the picked PAX, and the event's AO,
+  location, event type and stored `meta` other than the PAX Vault option stay
+  as they were. Mentions in the moleskine are converted as AC-13b describes.
+  An attendee whose F3 account is inactive is named, and nothing is saved or
+  posted. When sent now, it is posted in the channel that region saved for
+  backblasts, or else the AO's channel, through that workspace's bot, named
+  after the member's F3 name; the Q, Co-Qs and PAX are named as AC-12 does,
+  and the post keeps its Edit button for that region's members. That region's
+  bot log names the member as AC-12 does, and a copy goes to the downrange
+  channel of each attendee's home region other than the event's that accepts
+  them. A save the API refuses takes the post down there. Saved to send later,
+  or when that region has nowhere to post it or no bot client, it is saved
+  and not posted, and the member is told.
+- **AC-13i** — GIVEN the form of AC-13g WHEN the member is no longer the
+  event's Q or Co-Q, the event is private, closed, inactive or deleted, its
+  date hasn't come, or its backblast is already posted, when it opens or at
+  submit THEN nothing is saved or posted and the member is told why. An
+  already-posted backblast is edited with the Edit button on its post.
+- **AC-13j** — GIVEN the member opens `/backblast` WHEN they are the Q or
+  Co-Q of past events with no backblast posted THEN those of other regions
+  are listed alongside their own region's, leaving out other regions'
+  private, closed and inactive events.
 - **AC-14** — GIVEN a region's Downrange settings WHEN an admin opens them
   THEN "Take Q from other regions' calendars" shows Allowed or Not allowed;
   unset counts as Allowed. Saving stores the choice. A region not on Slack has
@@ -188,12 +235,15 @@ apply only to that region's events.
 | Take myself off Q (another region's event)    | The event's Q and Co-Qs, from the form of AC-13a                                       | Everyone else                                       |
 | View Preblast (read-only copy)                | Members of any configured workspace, on another region's event                         | —                                                   |
 | See another region's private events           | —                                                                                      | Everyone outside that region                        |
+| Edit Backblast (another region's form)        | The event's Q and Co-Qs, on another region's public, open, past event not yet posted   | Everyone else                                       |
 | Assign Q, Close, Reopen, Edit Backblast       | Admins and AO-Qs of the workspace's region, on that region's events                    | Everyone, on another region's events                |
 | Change "Take Q from other regions' calendars" | Admins of the region, in its Downrange settings                                        | Non-admins                                          |
 
 ## 6. Out of scope / non-goals
 
-- Editing another region's backblast from the member's workspace.
+- Editing another region's backblast once it is posted, from the member's
+  workspace: its post's Edit button works in that region's Slack.
+- Sending another region's backblast email from the member's workspace.
 - Editing another region's event location, event tag, start time or Co-Qs from
   the member's workspace.
 - Preblast reminders in the member's own workspace: a reminder goes only to
@@ -225,19 +275,32 @@ apply only to that region's events.
 7. Against Postgres, the `/preblast` menu lists the member's Qs in other
    regions' open events and leaves out private, closed and posted ones
    (AC-13e).
+8. The Q of another region's past event gets the backblast form without
+   Slack user pickers, starting from the planned HCs and that region's
+   template; saving keeps the event's stored `meta`, posts through that
+   workspace's bot with names or mentions there, logs and cross-posts
+   downrange; a refused save takes the post down there; a non-Q, a closed,
+   future or posted event, or an inactive attendee saves nothing; a region
+   with nowhere to post saves without posting (AC-13g–AC-13i).
+9. Against Postgres, the `/backblast` picker lists the member's past Qs in
+   other regions' open events and leaves out private, closed, posted and
+   dismissed ones (AC-13j).
 
 ## 8. Observability
 
 - A refused action on another region's event (an admin action, a private or
-  inactive event, Take Q the region turned off, or a preblast edit or Take
-  myself off Q from someone who is not its Q) logs a warning with the event
-  instance id only.
+  inactive event, Take Q the region turned off, or a preblast or backblast
+  edit or Take myself off Q from someone who is not its Q) logs a warning with
+  the event instance id only.
 - A failed preblast update in another workspace after an HC, Un-HC, Take Q or
   Take myself off Q logs an error naming the event instance id and region id;
   a failed post or update of a preblast saved from another workspace logs an
   error naming the event instance id.
 - A missing bot client for the event's workspace logs an error naming the
   region id.
-- A preblast form for another region's event that fails to load, or a failed
-  Take myself off Q, logs an error naming the event instance id.
+- A preblast or backblast form for another region's event that fails to
+  load, a failed post of that backblast, or a failed Take myself off Q, logs
+  an error naming the event instance id. A refused or unconfirmed save of
+  that backblast logs a warning or error with the event instance id and the
+  API's status.
 - Never log member names, Slack IDs or tokens.
