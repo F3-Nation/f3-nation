@@ -1044,7 +1044,7 @@ describe("Achievement Router", () => {
           ao_org_id: ao.id,
         };
         await editorOf(region);
-        return { otherRegion, ao, otherType, row, kept };
+        return { otherRegion, ao, eventType, otherType, row, kept };
       };
 
       const deactivate = (aoId: number) =>
@@ -1052,6 +1052,12 @@ describe("Achievement Router", () => {
           .update(schema.orgs)
           .set({ isActive: false })
           .where(eq(schema.orgs.id, aoId));
+
+      const deactivateType = (typeId: number) =>
+        db
+          .update(schema.eventTypes)
+          .set({ isActive: false })
+          .where(eq(schema.eventTypes.id, typeId));
 
       const save = (rowId: number, autoFilters: object) =>
         createTestClient().achievement.crupdate({ id: rowId, autoFilters });
@@ -1081,6 +1087,28 @@ describe("Achievement Router", () => {
         const before = await storedFilters(row.id);
         await expect(
           save(row.id, { include: [kept, { ao_org_id: ao.id }] }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await storedFilters(row.id)).toEqual(before);
+      });
+
+      it("accepts the unchanged clause after its event type is deactivated", async () => {
+        const { eventType, row, kept } = await setUp();
+        await deactivateType(eventType.id);
+
+        await save(row.id, { include: [kept] });
+        expect(await storedFilters(row.id)).toEqual({ include: [kept] });
+      });
+
+      it("rejects a new clause naming the deactivated event type", async () => {
+        const { eventType, row, kept } = await setUp();
+        await deactivateType(eventType.id);
+
+        const before = await storedFilters(row.id);
+        await expect(
+          save(row.id, {
+            include: [kept],
+            exclude: [{ event_type_id: [eventType.id] }],
+          }),
         ).rejects.toMatchObject({ code: "BAD_REQUEST" });
         expect(await storedFilters(row.id)).toEqual(before);
       });
@@ -1157,7 +1185,7 @@ describe("Achievement Router", () => {
           release();
           await removing;
 
-          expect(await outcome).toMatchObject({ code: "BAD_REQUEST" });
+          expect(await outcome).toMatchObject({ code: "CONFLICT" });
           expect(await storedFilters(row.id)).toEqual({});
         } finally {
           release();

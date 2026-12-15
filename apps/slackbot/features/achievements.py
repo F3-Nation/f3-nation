@@ -265,6 +265,10 @@ class AchievementRefused(Exception):
 
 
 ACHIEVEMENT_SAVE_REFUSED = "The achievement couldn't be saved. Check its name, image URL and auto-award settings."
+ACHIEVEMENT_HIDDEN_FILTER_REFUSED = (
+    "This achievement has a filter that isn't shown here and can no longer be saved. "
+    "Change it through the API, then try again."
+)
 
 
 def save_achievement(fields: dict) -> dict:
@@ -686,8 +690,9 @@ class AchievementViews:
                     block_id=ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE,
                     elements=[
                         PlainTextObject(
-                            text="This achievement has other filters (an AO or F indicator) that aren't shown here. "
-                            "They stay as they are and can only be changed through the API."
+                            text="This achievement has filters that aren't shown here, such as an AO, an F "
+                            "indicator or a rule combined with one. They stay as they are and can only be changed "
+                            "through the API."
                         )
                     ],
                 ),
@@ -1004,12 +1009,14 @@ def handle_new_achievement_form(
     edit_achievement_id = safe_convert(metadata.get("edit_achievement_id"), int)
 
     # An edit keeps the stored clauses the form has no controls for, so saving it doesn't drop them.
+    kept_any = False
     if edit_achievement_id and auto:
         stored = _find_achievement(edit_achievement_id)
         kept = _clauses_outside_form(stored.auto_filters if stored else None)
         auto_filters = {
             kind: [_numeric_f_indicators(c) for c in kept[kind]] + auto_filters[kind] for kind in ("include", "exclude")
         }
+        kept_any = bool(kept["include"] or kept["exclude"])
 
     try:
         if edit_achievement_id:
@@ -1044,9 +1051,11 @@ def handle_new_achievement_form(
         )
         send_error_response(body, client, str(error))
     except F3ApiError as error:
-        if error.status_code != 400:
+        if error.status_code not in (400, 409):
             raise
         message, summary = _refusal(error)
+        if error.status_code == 400 and kept_any:
+            message = ACHIEVEMENT_HIDDEN_FILTER_REFUSED
         logger.warning(
             f"slackbot.achievement.save_refused status={error.status_code} {summary} "
             f"org_id={region_record.org_id} achievement_id={edit_achievement_id}"

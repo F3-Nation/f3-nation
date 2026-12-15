@@ -339,6 +339,28 @@ def test_a_refused_save_logs_codes_and_fields_but_no_input_values(bot):
     assert "secret" not in logged and "Synthetic" not in logged
 
 
+def test_a_refused_edit_with_kept_clauses_points_at_the_hidden_filter(bot):
+    bot.stored[5].auto_filters = FILTERS_OUTSIDE_FORM
+    detail = {"code": "BAD_REQUEST", "message": "A filter names an AO this achievement can't use"}
+    bot.save.side_effect = F3ApiError(400, json.dumps(detail))
+
+    bot.submit(_form_values(), edit_id=5)
+
+    assert bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_HIDDEN_FILTER_REFUSED
+    logged = bot.logger.warning.call_args.args[0]
+    assert "slackbot.achievement.save_refused" in logged and "achievement_id=5" in logged
+
+
+def test_a_conflicting_save_shows_the_apis_reason(bot):
+    bot.stored[5].auto_filters = FILTERS_OUTSIDE_FORM
+    message = "This achievement's filters changed while saving. Reopen it and try again."
+    bot.save.side_effect = F3ApiError(409, json.dumps({"code": "CONFLICT", "message": message}))
+
+    bot.submit(_form_values(), edit_id=5)
+
+    assert bot.send_error.call_args.args[2] == message
+
+
 def test_other_api_failures_go_to_the_shared_error_handler(bot):
     bot.save.side_effect = F3ApiError(500, "{}")
 
