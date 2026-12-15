@@ -126,10 +126,14 @@ step's **Expected** and **Stop if** lines name the output.
   `.personal/<database>-<migration>-<table>-<UTC time>.csv` (`.personal/` is
   gitignored). Each run writes a new file and never replaces one, so going
   through the steps again after the migration went through can't overwrite
-  the copy taken before it. The rollback uses the newest copy taken before
-  the migrate command printed `Done`. The block:
+  the copy taken before it. The block:
   - stops before writing anything unless `.personal/` can be made private
     (`chmod 700`), and writes with `umask 077` to a new temporary file;
+  - stops if the release's newest migration is already in: its journal
+    `when` (in `packages/db/drizzle/meta/_journal.json`) is in the
+    `created_at` column of `drizzle.__drizzle_migrations_<database>`. Every
+    file is then a copy from before the migration, and the rollback uses the
+    newest one;
   - counts the rows and copies them in one read-only transaction, so live
     writes can't make the two disagree;
   - checks the header, and counts the file's records with Python's `csv`
@@ -146,6 +150,8 @@ step's **Expected** and **Stop if** lines name the output.
     mkdir -p .personal && chmod 700 .personal && T=$(mktemp .personal/backup.XXXXXX) \
       || { echo "backup written: false"; exit 1; }
     trap 'rm -f "$T"' EXIT
+    psql "service=prod" -X -Atc "SELECT NOT EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations_f3_prod WHERE created_at >= 1796844495026)" | grep -qx t \
+      || { echo "backup written: false (the migration is already in, or the check failed)"; exit 1; }
     N=$(psql "service=prod" -X -q -At -v ON_ERROR_STOP=1 <<SQL
   BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
   SELECT count(*) FROM public.example WHERE …;
@@ -181,7 +187,9 @@ A watchdog started before the first service is closed ends the block after
 5 minutes, so a stuck `gcloud` call, an unanswered confirmation or a stuck
 migration can't keep the services closed (the migration's transaction rolls
 back when it's stopped). The `EXIT` trap stops the watchdog before it
-reopens anything, so the watchdog can't interrupt the restore.
+reopens anything, so the watchdog can't interrupt the restore, and gives
+each reopen call 60 seconds: one that hangs prints `reopened: false` with
+the service's old setting, and the next service is still reopened.
 
 The parentheses run the block in a subshell, which an interactive shell
 runs as its own process group, so the trap fires as soon as the block ends
@@ -199,7 +207,19 @@ and the watchdog's `kill -TERM 0` reaches only the block:
   done
   ( sleep 300; echo "quiet window over 5 minutes: stopping it"; kill -TERM 0 ) &
   WATCHDOG=$!
-  trap 'kill "$WATCHDOG" 2>/dev/null; for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
+  reopen() {
+    kill "$WATCHDOG" 2>/dev/null
+    for R in $RESTORE; do
+      S=${R%%:*}; REST=${R#*:}
+      gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null &
+      G=$!
+      ( sleep 60; kill "$G" 2>/dev/null ) &
+      K=$!
+      wait "$G" && echo "$S reopened: true" || echo "$S reopened: false (was ${REST##*:})"
+      kill "$K" 2>/dev/null
+    done
+  }
+  trap reopen EXIT
   trap 'exit 1' INT TERM
   for P in $PAIRS; do
     gcloud run services update "${P%%:*}" --project "${P##*:}" --region us-central1 --ingress internal --quiet >/dev/null || exit 1
