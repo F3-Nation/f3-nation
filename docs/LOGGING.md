@@ -201,13 +201,16 @@ fire-and-forget, and a tracker outage is logged, not thrown).
 
 A call that authenticates with an API key writes one `api.auth.api_key_usage`
 line after the procedure finishes. The fields are `apiKeyId`, `procedure`
-(dot-joined oRPC path, such as `event.list`), `parameterNames` (top-level input
-keys, sorted, at most 50, each cut to 64 characters), `parameterCount`
-(how many top-level keys arrived, including ones left off the list), and
-`status`. The middleware sees the raw body, before the route schema, so the
-cap is what keeps a huge or hostile body out of the log. Parameter values, the key itself, and profile
-fields are not in the line. The write is synchronous stdout and a failure
-there does not change the response. User sessions are not counted.
+(dot-joined oRPC path, such as `event.list`), `parameterNames` (the top-level
+input keys the route's input schema declares, sorted), `parameterCount` (how
+many top-level keys arrived, declared or not), and `status`. The middleware
+sees the raw body, before the route schema, so a caller can send any key, and
+a key can itself be personal data, such as an email address used as a field
+name. A key the route does not declare is counted and never named, so
+`parameterCount` above the length of `parameterNames` means the caller sent
+fields the route does not accept. Parameter values, the key itself, and
+profile fields are not in the line. The write is synchronous stdout and a
+failure there does not change the response. User sessions are not counted.
 
 Cloud Logging on `f3-api` (project `f3-api-app`) keeps the `_Default` bucket
 for 30 days. Counts for one key over the last 7 days:

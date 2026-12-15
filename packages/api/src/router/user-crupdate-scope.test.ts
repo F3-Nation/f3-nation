@@ -31,7 +31,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-/** API-key calls now log usage. These tests still forbid every other info log. */
+/** Allows the API-key usage log and forbids every other info log. */
 function expectUsageLogOnly(apiKey: boolean) {
   if (!apiKey) {
     expect(mockLogInfo).not.toHaveBeenCalled();

@@ -221,23 +221,29 @@ const base = os
   });
 
 const withSessionAndDb = base.use(
-  async ({ context, next, path }, input: unknown) => {
+  async ({ context, next, path, procedure }, input: unknown) => {
     const session = await getSession({ context });
     const newContext: Context = { ...context, session, db };
     const userId = toAuditUserId(session?.id);
 
     const finish = async <T>(run: () => T): Promise<Awaited<T>> => {
+      const usage = {
+        session,
+        path,
+        input,
+        inputSchema: procedure["~orpc"].inputSchema,
+      };
       try {
         const result = await run();
-        recordApiKeyUsage({ session, path, input, status: 200 });
+        recordApiKeyUsage({ ...usage, status: 200 });
         return result;
       } catch (err) {
-        recordApiKeyUsage({
-          session,
-          path,
-          input,
-          status: statusFromError(err),
-        });
+        recordApiKeyUsage({ ...usage, status: statusFromError(err) });
+        // Passed on unchanged: this only observes the outcome. The handler's
+        // error reporter (`reportHandlerError` in apps/api) logs the original
+        // once, and oRPC answers an untyped throw with a generic 500. Wrapping
+        // it here would report every fault twice and hide the original from
+        // that reporter.
         throw err;
       }
     };
