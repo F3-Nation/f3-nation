@@ -5,7 +5,9 @@ import { logInfo } from "./logger";
 /**
  * One line per API-key call. Values stay out of the log: only the key id,
  * the procedure path, the names of the top-level input fields, and the
- * status. A logging failure must not change the response.
+ * status. Names are capped: the middleware sees raw client input, before
+ * the route schema, so a caller can send any keys. A logging failure must
+ * not change the response.
  *
  * Volume for the last 7 days (Cloud Logging keeps these 30 days):
  *
@@ -27,11 +29,14 @@ export function recordApiKeyUsage({
   const apiKeyId = session?.apiKey?.id;
   if (apiKeyId == null) return;
 
+  const { parameterNames: names, parameterCount } = parameterNames(input);
+
   try {
     logInfo("api.auth.api_key_usage", {
       apiKeyId,
       procedure: path.join("."),
-      parameterNames: parameterNames(input),
+      parameterNames: names,
+      parameterCount,
       status,
     });
   } catch {
@@ -39,11 +44,23 @@ export function recordApiKeyUsage({
   }
 }
 
-export function parameterNames(input: unknown): string[] {
+const MAX_PARAMETER_NAMES = 50;
+const MAX_PARAMETER_NAME_LENGTH = 64;
+
+export function parameterNames(input: unknown): {
+  parameterNames: string[];
+  parameterCount: number;
+} {
   if (input == null || typeof input !== "object" || Array.isArray(input)) {
-    return [];
+    return { parameterNames: [], parameterCount: 0 };
   }
-  return Object.keys(input).sort();
+  const sorted = Object.keys(input).sort();
+  return {
+    parameterNames: sorted
+      .slice(0, MAX_PARAMETER_NAMES)
+      .map((name) => name.slice(0, MAX_PARAMETER_NAME_LENGTH)),
+    parameterCount: sorted.length,
+  };
 }
 
 export function statusFromError(err: unknown): number {

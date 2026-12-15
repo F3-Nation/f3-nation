@@ -202,7 +202,10 @@ fire-and-forget, and a tracker outage is logged, not thrown).
 A call that authenticates with an API key writes one `api.auth.api_key_usage`
 line after the procedure finishes. The fields are `apiKeyId`, `procedure`
 (dot-joined oRPC path, such as `event.list`), `parameterNames` (top-level input
-keys, sorted), and `status`. Parameter values, the key itself, and profile
+keys, sorted, at most 50, each cut to 64 characters), `parameterCount`
+(how many top-level keys arrived, including ones left off the list), and
+`status`. The middleware sees the raw body, before the route schema, so the
+cap is what keeps a huge or hostile body out of the log. Parameter values, the key itself, and profile
 fields are not in the line. The write is synchronous stdout and a failure
 there does not change the response. User sessions are not counted.
 
