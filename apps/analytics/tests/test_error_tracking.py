@@ -10,10 +10,10 @@ from analytics.logging import JsonLogger
 
 class _Client:
     def __init__(self, *_args, **_kwargs) -> None:
-        self.calls: list[tuple[BaseException, dict]] = []
+        self.calls: list[tuple[str, dict]] = []
 
-    def capture_exception(self, exception, **kwargs) -> None:
-        self.calls.append((exception, kwargs))
+    def capture(self, event, **kwargs) -> None:
+        self.calls.append((event, kwargs))
 
     def flush(self) -> None:
         return None
@@ -60,12 +60,14 @@ def test_report_sends_the_event_and_type_not_the_message(monkeypatch, client):
         detail="runtime_error",
         product="pax-vault",
     )
-    exception, kwargs = client[0].calls[0]
-    blob = f"{exception} {kwargs}"
+    event_name, kwargs = client[0].calls[0]
+    blob = f"{event_name} {kwargs}"
     assert secret not in blob
     assert "hunter2" not in blob
+    assert event_name == "$exception"
     assert kwargs["distinct_id"] == "analytics"
     props = kwargs["properties"]
+    assert "stacktrace" not in props["$exception_list"][0]
     assert props["environment"] == "prod"
     assert props["service.name"] == "analytics"
     assert props["event"] == "analytics.etl.cli_failed"
@@ -73,7 +75,7 @@ def test_report_sends_the_event_and_type_not_the_message(monkeypatch, client):
     assert props["error_detail"] == "runtime_error"
     assert props["product"] == "pax-vault"
     assert props["$process_person_profile"] is False
-    assert "traceback" not in props
+    assert props["$exception_fingerprint"].endswith(":pax-vault")
 
 
 def test_logger_error_does_not_report_when_tracking_is_off(monkeypatch, client):
@@ -90,8 +92,49 @@ def test_logger_error_reports_after_install(monkeypatch, client):
     monkeypatch.setenv("POSTHOG_KEY", "phc_test")
     monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "nonprod")
     install_error_tracking()
-    JsonLogger(stream=io.StringIO()).error("analytics.etl.cli_failed", TimeoutError("slow query id=9"))
-    _exception, kwargs = client[0].calls[0]
+    JsonLogger(stream=io.StringIO()).error(
+        "analytics.etl.cli_failed", TimeoutError("slow query id=9"), product="analytics"
+    )
+    _event_name, kwargs = client[0].calls[0]
     assert kwargs["properties"]["environment"] == "staging"
     assert kwargs["properties"]["error_detail"] == "timeout_error"
+    assert kwargs["properties"]["product"] == "analytics"
+    assert kwargs["properties"]["$exception_fingerprint"].endswith(":analytics")
     assert "slow query" not in str(kwargs)
+
+
+def test_real_client_queues_an_exception_with_no_frames(monkeypatch):
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    monkeypatch.setattr("analytics.error_tracking._client", None)
+    monkeypatch.setattr("analytics.error_tracking._enabled", False)
+    assert install_error_tracking() is True
+    from analytics import error_tracking
+
+    queued: list[dict] = []
+    assert error_tracking._client is not None
+
+    def enqueue(msg, *_args, **_kwargs):
+        queued.append(msg)
+        return "id"
+
+    monkeypatch.setattr(error_tracking._client, "_enqueue", enqueue)
+    secret = "SELECT email FROM users WHERE id = 9"
+    report_logged_error(
+        event="analytics.etl.cli_failed",
+        error=RuntimeError(secret),
+        detail="runtime_error",
+        product="analytics",
+    )
+    assert len(queued) == 1
+    message = queued[0]
+    blob = str(message)
+    assert secret not in blob
+    assert "email FROM" not in blob
+    props = message["properties"]
+    entry = props["$exception_list"][0]
+    assert entry["type"] == "RuntimeError"
+    assert "stacktrace" not in entry
+    assert "abs_path" not in blob
+    assert props["product"] == "analytics"
+    assert props["$exception_fingerprint"].endswith(":analytics")

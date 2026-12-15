@@ -14,6 +14,8 @@ from typing import Any
 
 from posthog import Posthog
 
+from .materializations import PRODUCTS
+
 # Cloud Run sets production / nonprod (see deploy-analytics.yml). PostHog's
 # other apps use prod / staging.
 _ENVIRONMENTS = {"production": "prod", "nonprod": "staging"}
@@ -21,10 +23,7 @@ _APP = "analytics"
 
 _client: Posthog | None = None
 _enabled = False
-
-
-class ReportedError(Exception):
-    """Stand-in whose text is the event name, never the original message."""
+_PRODUCTS = set(PRODUCTS)
 
 
 def _settings() -> tuple[str, str] | None:
@@ -83,16 +82,25 @@ def report_logged_error(
         "error_type": type_name,
         "error_detail": detail,
         "$process_person_profile": False,
-        "$exception_fingerprint": f"{event}:{type_name}:{detail}",
     }
-    if product in {"pax-vault", "kotter"}:
+    fingerprint = f"{event}:{type_name}:{detail}"
+    if product in _PRODUCTS:
         properties["product"] = product
-    # No traceback: a frame's source line can be a SQL literal, and this
-    # stand-in never copies the original exception text.
-    reported = ReportedError(f"{type_name}: {event}")
+        fingerprint = f"{fingerprint}:{product}"
+    properties["$exception_fingerprint"] = fingerprint
+    # capture_exception walks the live stack and attaches source lines.
+    # Build the exception event here so it has a type and a value, and no frames.
+    properties["$exception_list"] = [
+        {
+            "type": type_name,
+            "value": f"{type_name}: {event}",
+            "mechanism": {"handled": True, "synthetic": True, "type": "generic"},
+        }
+    ]
+    properties["$exception_level"] = "error"
     try:
-        _client.capture_exception(
-            reported,
+        _client.capture(
+            "$exception",
             distinct_id=_APP,
             properties=properties,
         )

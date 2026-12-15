@@ -113,7 +113,6 @@ class JsonLogger:
         stream.write(json.dumps(record, separators=(",", ":"), default=str) + "\n")
         stream.flush()
         if level == "ERROR":
-            # Imported here so a missing optional client cannot break logging import.
             from .error_tracking import report_logged_error
 
             product = context.get("product")
