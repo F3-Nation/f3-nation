@@ -238,13 +238,13 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 <!-- OPTIONAL (only if a migration merges, moves or deletes rows): -->
 
-- [ ] **Back up the rows the migration changes,** right before it runs, so the copy holds every row it will touch: {{WHAT_IT_HOLDS}}. The file goes in `.personal/`, which git ignores; never put it in Slack or anywhere else in the repo. Run this again before every migration attempt. Owner: Release lead
+- [ ] **Back up the rows the migration changes,** right before it runs, so the copy holds every row it will touch: {{WHAT_IT_HOLDS}}. The file goes in `.personal/`, which git ignores; never put it in Slack or anywhere else in the repo. Run this again before every migration attempt; each run writes a new, time-stamped file. Owner: Release lead
 
   ```bash
   {{BACKUP_BLOCK}}
   ```
 
-  - **Stop if:** the block prints `false`. It replaces the file only when the new copy checks out, so a failed run never leaves a partial file in its place.
+  - **Stop if:** the block prints `false`. It keeps the new copy only when it checks out, so a failed run never leaves a partial file.
 
 - [ ] **Run the migration.** It reads the database login from Secret Manager, checks the checkout's migrations are main's and agree with the database, lists the pending migrations, and asks you to type the database name. Owner: Release lead
 
@@ -407,7 +407,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   Traffic then stays on that revision until `--to-latest` sends it back.{{APPS_NOT_TO_ROLL_BACK_AND_WHY}}
 
-<!-- OPTIONAL (only if there is a migration): one bullet on how to undo it, naming the backup and any restore notes. -->
+<!-- OPTIONAL (only if there is a migration): one bullet on how to undo it, naming the backup (the newest file taken before the migrate command printed `Done`) and any restore notes. -->
 <!-- OPTIONAL (one bullet per setting change, with its rollback block). -->
 
 - **In every case:** don't approve any more Production deploys.

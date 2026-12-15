@@ -123,23 +123,26 @@ step's **Expected** and **Stop if** lines name the output.
 - A row backup runs right before each migration attempt, in the migration
   step, so rows written since the plan started are in it. It writes exactly
   the rows the migration changes with `\copy` from the repository root, to
-  `.personal/<database>-<migration>-<table>.csv` (`.personal/` is
-  gitignored). The block:
+  `.personal/<database>-<migration>-<table>-<UTC time>.csv` (`.personal/` is
+  gitignored). Each run writes a new file and never replaces one, so going
+  through the steps again after the migration went through can't overwrite
+  the copy taken before it. The rollback uses the newest copy taken before
+  the migrate command printed `Done`. The block:
   - stops before writing anything unless `.personal/` can be made private
     (`chmod 700`), and writes with `umask 077` to a new temporary file;
   - counts the rows and copies them in one read-only transaction, so live
     writes can't make the two disagree;
   - checks the header, and counts the file's records with Python's `csv`
     module (a quoted field can hold a newline, so `wc -l` miscounts);
-  - renames the file into place only when both checks pass, and deletes
-    the temporary file otherwise;
+  - renames the file into place only when both checks pass and no file
+    of that name exists, and deletes the temporary file otherwise;
   - prints one true or false line, and exits non-zero on `false` so the
     quiet window can stop on it.
 
   ```bash
   (
     umask 077
-    F=.personal/f3_prod-0042_example-example.csv
+    F=.personal/f3_prod-0042_example-example-$(date -u +%Y%m%dT%H%M%SZ).csv
     mkdir -p .personal && chmod 700 .personal && T=$(mktemp .personal/backup.XXXXXX) \
       || { echo "backup written: false"; exit 1; }
     trap 'rm -f "$T"' EXIT
@@ -151,13 +154,13 @@ step's **Expected** and **Stop if** lines name the output.
   SQL
     ) && head -n 1 "$T" | grep -q '^id,' \
       && test "$(python3 -c 'import csv, sys; print(sum(1 for _ in csv.reader(open(sys.argv[1], newline=""))) - 1)' "$T")" = "$N" \
-      && mv -f "$T" "$F" && echo "backup written ($N rows): true" \
+      && test ! -e "$F" && mv "$T" "$F" && echo "backup written ($N rows): true" \
       || { echo "backup written: false"; exit 1; }
   )
   ```
 
   The backup can hold personal data: the plan's "Later" step deletes the
-  file once the release is settled (Production: after the Go comment's 7
+  files (`.personal/<database>-<migration>-<table>-*.csv`) once the release is settled (Production: after the Go comment's 7
   days pass without a rollback), with a check that it's gone.
 
 ### Migrating under live traffic
@@ -171,10 +174,14 @@ too, the plan's quiet-window item stops the writes. It:
 - waits for in-flight requests, and checks that no other session holds a
   lock on the tables;
 - takes the backup again while the writers are stopped;
-- migrates, with a watchdog that ends the block after 5 minutes, so an
-  unanswered confirmation or a stuck migration can't keep the services
-  closed (the migration's transaction rolls back when it's stopped);
+- migrates;
 - restores each service's ingress in an `EXIT` trap.
+
+A watchdog started before the first service is closed ends the block after
+5 minutes, so a stuck `gcloud` call, an unanswered confirmation or a stuck
+migration can't keep the services closed (the migration's transaction rolls
+back when it's stopped). The `EXIT` trap stops the watchdog before it
+reopens anything, so the watchdog can't interrupt the restore.
 
 The parentheses run the block in a subshell, which an interactive shell
 runs as its own process group, so the trap fires as soon as the block ends
@@ -190,22 +197,19 @@ and the watchdog's `kill -TERM 0` reaches only the block:
     echo "${P%%:*} ingress was: $ING"
     RESTORE="$RESTORE $P:$ING"
   done
-  trap 'for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
+  ( sleep 300; echo "quiet window over 5 minutes: stopping it"; kill -TERM 0 ) &
+  WATCHDOG=$!
+  trap 'kill "$WATCHDOG" 2>/dev/null; for R in $RESTORE; do S=${R%%:*}; REST=${R#*:}; gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null && echo "$S reopened: true" || echo "$S reopened: false"; done' EXIT
   trap 'exit 1' INT TERM
   for P in $PAIRS; do
     gcloud run services update "${P%%:*}" --project "${P##*:}" --region us-central1 --ingress internal --quiet >/dev/null || exit 1
   done
-  ( sleep 300; echo "quiet window over 5 minutes: stopping it"; kill -TERM 0 ) &
-  WATCHDOG=$!
   sleep 20
   psql "service=prod" -X -Atc "SELECT count(*) = 0 FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.pid <> pg_backend_pid() AND l.relation IN ('public.example'::regclass)" | grep -qx t \
     && echo "tables free: true" || { echo "tables free: false"; exit 1; }
   # The backup block from the migration step, unchanged:
   ( umask 077; … ) || exit 1
   pnpm db:migrate:prod
-  STATUS=$?
-  kill "$WATCHDOG" 2>/dev/null
-  exit "$STATUS"
 )
 ```
 
