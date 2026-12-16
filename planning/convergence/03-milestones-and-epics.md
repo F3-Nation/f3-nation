@@ -1,6 +1,6 @@
-# Convergence — Milestones (`M0`–`M6`) & Epics Catalog
+# Convergence — Milestones (`M0`–`M5`) & Epics Catalog
 
-> **Purpose:** Execution-ready hierarchy of **7 Milestones (`M0`–`M6`)** and **35 Epics** mapped to the 5 development stages, structured for 1:1 translation into GitHub Milestones, Parent `Epic` Issues, and Bite-Sized Sub-Issues.
+> **Purpose:** Execution-ready hierarchy of **6 Milestones (`M0`–`M5`)** and **35 Epics** mapped to the **4 development stages**, structured for 1:1 translation into GitHub Milestones, Parent `Epic` Issues, and Bite-Sized Sub-Issues.
 
 ---
 
@@ -14,8 +14,7 @@ flowchart TD
     M2 --> ALPHA["Alpha Gate: Sandbox Region TestFlight / Play Closed / Web Preview"]
     ALPHA --> M3["M3: Regional Beta & One-Way Slack Cutover (Stage 2: 1-3 Pilots)"]
     M3 --> M4["M4: Countrywide Launch / V1 GA (Stage 3)"]
-    M4 --> M5["M5: Fast Follow: Slack .zip Import, Audio, Print, Automations (Stage 4)"]
-    M5 --> M6["M6: Ideal Future State: Admin Sunset, CSAUP, Desktop, Wearables (Stage 5)"]
+    M4 --> M5["M5: Ideal Future State (Stage 4: Post-GA Backlog, Prioritized Closer to Launch)"]
 
     subgraph M0_CRIT ["M0 Critical-Path Spikes & Plumbings"]
         A1["EPIC-M0-1: Apple / Google Store Orgs & EAS"]
@@ -364,9 +363,11 @@ flowchart TD
 
 ---
 
-## 7. Stage 4 — Milestone `M5`: Fast Follow
+## 7. Stage 4 — Milestone `M5`: Ideal Future State (Post-GA Backlog)
 
-**Goal:** Deliver high-value post-GA enhancements that reduce migration friction for long-tenured Slack regions and complete remaining wireframe/automation polish.
+**Goal:** Capture high-value post-GA enhancements, automation migrations, full `apps/admin` absorption, legacy app sunsetting, and longer-horizon ecosystem expansions — **with all items prioritized and sequenced closer to Countrywide Launch (`M4`)** rather than promised as an immediate post-GA commitment.
+
+> **Scope Guardrail:** AI-assisted beatdown generators or AI-drafted Backblasts are **explicitly excluded** from `M5` to preserve peer-led F3 leadership culture.
 
 ### `EPIC-M5-1`: Optional Slack Workspace Export (`.zip`) Chat-History Importer
 
@@ -399,15 +400,7 @@ flowchart TD
   - Port **Downrange Cross-Post Notifications** and **Strava OAuth / Backblast Activity Attach** (`user_strava_credentials`) into `PROF-05` & `BB-01`.
 - **Exit Criteria:** Remaining Slackbot culture/reporting scripts operate natively for Convergence regions; PAX can connect Strava and attach workout metrics to Backblasts.
 
----
-
-## 8. Stage 5 — Milestone `M6`: Ideal Future State
-
-**Goal:** Complete full F3 tech ecosystem consolidation by absorbing `apps/admin` and retiring legacy standalone web apps and bots, while expanding into CSAUP/Challenge hubs, Desktop packaging, Wearables, and community video/Q-School content.
-
-> **Scope Guardrail:** AI-assisted beatdown generators or AI-drafted Backblasts are **explicitly excluded** from `M6` to preserve peer-led F3 leadership culture.
-
-### `EPIC-M6-1`: Ecosystem Consolidation — Absorb `apps/admin` & Retire Standalone Apps
+### `EPIC-M5-4`: Ecosystem Consolidation — Absorb `apps/admin` & Retire Standalone Apps
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: High` | `App: Convergence / Monorepo` | `Owner Seam: Code Q + Core Devs`
 - **Blocked By:** `EPIC-M4-6`, `EPIC-M5-3`
@@ -416,7 +409,7 @@ flowchart TD
   - Execute graceful HTTP redirects & sunsetting plans for `apps/map`, `apps/me`, `PAX Vault`, `The Codex`, `Digital Weinke`, `SyncBot`, and `apps/slackbot` (once remaining regions finish one-way migration).
 - **Exit Criteria:** Region & Nation Admins manage 100% of administrative workflows inside Convergence Web; legacy standalone apps can be decommissioned cleanly.
 
-### `EPIC-M6-2`: Custom Challenges & CSAUP Event Hubs
+### `EPIC-M5-5`: Custom Challenges & CSAUP Event Hubs
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Feature Volunteers`
 - **Starter Sub-Issues:**
@@ -424,21 +417,21 @@ flowchart TD
   - Build **CSAUP Event Hubs** supporting team signups, multi-stage schedules, participant checklists, and optional waiver acknowledgement.
 - **Exit Criteria:** Regions launch IronPAX or local CSAUPs natively inside Convergence without external spreadsheets or forms.
 
-### `EPIC-M6-3`: Desktop App Packaging (Tauri / Electron)
+### `EPIC-M5-6`: Desktop App Packaging (Tauri / Electron)
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Volunteer`
 - **Starter Sub-Issues:**
   - Evaluate and package Convergence Web inside a lightweight desktop shell (Tauri or Electron) for macOS, Windows, and Linux with native OS notification badges, deep-links, and keyboard-first Commz navigation.
 - **Exit Criteria:** Signed desktop installers publish automatically for macOS and Windows with working F3 SSO deep-linking and native OS Commz notifications.
 
-### `EPIC-M6-4`: Wearable Companion Integrations (Apple Watch / Garmin)
+### `EPIC-M5-7`: Wearable Companion Integrations (Apple Watch / Garmin)
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: High` | `App: Convergence` | `Owner Seam: Specialized Volunteer`
 - **Starter Sub-Issues:**
   - Build companion timer & next-exercise cue sync between `RES-04` Live Workout Runner and Apple Watch / Garmin watch faces so Qs can run beatdowns hands-free without pulling out their phone in rain or cold.
 - **Exit Criteria:** A Q starting a Live Runner beatdown controls phase progression and timers from an Apple Watch or Garmin wearable.
 
-### `EPIC-M6-5`: Community Exicon Videos, Custom Region Resource Pages & Q-School
+### `EPIC-M5-8`: Community Exicon Videos, Custom Region Resource Pages & Q-School
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: Medium` | `App: Convergence / API` | `Owner Seam: Feature Volunteers`
 - **Starter Sub-Issues:**
