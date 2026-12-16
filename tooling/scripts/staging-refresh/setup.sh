@@ -301,12 +301,16 @@ PY
     exit 1
   fi
   # Public read covers the whole bucket, so it must hold nothing but the snapshot prefix.
-  if ! listing="$(gcloud storage ls "gs://$SNAPSHOT_BUCKET/")"; then
+  # Every generation, recursively: noncurrent versions stay readable even after
+  # versioning is turned off.
+  if ! listing="$(gcloud storage ls --all-versions --recursive "gs://$SNAPSHOT_BUCKET/")"; then
     echo "can't list gs://$SNAPSHOT_BUCKET, so the contents check can't run." >&2
     exit 1
   fi
-  if [ -n "$(printf '%s\n' "$listing" | grep -vxF -e "gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX" -e '')" ]; then
-    echo "gs://$SNAPSHOT_BUCKET holds objects outside $SNAPSHOT_PREFIX; public read would expose them." >&2
+  # Allowed: blank lines, the bucket's own header, and anything under the prefix.
+  if [ -n "$(printf '%s\n' "$listing" | grep -v -e '^$' -e "^gs://$SNAPSHOT_BUCKET/:\$" \
+    | grep -v "^gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX")" ]; then
+    echo "gs://$SNAPSHOT_BUCKET holds objects (or old versions) outside $SNAPSHOT_PREFIX; public read would expose them." >&2
     exit 1
   fi
 
