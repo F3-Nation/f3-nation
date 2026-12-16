@@ -1,10 +1,22 @@
 # Convergence — Technical Monorepo Reuse & Gap Analysis
 
-> **Purpose:** Grounds Convergence engineering in the exact current state of `F3-Nation/f3-nation` — documenting what [`packages/db`](../../packages/db/), [`packages/api`](../../packages/api/), [`apps/auth`](../../apps/auth/), [`packages/shared`](../../packages/shared/), [`apps/slackbot`](../../apps/slackbot/), and [`apps/analytics`](../../apps/analytics/) already provide versus what must be added or refactored before each milestone.
+> **Purpose:** Grounds Convergence engineering in the exact current state of `F3-Nation/f3-nation` — documenting existing Pre-Convergence monorepo prerequisites, what [`packages/db`](../../packages/db/), [`packages/api`](../../packages/api/), [`apps/auth`](../../apps/auth/), [`packages/shared`](../../packages/shared/), [`apps/slackbot`](../../apps/slackbot/), and [`apps/analytics`](../../apps/analytics/) already provide, and what must be added or refactored before each milestone.
 
 ---
 
-## 1. Monorepo Architecture Baseline & Workspace Wiring
+## Pre-Convergence Monorepo Gates (`convergence-pre-dependency`)
+
+Several in-flight monorepo initiatives sit directly on Convergence's critical path. Rather than holding all `M0` work behind a separate Pre-M0 milestone, these existing initiatives are tagged with `convergence-pre-dependency` and linked directly to the Convergence epics they gate:
+
+| Pre-Convergence Monorepo Initiative                                                                                                                                                                   | Why Convergence Needs It                                                                                                                                                                                 | Convergence Epics Gated                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| **`apps/auth` Architecture Cleanup & Better Auth Consolidation**                                                                                                                                      | Consolidates OAuth 2.0 / OIDC authorization flows, Better Auth (`auth3`) rollout, and public PKCE client handling before mobile/web login integration.                                                   | `EPIC-M0-5` (Native & Web SSO Walking Skeleton)                                               |
+| **Permission-Based Authorization Rollout in `packages/api` ([ADR 0002](../../docs/adr/0002-permission-based-authorization.md) & [ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md))** | Replaces coarse `editor`/`admin` role gates with `permissionProcedure` and establishes the API foundation needed to express Q, Co-Q, AO Site-Q, and `comz` permissions cleanly.                          | `EPIC-M1-1` (Event/Q/Site-Q RBAC & Blast API), `EPIC-M2-1` (Commz RBAC)                       |
+| **`apps/slackbot` Shared-Table Direct-DB Write Migration to `apps/api`** (`apps/slackbot/tests/shared_table_writes_baseline.json`)                                                                    | Moves remaining direct SQLAlchemy writes (including `features/backblast.py` and user/region mutations) behind `apps/api` so Slackbot and Convergence cannot diverge on shared tables or write semantics. | `EPIC-M1-1` (atomic blasts), `EPIC-M3-1` & `EPIC-M3-2` (Slackbot decoupling & cutover freeze) |
+
+---
+
+## 1. Monorepo Architecture Baseline, Staging & Workspace Wiring
 
 Convergence is planned as a universal workspace at `apps/convergence` consuming the monorepo's existing TypeScript, Drizzle, Zod, and oRPC backend (`apps/api`).
 
@@ -13,11 +25,16 @@ Convergence is planned as a universal workspace at `apps/convergence` consuming 
 - **Dual-Protocol API Gateway ([`apps/api/src/handler.ts`](../../apps/api/src/handler.ts)):** Routes requests carrying a recognized `client` header (`Client.*` in [`packages/shared/src/common/enums.ts`](../../packages/shared/src/common/enums.ts)) through `RPCHandler` (`/v1/*`) for full end-to-end TypeScript inference with `@orpc/client` and `@orpc/tanstack-query`, and routes all other callers through `OpenAPIHandler`.
 - **Non-Credentialed Public CORS (`apps/api/src/handler.ts`):** `origin: "*"` with `credentials: false` and `allowHeaders: [Header.ContentType, Header.Authorization, Header.Client]` already allows both Convergence Native and Convergence Web to authenticate cleanly with `Authorization: Bearer <jwt>`.
 - **Row-Level Audit History (`packages/db/drizzle/0030_public_audit_history.sql` & [`packages/api/src/audit-source.ts`](../../packages/api/src/audit-source.ts)):** Any request bearing a Bearer JWT and `Client` header automatically stamps `changed_by` and `changed_via` in `public_history.*` tables.
+- **Established GCP Staging & Release Pattern ([`docs/GCP_APP_SETUP.md`](../../docs/GCP_APP_SETUP.md), [`docs/STAGING_REFRESH.md`](../../docs/STAGING_REFRESH.md)):** Existing monorepo apps already pair a `*-staging` environment (backed by `staging.api`, `staging.auth`, and sanitized Staging Postgres) with `*-production`.
 
-### Monorepo Wiring Gaps (`M0`)
+### Monorepo & Full-Stack Staging Wiring Gaps (`M0`)
 
 - Add `Client.F3_CONVERGENCE = "f3-convergence"` to `Client` in [`packages/shared/src/common/enums.ts`](../../packages/shared/src/common/enums.ts) and add it to `isOrpcClient` in [`apps/api/src/handler.ts`](../../apps/api/src/handler.ts).
 - Add `"convergence"` to `scope-enum` in [`commitlint.config.mjs`](../../commitlint.config.mjs).
+- Provision a **full-stack Staging environment across every Convergence service**:
+  - Dedicated `convergence-staging` web Cloud Run / static deployment (`staging.convergence.f3nation.com`) paired with `convergence-production`.
+  - Dedicated EAS `staging` mobile app variant (distinct iOS bundle ID / Android application ID and `"Staging"` display badge on TestFlight & Google Play Internal so Staging and Production run side-by-side on one device).
+  - Isolated Staging backend wiring (`staging.api.f3nation.com`, `staging.auth.f3nation.com`, sanitized Staging Postgres, staging GCS bucket, and isolated Staging Commz + Push environments so test notifications never reach production PAX).
 - Opt new `public` Convergence domain tables into `SELECT audit.enable_tracking('public.<table>')` in Drizzle migrations where appropriate.
 - Follow the new-app registration checklist in [`docs/RELEASE_PROCESS.md`](../../docs/RELEASE_PROCESS.md#adding-a-new-app-to-release-please) (`release-please-config.json`, `.release-please-manifest.json`, deploy workflows, `scripts/lib/local-ports.sh`, `.github/ISSUE_TEMPLATE/*.yml`, `.github/workflows/label-issues-by-app.yml`, and `.greptile/files.json`).
 
@@ -36,10 +53,10 @@ Convergence is planned as a universal workspace at `apps/convergence` consuming 
 
 | Gap                                                 | Detail                                                                                                                                                                                                                                                       | Target Milestone |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
-| **Register Convergence OAuth Client(s)**            | Register `f3-convergence-mobile` (public PKCE, custom URI scheme + universal link) and `f3-convergence-web` in `apps/auth` and whitelist in `AUTH_TRUSTED_CLIENT_IDS` on `apps/api`.                                                                         | `M0`             |
+| **Register Convergence OAuth Client(s)**            | Register `f3-convergence-mobile` (public PKCE, custom URI scheme + universal link) and `f3-convergence-web` across **both Staging (`staging.auth`) and Production (`auth`)** and whitelist in `AUTH_TRUSTED_CLIENT_IDS` on `apps/api`.                       | `M0`             |
 | **Optional `clientSecret` in `@f3nation/sso`**      | [`AuthClientConfig` in `packages/sso/src/index.ts`](../../packages/sso/src/index.ts#L7-L12) currently requires `clientSecret: string`. Make `clientSecret` optional for public PKCE mobile/SPA clients (or implement shared token-exchange/PKCE helper).     | `M0`             |
 | **Serialized Refresh Mutex on Mobile**              | Because rotating refresh tokens revoke the entire family on concurrent replay, Convergence mobile/web auth storage must serialize refresh calls behind an in-flight promise mutex and persist tokens in `expo-secure-store` (native) / secure storage (web). | `M0`             |
-| **App-Native FNG Signup vs. Web OAuth Redirect UX** | Decide in `ADR-0008` / `M1` whether FNG registration uses the `apps/auth` hosted WebView (`ASWebAuthenticationSession` / Chrome Custom Tabs) or an API-assisted OTP flow bridged cleanly into Better Auth (`auth3`).                                         | `M0` / `M1`      |
+| **App-Native FNG Signup vs. Web OAuth Redirect UX** | Align with `apps/auth` cleanup (`convergence-pre-dependency`) on whether FNG registration uses the `apps/auth` hosted WebView (`ASWebAuthenticationSession` / Chrome Custom Tabs) or an API-assisted OTP flow bridged cleanly into Better Auth (`auth3`).    | `M0` / `M1`      |
 
 ---
 
@@ -110,11 +127,22 @@ Convergence is planned as a universal workspace at `apps/convergence` consuming 
 
 ---
 
-## 7. Commz, UGC Moderation & Unified Push (100% Greenfield — Gated by `ADR-0009`)
+## 7. Commz, Slack/Band Scope Charter, UGC & Unified Push (`ADR-0009`)
 
 Today, [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts) and [`packages/api`](../../packages/api/) contain **zero** native chat, DM, read-receipt, moderation, or mobile push-token tables. `apps/api` runs on Cloud Run across multiple stateless instances ([`docs/AI_GUARDRAILS.md`](../../docs/AI_GUARDRAILS.md)), so in-memory WebSocket state on a single API container will fail horizontally unless backed by a stateless realtime broker (e.g., Redis/Valkey pub-sub + WebSocket gateway, or managed realtime/Matrix server).
 
-Regardless of which engine **`ADR-0009`** selects, the backend contract must support:
+### Early `M0` Commz Scope & Slack/Band Parity Charter
+
+Before committing to a Commz architecture in **`ADR-0009`**, `M0` must produce an explicit product scope charter (with the Regional Leader Advisory Group spanning Slack and Band regions) classifying candidate chat/community capabilities into **V1 In-Scope (`M2`/`M4`)**, **Optional Ideal Future State (`M5`)**, or **Out of Scope**:
+
+- **Full-Text Message Search** (channel & DM history search vs. simple thread/topic browsing)
+- **Rich-Text Editing & Formatting** (Markdown / inline code / quotes / multi-paragraph composition vs. plain text + links)
+- **Band-Style Community Primitives** (in-channel polls, Band-style event RSVPs beyond workout HCs, shared photo albums/galleries)
+- **Pinned Messages & File Attachments** (beyond workout/chat images)
+- **Third-Party App Integrations & Webhooks** (incoming webhooks, calendar feeds, Google Drive/Form bots)
+- **Bot Framework & MCP Support** (first-party slash commands, custom regional bots, external AI/MCP hooks)
+
+Regardless of which engine **`ADR-0009`** selects (and with dedicated Staging + Production environments isolated from each other), the V1 backend contract must support:
 
 1. **Channels & Hierarchy Rooms:** Core region channels (`#announcements`, `#special_events`, `#event_mumblechatter`), custom topic channels (`#1st-f`, `#mumblechatter`, `#3rd-f`), auto-provisioned AO rooms (`#ao-*`), and `M4` higher-level org rooms (`Area`, `Territory`, `Sector`, `Nation` derived from `orgs` parent chains).
 2. **Workout-Linked Event Threads (`#event_mumblechatter`):**
@@ -129,9 +157,9 @@ Regardless of which engine **`ADR-0009`** selects, the backend contract must sup
 
 ---
 
-## 8. Slackbot Cron Decoupling & One-Way Cutover (`apps/slackbot`)
+## 8. Slackbot Decoupling, One-Way Cutover & Non-Slack (Band) Onboarding
 
-Cutting a region off Slack permanently halts [`apps/slackbot/scripts/hourly_runner.py`](../../apps/slackbot/scripts/hourly_runner.py) for that region. Below is the inventory of Slackbot automations and where each moves:
+Cutting a Slack region over permanently halts [`apps/slackbot/scripts/hourly_runner.py`](../../apps/slackbot/scripts/hourly_runner.py) for that region, while Band and other non-Slack regions have no `slack_spaces` row at all. Below is the inventory of Slackbot automations and where each moves:
 
 | Existing Slackbot Job / Feature                                           | Current Coupling                                          | Target Convergence Replacement                                                                                                                                               | Milestone                   |
 | ------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
@@ -145,18 +173,19 @@ Cutting a region off Slack permanently halts [`apps/slackbot/scripts/hourly_runn
 | `downrange.py`                                                            | Posts to Region A's Slack `downrange_channel`             | Native Downrange activity feed / Commz card (`M5`), plus optional one-way notice while hybrid                                                                                | `M5` _(Ideal Future State)_ |
 | `strava.py`                                                               | Slack OAuth & Strava attachment                           | Native Strava OAuth in `PROF-05` + Backblast attach (`user_strava_credentials`)                                                                                              | `M5` _(Ideal Future State)_ |
 
-### One-Way Region Cutover State Machine
+### One-Way Region Cutover & Non-Slack Provisioning State Machine
 
-Add `comm_mode` (`"slack_only" | "cutover_pending" | "convergence_native"`) and `cutover_completed_at` on region settings / `orgs`:
+Add `comm_mode` (`"slack_only" | "cutover_pending" | "convergence_native"`) and `cutover_completed_at` on `region_settings` / `orgs` — **never assuming `slack_spaces` exists**:
 
-- **Cutover Execution (`M3` CLI / `M4` Wizard):** Validates region timezone & `slack_spaces.settings` migration → generates `#ao-*` and core region channels → flags inactive/unmatched `slack_users` for email-claim → optionally posts a final read-only redirect banner in Slack → switches `comm_mode = "convergence_native"` → blocks future `apps/slackbot` writes/cron posts for that region.
+- **Slack Cutover Execution (`M3` CLI / `M4` Wizard):** Validates region timezone & `slack_spaces.settings` migration → generates `#ao-*` and core region channels → flags inactive/unmatched `slack_users` for email-claim → optionally posts a final read-only redirect banner in Slack → switches `comm_mode = "convergence_native"` → blocks future `apps/slackbot` writes/cron posts for that region.
+- **Band / Non-Slack Region Onboarding (`M3` CLI / `M4` Wizard):** Creates `region_settings` with explicit IANA `timezone` from scratch, ensures AOs/locations/series exist (alongside `apps/admin`), provisions `#ao-*` & core region channels, imports/invites initial PAX emails if needed, and sets `comm_mode = "convergence_native"`.
 - **Historical Archive (`M5`, Ideal Future State — prioritized closer to launch):** Optional `.zip` Slack export parser imports legacy messages into read-only Convergence channel archives using `slack_ts` deduplication.
 
 ---
 
 ## 9. Resources, Q Tools & PAX Vault Stats (`ADR-0010` Audit Scope)
 
-- **The Codex (`RES-05`):** [`packages/db-python/f3_data_models/models.py`](../../packages/db-python/f3_data_models/models.py#L1584-L1698) already defines `CodexEntry`, `CodexTag`, `CodexEntryTag`, `CodexUserSubmission`, and `CodexReference` — **none** of which are in [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts) yet. `ADR-0010` decides whether to promote them into `packages/db` + `packages/api` (plus full-text search & offline JSON bundle export for mobile) or proxy `codex.f3nation.com`.
-- **QSource & LDP (`RES-01`, `RES-02`):** Zero schema/API exists in the repo today. Requires a versioned CDN/API JSON+Markdown manifest (`F1–F5`, `Q1–Q4`, Socratic questions, LDP playbooks, and `M5` Ideal Future State `Freed to Lead` + `43Feet` audio metadata) with local offline persistence + user bookmark/reading progress sync.
-- **Q Builder & Live Runner (`RES-03`, `RES-04`):** Beyond plain-text `q_plan` in `M1`, `M4` needs structured workout block JSON (`warmorama`, `thang`, `mary`, `cot` linked to Codex IDs, workout styles, formats like Dora/Tabata) saved per `event_instance_id` or reusable template, plus offline local persistence and `M5` (Ideal Future State) Weinke print export.
+- **The Codex (`RES-05`):** [`packages/db-python/f3_data_models/models.py`](../../packages/db-python/f3_data_models/models.py#L1584-L1698) already defines `CodexEntry`, `CodexTag`, `CodexEntryTag`, `CodexUserSubmission`, and `CodexReference` — **none** of which are in [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts) yet. `ADR-0010` decides whether to promote them into `packages/db` + `packages/api` (plus full-text search) or proxy `codex.f3nation.com`. (Downloadable offline Codex caching is optional in `M5`.)
+- **QSource & LDP (`RES-01`, `RES-02`):** Zero schema/API exists in the repo today. Requires a versioned CDN/API JSON+Markdown manifest (`F1–F5`, `Q1–Q4`, Socratic questions, LDP playbooks, and `M5` Ideal Future State `Freed to Lead` + `43Feet` audio metadata) with user bookmark/reading progress sync (`M4` online-first; downloadable offline packs optional in `M5`).
+- **Q Builder & Live Runner (`RES-03`, `RES-04`):** Beyond plain-text `q_plan` in `M1`, `M4` needs structured workout block JSON (`warmorama`, `thang`, `mary`, `cot` linked to Codex IDs, workout styles, formats like Dora/Tabata) saved per `event_instance_id` or reusable template, plus client-side timers/`WakeLock` and `M5` (Ideal Future State) Weinke print export & optional offline field runner (`EPIC-M5-9`).
 - **PAX Vault Stats, Badges & Leaderboards (`PROF-01..04`):** `achievements` and `achievements_x_users` exist in `packages/db`, and `packages/api/src/router/achievement.ts` provides admin CRUD (`byOrgId`, `byId`, `crupdate`, `delete`). Missing in `packages/api`: user-facing procedures for **personal MTD/YTD/All-Time post/Q/streak summaries**, **personal Backblast activity log**, **user earned & in-progress badge calculations**, and **Region/AO leaderboards (`Most Posts`, `Most Qs`, `Unique Q Load`, `Top AOs`)** — currently served only via [`apps/analytics`](../../apps/analytics/) Parquet exports to PAX Vault. `ADR-0010` decides whether to compute these live via indexed Postgres queries/materialized views in `packages/api` or read precomputed `apps/analytics` outputs.
