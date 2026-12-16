@@ -10,7 +10,7 @@
 import type { Session } from "@acme/auth";
 import type { OrgType } from "@acme/shared/app/enums";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
-import { eq, schema } from "@acme/db";
+import { asc, eq, schema } from "@acme/db";
 import { db } from "@acme/db/client";
 
 /**
@@ -118,11 +118,15 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
  * that name check.
  */
 export const getOrCreateF3NationOrg = async (): Promise<FixtureOrg> => {
-  // First check for any nation org (matching how routers find the nation)
+  // First check for any nation org (matching how routers find the nation).
+  // Order by id so the seeded nation (id 1, which has the seeded admin) wins
+  // over nation orgs other tests create: without an ORDER BY, Postgres may
+  // return any of them, and tests that rely on the nation admin flake.
   const [nationOrg] = await db
     .select({ id: schema.orgs.id, name: schema.orgs.name })
     .from(schema.orgs)
     .where(eq(schema.orgs.orgType, "nation"))
+    .orderBy(asc(schema.orgs.id))
     .limit(1);
 
   if (nationOrg) {
