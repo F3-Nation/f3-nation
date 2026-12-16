@@ -76,8 +76,8 @@ run "grants_only_what_the_app_needs" {
   }
 
   assert {
-    condition     = one(data.google_iam_policy.runtime.binding).members == toset(["serviceAccount:deploy@p.iam.gserviceaccount.com"])
-    error_message = "Only the deploy account may act as the runtime account."
+    condition     = length(data.google_iam_policy.runtime.binding) == 0
+    error_message = "The runtime account's policy must let nobody act as it."
   }
 
   assert {

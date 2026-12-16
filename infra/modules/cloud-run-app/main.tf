@@ -55,14 +55,9 @@ resource "google_service_account_iam_policy" "deploy" {
   policy_data        = data.google_iam_policy.deploy.policy_data
 }
 
-# A new revision runs as the runtime account, so the deploy account must be
-# able to act as it.
-data "google_iam_policy" "runtime" {
-  binding {
-    role    = "roles/iam.serviceAccountUser"
-    members = [google_service_account.deploy.member]
-  }
-}
+# Nobody is granted the runtime account itself. The account that applies the
+# stack starts revisions as it through its project-level owner role.
+data "google_iam_policy" "runtime" {}
 
 resource "google_service_account_iam_policy" "runtime" {
   service_account_id = google_service_account.runtime.name

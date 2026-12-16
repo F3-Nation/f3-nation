@@ -10,7 +10,6 @@ locals {
 
   tofu_plan  = "serviceAccount:tofu-plan@f3-github.iam.gserviceaccount.com"
   tofu_apply = "serviceAccount:tofu-me-production@f3-github.iam.gserviceaccount.com"
-  deploy     = "serviceAccount:github-actions-deploy@${local.project_id}.iam.gserviceaccount.com"
   compute    = "serviceAccount:${local.compute_email}"
   # Google creates this account with the project. Its domain can't be
   # declared as a google_service_account, so it is listed, not managed.
@@ -75,9 +74,6 @@ module "app" {
     "roles/viewer"                         = [local.tofu_plan]
     "roles/iam.securityReviewer"           = [local.tofu_plan]
     "roles/editor"                         = [local.compute]
-    "roles/run.admin"                      = [local.deploy]
-    "roles/iam.serviceAccountUser"         = [local.deploy]
-    "roles/artifactregistry.writer"        = [local.deploy]
     "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
     "roles/containerregistry.ServiceAgent" = ["serviceAccount:service-${local.project_number}@containerregistry.iam.gserviceaccount.com"]
     "roles/pubsub.serviceAgent"            = ["serviceAccount:service-${local.project_number}@gcp-sa-pubsub.iam.gserviceaccount.com"]
