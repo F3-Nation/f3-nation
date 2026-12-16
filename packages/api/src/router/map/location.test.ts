@@ -931,7 +931,8 @@ describe("Map Location Router", () => {
   /**
    * Counts active regions from the org rows, walking each parent chain here
    * rather than through the router's SQL, so a wrong count can't hide in the
-   * expected value.
+   * expected value. The walk stops at ORG_TREE_MAX_DEPTH because public reads
+   * ignore inactive ancestors beyond it; the bound also ends a parent cycle.
    */
   const countActiveRegionRows = async ({
     requireActiveAncestors,
@@ -947,14 +948,13 @@ describe("Map Location Router", () => {
       })
       .from(schema.orgs);
     const orgsById = new Map(rows.map((row) => [row.id, row]));
+    const parentOf = (row: (typeof rows)[number]) =>
+      row.parentId === null ? undefined : orgsById.get(row.parentId);
     const hasActiveAncestors = (row: (typeof rows)[number]) => {
-      const seen = new Set<number>();
-      let parentId = row.parentId;
-      while (parentId !== null && !seen.has(parentId)) {
-        seen.add(parentId);
-        const parent = orgsById.get(parentId);
-        if (!parent?.isActive) return false;
-        parentId = parent.parentId;
+      let ancestor = parentOf(row);
+      for (let depth = 1; ancestor && depth <= ORG_TREE_MAX_DEPTH; depth++) {
+        if (!ancestor.isActive) return false;
+        ancestor = parentOf(ancestor);
       }
       return true;
     };
