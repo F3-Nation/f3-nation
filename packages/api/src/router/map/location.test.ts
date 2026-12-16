@@ -928,11 +928,51 @@ describe("Map Location Router", () => {
     });
   });
 
+  /**
+   * Counts active regions from the org rows, walking each parent chain here
+   * rather than through the router's SQL, so a wrong count can't hide in the
+   * expected value.
+   */
+  const countActiveRegionRows = async ({
+    requireActiveAncestors,
+  }: {
+    requireActiveAncestors: boolean;
+  }) => {
+    const rows = await db
+      .select({
+        id: schema.orgs.id,
+        parentId: schema.orgs.parentId,
+        orgType: schema.orgs.orgType,
+        isActive: schema.orgs.isActive,
+      })
+      .from(schema.orgs);
+    const orgsById = new Map(rows.map((row) => [row.id, row]));
+    const hasActiveAncestors = (row: (typeof rows)[number]) => {
+      const seen = new Set<number>();
+      let parentId = row.parentId;
+      while (parentId !== null && !seen.has(parentId)) {
+        seen.add(parentId);
+        const parent = orgsById.get(parentId);
+        if (!parent?.isActive) return false;
+        parentId = parent.parentId;
+      }
+      return true;
+    };
+    return rows.filter(
+      (row) =>
+        row.orgType === "region" &&
+        row.isActive &&
+        (!requireActiveAncestors || hasActiveAncestors(row)),
+    ).length;
+  };
+
   describe("regions and regionCount", () => {
     it("lists a region with its logo and counts only active regions", async () => {
       await mockAuthWithSession(await createAdminSession());
       const client = createTestClient();
-      const before = (await client.map.location.regionCount()).count ?? 0;
+      const before = await countActiveRegionRows({
+        requireActiveAncestors: false,
+      });
       const region = await createTestRegion({
         logoUrl: "https://example.com/region.png",
       });
@@ -996,13 +1036,15 @@ describe("Map Location Router", () => {
       await mockAuthWithSession(null);
       baselineCounts.anonymous =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
-      baselineRegionCounts.anonymous =
-        (await createTestClient().map.location.regionCount()).count ?? 0;
+      baselineRegionCounts.anonymous = await countActiveRegionRows({
+        requireActiveAncestors: true,
+      });
       await mockAuthWithSession(await createAdminSession());
       baselineCounts.signedIn =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
-      baselineRegionCounts.signedIn =
-        (await createTestClient().map.location.regionCount()).count ?? 0;
+      baselineRegionCounts.signedIn = await countActiveRegionRows({
+        requireActiveAncestors: false,
+      });
 
       for (const state of [
         "active",
