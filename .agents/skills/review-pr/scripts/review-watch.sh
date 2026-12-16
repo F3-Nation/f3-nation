@@ -148,9 +148,8 @@ done
 owner="${repo%%/*}" name="${repo#*/}"
 
 if [ "$mode" = checkpoints ]; then
-  # REST pages through every item, where the GraphQL lists below stop at 100:
-  # each inline comment pr-review-inline posts is a review of its own, so a long
-  # PR passes 100 reviews.
+  # REST pages through every item, where the GraphQL lists below stop at 100,
+  # and a long PR can pass 100 reviews or review comments.
   me="$(gh api user --jq .login)" || { echo "review-watch: can't read the signed-in account" >&2; exit 1; }
   inline="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate | jq -r --arg me "$me" '
     .[] | select(.user.login == $me and .original_commit_id != null and (.body | contains("<!-- pr-review-inline -->")))
