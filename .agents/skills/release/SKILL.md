@@ -187,9 +187,15 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
    Production also checks, in Step 0, what the deploys themselves need:
    - every GitHub secret and variable each released app's deploy workflow
      reads ([Secrets and variables the deploys read](commands.md#secrets-and-variables-the-deploys-read));
-   - for each app deployed by its stacks, that its Production stack has
-     state and isn't listed in the open drift issue. Interactive: run both
-     checks while drafting, and say in the summary what either found.
+   - for each app deployed by its stacks, that its Production stack's state
+     holds its Cloud Run service and the stack isn't listed in the open drift
+     issue. Interactive: run both checks while drafting, and say in the
+     summary what either found.
+
+   Production's own plan runs only after its deploy is approved, so before
+   approving a stacks-deployed app the Release lead reads the change list
+   the same release's Staging deploy applied, from the stack built from the
+   same modules.
 
    A step that runs a script over production data follows
    [Long-running scripts](commands.md#long-running-scripts).
@@ -213,6 +219,9 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
      `prefix` in that stack's `versions.tf` `backend "gcs"` block
      (`apps/<app>/production`), and its `key` in the `drift` job of
      `.github/workflows/infra.yml` (`<app>_production`).
+     `{{STAGING_STACK_DIR}}` is the app's Staging stack directory
+     (`apps/<app>/infra/staging`); delete its bullet for an app not deployed
+     by its stacks.
    - `{{BACKUP_BLOCK}}`: the row backup in
      [Database blocks](commands.md#database-blocks), plus a "Later" item
      that deletes the file. `{{QUIET_WINDOW_BLOCK}}` repeats it in full where

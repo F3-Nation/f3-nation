@@ -78,15 +78,17 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 - [ ] **Check {{APP}}'s Production stack.** Its deploy applies `{{STACK_DIR}}`, so that stack must already hold the live service, and nothing else may be waiting in it. Owner: Release lead
 
   ```bash
-  gcloud storage cat gs://f3-tofu-state/{{STACK_STATE_PREFIX}}/default.tfstate | jq -e '(.resources // []) | length > 0' >/dev/null && echo "{{APP}} stack has state: true" || echo "{{APP}} stack has state: false"
+  gcloud storage cat gs://f3-tofu-state/{{STACK_STATE_PREFIX}}/default.tfstate | jq -e 'any(.resources[]?; .type == "google_cloud_run_v2_service")' >/dev/null && echo "{{APP}} stack has state: true" || echo "{{APP}} stack has state: false"
   ISSUES=$(gh api --paginate 'repos/F3-Nation/f3-nation/issues?state=open&per_page=100') \
     && OPEN=$(jq -rs '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "Infrastructure drift: live state differs from infra/")] | first | .number // empty' <<<"$ISSUES") \
-    && REPORT=$(test -z "$OPEN" || gh issue view "$OPEN" -R F3-Nation/f3-nation --json body,comments --jq '[.body] + [.comments[] | select(.author.login == "github-actions") | .body] | last') \
+    && REPORT=$(test -z "$OPEN" || { ISSUE=$(gh api "repos/F3-Nation/f3-nation/issues/$OPEN") \
+      && COMMENTS=$(gh api --paginate "repos/F3-Nation/f3-nation/issues/$OPEN/comments?per_page=100") \
+      && jq -rs '[.[0].body] + [.[1:][][] | select(.user.login == "github-actions[bot]") | .body] | last' <<<"$ISSUE$COMMENTS"; }) \
     && ! grep -q '`{{STACK_KEY}}`' <<<"$REPORT" && ! grep -q 'ended with' <<<"$REPORT" \
     && echo "{{APP}} stack has no drift: true" || echo "{{APP}} stack has no drift: false"
   ```
 
-  - **Stop if:** either line prints `false`. With no state, the deploy would try to create the service from scratch and fail; with drift, or a drift run that failed, it would also apply whatever is drifting. Settle it in `#monorepo` before approving the deploy.
+  - **Stop if:** either line prints `false`. With no Cloud Run service in its state, the deploy would try to create the service from scratch and fail; with drift, or a drift run that failed, it would also apply whatever is drifting. Settle it in `#monorepo` before approving the deploy.
 
 <!-- OPTIONAL (Production only, when a released deploy workflow reads repository or environment secrets or variables): -->
 
@@ -192,8 +194,10 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   {{APPROVE_AND_WATCH_LOOP}}
   ```
 
+  - **Before approving {{APP}}** (once per app deployed by its stacks): open its run on the Actions page and read the summary's `{{STAGING_STACK_DIR}}: applying` section, the change list Staging's stack got for this release. Production's stack is built from the same modules, so its plan holds the same changes; the deploy job applies them after approval with no further stop, refusing only deletions and replacements. **Stop if** it lists a change no PR in this release explains.
   - **Watch:** each service shows a new Ready revision.
-  - **Stop if:** any line prints `false`.
+  - **If an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
+  - **Stop if:** any other line prints `false`.
 
 <!-- OPTIONAL (only if there is a migration). Production: place it per the order in the Overview. -->
 

@@ -47,8 +47,15 @@ stops the release before anything changes:
   changes is readable: `gcloud run services list --project <project>
 --region us-central1 --limit 1 >/dev/null`, or `gcloud projects describe
 <project>` for a project without Cloud Run.
-- For a Production plan, the Release lead is a required reviewer of each
-  released app's `<app>-production` environment:
+- Where the plan changes a Cloud Run setting (an ingress switch, an env
+  var, a secret mount), the Release lead holds `run.services.update` in that
+  project; read access alone doesn't show it. This asks without changing
+  anything:
+  `curl -fsS -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" -H 'Content-Type: application/json' -d '{"permissions":["run.services.update"]}' https://cloudresourcemanager.googleapis.com/v1/projects/<project>:testIamPermissions | jq -e '.permissions // [] | index("run.services.update") != null' >/dev/null && echo "<project> can update services: true" || echo "<project> can update services: false"`.
+- For a Production plan, the Release lead is a required reviewer of the
+  `<app>-production` environment of each released app whose deploy workflow
+  names one (Homepage deploys through `github-pages` and gets no reviewer
+  check):
   `test "$(gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null')" = true && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
 - With a migration, the migration login's secret is readable
   (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
@@ -139,11 +146,17 @@ step's **Expected** and **Stop if** lines name the output.
     and a migration that commits during the backup can't turn the export
     into a post-migration copy;
   - checks the header, and counts the file's records with Python's `csv`
-    module (a quoted field can hold a newline, so `wc -l` miscounts);
+    module (a quoted field can hold a newline, so `wc -l` miscounts), with
+    no field-size limit, since a text or JSON value can be longer than the
+    module's default of 131,072 characters;
   - renames the file into place only when both checks pass and no file
     of that name exists, and deletes the temporary file otherwise;
   - prints one true or false line, and exits non-zero on `false` so the
     quiet window can stop on it.
+
+  The heredoc is unquoted so the shell fills in `$T`; it fills in any other
+  `$` too, so a `$` in the predicate is written `\$`, as the `DO` block's
+  `\$\$` is.
 
   ```bash
   (
@@ -160,7 +173,7 @@ step's **Expected** and **Stop if** lines name the output.
   COMMIT;
   SQL
     ) && head -n 1 "$T" | grep -q '^id,' \
-      && test "$(python3 -c 'import csv, sys; print(sum(1 for _ in csv.reader(open(sys.argv[1], newline=""))) - 1)' "$T")" = "$N" \
+      && test "$(python3 -c 'import csv, sys; csv.field_size_limit(sys.maxsize); print(sum(1 for _ in csv.reader(open(sys.argv[1], newline=""))) - 1)' "$T")" = "$N" \
       && test ! -e "$F" && mv "$T" "$F" && echo "backup written ($N rows): true" \
       || { echo "backup written: false"; exit 1; }
   )
@@ -363,20 +376,29 @@ Every list must load, or the block prints `false`:
 REPO_SECRETS=$( { gh api --paginate repos/<owner>/<repo>/actions/secrets --jq '.secrets[].name' \
   && gh api --paginate repos/<owner>/<repo>/actions/organization-secrets --jq '.secrets[].name'; } ) \
   && ENV_SECRETS=$(gh api --paginate repos/<owner>/<repo>/environments/<env>/secrets --jq '.secrets[].name') \
-  && VARS=$( { gh api --paginate repos/<owner>/<repo>/actions/variables --jq '.variables[].name' \
-  && gh api --paginate repos/<owner>/<repo>/actions/organization-variables --jq '.variables[].name' \
-  && gh api --paginate repos/<owner>/<repo>/environments/<env>/variables --jq '.variables[].name'; } ) \
+  && REPO_VARS=$( { gh api --paginate repos/<owner>/<repo>/actions/variables --jq '.variables[].name' \
+  && gh api --paginate repos/<owner>/<repo>/actions/organization-variables --jq '.variables[].name'; } ) \
+  && ENV_VARS=$(gh api --paginate repos/<owner>/<repo>/environments/<env>/variables --jq '.variables[].name') \
   && echo "names readable: true" || echo "names readable: false"
 for NAME in POSTHOG_KEY; do
   grep -qx "$NAME" <<<"$REPO_SECRETS" && echo "secret $NAME set: true" || echo "secret $NAME set: false"
 done
+for NAME in …; do
+  grep -qx "$NAME" <<<"$REPO_SECRETS"$'\n'"$ENV_SECRETS" && echo "secret $NAME set: true" || echo "secret $NAME set: false"
+done
+for NAME in POSTHOG_PROJECT_ID; do
+  grep -qx "$NAME" <<<"$REPO_VARS" && echo "variable $NAME set: true" || echo "variable $NAME set: false"
+done
 for NAME in WIF_PROVIDER WIF_SA; do
-  grep -qx "$NAME" <<<"$VARS" && echo "variable $NAME set: true" || echo "variable $NAME set: false"
+  grep -qx "$NAME" <<<"$REPO_VARS"$'\n'"$ENV_VARS" && echo "variable $NAME set: true" || echo "variable $NAME set: false"
 done
 ```
 
-The first loop lists the secrets jobs with no environment read; a secret an
-environment job reads checks `$REPO_SECRETS` and `$ENV_SECRETS` together.
+For each namespace, the first loop lists the names jobs with no environment
+read, checked against the repository's and organization's lists only; the
+second lists the names jobs in `<app>-production` read, checked against
+those and the environment's list together. A plan leaves out a loop with no
+names, so it never writes `…`.
 
 A secret's value is never written in the issue or passed through
 `--update-env-vars`. It's added as a new Secret Manager version read from a
