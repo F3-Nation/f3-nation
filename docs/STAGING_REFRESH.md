@@ -168,15 +168,19 @@ It creates:
   and `roles/logging.viewAccessor` conditioned on that bucket's `_AllLogs`
   view. It also removes what its first version made instead: a view on
   `_Default` that showed every Cloud Run job's logs, and its bindings;
-- write access for the service account to `dev-snapshots/` in the public
-  `f3-public-images` bucket and nowhere else in it: the custom role
+- the public bucket `f3-dev-snapshots` in `f3data`, which holds only the
+  developer snapshot. The script creates it if it's missing (uniform
+  bucket-level access, `allUsers` may read objects) and stops if a bucket of
+  that name exists in another project. The snapshot used to live in the
+  apps' `f3-public-images` bucket; it moved so that no app's service account
+  can write it;
+- write access for the service account to `dev-snapshots/` in that bucket
+  and nowhere else in it: the custom role
   `roles/storage.objectUser` (its create and delete cover overwriting the
   fixed snapshot path), bound on the bucket with the condition
-  `resource.name.startsWith("projects/_/buckets/f3-public-images/objects/dev-snapshots/")`.
-  The script stops if the bucket doesn't use uniform bucket-level access (the
-  condition needs it) and never changes the bucket's settings. The binding
-  needs `storage.buckets.setIamPolicy` on the bucket; if the person running
-  setup lacks it, the script prints the one
+  `resource.name.startsWith("projects/_/buckets/f3-dev-snapshots/objects/dev-snapshots/")`.
+  The binding needs `storage.buckets.setIamPolicy` on the bucket; if the
+  person running setup lacks it, the script prints the one
   `gcloud storage buckets add-iam-policy-binding` command for someone who has it.
 
 `setup.sh --image-only` rebuilds and redeploys only the image, for an Owner
@@ -321,7 +325,7 @@ login of its own. The steps match the job log's `1/6` to `6/6`:
    - If either check fails, nothing is built or uploaded. Otherwise a
      `pg_dump --data-only --format=custom` of the kept tables, plus
      `manifest.json`, goes into one uncompressed tar:
-     `gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar`. Each run
+     `gs://f3-dev-snapshots/dev-snapshots/f3-dev-snapshot.tar`. Each run
      overwrites it, with `Cache-Control: no-cache`. The manifest holds
      `formatVersion`, `exportedAt`, the newest migration Prod had applied
      (`migration.tag`), the `event_instances` window, and the row count and
@@ -338,7 +342,7 @@ snapshot is wanted. Publishing is a hand-run sequence for whoever runs
 production operations:
 
 1. Run the full setup first if the job's service account doesn't have the
-   `dev-snapshots/` write access yet. Then, if a Production release added a
+   `f3-dev-snapshots` bucket or its `dev-snapshots/` write access yet. Then, if a Production release added a
    migration, make sure the image is current
    ([Rebuild the image](#rebuild-the-image-after-a-prod-migration)).
 2. Execute the job with `--args=--snapshot-only` and confirm the execution's
@@ -367,6 +371,11 @@ writes it, so the service account could delete any object under
 `dev-snapshots/` outside the job's flow. That prefix holds nothing else and
 the snapshot is regenerated on demand, so the exposure is accepted. Never
 widen the grant beyond that prefix.
+
+Who can write the snapshot: the service account (only under
+`dev-snapshots/`) and anyone with storage rights on the whole `f3data`
+project, such as its owners and editors. Never grant another account on
+`f3-dev-snapshots`, and never put anything else in it.
 
 Anyone who can act as the service account can publish arbitrary content
 to that URL, which developers then restore into their local databases:

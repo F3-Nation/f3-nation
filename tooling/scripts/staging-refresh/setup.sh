@@ -19,10 +19,10 @@
 #   2. DB login staging_refresh: read-only on prod (prod-login.sql), owner-level on
 #      staging's tables (staging-login.sql); passwords in Secret Manager
 #   3. the SA may read those two secrets + OBFUSCATION_SALT and connect to Cloud SQL
-#      and may create/delete objects under dev-snapshots/ in the public f3-public-images
-#      bucket (custom role + IAM condition; nothing else about the bucket changes). That
-#      binding needs storage.buckets.setIamPolicy on the bucket; without it the script
-#      prints the command for someone who has it.
+#      and may create/delete objects under dev-snapshots/ in the public f3-dev-snapshots
+#      bucket, which this script creates in f3data (public read, no other writer bindings).
+#      Without storage.buckets.setIamPolicy on it the script prints the command for
+#      someone who has it.
 #   4. builds + pushes the image (Cloud Build -> Artifact Registry cloud-run-builds)
 #   5. deploys the job (32Gi / 8 CPU, 3h timeout, no retries)
 #   6. lets RUNNERS execute it (also with --args, e.g. --dry-run) and read its logs:
@@ -82,10 +82,14 @@ WIF_CONDITION="assertion.repository == '${GH_REPO}' && assertion.ref == 'refs/he
 WIF_CONDITION="${WIF_CONDITION} && assertion.environment == '${GH_ENV}'"
 SLACKBOT_PROJECT=f3-slackbot-staging
 SLACKBOT_SERVICE=f3-slackbot
-# The developer snapshot lands in a public bucket shared with the apps' images. The job
-# may write only under SNAPSHOT_PREFIX; objectUser covers the create + delete that
-# overwriting the fixed object path takes (plus read and list, harmless on a public prefix).
-SNAPSHOT_BUCKET=f3-public-images
+# The developer snapshot lands in its own public bucket in $PROJECT. pnpm db:load:snapshot
+# trusts whoever can write it, so it is not shared with the apps' images: no app service
+# account has a binding here. Readers are allUsers; the only bucket-level writer this
+# script adds is the job, and only under SNAPSHOT_PREFIX. objectUser covers the create +
+# delete that overwriting the fixed object path takes (plus read and list, harmless on a
+# public bucket). Project-level owners and editors of $PROJECT can still write it.
+SNAPSHOT_BUCKET=f3-dev-snapshots
+SNAPSHOT_LOCATION=$REGION
 SNAPSHOT_PREFIX=dev-snapshots/
 SNAPSHOT_ROLE=roles/storage.objectUser
 SNAPSHOT_CONDITION_TITLE=dev-snapshots-prefix
@@ -216,19 +220,35 @@ if [ "$IMAGE_ONLY" = 0 ]; then
     --role roles/cloudsql.client --condition=None >/dev/null
   echo "cloudsql.client on $PROJECT"
 
-  say "3b. write access to gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX only"
-  # An IAM condition on a bucket needs uniform bucket-level access. Never flipped here:
-  # it turns off object ACLs, which the apps' image uploads may rely on.
-  if ! ubla="$(gcloud storage buckets describe "gs://$SNAPSHOT_BUCKET" \
-    --format='value(uniform_bucket_level_access)')"; then
-    echo "can't read gs://$SNAPSHOT_BUCKET's settings, so the uniform bucket-level access check can't run." >&2
+  say "3b. bucket gs://$SNAPSHOT_BUCKET (public read) and write access to $SNAPSHOT_PREFIX only"
+  # Bucket names are global: one that exists in another project would hand the
+  # developer snapshot to whoever owns that project, so it must be in $PROJECT.
+  if ! gcloud storage buckets describe "gs://$SNAPSHOT_BUCKET" >/dev/null 2>&1; then
+    gcloud storage buckets create "gs://$SNAPSHOT_BUCKET" --project "$PROJECT" \
+      --location "$SNAPSHOT_LOCATION" --uniform-bucket-level-access \
+      --public-access-prevention=inherited
+    echo "created gs://$SNAPSHOT_BUCKET"
+  fi
+  if ! bucket_info="$(gcloud storage buckets describe "gs://$SNAPSHOT_BUCKET" --raw \
+    --format='value(projectNumber,iamConfiguration.uniformBucketLevelAccess.enabled)')"; then
+    echo "can't read gs://$SNAPSHOT_BUCKET's settings." >&2
     exit 1
   fi
+  project_number="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+  read -r bucket_project ubla <<<"$bucket_info"
+  if [ "$bucket_project" != "$project_number" ]; then
+    echo "gs://$SNAPSHOT_BUCKET exists but is not in $PROJECT (project number $bucket_project)." >&2
+    echo "Pick another SNAPSHOT_BUCKET and update SNAPSHOT_OBJECT and SNAPSHOT_URL to match." >&2
+    exit 1
+  fi
+  # The IAM condition below needs uniform bucket-level access.
   if ! printf '%s' "$ubla" | grep -qi '^true$'; then
     echo "gs://$SNAPSHOT_BUCKET doesn't use uniform bucket-level access, which the IAM condition needs." >&2
-    echo "Enabling it disables object ACLs: check the apps that upload images first." >&2
     exit 1
   fi
+  gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET" \
+    --member allUsers --role roles/storage.objectViewer >/dev/null
+  echo "roles/storage.objectViewer on gs://$SNAPSHOT_BUCKET for allUsers"
   SNAPSHOT_BIND=(gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET"
     --member "serviceAccount:$SA" --role "$SNAPSHOT_ROLE"
     --condition "expression=$SNAPSHOT_CONDITION,title=$SNAPSHOT_CONDITION_TITLE")

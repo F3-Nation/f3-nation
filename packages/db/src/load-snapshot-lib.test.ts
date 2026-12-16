@@ -116,6 +116,15 @@ describe("snapshot location", () => {
       '--condition "expression=$SNAPSHOT_CONDITION,title=$SNAPSHOT_CONDITION_TITLE"',
     );
   });
+
+  it("is not in a bucket the apps write", () => {
+    const bucket = new URL(SNAPSHOT_URL).pathname.split("/")[1];
+    const appBuckets = read("packages/storage/src/public-images.ts");
+    const slackbotDeploy = read(".github/workflows/deploy-slackbot.yml");
+    expect(appBuckets).not.toContain(`"${bucket}"`);
+    expect(slackbotDeploy).not.toContain(`bucket=${bucket},`);
+    expect(slackbotDeploy).not.toMatch(new RegExp(`bucket=${bucket}$`, "m"));
+  });
 });
 
 describe("validateSourceUrl", () => {

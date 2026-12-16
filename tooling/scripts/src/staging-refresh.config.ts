@@ -98,8 +98,11 @@ export const SNAPSHOT_EMAIL_SINK = "dev.staging-email-sink@f3nation.local";
  */
 export const SNAPSHOT_WINDOW = { daysBack: 183, daysAhead: 90 };
 
-/** Overwritten on every run; the bucket itself is public. */
+/**
+ * Overwritten on every run; the bucket is public. It holds nothing else, so
+ * no app's service account can write it (setup.sh).
+ */
 export const SNAPSHOT_OBJECT = {
-  bucket: "f3-public-images",
+  bucket: "f3-dev-snapshots",
   name: "dev-snapshots/f3-dev-snapshot.tar",
 };

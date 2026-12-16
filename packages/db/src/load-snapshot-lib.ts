@@ -28,7 +28,7 @@ import { checkRestoreScript } from "./restore-script-check";
 import { SNAPSHOT_TABLES } from "./snapshot-tables";
 
 export const SNAPSHOT_URL =
-  "https://storage.googleapis.com/f3-public-images/dev-snapshots/f3-dev-snapshot.tar";
+  "https://storage.googleapis.com/f3-dev-snapshots/dev-snapshots/f3-dev-snapshot.tar";
 
 const CONTAINER = LOCAL_PG_CONTAINER;
 const PG_USER = "f3local";
