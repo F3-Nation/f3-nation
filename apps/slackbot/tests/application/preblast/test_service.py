@@ -362,3 +362,20 @@ class PreblastServiceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_coq_delta_reaches_repository_with_numeric_ids():
+    from application.attendance.service import AttendanceService
+
+    repo = MagicMock()
+    service = PreblastService(attendance_service=AttendanceService(repo))
+    service.adjust_coqs("55", ["20"], ["30"])
+    repo.adjust_coqs.assert_called_once_with(55, [20], [30])
+    repo.assign_qs.assert_not_called()
+
+
+def test_coq_delta_requires_attendance_service():
+    import pytest
+
+    with pytest.raises(ValueError, match="AttendanceService is required"):
+        PreblastService().adjust_coqs(55, [20], [])

@@ -42,6 +42,8 @@ import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
 
+import { checkRestoreScript } from "@acme/db/restore-script-check";
+
 import {
   readColumnSnapshot,
   readTargetColumns,
@@ -1286,10 +1288,12 @@ async function verifySnapshotMode(
         : `missing or empty: ${emptyAttendance.join(", ")}`,
     );
 
-    // Must replay RESTORE_SCRIPT in packages/db/src/load-snapshot-lib.ts
-    // (change both together), into a seeded database: only the dump's TABLE
-    // DATA entries, as data-only SQL with triggers off behind a TRUNCATE …
-    // CASCADE of the manifest's tables, applied by psql in one transaction.
+    // Must replay BUILD_SCRIPT and APPLY_SCRIPT in
+    // packages/db/src/load-snapshot-lib.ts (change both together), into a
+    // seeded database: only the dump's TABLE DATA entries, as data-only SQL
+    // with triggers off behind a TRUNCATE … CASCADE of the manifest's tables,
+    // applied by psql in one transaction, after the loader's own check of the
+    // restore script.
     // With triggers off Postgres checks no FK, so check every one here.
     const loadUrl = dbUrl(SNAPSHOT_LOAD_DB);
     const dumpFile = path.join(extracted, "snapshot.dump");
@@ -1301,24 +1305,41 @@ async function verifySnapshotMode(
       .split("\n")
       .filter((l) => /^[0-9]+; [0-9]+ [0-9]+ TABLE DATA /.test(l));
     writeFileSync(loadList, `${tocLines.join("\n")}\n`);
+    const restoreSql = execFileSync(
+      pgRestore,
+      [
+        "--data-only",
+        "--disable-triggers",
+        "--no-owner",
+        "-L",
+        loadList,
+        "-f",
+        "-",
+        dumpFile,
+      ],
+      { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+    );
+    const refusal = await checkRestoreScript(
+      restoreSql.split("\n"),
+      shipped,
+    ).then(
+      () => null,
+      (err: unknown) => (err instanceof Error ? err.message : String(err)),
+    );
+    check(
+      "the loader's restore-script check accepts the snapshot",
+      refusal === null,
+      refusal ?? "every line has a shape pg_restore writes",
+    );
+    // The loader never runs a script it refuses, so neither does this replay.
+    if (refusal !== null) {
+      throw new Error(`the loader would refuse this snapshot: ${refusal}`);
+    }
     writeFileSync(
       loadSql,
       "SET client_min_messages = warning;\n" +
         `TRUNCATE TABLE ${Object.keys(shipped.tables).map(quoteQualified).join(", ")} CASCADE;\n` +
-        execFileSync(
-          pgRestore,
-          [
-            "--data-only",
-            "--disable-triggers",
-            "--no-owner",
-            "-L",
-            loadList,
-            "-f",
-            "-",
-            dumpFile,
-          ],
-          { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
-        ),
+        restoreSql,
     );
     const psql = process.env.PG_BIN_DIR
       ? path.join(process.env.PG_BIN_DIR, "psql")

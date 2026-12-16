@@ -292,6 +292,11 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-preblast-editing.md",
+      "description": "Feature spec: preblast labels, draft recovery and transactional Co-Q delta edits.",
+      "scope": ["apps/slackbot/**", "packages/api/src/router/attendance*"]
+    },
+    {
       "path": "docs/specs/slack-calendar-post-special-events.md",
       "description": "Feature spec: Slack calendar post special events. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]

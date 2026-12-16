@@ -51,6 +51,7 @@ def update_submission_wait_view(
     level: constants.AlertLevel,
     text: str,
     view_id: Optional[str] = None,
+    detail_sections: Optional[list[str]] = None,
 ) -> None:
     """
     Update the submission wait view with a new title, level, and text.
@@ -64,6 +65,7 @@ def update_submission_wait_view(
         title=title,
         blocks=[
             {"type": "alert", "text": {"type": "mrkdwn", "text": text, "verbatim": False}, "level": level.value},
+            *[SectionBlock(text={"type": "mrkdwn", "text": section}) for section in detail_sections or []],
             {"type": "divider"},
             {"type": "context", "elements": [{"type": "mrkdwn", "text": "You can close this form now."}]},
         ],
