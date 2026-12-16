@@ -28,6 +28,9 @@ locals {
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "serviceusage.googleapis.com",
+    # Cloud Run depends on these two.
+    "storage-api.googleapis.com",
+    "storage-component.googleapis.com",
     # Cloud Logging depends on this one.
     "telemetry.googleapis.com",
   ])
