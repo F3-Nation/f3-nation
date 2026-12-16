@@ -38,6 +38,7 @@ import {
   isForeignKeyViolationError,
   isProfileEditorOf,
   shapeUserPii,
+  userByIdOutputSchema,
   userDetailOutputSchema,
   userListInputSchema,
   userListUserOutputSchema,
@@ -224,22 +225,7 @@ export const userRouter = {
     })
     .output(
       z.object({
-        user: userDetailOutputSchema
-          .extend({
-            slackUsers: z
-              .array(
-                z.object({
-                  slackTeamId: z.string().describe("Slack workspace ID"),
-                  slackUserId: z
-                    .string()
-                    .describe("Slack member ID in this workspace"),
-                }),
-              )
-              .optional()
-              .describe(
-                "Linked Slack accounts excluding bots and USLACKBOT, ordered by workspace ID then member ID. Omitted unless includeSlackIds is true. Empty if none qualify.",
-              ),
-          })
+        user: userByIdOutputSchema
           .nullable()
           .describe("The requested user, or null if the ID does not exist"),
         includePii: z.boolean().describe("Whether PII fields are included"),

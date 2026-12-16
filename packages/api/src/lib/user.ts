@@ -293,6 +293,20 @@ export const userDetailOutputSchema = UserSelectSchema.partial()
       .describe("Positions held by the user"),
   });
 
+export const userByIdOutputSchema = userDetailOutputSchema.extend({
+  slackUsers: z
+    .array(
+      z.object({
+        slackTeamId: z.string().describe("Slack workspace ID"),
+        slackUserId: z.string().describe("Slack member ID in this workspace"),
+      }),
+    )
+    .optional()
+    .describe(
+      "Linked Slack accounts excluding bots and USLACKBOT, ordered by workspace ID then member ID. Omitted unless includeSlackIds is true. Empty if none qualify.",
+    ),
+});
+
 /**
  * Shared query logic for list queries. With `includePii`, PII is returned for
  * every row, or only for users homed in `piiHomeRegionIds` when that is given.
