@@ -106,7 +106,8 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
 
 /**
  * Gets or creates the F3 Nation org (required for admin operations)
- * This uses the same query pattern as the routers do to find the nation org.
+ * Like the routers, it looks for any nation org, but it orders by id so the
+ * seeded nation (id 1) is returned even when tests have created other nations.
  *
  * Constraint for auth fixtures: in the seeded test DB this returns the existing
  * nation org `{ id: 1, name: "Test Nation" }`. isNationAdminFromSession
@@ -118,10 +119,10 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
  * that name check.
  */
 export const getOrCreateF3NationOrg = async (): Promise<FixtureOrg> => {
-  // First check for any nation org (matching how routers find the nation).
-  // Order by id so the seeded nation (id 1, which has the seeded admin) wins
-  // over nation orgs other tests create: without an ORDER BY, Postgres may
-  // return any of them, and tests that rely on the nation admin flake.
+  // First check for any nation org. Order by id so the seeded nation (id 1,
+  // which has the seeded admin) wins over nation orgs other tests create:
+  // without an ORDER BY, Postgres may return any of them, and tests that rely
+  // on the nation admin flake.
   const [nationOrg] = await db
     .select({ id: schema.orgs.id, name: schema.orgs.name })
     .from(schema.orgs)

@@ -79,6 +79,12 @@ describe("User Router", () => {
 
   afterAll(async () => {
     for (const orgId of createdF3NationIds) {
+      // orgs.parent_id has no ON DELETE action, so detach any child a failed
+      // test left behind; otherwise the nation delete throws and it stays.
+      await db
+        .update(schema.orgs)
+        .set({ parentId: null })
+        .where(eq(schema.orgs.parentId, orgId));
       await db
         .delete(schema.rolesXUsersXOrg)
         .where(eq(schema.rolesXUsersXOrg.orgId, orgId));
