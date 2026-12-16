@@ -246,17 +246,62 @@ if [ "$IMAGE_ONLY" = 0 ]; then
     echo "gs://$SNAPSHOT_BUCKET doesn't use uniform bucket-level access, which the IAM condition needs." >&2
     exit 1
   fi
-  gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET" \
-    --member allUsers --role roles/storage.objectViewer >/dev/null
-  echo "roles/storage.objectViewer on gs://$SNAPSHOT_BUCKET for allUsers"
-  SNAPSHOT_BIND=(gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET"
-    --member "serviceAccount:$SA" --role "$SNAPSHOT_ROLE"
-    --condition "expression=$SNAPSHOT_CONDITION,title=$SNAPSHOT_CONDITION_TITLE")
-  if err="$("${SNAPSHOT_BIND[@]}" 2>&1 >/dev/null)"; then
-    echo "$SNAPSHOT_ROLE on gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX for $SA"
-  else
+  # Fail closed on any bucket-level grant beyond the bucket's default project-role
+  # bindings, public read and the job's own grant: another writer here could replace
+  # the snapshot developers load.
+  if ! gcloud storage buckets get-iam-policy "gs://$SNAPSHOT_BUCKET" --format=json \
+    >"$TMP/snapshot-bucket-iam.json"; then
+    echo "can't read gs://$SNAPSHOT_BUCKET's IAM policy, so the writer check can't run." >&2
+    exit 1
+  fi
+  if ! unexpected="$(python3 - "$TMP/snapshot-bucket-iam.json" "$project_number" "serviceAccount:$SA" \
+    "$SNAPSHOT_ROLE" <<'PY'
+import json, sys
+path, number, sa, role = sys.argv[1:]
+defaults = {f"{r}:{n}" for r in ("projectOwner", "projectEditor", "projectViewer")
+            for n in (number, "f3data")}
+legacy = {"roles/storage.legacyBucketOwner", "roles/storage.legacyBucketReader",
+          "roles/storage.legacyObjectOwner", "roles/storage.legacyObjectReader"}
+bad = []
+for b in json.load(open(path)).get("bindings", []):
+    for m in b.get("members", []):
+        ok = ((b["role"] in legacy and m in defaults)
+              or (b["role"] == "roles/storage.objectViewer" and m == "allUsers")
+              or (b["role"] == role and m == sa))
+        if not ok:
+            bad.append(f"{b['role']} {m}")
+print("\n".join(bad))
+PY
+  )"; then
+    echo "couldn't check gs://$SNAPSHOT_BUCKET's IAM policy." >&2
+    exit 1
+  fi
+  if [ -n "$unexpected" ]; then
+    echo "gs://$SNAPSHOT_BUCKET has grants beyond the project defaults, public read and $SA:" >&2
+    printf '%s\n' "$unexpected" | sed 's/^/  /' >&2
+    echo "Remove them from the bucket before re-running." >&2
+    exit 1
+  fi
+  # Public read covers the whole bucket, so it must hold nothing but the snapshot prefix.
+  if ! listing="$(gcloud storage ls "gs://$SNAPSHOT_BUCKET/")"; then
+    echo "can't list gs://$SNAPSHOT_BUCKET, so the contents check can't run." >&2
+    exit 1
+  fi
+  if [ -n "$(printf '%s\n' "$listing" | grep -vxF -e "gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX" -e '')" ]; then
+    echo "gs://$SNAPSHOT_BUCKET holds objects outside $SNAPSHOT_PREFIX; public read would expose them." >&2
+    exit 1
+  fi
+
+  # Both grants need storage.buckets.setIamPolicy; without it, print them for someone who has it.
+  bind_or_print() { # description, then the gcloud command
+    local what="$1" err
+    shift
+    if err="$("$@" 2>&1 >/dev/null)"; then
+      echo "$what"
+      return
+    fi
     SNAPSHOT_BIND_PENDING=1
-    echo "WARNING: couldn't bind $SNAPSHOT_ROLE on gs://$SNAPSHOT_BUCKET:" >&2
+    echo "WARNING: couldn't grant $what:" >&2
     printf '%s\n' "$err" >&2
     case "$err" in
       *PERMISSION_DENIED*|*setIamPolicy*)
@@ -265,9 +310,16 @@ if [ "$IMAGE_ONLY" = 0 ]; then
         echo "Not obviously a permission problem (IAM changes can take a minute to propagate); re-run this script, or run:" ;;
     esac
     echo
-    printf '  %q' "${SNAPSHOT_BIND[@]}"
+    printf '  %q' "$@"
     echo
-  fi
+  }
+  bind_or_print "roles/storage.objectViewer on gs://$SNAPSHOT_BUCKET for allUsers" \
+    gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET" \
+    --member allUsers --role roles/storage.objectViewer
+  bind_or_print "$SNAPSHOT_ROLE on gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX for $SA" \
+    gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET" \
+    --member "serviceAccount:$SA" --role "$SNAPSHOT_ROLE" \
+    --condition "expression=$SNAPSHOT_CONDITION,title=$SNAPSHOT_CONDITION_TITLE"
 fi
 
 say "4. build + push the image (Cloud Build, from $REPO)"
@@ -369,7 +421,7 @@ fi
 
 if [ "$SNAPSHOT_BIND_PENDING" = 1 ]; then
   echo
-  echo "WARNING: the dev-snapshot upload will fail until the bucket binding above is applied."
+  echo "WARNING: the dev-snapshot upload or download will fail until the bucket grants above are applied."
 fi
 
 if [ "$IMAGE_ONLY" = 0 ]; then

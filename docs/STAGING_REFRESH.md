@@ -171,17 +171,18 @@ It creates:
 - the public bucket `f3-dev-snapshots` in `f3data`, which holds only the
   developer snapshot. The script creates it if it's missing (uniform
   bucket-level access, `allUsers` may read objects) and stops if a bucket of
-  that name exists in another project. The snapshot used to live in the
-  apps' `f3-public-images` bucket; it moved so that no app's service account
-  can write it;
+  that name exists in another project, has any bucket-level grant beyond the
+  project's default roles, public read and the job's own grant, or holds
+  objects outside `dev-snapshots/`. The bucket is separate from the apps'
+  image uploads so their bucket grants don't reach the snapshot;
 - write access for the service account to `dev-snapshots/` in that bucket
   and nowhere else in it: the custom role
   `roles/storage.objectUser` (its create and delete cover overwriting the
   fixed snapshot path), bound on the bucket with the condition
   `resource.name.startsWith("projects/_/buckets/f3-dev-snapshots/objects/dev-snapshots/")`.
-  The binding needs `storage.buckets.setIamPolicy` on the bucket; if the
-  person running setup lacks it, the script prints the one
-  `gcloud storage buckets add-iam-policy-binding` command for someone who has it.
+  Both bindings need `storage.buckets.setIamPolicy` on the bucket; if the
+  person running setup lacks it, the script prints the
+  `gcloud storage buckets add-iam-policy-binding` commands for someone who has it.
 
 `setup.sh --image-only` rebuilds and redeploys only the image, for an Owner
 working from a local checkout. It prints the one permission it can't grant:
