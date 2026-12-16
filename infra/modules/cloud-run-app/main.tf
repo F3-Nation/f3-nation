@@ -55,8 +55,8 @@ resource "google_service_account_iam_policy" "deploy" {
   policy_data        = data.google_iam_policy.deploy.policy_data
 }
 
-# Nobody is granted the runtime account itself. The account that applies the
-# stack starts revisions as it through its project-level owner role.
+# Keep direct grants on the runtime account empty. The stack applier must
+# have permission to act as this account when it deploys revisions.
 data "google_iam_policy" "runtime" {}
 
 resource "google_service_account_iam_policy" "runtime" {
