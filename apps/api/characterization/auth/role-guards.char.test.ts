@@ -149,6 +149,42 @@ describe.runIf(target.inProcess)("role guards through real resolution", () => {
     });
   });
 
+  describe("user.byId with linked Slack IDs", () => {
+    const path = () => `/v1/user/id/${jwtUser.userId}?includeSlackIds=true`;
+
+    it("rejects an anonymous request", async () => {
+      await expectUnauthorized(
+        await target.invoke(guardReq(path(), { ip: 51 })),
+      );
+    });
+
+    it("rejects a signed-in user without an editor or admin role", async () => {
+      const cookie = await sessionCookie({ roles: [] });
+      await expectUnauthorized(
+        await target.invoke(guardReq(path(), { ip: 52, cookie })),
+      );
+    });
+
+    it("rejects an API key without a role grant", async () => {
+      await expectUnauthorized(
+        await target.invoke(guardReq(path(), { ip: 53, bearer: userKey.key })),
+      );
+    });
+
+    it("allows an admin key without implicitly requesting PII", async () => {
+      const res = await target.invoke(
+        guardReq(path(), { ip: 54, bearer: adminKey.key }),
+      );
+      expect(res.status).toBe(200);
+      const body: unknown = await res.json();
+      expect(body).toMatchObject({
+        user: { id: jwtUser.userId, slackUsers: [] },
+        includePii: false,
+      });
+      expect(body).not.toHaveProperty("user.email");
+    });
+  });
+
   describe("admin GET /v1/api-key", () => {
     const PATH = "/v1/api-key";
 
