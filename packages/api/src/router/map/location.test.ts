@@ -990,14 +990,19 @@ describe("Map Location Router", () => {
       event: Awaited<ReturnType<typeof createDatedEvent>>;
     }[] = [];
     const baselineCounts = { anonymous: 0, signedIn: 0 };
+    const baselineRegionCounts = { anonymous: 0, signedIn: 0 };
 
     beforeAll(async () => {
       await mockAuthWithSession(null);
       baselineCounts.anonymous =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
+      baselineRegionCounts.anonymous =
+        (await createTestClient().map.location.regionCount()).count ?? 0;
       await mockAuthWithSession(await createAdminSession());
       baselineCounts.signedIn =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
+      baselineRegionCounts.signedIn =
+        (await createTestClient().map.location.regionCount()).count ?? 0;
 
       for (const state of [
         "active",
@@ -1078,6 +1083,22 @@ describe("Map Location Router", () => {
           signedIn
             ? baselineCounts.signedIn + branches.length
             : baselineCounts.anonymous + 1,
+        );
+      },
+    );
+
+    it.each([false, true])(
+      "counts active regions, leaving out retired branches when signed out (signedIn=%s)",
+      async (signedIn) => {
+        await mockAuthWithSession(signedIn ? await createAdminSession() : null);
+        const { count } = await createTestClient().map.location.regionCount();
+
+        // Signed in: every region but the retired one. Signed out: also not
+        // the region under the retired area.
+        expect(count).toBe(
+          signedIn
+            ? baselineRegionCounts.signedIn + branches.length - 1
+            : baselineRegionCounts.anonymous + branches.length - 2,
         );
       },
     );

@@ -13204,6 +13204,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get region count",
         "tags": [
           "map.location"
