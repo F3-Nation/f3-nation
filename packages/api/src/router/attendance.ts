@@ -1,9 +1,8 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
-import { and, asc, eq, inArray, ne, schema } from "@acme/db";
+import { and, asc, eq, inArray, ne, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
-import { ATTENDANCE_TYPE_IDS } from "@acme/shared/app/constants";
 import { AttendanceType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 
@@ -11,17 +10,9 @@ import {
   assertEditorOnEventOrg,
   assertSelfOrEditorOnEventOrg,
 } from "../lib/attendance-auth";
+import { getPgError, isForeignKeyViolationError } from "../lib/user";
+import { logError, logWarn } from "../logger";
 import { protectedProcedure } from "../shared";
-
-/**
- * The `attendance_types` row each `attendance.attendance_type` value stands
- * for, reported in the deprecated `attendanceTypes` response field.
- */
-const LEGACY_ATTENDANCE_TYPES = {
-  pax: { id: ATTENDANCE_TYPE_IDS.PAX, type: "PAX" },
-  q: { id: ATTENDANCE_TYPE_IDS.Q, type: "Q" },
-  co_q: { id: ATTENDANCE_TYPE_IDS.COQ, type: "Co-Q" },
-} as const satisfies Record<AttendanceType, { id: number; type: string }>;
 
 /** What each attendance type means, for the API docs. */
 const ATTENDANCE_TYPE_MEANINGS = {
@@ -34,83 +25,49 @@ const ATTENDANCE_TYPE_DESCRIPTION = AttendanceType.map(
   (type) => `\`${type}\` (${ATTENDANCE_TYPE_MEANINGS[type]})`,
 ).join(", ");
 
-/** Highest first: a legacy id list collapses to the first of these it names. */
-const ATTENDANCE_TYPE_PRECEDENCE = [
-  "q",
-  "co_q",
-  "pax",
-] as const satisfies readonly AttendanceType[];
-
-const ATTENDANCE_TYPE_BY_LEGACY_ID = new Map<number, AttendanceType>(
-  AttendanceType.map((type) => [LEGACY_ATTENDANCE_TYPES[type].id, type]),
-);
-
-const LEGACY_IDS_DESCRIPTION = AttendanceType.map(
-  (type) => `${LEGACY_ATTENDANCE_TYPES[type].id} = \`${type}\``,
-).join(", ");
-
-/** Request fields naming the type to write, by name or by legacy ids. */
-const attendanceTypeInput = {
-  attendanceType: z
-    .enum(AttendanceType)
-    .optional()
-    .describe(
-      `The capacity the user attends in: ${ATTENDANCE_TYPE_DESCRIPTION}. Wins over \`attendanceTypeIds\` when both are sent.`,
-    ),
-  attendanceTypeIds: z
-    .array(z.coerce.number())
-    .optional()
-    .describe(
-      `Deprecated: send \`attendanceType\` instead. Numeric type ids (${LEGACY_IDS_DESCRIPTION}), collapsed to one type by the precedence \`q\`, \`co_q\`, \`pax\`; an empty list means \`pax\`.`,
-    ),
-};
+const attendanceTypeSchema = z
+  .enum(AttendanceType)
+  .describe(`The capacity the user attends in: ${ATTENDANCE_TYPE_DESCRIPTION}`);
 
 /**
- * The one type a request names: `attendanceType` when sent, otherwise the
- * highest type in `attendanceTypeIds`, or undefined when neither is sent.
- * Throws BAD_REQUEST for an id that names no type.
+ * Wraps a write endpoint's input so a request that sends `attendanceTypeIds`,
+ * a list of numeric type ids the API does not accept, fails with BAD_REQUEST.
+ * Without this, the object schema would drop the unknown field: where
+ * `attendanceType` is optional the endpoint would write `pax` in place of the
+ * type the caller meant, and elsewhere the caller would get no sign the field
+ * was ignored.
  */
-function resolveAttendanceType(input: {
-  attendanceType?: AttendanceType;
-  attendanceTypeIds?: number[];
-}): AttendanceType | undefined {
-  if (input.attendanceType) return input.attendanceType;
-  if (!input.attendanceTypeIds) return undefined;
-
-  const types = input.attendanceTypeIds.map((id) => {
-    const type = ATTENDANCE_TYPE_BY_LEGACY_ID.get(id);
-    if (!type) {
-      throw new ORPCError("BAD_REQUEST", {
-        message: `Unknown attendance type id: ${id}`,
+function rejectAttendanceTypeIds<T extends z.ZodObject>(schema: T) {
+  // Typing the parameter as the schema's input keeps typed clients checked
+  // against the contract; at runtime it is whatever the request sent.
+  return z.preprocess((value: z.input<T>, ctx) => {
+    const sent: unknown = value;
+    if (
+      typeof sent === "object" &&
+      sent !== null &&
+      "attendanceTypeIds" in sent
+    ) {
+      ctx.issues.push({
+        code: "custom",
+        message:
+          "attendanceTypeIds is no longer accepted: send attendanceType instead",
+        path: ["attendanceTypeIds"],
+        input: value,
       });
     }
-    return type;
-  });
-  return (
-    ATTENDANCE_TYPE_PRECEDENCE.find((type) => types.includes(type)) ?? "pax"
-  );
+    return value;
+  }, schema);
 }
 
 type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
 
 /**
- * Sets a record's type in `attendance.attendance_type` and leaves exactly one
- * matching `attendance_x_attendance_types` row, so the sync trigger, which
- * derives the column from the link rows, agrees with it (ADR 0007).
+ * Sets a record's type in `attendance.attendance_type`, writing only when it
+ * changes, so an unchanged type keeps its row and `updated` timestamp.
  *
- * Call it inside a transaction. It first locks the attendance row FOR
- * UPDATE, the one mode that conflicts with the FOR KEY SHARE lock a link-row
- * write takes on its parent, so concurrent type writes to one record run one
- * after another instead of interleaving their link inserts, deletes and
- * column update. Returns false, writing nothing, when the record no longer
- * exists.
- *
- * The new link row goes in before the others are deleted: deleting first
- * would leave no link rows, and the trigger would set the record to `pax`
- * and back again, writing extra audit-history entries. While the trigger
- * exists, it has set the column from the link rows by the time the delete
- * finishes, so the final UPDATE writes only when the link rows already
- * matched and the column was out of step with them.
+ * Call it inside a transaction. It locks the attendance row FOR UPDATE, so
+ * the record can't be deleted before the transaction ends. Returns false,
+ * writing nothing, when the record no longer exists.
  */
 async function writeAttendanceType(
   db: AttendanceWriter,
@@ -123,22 +80,6 @@ async function writeAttendanceType(
     .where(eq(schema.attendance.id, attendanceId))
     .for("update");
   if (!locked) return false;
-
-  const linkTypeId = LEGACY_ATTENDANCE_TYPES[attendanceType].id;
-
-  await db
-    .insert(schema.attendanceXAttendanceTypes)
-    .values({ attendanceId, attendanceTypeId: linkTypeId })
-    .onConflictDoNothing();
-
-  await db
-    .delete(schema.attendanceXAttendanceTypes)
-    .where(
-      and(
-        eq(schema.attendanceXAttendanceTypes.attendanceId, attendanceId),
-        ne(schema.attendanceXAttendanceTypes.attendanceTypeId, linkTypeId),
-      ),
-    );
 
   await db
     .update(schema.attendance)
@@ -202,11 +143,6 @@ async function upsertAttendance(
     });
   }
 
-  await db.insert(schema.attendanceXAttendanceTypes).values({
-    attendanceId: created.id,
-    attendanceTypeId: LEGACY_ATTENDANCE_TYPES[attendanceType].id,
-  });
-
   return created.id;
 }
 
@@ -242,10 +178,235 @@ async function assertNoOtherQ(
 
   if (existingQ.some((q) => q.userId === userId)) return;
   if (existingQ.length > 0) {
+    throw qTakenError();
+  }
+}
+
+const qTakenError = (message = "Event already has a Q assigned") =>
+  new ORPCError("CONFLICT", { message });
+
+// The unique index allowing one planned Q per event instance.
+const PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key";
+
+/**
+ * Postgres SQLSTATEs after which createPlanned runs its transaction again:
+ * deadlock_detected, and lock_not_available (its own lock_timeout expired).
+ */
+const RETRIED_SQLSTATES = new Set(["40P01", "55P03"]);
+
+/**
+ * How long createPlanned waits for a row lock. A wait longer than this fails
+ * the attempt and is retried once, so a sign-up does not sit on a row another
+ * transaction is holding. Two timeouts fail the request.
+ */
+const PLANNED_ATTENDANCE_LOCK_TIMEOUT = "500ms";
+
+/**
+ * Bounds the retries, so a record that keeps deadlocking or disappearing
+ * fails the request rather than looping.
+ */
+const PLANNED_ATTENDANCE_ATTEMPTS = 2;
+
+/**
+ * Creates or updates a user's planned attendance and sets `attendance_type`.
+ *
+ * A double tap can send the same sign-up twice at once. The insert tolerates
+ * a row another request has just written, then this transaction locks that
+ * row FOR NO KEY UPDATE and sets the type on the locked row. The second
+ * request waits there until the first commits, so the two never both insert.
+ * A lock wait past the timeout fails the attempt and is retried once, as is
+ * a deadlock. A row deleted between the insert and the lock is retried once
+ * too.
+ */
+async function upsertPlannedAttendance(
+  db: AppDb,
+  input: {
+    eventInstanceId: number;
+    userId: number;
+    attendanceType: AttendanceType;
+  },
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    const isLastAttempt = attempt >= PLANNED_ATTENDANCE_ATTEMPTS;
+    let attendanceId: number | null;
+    try {
+      attendanceId = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql.raw(
+            `SET LOCAL lock_timeout = '${PLANNED_ATTENDANCE_LOCK_TIMEOUT}'`,
+          ),
+        );
+
+        // No conflict target: both the per-user key and the one-planned-Q
+        // index skip the insert. A target on only the per-user key lets a
+        // second first-time Q for the same person hit the Q index and look
+        // like someone else took the spot.
+        await tx
+          .insert(schema.attendance)
+          .values({
+            eventInstanceId: input.eventInstanceId,
+            userId: input.userId,
+            isPlanned: true,
+            attendanceType: input.attendanceType,
+          })
+          .onConflictDoNothing();
+
+        const [attendance] = await tx
+          .select({ id: schema.attendance.id })
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+              eq(schema.attendance.userId, input.userId),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          )
+          .for("no key update");
+
+        if (!attendance) {
+          if (input.attendanceType === "q") {
+            const otherQ = await tx
+              .select({ userId: schema.attendance.userId })
+              .from(schema.attendance)
+              .where(
+                and(
+                  eq(schema.attendance.eventInstanceId, input.eventInstanceId),
+                  eq(schema.attendance.isPlanned, true),
+                  eq(schema.attendance.attendanceType, "q"),
+                ),
+              );
+            if (otherQ.some((row) => row.userId !== input.userId)) {
+              throw qTakenError();
+            }
+          }
+          return null;
+        }
+
+        const wrote = await writeAttendanceType(
+          tx,
+          attendance.id,
+          input.attendanceType,
+        );
+        if (!wrote) return null;
+        return attendance.id;
+      });
+    } catch (error) {
+      if (
+        !isLastAttempt &&
+        RETRIED_SQLSTATES.has(getPgError(error)?.code ?? "")
+      ) {
+        logWarn("api.attendance.create_planned_retry", {
+          eventInstanceId: input.eventInstanceId,
+          userId: input.userId,
+          attempt,
+          code: getPgError(error)?.code,
+        });
+        continue;
+      }
+      if (error instanceof ORPCError) throw error;
+      const pgError = getPgError(error);
+      if (
+        pgError?.code === "23505" &&
+        pgError.constraint_name === PLANNED_Q_INDEX
+      ) {
+        throw qTakenError();
+      }
+      if (isForeignKeyViolationError(error)) {
+        logWarn("api.attendance.create_planned_missing_reference", {
+          eventInstanceId: input.eventInstanceId,
+          userId: input.userId,
+          constraint: pgError?.constraint_name,
+        });
+        throw new ORPCError("CONFLICT", {
+          message: "The user or event instance does not exist",
+        });
+      }
+      logError("api.attendance.create_planned_failed", {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attempt,
+        code: pgError?.code,
+        constraint: pgError?.constraint_name,
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "Failed to create attendance record",
+      });
+    }
+
+    if (attendanceId !== null) return attendanceId;
+    if (isLastAttempt) {
+      logError("api.attendance.create_planned_record_vanished", {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attempt,
+      });
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "The attendance record was deleted while it was being saved",
+      });
+    }
+  }
+}
+
+/**
+ * Error handler for a write that may give someone planned Q, for its
+ * `.catch()`. `assertNoOtherQ` can't see a Q another request has not
+ * committed yet, so two requests can both pass it; the index then refuses
+ * the later write, which this reports as the same CONFLICT the pre-check
+ * gives. Any other database failure is logged and reported as
+ * INTERNAL_SERVER_ERROR. `conflictMessage` replaces the CONFLICT's message.
+ */
+const refuseSecondPlannedQ =
+  (eventInstanceId: number, conflictMessage?: string) =>
+  (error: unknown): never => {
+    if (error instanceof ORPCError) throw error;
+    const pgError = getPgError(error);
+    if (
+      pgError?.code === "23505" &&
+      pgError.constraint_name === PLANNED_Q_INDEX
+    ) {
+      throw qTakenError(conflictMessage);
+    }
+    logError("api.attendance.write_failed", { eventInstanceId }, error);
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "Failed to save attendance",
+    });
+  };
+
+// The event row serializes roster writers; lock it before attendance to match cascading deletion.
+async function lockPlannedRoster(
+  db: Pick<AppDb, "select">,
+  eventInstanceId: number,
+  authorizedOrgId: number,
+): Promise<void> {
+  // NO KEY UPDATE leaves foreign-key checks free to take KEY SHARE.
+  const [event] = await db
+    .select({ orgId: schema.eventInstances.orgId })
+    .from(schema.eventInstances)
+    .where(eq(schema.eventInstances.id, eventInstanceId))
+    .for("no key update");
+  if (event?.orgId !== authorizedOrgId) {
     throw new ORPCError("CONFLICT", {
-      message: "Event already has a Q assigned",
+      message:
+        "Event ownership changed while saving attendance; reopen the form and try again",
     });
   }
+}
+
+async function finishRosterEdit(
+  db: Pick<AppDb, "update">,
+  eventInstanceId: number,
+  authorizedOrgId: number,
+): Promise<void> {
+  await db
+    .update(schema.eventInstances)
+    .set({ updated: new Date().toISOString() })
+    .where(
+      and(
+        eq(schema.eventInstances.id, eventInstanceId),
+        eq(schema.eventInstances.orgId, authorizedOrgId),
+      ),
+    );
 }
 
 /**
@@ -256,7 +417,7 @@ async function assertNoOtherQ(
 export const attendanceRouter = {
   /**
    * Get all attendance records for an event instance.
-   * Includes user info (f3Name) and attendance types.
+   * Includes user info (f3Name) and each record's attendance type.
    */
   getForEventInstance: protectedProcedure
     .input(
@@ -302,27 +463,7 @@ export const attendanceRouter = {
                 })
                 .nullable()
                 .describe("The attending user"),
-              attendanceType: z
-                .enum(AttendanceType)
-                .describe(
-                  `The capacity the user attends in: ${ATTENDANCE_TYPE_DESCRIPTION}`,
-                ),
-              attendanceTypes: z
-                .array(
-                  z.object({
-                    id: z.number().describe("Attendance type ID"),
-                    type: z
-                      .enum(
-                        Object.values(LEGACY_ATTENDANCE_TYPES).map(
-                          (t) => t.type,
-                        ),
-                      )
-                      .describe("Attendance type name"),
-                  }),
-                )
-                .describe(
-                  "Deprecated: one entry naming `attendanceType` by its numeric type ID. Read `attendanceType` instead.",
-                ),
+              attendanceType: attendanceTypeSchema,
             }),
           )
           .describe("Attendance records for the event instance"),
@@ -353,18 +494,7 @@ export const attendanceRouter = {
           ),
         );
 
-      return {
-        attendance: attendanceRecords.map((record) => ({
-          ...record,
-          attendanceTypes: [LEGACY_ATTENDANCE_TYPES[record.attendanceType]],
-          user: record.user
-            ? {
-                id: record.user.id,
-                f3Name: record.user.f3Name,
-              }
-            : record.user,
-        })),
-      };
+      return { attendance: attendanceRecords };
     }),
 
   /**
@@ -374,11 +504,13 @@ export const attendanceRouter = {
   createPlanned: protectedProcedure
     .meta({ actsForUser: true })
     .input(
-      z.object({
-        eventInstanceId: z.coerce.number(),
-        userId: z.coerce.number(),
-        ...attendanceTypeInput,
-      }),
+      rejectAttendanceTypeIds(
+        z.object({
+          eventInstanceId: z.coerce.number(),
+          userId: z.coerce.number(),
+          attendanceType: attendanceTypeSchema.optional(),
+        }),
+      ),
     )
     .route({
       method: "POST",
@@ -404,7 +536,7 @@ export const attendanceRouter = {
         message: "You are not authorized to create planned attendance",
       });
 
-      const attendanceType = resolveAttendanceType(input) ?? "pax";
+      const attendanceType = input.attendanceType ?? "pax";
 
       if (attendanceType === "q") {
         await assertNoOtherQ(ctx.db, {
@@ -414,14 +546,11 @@ export const attendanceRouter = {
         });
       }
 
-      const attendanceId = await ctx.db.transaction((tx) =>
-        upsertAttendance(tx, {
-          eventInstanceId: input.eventInstanceId,
-          userId: input.userId,
-          isPlanned: true,
-          attendanceType,
-        }),
-      );
+      const attendanceId = await upsertPlannedAttendance(ctx.db, {
+        eventInstanceId: input.eventInstanceId,
+        userId: input.userId,
+        attendanceType,
+      });
 
       return { success: true, attendanceId };
     }),
@@ -432,11 +561,13 @@ export const attendanceRouter = {
    */
   createActual: protectedProcedure
     .input(
-      z.object({
-        eventInstanceId: z.coerce.number(),
-        userId: z.coerce.number(),
-        ...attendanceTypeInput,
-      }),
+      rejectAttendanceTypeIds(
+        z.object({
+          eventInstanceId: z.coerce.number(),
+          userId: z.coerce.number(),
+          attendanceType: attendanceTypeSchema.optional(),
+        }),
+      ),
     )
     .route({
       method: "POST",
@@ -461,7 +592,7 @@ export const attendanceRouter = {
         message: "You are not authorized to create actual attendance",
       });
 
-      const attendanceType = resolveAttendanceType(input) ?? "pax";
+      const attendanceType = input.attendanceType ?? "pax";
 
       const attendanceId = await ctx.db.transaction((tx) =>
         upsertAttendance(tx, {
@@ -527,8 +658,6 @@ export const attendanceRouter = {
 
       const attendanceIds = actualAttendance.map((a) => a.id);
 
-      // Their attendance_x_attendance_types rows go with them by ON DELETE
-      // CASCADE.
       const deleted = await ctx.db
         .delete(schema.attendance)
         .where(inArray(schema.attendance.id, attendanceIds))
@@ -584,23 +713,24 @@ export const attendanceRouter = {
     }),
 
   /**
-   * Update attendance types for an existing attendance record
+   * Set the type of an existing attendance record
    * Used for changing Q/Co-Q status without removing HC
    */
   updateAttendanceTypes: protectedProcedure
     .input(
-      z.object({
-        attendanceId: z.coerce.number(),
-        ...attendanceTypeInput,
-      }),
+      rejectAttendanceTypeIds(
+        z.object({
+          attendanceId: z.coerce.number(),
+          attendanceType: attendanceTypeSchema,
+        }),
+      ),
     )
     .route({
       method: "PATCH",
       path: "/{attendanceId}/types",
       tags: ["attendance"],
       summary: "Update attendance type",
-      description:
-        "Set the type of an existing attendance record. Send `attendanceType` or `attendanceTypeIds`; a request with neither is rejected.",
+      description: "Set the type of an existing attendance record.",
     })
     .output(
       z.object({
@@ -631,12 +761,7 @@ export const attendanceRouter = {
         message: "You are not authorized to update attendance types",
       });
 
-      const attendanceType = resolveAttendanceType(input);
-      if (!attendanceType) {
-        throw new ORPCError("BAD_REQUEST", {
-          message: "Send attendanceType or attendanceTypeIds",
-        });
-      }
+      const { attendanceType } = input;
 
       if (attendanceType === "q") {
         await assertNoOtherQ(ctx.db, {
@@ -646,9 +771,11 @@ export const attendanceRouter = {
         });
       }
 
-      const written = await ctx.db.transaction((tx) =>
-        writeAttendanceType(tx, attendance.id, attendanceType),
-      );
+      const written = await ctx.db
+        .transaction((tx) =>
+          writeAttendanceType(tx, attendance.id, attendanceType),
+        )
+        .catch(refuseSecondPlannedQ(attendance.eventInstanceId));
       if (!written) {
         throw new ORPCError("NOT_FOUND", {
           message: "Attendance record not found",
@@ -698,14 +825,16 @@ export const attendanceRouter = {
         isPlanned: true,
       });
 
-      const attendanceId = await ctx.db.transaction((tx) =>
-        upsertAttendance(tx, {
-          eventInstanceId: input.eventInstanceId,
-          userId: input.userId,
-          isPlanned: true,
-          attendanceType: "q",
-        }),
-      );
+      const attendanceId = await ctx.db
+        .transaction((tx) =>
+          upsertAttendance(tx, {
+            eventInstanceId: input.eventInstanceId,
+            userId: input.userId,
+            isPlanned: true,
+            attendanceType: "q",
+          }),
+        )
+        .catch(refuseSecondPlannedQ(input.eventInstanceId));
 
       return { success: true, attendanceId };
     }),
@@ -774,6 +903,130 @@ export const attendanceRouter = {
       return { success: true };
     }),
 
+  adjustCoQs: protectedProcedure
+    .input(
+      z
+        .object({
+          eventInstanceId: z.coerce.number().int().min(1).max(2147483647),
+          addUserIds: z
+            .array(z.coerce.number().int().min(1).max(2147483647))
+            .max(100),
+          removeUserIds: z
+            .array(z.coerce.number().int().min(1).max(2147483647))
+            .max(100),
+        })
+        .refine(
+          (input) =>
+            !input.addUserIds.some((id) => input.removeUserIds.includes(id)),
+          {
+            error: "A user cannot be both added and removed",
+          },
+        ),
+    )
+    .route({
+      method: "PATCH",
+      path: "/co-qs",
+      tags: ["attendance"],
+      summary: "Adjust planned Co-Qs",
+      description:
+        "Apply explicit planned Co-Q additions and removals without replacing the Q or unrelated attendance",
+    })
+    .output(
+      z.object({
+        success: z.boolean().describe("Always true; a failure throws an error"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const { orgId: authorizedOrgId } = await assertEditorOnEventOrg({
+        ctx,
+        eventInstanceId: input.eventInstanceId,
+      });
+      return ctx.db
+        .transaction(async (tx) => {
+          await lockPlannedRoster(tx, input.eventInstanceId, authorizedOrgId);
+          const additions = [...new Set(input.addUserIds)].sort(
+            (a, b) => a - b,
+          );
+          if (additions.length) {
+            const users = await tx
+              .select({ id: schema.users.id })
+              .from(schema.users)
+              .where(
+                and(
+                  inArray(schema.users.id, additions),
+                  eq(schema.users.status, "active"),
+                ),
+              )
+              .orderBy(asc(schema.users.id))
+              .for("share");
+            if (users.length !== additions.length) {
+              throw new ORPCError("NOT_FOUND", {
+                message: "An added user is missing or inactive",
+              });
+            }
+          }
+          const removed = new Set(input.removeUserIds);
+          const affected = [...new Set([...additions, ...removed])].sort(
+            (a, b) => a - b,
+          );
+          for (const userId of affected) {
+            if (removed.has(userId)) {
+              await tx
+                .update(schema.attendance)
+                .set({ attendanceType: "pax" })
+                .where(
+                  and(
+                    eq(
+                      schema.attendance.eventInstanceId,
+                      input.eventInstanceId,
+                    ),
+                    eq(schema.attendance.userId, userId),
+                    eq(schema.attendance.isPlanned, true),
+                    eq(schema.attendance.attendanceType, "co_q"),
+                  ),
+                );
+            } else {
+              // Check the current role in the write; a concurrent Q must never be demoted.
+              await tx
+                .insert(schema.attendance)
+                .values({
+                  eventInstanceId: input.eventInstanceId,
+                  userId,
+                  isPlanned: true,
+                  attendanceType: "co_q",
+                })
+                .onConflictDoUpdate({
+                  target: [
+                    schema.attendance.userId,
+                    schema.attendance.isPlanned,
+                    schema.attendance.eventInstanceId,
+                  ],
+                  set: { attendanceType: "co_q" },
+                  setWhere: ne(schema.attendance.attendanceType, "q"),
+                });
+            }
+          }
+          await finishRosterEdit(tx, input.eventInstanceId, authorizedOrgId);
+          return { success: true };
+        })
+        .catch((error: unknown) => {
+          if (error instanceof ORPCError) throw error;
+          if (isForeignKeyViolationError(error)) {
+            throw new ORPCError("CONFLICT", {
+              message: "Attendance references a missing event or user",
+            });
+          }
+          logError(
+            "api.attendance.coqs_adjust_failed",
+            { eventInstanceId: input.eventInstanceId },
+            error,
+          );
+          throw new ORPCError("INTERNAL_SERVER_ERROR", {
+            message: "Failed to adjust Co-Qs",
+          });
+        });
+    }),
+
   /**
    * Assign Q and Co-Qs for an event instance
    * Replaces existing Q/Co-Q assignments with the provided users.
@@ -803,16 +1056,15 @@ export const attendanceRouter = {
     .handler(async ({ context: ctx, input }) => {
       const { eventInstanceId, qUserId, coQUserIds } = input;
 
-      await assertEditorOnEventOrg({
+      const { orgId: authorizedOrgId } = await assertEditorOnEventOrg({
         ctx,
         eventInstanceId,
         message: "You are not authorized to assign Q and Co-Qs",
       });
 
-      return ctx.db.transaction(async (tx) => {
-        // Lock every existing planned record for this event up front, in id
-        // order, so a concurrent call for the same event waits here instead
-        // of locking the same rows in another order and deadlocking
+      const assigned = ctx.db.transaction(async (tx) => {
+        await lockPlannedRoster(tx, eventInstanceId, authorizedOrgId);
+        // Keep the replacement roster stable until all assignments are written.
         const existingAttendance = await tx
           .select({
             id: schema.attendance.id,
@@ -865,13 +1117,18 @@ export const attendanceRouter = {
           });
         }
 
-        // Update event instance timestamp to trigger calendar refresh
-        await tx
-          .update(schema.eventInstances)
-          .set({ updated: new Date().toISOString() })
-          .where(eq(schema.eventInstances.id, eventInstanceId));
+        await finishRosterEdit(tx, eventInstanceId, authorizedOrgId);
 
         return { success: true };
       });
+
+      // The editor's assignment replaces the Q, so a retry, which sees the
+      // new Q and demotes it, succeeds.
+      return assigned.catch(
+        refuseSecondPlannedQ(
+          eventInstanceId,
+          "Someone else took Q while you were assigning it; try again",
+        ),
+      );
     }),
 };

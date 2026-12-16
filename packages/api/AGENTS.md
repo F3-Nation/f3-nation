@@ -5,9 +5,12 @@
 `pnpm --filter @acme/api test`, `pnpm -C packages/api test`, and `turbo run
 test` — all of which load `.env` via `with-env` — so no external reset step is
 needed. A bare `vitest` invocation or most editor test runners bypass
-`with-env`; without `TEST_DATABASE_URL` set, the reset silently no-ops instead
-of running. `apps/api`'s characterization suite is unaffected; it still resets
-through Turbo's `reset-test-db` task.
+`with-env`; without `TEST_DATABASE_URL` set, the suite stops with
+`DATABASE_URL is not defined`. `apps/api`'s characterization suite resets and
+seeds its own database from `apps/api/characterization/global-setup.ts` with its
+default `hono` target; a `live` run skips the reset (see
+[`docs/testing.md`](../../docs/testing.md) for resetting a database the live
+server shares).
 
 Session resolution (`src/shared.ts`) follows
 [`apps/auth/AGENTS.md` § Security rules](../../apps/auth/AGENTS.md#security-rules).
@@ -75,6 +78,12 @@ a permission, on _some_ org. More in
     on the event or series, whatever filters the caller sends.
   - Select an explicit column allowlist (no emails, phones, `meta` or tokens).
   - Bound the page size.
+  - The one exception to the first rule is `lastReviewed.all`, the list of
+    rows due for annual review. It lists active private events, active
+    locations with no active public event in an active branch, and active
+    rows under an inactive org, flagged by `isPrivate` and
+    `inInactiveBranch`, and returns only names, ids, the owning org and
+    review dates.
 - Put a joined table's active/private predicate in the `LEFT JOIN`, not in
   `WHERE`, which drops the base row.
 - An API key acts only through its own role grants, never as its owner: its

@@ -54,7 +54,6 @@ config:
 erDiagram
     USERS ||--|{ ATTENDANCE : have
     ATTENDANCE }|--|| EVENT_INSTANCES: at
-    ATTENDANCE }|..|{ ATTENDANCE_TYPES : "are of type(s)"
     EVENT_INSTANCES }|..|| EVENTS : "part of series"
     EVENT_INSTANCES }|..|{ EVENT_TYPES : "with type(s)"
     EVENTS }|..|{ EVENT_TYPES : "with type(s)"

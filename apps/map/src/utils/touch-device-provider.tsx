@@ -8,6 +8,7 @@ import { BreakPoints } from "@acme/shared/app/constants";
 import { ZustandStore } from "@acme/shared/common/classes";
 
 import { appStore } from "./store/app";
+import { setPanelLayout } from "./store/selected-item";
 
 interface TouchDeviceContextType {
   isTouchDevice: boolean;
@@ -38,9 +39,7 @@ export function TouchDeviceProvider({ children }: { children: ReactNode }) {
   const [width] = useWindowSize();
 
   useEffect(() => {
-    appStore.setState({
-      isMobileDeviceWidth: width < Number(BreakPoints.LG),
-    });
+    setPanelLayout(width < Number(BreakPoints.PANEL));
   }, [width]);
 
   useEffect(() => {

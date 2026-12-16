@@ -138,14 +138,15 @@ accurate while regions retain control over their own data.
   anonymous UNAUTHORIZED.
 - **AC-19** — GIVEN an applied `edit_event`, `move_event_to_different_ao`,
   `move_event_to_new_ao`, `move_event_to_new_location`,
-  `move_ao_to_new_location` or `move_ao_to_different_location` request on an
-  active series THEN its dates from today on follow the change: a changed day
+  `move_ao_to_new_location`, `move_ao_to_different_location` or
+  `move_ao_to_different_region` request on an active series (a region move
+  points the series at its location's copy in the new region) THEN its dates from today on follow the change: a changed day
   of week, recurrence or start/end date regenerates those dates, as in
   `event.crupdate`. Any other change rewrites only the fields the request
-  changed, so a date that drifted in another field keeps that value (unlike an
-  in-place `event.crupdate` edit, which rewrites every detail field). A date
-  marked with a series exception keeps its own location, time, name or
-  description where it differs from the series' previous value, and always
+  changed, so a date that drifted in another field keeps that value, as in
+  `event.crupdate`. A date marked with a series exception keeps its own
+  location, time, name or description where it differs from the series'
+  previous value, and always
   follows a changed AO, privacy, highlight or meta, by the same rule as
   `event.crupdate`. A closed date keeps its event types and tags. An
   `edit_event` that gives a one-off a day of week gives it dates from today or

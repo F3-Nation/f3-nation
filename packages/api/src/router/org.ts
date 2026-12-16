@@ -36,7 +36,10 @@ import { getEditableOrgIdsForUser } from "../get-editable-org-ids";
 import { getSessionRoles } from "../get-session-roles";
 import { getSortingColumns } from "../get-sorting-columns";
 import { logError } from "../logger";
-import { moveAOLocsToNewRegion } from "../lib/move-ao-locs-to-new-region";
+import {
+  assertDefaultLocationIsActive,
+  moveAOLocsToNewRegion,
+} from "../lib/move-ao-locs-to-new-region";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import { notifyMapDataChange } from "../lib/webhook-events";
 import { orgAndAncestorsAreActive } from "../org-activity";
@@ -147,16 +150,13 @@ async function resolveEditableOrgIds(params: {
   return { editableOrgIds: [], isNationAdmin };
 }
 
-// publicReadProcedure lets an anonymous caller reach `all`/`byId`.
-// email/phone/meta/lastAnnualReview are org-entered contact/admin details
-// that the public map never surfaces — masked out below for a caller with
-// no session, without changing what an authenticated caller (e.g. the
-// admin UI) sees.
+// publicReadProcedure lets signed-out callers reach `all` and `byId`, so both
+// hide private org details from them. Review freshness is public, so
+// lastAnnualReview isn't masked.
 const SENSITIVE_ORG_FIELD_MASK = {
   email: null,
   phone: null,
   meta: null,
-  lastAnnualReview: null,
 } as const;
 
 /**
@@ -407,9 +407,6 @@ export const orgRouter = {
         ? await withPagination(query.$dynamic(), sortedColumns, offset, limit)
         : await query.orderBy(...sortedColumns).limit(limit);
 
-      // publicReadProcedure lets an anonymous caller reach `all` --
-      // the `select` above pulls email/phone/meta/lastAnnualReview for
-      // every row, same as `byId` does, so mask them the same way here.
       const isAnonymousAll = !ctx.session?.user;
       const orgs = isAnonymousAll
         ? orgs_untyped.map((o) =>
@@ -1066,14 +1063,55 @@ export const orgRouter = {
           destinationParentOrgId !== null &&
           lockedOrg.parentId !== null
         ) {
-          await moveAOLocsToNewRegion(
+          const { copiedLocationIds } = await moveAOLocsToNewRegion(
             { ...ctx, db: tx as unknown as AppDb },
             {
               oldRegionId: lockedOrg.parentId,
               newRegionId: destinationParentOrgId,
               aoId: lockedOrg.id,
+              alsoLockLocationIds:
+                input.defaultLocationId != null
+                  ? [input.defaultLocationId]
+                  : [],
+              // A different or cleared default is written by the upsert
+              // below; only an omitted or echoed one follows the AO.
+              keepDefaultLocation:
+                input.defaultLocationId === undefined ||
+                input.defaultLocationId === lockedOrg.defaultLocationId,
             },
           );
+          // The move already pointed the AO's default location at its copy.
+          // The Admin edit form sends the old default back with the new
+          // parent, so swap it for the copy rather than undo the move.
+          const copiedDefaultLocationId =
+            input.defaultLocationId != null
+              ? copiedLocationIds.get(input.defaultLocationId)
+              : undefined;
+          if (copiedDefaultLocationId !== undefined) {
+            orgToCrupdate.defaultLocationId = copiedDefaultLocationId;
+            orgUpdateSet = {
+              ...orgUpdateSet,
+              defaultLocationId: copiedDefaultLocationId,
+            };
+          }
+        }
+
+        // An echoed current default is the same choice after it is remapped
+        // to its copy, including when that copy stays inactive. A different
+        // id is a new selection and still has to be an active venue.
+        const echoedStoredDefault =
+          input.defaultLocationId != null &&
+          input.defaultLocationId === lockedOrg.defaultLocationId;
+        const nextDefaultLocationId = orgToCrupdate.defaultLocationId;
+        if (
+          typeof nextDefaultLocationId === "number" &&
+          nextDefaultLocationId !== lockedOrg.defaultLocationId &&
+          !echoedStoredDefault
+        ) {
+          await assertDefaultLocationIsActive({
+            ctx: { ...ctx, db: tx as unknown as AppDb },
+            locationId: nextDefaultLocationId,
+          });
         }
 
         const [updatedOrg] = await tx

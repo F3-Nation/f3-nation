@@ -4,6 +4,16 @@
 - **Author(s):** @dnishiyama, with the removal direction agreed by
   @taterhead247 on 2026-08-25
 
+> **Implemented 2026-11-29:** `api` and `map` moved to the Cloud SQL
+> connector on 2026-10-16. The `pgbouncer` firewall rule was disabled on
+> 2026-10-17 and the VM stopped on 2026-10-23. On 2026-11-29 the VM and its
+> disk, the firewall rule, the static IP `34.172.230.30`, the PgBouncer version
+> of each service's `DATABASE_URL` secret and the final disk snapshot were
+> deleted, so the rollback path described below no longer exists. The last
+> step of the Decision, restoring SSL and the default for `prepare`, was not
+> done: both settings are unchanged, and changing either is a separate, tested
+> change.
+
 ## Context
 
 `api` and `map` reach the production Postgres (`f3data`) through PgBouncer, a

@@ -106,7 +106,7 @@ async function linksInto(sql: Sql, ref: string): Promise<FkEdge[]> {
  * locations only private events use, their blasts and the free-text meta
  * of users, attendance and awards, then empty the history the audit
  * triggers just wrote. attendance goes with its instances (its FK into
- * event_instances is one of the link rows), and its type rows with it.
+ * event_instances is one of the link rows).
  */
 export async function trimSnapshot(sql: Sql): Promise<TrimResult> {
   const links = await linksInto(sql, "public.event_instances");

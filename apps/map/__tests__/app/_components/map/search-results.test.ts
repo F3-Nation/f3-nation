@@ -28,6 +28,45 @@ const locationMarker: SparseF3Marker = {
 };
 
 describe("buildF3LocationSearchResults", () => {
+  it("returns no results while location data is unavailable", () => {
+    expect(
+      buildF3LocationSearchResults({ locationMarkers: undefined, text: "The" }),
+    ).toEqual([]);
+  });
+
+  it.each([null, ""])(
+    "uses the default logo when a workout has no AO name: %s",
+    (aoName) => {
+      const results = buildF3LocationSearchResults({
+        locationMarkers: [
+          {
+            ...locationMarker,
+            logo: "tower.png",
+            events: [{ ...locationMarker.events[0]!, aoName }],
+          },
+        ],
+        text: "Bootcamp",
+      });
+
+      expect(results).toEqual([
+        {
+          key: "event-2",
+          type: "location",
+          header: "The Dark Tower Bootcamp",
+          destination: {
+            id: 2,
+            lat: 35.5,
+            lng: -80.5,
+            logo: "",
+            item: { eventId: 2, locationId: 2 },
+            placeId: null,
+            regionName: null,
+          },
+        },
+      ]);
+    },
+  );
+
   it("gives a location and an event with the same id unique keys", () => {
     const results = buildF3LocationSearchResults({
       locationMarkers: [locationMarker],

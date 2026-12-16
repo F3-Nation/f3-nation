@@ -69,6 +69,18 @@ def test_slack_user_workspace_identity_constraint_matches_postgres() -> None:
     assert model_constraints.get(name) == columns
 
 
+def test_planned_q_index_matches_postgres() -> None:
+    index = _latest_snapshot()["tables"]["public.attendance"]["indexes"].get(models.PLANNED_Q_INDEX)
+    assert index is not None
+    assert index["isUnique"] is True
+    assert [column["expression"] for column in index["columns"]] == ["event_instance_id"]
+    model_index = next(i for i in models.Attendance.__table__.indexes if i.name == models.PLANNED_Q_INDEX)
+    assert model_index.unique
+    assert [column.name for column in model_index.columns] == ["event_instance_id"]
+    model_where = str(model_index.dialect_options["postgresql"]["where"])
+    assert " ".join(model_where.split()) == " ".join(index["where"].split())
+
+
 def postgres_enums() -> Dict[str, List[str]]:
     """Map every Postgres enum name to its values, in declaration order."""
     return {definition["name"]: list(definition["values"]) for definition in _latest_snapshot()["enums"].values()}

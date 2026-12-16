@@ -1,7 +1,8 @@
 name: Codeowners PR report
 
 # Posts the Codeowners PR Report to the #monorepo Slack channel each weekday
-# morning: the open PRs a codeowner can act on today, grouped by the next step,
+# morning: the open PRs a codeowner can act on today, and those waiting on an
+# author nobody else will remind, grouped by the next step,
 # each with a light for how long it has waited. Stages come from
 # scripts/pr-triage.sh; whose turn a PR is, and the light's thresholds, come
 # from .github/scripts/pr-author-nudge.cjs, so a PR the nudge will remind its

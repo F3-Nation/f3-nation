@@ -21,6 +21,7 @@ import {
   confirm,
   fetchToFile,
   mkTmp,
+  readLines,
   readText,
   rmTmp,
   runProc,
@@ -61,8 +62,11 @@ async function main() {
     fetchToFile,
     copyFile,
     readText,
+    readLines,
     tar: (args) => runProc("tar", args),
     docker: (args, stdinFile) => runProc("docker", args, stdinFile),
+    dockerToFile: (args, stdinFile, outFile) =>
+      runProc("docker", args, stdinFile, outFile),
     confirm,
     db: createLoadDb(
       db,

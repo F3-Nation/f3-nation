@@ -3,6 +3,21 @@
 The person running a release plan copies each command, runs it, and reads one
 word back. These rules make that work.
 
+## How each app is deployed
+
+Before writing any step that changes or rolls back an app's Cloud Run
+service, find how that app is deployed. Read its deploy workflow at the
+release commit (`git show <release_sha>:.github/workflows/deploy-<app>.yml`):
+
+- **By its OpenTofu stacks** when the workflow passes `infra_stack`. The
+  stacks in `apps/<app>/infra/` declare the whole service (image, env vars,
+  secret mounts, scaling, accounts), and each deploy job deploys the release
+  by applying its environment's stack. A setting changed by hand is undone by
+  the next release. Follow [Apps deployed by their stacks](#apps-deployed-by-their-stacks).
+- **With gcloud** otherwise. The deploy changes the image and any setting its
+  workflow passes as a flag; every other setting lives only on the service.
+  Follow [Apps deployed with gcloud](#apps-deployed-with-gcloud).
+
 ## Blocks
 
 - Every command the person runs is in a fenced block (`bash` or `sql`),
@@ -113,14 +128,8 @@ Then run the check again; it must print `t` before the migration.
 
 Every manual change the release needs gets three blocks:
 
-1. **The change,** as a targeted command for just that setting. An env var:
-   `gcloud run services update … --update-env-vars` or `--remove-env-vars`
-   (values with commas use gcloud's `^DELIM^` syntax). A secret: a new
-   Secret Manager version read from a hidden prompt
-   (`read -rs VALUE; printf %s "$VALUE" | gcloud secrets versions add NAME --project … --data-file=-`),
-   mounted with `--update-secrets KEY=NAME:latest` the way that app's
-   `scripts/cloud-run-env.sh` mounts it; never pass a secret through
-   `--update-env-vars` or write its value in the issue. Never a helper that
+1. **The change,** as a targeted command for just that setting, written as
+   the app's section below says for a Cloud Run setting. Never a helper that
    pushes every setting from a local file.
 2. **A check** that reads the setting back and prints true or false (for a
    secret, its mount: `.valueFrom.secretKeyRef`, never the value), and also
@@ -132,6 +141,39 @@ Every manual change the release needs gets three blocks:
 When the order matters (a setting the new app needs, a domain moving
 between services), the step says when to run it and what's broken in
 between.
+
+A secret's value is never written in the issue or passed through
+`--update-env-vars`. It's added as a new Secret Manager version read from a
+hidden prompt:
+`read -rs VALUE; printf %s "$VALUE" | gcloud secrets versions add NAME --project … --data-file=-`.
+
+### Apps deployed by their stacks
+
+- **An env var, secret mount or other service setting** changes only in the
+  app's stacks, in a PR that ships in the release, so the deploy applies it
+  with the code that needs it. The plan has no command for it, only its check
+  after that environment's deploy. A setting the release needs that no stack
+  change in it carries is a missing change: say so in the plan's summary and
+  have it fixed in a stack PR before the release ships. Never write a
+  `gcloud run services update` for it.
+- **A secret's value** is added by hand, since the stack declares the secret
+  but never its value. A revision whose secret has no version can't start, so
+  a new secret takes two releases: one declares it, its value is added after
+  that release's deploy, and a later one mounts it. A plan whose release
+  declares and mounts the same secret says so in its summary: the deploy
+  will fail.
+
+### Apps deployed with gcloud
+
+- **A setting the deploy workflow passes as a flag** (`--set-env-vars`,
+  `--update-env-vars`, `--max-instances`, …) changes in that workflow, in a PR
+  that ships in the release; a change on the service is undone by the next
+  deploy.
+- **An env var:** `gcloud run services update … --update-env-vars` or
+  `--remove-env-vars` (values with commas use gcloud's `^DELIM^` syntax).
+- **A secret:** add its value, then mount it with
+  `--update-secrets KEY=NAME:latest` the way that app's
+  `scripts/cloud-run-env.sh` mounts it.
 
 ## Deploy approvals
 
@@ -186,5 +228,29 @@ page for anyone who'd rather click.
 ## Rollback
 
 The rollback command is in the template's "If something goes wrong" section
-([`plan-template.md`](plan-template.md)). Add after it which apps must not be
-rolled back once a migration has run, and why.
+([`plan-template.md`](plan-template.md)): it sends traffic back to the
+revision before this release, which works for every app. Add after it which
+apps must not be rolled back once a migration has run, and why.
+
+For each app [deployed by its stacks](#how-each-app-is-deployed) that may be
+rolled back, also say that the rollback holds until the fix ships in a new
+release. The stack still declares this release's image and sends traffic to
+the newest revision, so the daily drift run reports the moved traffic until
+the next release applies the stack. Expect that report, and don't apply the
+stack by hand in the meantime: the apply would send traffic back to this
+release.
+
+A release that stops mounting a secret moves it to the stack's
+`retained_secrets`, so the runtime account keeps reading it and the earlier
+revision still starts. When the release's diff of `apps/<app>/infra/` drops a
+secret from `env_secrets` without adding it to `retained_secrets`, say so in
+the plan's summary and have it fixed in a stack PR before the release ships:
+otherwise a rollback, or a deploy that fails partway, leaves a revision that
+can't start new instances.
+
+Removing a secret itself is a reviewed change of its own, since the secret is
+deletion-protected (see
+[`infra/README.md` § App stacks and releases](../../../infra/README.md#app-stacks-and-releases)).
+Once a secret is removed, revisions that mount it can't start new instances:
+flag a rollback to before that release as unsafe for that app, and recommend
+fixing forward.

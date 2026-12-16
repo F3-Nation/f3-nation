@@ -41,7 +41,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@acme/ui/tooltip";
-import { LocationInsertSchema } from "@acme/validators";
+import {
+  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+  LocationInsertSchema,
+} from "@acme/validators";
 
 import gte from "lodash/gte";
 import { client } from "~/orpc/client";
@@ -124,6 +127,7 @@ export default function AdminLocationsModal({
       addressState: location?.addressState ?? null,
       addressZip: location?.addressZip ?? null,
       addressCountry: location?.addressCountry ?? null,
+      lastAnnualReview: location?.lastAnnualReview ?? undefined,
       // meta: location?.meta ?? null,
     });
   }, [form, location]);
@@ -184,8 +188,22 @@ export default function AdminLocationsModal({
                     setIsSubmitting(false);
                     return;
                   }
+                  if (location?.lastAnnualReview && !data.lastAnnualReview) {
+                    form.setError("lastAnnualReview", {
+                      message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
+                    });
+                    toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
+                    setIsSubmitting(false);
+                    return;
+                  }
+                  const { lastAnnualReview, ...locationFields } = data;
                   await crupdateLocation.mutateAsync({
-                    ...data,
+                    ...locationFields,
+                    // Sent only when edited, so saving other fields never
+                    // writes back a review date someone else has since moved.
+                    ...(lastAnnualReview !== location?.lastAnnualReview && {
+                      lastAnnualReview,
+                    }),
                     orgId: data.regionId,
                     latitude: safeParseFloat(data.latitude),
                     longitude: safeParseFloat(data.longitude),
@@ -508,6 +526,30 @@ export default function AdminLocationsModal({
                               <SelectItem value="false">Inactive</SelectItem>
                             </SelectContent>
                           </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  <div className="mb-4 w-full px-2 sm:w-1/2">
+                    <FormField
+                      control={form.control}
+                      name="lastAnnualReview"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Last Annual Review</FormLabel>
+                          <FormControl>
+                            <Input
+                              placeholder="Last Annual Review"
+                              type="date"
+                              {...field}
+                              value={field.value ?? ""}
+                              onChange={(e) =>
+                                field.onChange(e.target.value || undefined)
+                              }
+                            />
+                          </FormControl>
                           <FormMessage />
                         </FormItem>
                       )}

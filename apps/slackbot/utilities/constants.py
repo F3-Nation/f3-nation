@@ -65,6 +65,14 @@ ENABLE_DEBUGGING = os.environ.get("ENABLE_DEBUGGING", "false").lower() == "true"
 ALL_USERS_ARE_ADMINS = os.environ.get("ALL_USERS_ARE_ADMINS", "false").lower() == "true"
 FILE_BUCKET_PREFIX = os.environ.get("FILE_BUCKET_PREFIX", "f3nation")
 
+# Stored values of a region's "Automated Preblast Options" setting (`automated_preblast_option`).
+AUTOMATED_PREBLAST_Q_ONLY = "q_only"
+AUTOMATED_PREBLAST_ALWAYS = "always"
+# Sends the automated preblast only for events nobody has signed up to lead (as Q or Co-Q); a preblast the Q
+# scheduled still goes out.
+AUTOMATED_PREBLAST_NO_Q_ONLY = "no_q_only"
+AUTOMATED_PREBLAST_DISABLE = "disable"
+
 CONFIG_DESTINATION_AO = {"name": "The AO Channel", "value": "ao_channel"}
 CONFIG_DESTINATION_CURRENT = {"name": "Current Channel", "value": "current_channel"}
 CONFIG_DESTINATION_SPECIFIED = {"name": "Specified Channel:", "value": "specified_channel"}
@@ -388,7 +396,6 @@ PERMISSIONS = {
 ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS = [
     int(org_id) for org_id in os.environ.get("ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", "").split(",") if org_id
 ]
-ACHIEVEMENT_AWARD_HOUR_CST = int(os.environ.get("ACHIEVEMENT_AWARD_HOUR_CST", 9))
 
 
 class AlertLevel(StrEnum):
@@ -411,3 +418,6 @@ WEEK_SCHEDULE_LABELS = {
     "next": "Next week's schedule",
     "third": "In two weeks' schedule",
 }
+
+# AO `orgs.meta` key: True when the AO turned off the monthly summary post to its channel.
+AO_SKIP_MONTHLY_SUMMARY_META_KEY = "skip_monthly_summary"

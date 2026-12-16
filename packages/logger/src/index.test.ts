@@ -9,6 +9,15 @@ afterEach(() => {
 });
 
 describe("shared audit diagnostic boundary", () => {
+  it("logs info with an empty context when none is given", () => {
+    const instance = createLogger("audit-test");
+    const output = vi
+      .spyOn(instance.logger, "info")
+      .mockImplementation(() => undefined);
+    instance.logInfo("api.ready");
+    expect(output).toHaveBeenCalledWith({}, "api.ready");
+  });
+
   it("discards non-string identifiers and invalid SQLSTATEs", () => {
     const instance = createLogger("audit-test");
     vi.spyOn(instance.logger, "error").mockImplementation(() => undefined);

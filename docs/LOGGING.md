@@ -17,6 +17,7 @@ means, why we do it, and how to use it day to day.
 - [Turning the volume up or down (`LOG_LEVEL`)](#turning-the-volume-up-or-down-log_level)
 - [What logs look like (dev vs. prod)](#what-logs-look-like-dev-vs-prod)
 - [Errors and PostHog](#errors-and-posthog)
+- [API key usage](#api-key-usage)
 - [The golden rule: never log secrets or PII](#the-golden-rule-never-log-secrets-or-pii)
 - [See also](#see-also)
 
@@ -196,6 +197,32 @@ argument. You don't call PostHog (or OTel) directly — error logging reaches
 the tracker on a best-effort basis (the reporter call is synchronous/
 fire-and-forget, and a tracker outage is logged, not thrown).
 
+## API key usage
+
+A call that authenticates with an API key writes one `api.auth.api_key_usage`
+line after the procedure finishes. The fields are `apiKeyId`, `procedure`
+(dot-joined oRPC path, such as `event.list`), `parameterNames` (the top-level
+input keys the route's input schema declares, sorted), `parameterCount` (how
+many top-level keys arrived, declared or not), and `status`. The middleware
+sees the raw body, before the route schema, so a caller can send any key, and
+a key can itself be personal data, such as an email address used as a field
+name. A key the route does not declare is counted and never named, so
+`parameterCount` above the length of `parameterNames` means the caller sent
+fields the route does not accept. Parameter values, the key itself, and
+profile fields are not in the line. The write is synchronous stdout and a
+failure there does not change the response. User sessions are not counted.
+
+Cloud Logging on `f3-api` (project `f3-api-app`) keeps the `_Default` bucket
+for 30 days. Counts for one key over the last 7 days:
+
+```bash
+gcloud logging read \
+  'resource.type="cloud_run_revision" AND resource.labels.service_name="f3-api" AND jsonPayload.event="api.auth.api_key_usage" AND jsonPayload.apiKeyId=KEY_ID' \
+  --project=f3-api-app --freshness=7d \
+  --format='value(jsonPayload.procedure,jsonPayload.status)' |
+  sort | uniq -c
+```
+
 ## The golden rule: never log secrets or PII
 
 Structured logs land in stdout, and error-level logs (`logError`/`logFatal`)
@@ -206,7 +233,12 @@ into `event` or `ctx` — **or into a thrown `Error`'s message**. `err` is
 serialized (name, message, stack) and forwarded just like `ctx`; the logger
 has no way to tell a PII-carrying error message from a safe one, so the same
 discipline applies at the point you construct or rethrow an error as applies
-to `ctx`.
+to `ctx`. The one exception is a failed database query: the `err` serializer
+redacts Drizzle's bound params (and the values Postgres echoes back) anywhere
+in the cause chain, keeping the SQL text — see
+[`packages/logger/README.md`](../packages/logger/README.md#ctx-and-err-where-the-variable-data-goes).
+Even so, when a query binds personal data, prefer logging `{ id, code }` over
+the raw error.
 
 Log **identifiers, not personal data** — `{ userId }`, not `{ email }`;
 `Object.keys(updateSet)` (which fields changed), not the values themselves. When

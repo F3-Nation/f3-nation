@@ -4,9 +4,11 @@
 
 ## 1. Summary
 
-When a Q saves a backblast, the Slack app records the weather at the workout's
-location and start time: temperature, a short description of conditions, and
-precipitation. It adds a weather line to the backblast. When the "feels like"
+For a scheduled event, the Slack app asks the F3 API for the weather at the
+workout's location and start time before it posts or saves the backblast:
+temperature, a short description of conditions, and precipitation. The API's
+capture stores the reading on its own, before the save; the backblast save
+keeps that reading. The Slack app adds a weather line to the backblast. When the "feels like"
 temperature is below freezing, it also works out the **Gloom Misery Index
 (GMI)**: the whole degrees °F that it felt below 32, plus the number of PAX. The GMI gets its own line. Both are
 stored on the event instance so they can be reported on later. Weather is looked
@@ -14,12 +16,23 @@ up once per event, so later edits reuse the stored reading.
 
 ## 2. Context & links
 
-- App affected: `apps/slackbot`
+- Apps affected: `packages/api`, `apps/slackbot`
 - Key code:
+  - [`packages/api/src/lib/weather/capture.ts`](../../packages/api/src/lib/weather/capture.ts):
+    the lookup
+  - [`packages/api/src/lib/weather/gmi.ts`](../../packages/api/src/lib/weather/gmi.ts):
+    the GMI
+  - [`packages/api/src/lib/backblast.ts`](../../packages/api/src/lib/backblast.ts):
+    `captureEventWeather` (behind `POST /v1/event-instance/id/{id}/weather`),
+    which captures and stores the reading once, and `saveBackblast`, which
+    keeps it and stores the GMI. The GMI is set at save time from the reading
+    stored then: a reading captured after a save gets its GMI at the next
+    save.
   - [`apps/slackbot/utilities/weather.py`](../../apps/slackbot/utilities/weather.py):
-    the lookup, the GMI and the backblast lines
+    the backblast lines, with a copy of the GMI formula for the line shown
   - [`apps/slackbot/features/backblast.py`](../../apps/slackbot/features/backblast.py):
-    `backblast_weather` and `handle_backblast_post`
+    `capture_backblast_weather` and `handle_backblast_post`
+  - [Saving a backblast](backblast-save.md): the save the reading is kept by
   - [`apps/slackbot/features/config.py`](../../apps/slackbot/features/config.py):
     the Backblast & Preblast Settings modal
 - Sources:
@@ -72,7 +85,8 @@ such as a blocked or rate-limited client (4xx), are logged as warnings.
 - **AC-1 — Capture on save:** GIVEN a scheduled event whose location has
   coordinates, whose start time has passed, and whose `meta` has no `weather`,
   WHEN its backblast is saved (posted, edited, or saved to send later), THEN
-  `meta.weather` holds the reading nearest the start time.
+  `meta.weather` holds the reading nearest the start time. The Slack app asks
+  the API for the reading before it posts, so the post can show it.
 - **AC-2 — NWS first:** GIVEN a US location with an NWS observation within 90
   minutes of the start time, WHEN weather is captured, THEN `source` is `nws`.
 - **AC-3 — Open-Meteo fallback:** GIVEN a location outside NWS coverage, no NWS
@@ -113,31 +127,37 @@ such as a blocked or rate-limited client (4xx), are logged as warnings.
   the backblast is saved, THEN it posts without a weather line and
   `meta.weather.status` is `unavailable`.
 - **AC-12 — Never blocks a post:** GIVEN slow or failing weather services,
-  WHEN the backblast is saved, THEN it waits at most 8 seconds for weather,
-  however the services respond, and then posts. At 8 seconds the lookup's
-  connections are closed, so it stops too. Within that time no request
-  starts and no response is read further after the budget, and NWS stops 3
-  seconds early so the Open-Meteo fallback can run, unless a stalled NWS
-  connection uses that time.
+  WHEN the backblast is saved, THEN the API gives the weather-service lookup at
+  most 8 seconds, however the services respond, and aborts its outstanding
+  requests at that deadline; no request starts, and no reply is read, after it.
+  NWS stops 3 seconds early so the Open-Meteo fallback can run, unless a
+  stalled NWS connection uses that time. The budget doesn't include the API's
+  database work. If the capture call fails or times out (the Slack app waits 12
+  seconds for it), the backblast posts without weather.
 - **AC-13 — Retry after an outage:** GIVEN the location can't be read, the
   start time isn't a valid time, or a source fails without answering and no
   other source has a reading, WHEN the backblast is saved, THEN no
   `meta.weather` is stored and a later save tries again.
 - **AC-14 — Reserved keys:** GIVEN a region custom field named `weather` or
   `gloom_misery_index`, WHEN the backblast is saved, THEN its value does not
-  replace or create those `meta` keys, and WHEN the edit form opens, THEN the
+  replace or create those `meta` keys (the API sets them), and WHEN the edit form opens, THEN the
   field is empty rather than showing the stored value.
 
 ## 5. Roles & authorization (RBAC)
 
-The Slack app has no oRPC procedure tiers. Weather follows whoever may already
-save the backblast or the region's settings.
+`eventInstance.captureWeather` is an `editorProcedure` checked against the
+event's org, like the backblast save; the Slack app calls it with its own API
+key. Which Slack users may trigger it follows whoever may already save the
+backblast or the region's settings.
 
-| Action                           | Allowed                                                                               | Explicitly denied                                 |
-| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Trigger a weather capture        | Anyone allowed to post or edit the backblast (as editing locks and roles allow today) | Anyone the backblast's existing edit rules reject |
-| Change the "Add weather" setting | Users who can open Backblast & Preblast Settings                                      | Users without access to the region's settings     |
-| Overwrite a stored reading       | Nobody: a stored reading is never replaced                                            | Everyone, including admins, through the Slack app |
+| Action                           | Allowed                                                                                                           | Explicitly denied                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Trigger a weather capture        | In Slack: users allowed to post or edit the backblast. Through the API: editors of the event's org or an ancestor | In Slack: users the bot's edit rules reject. Through the API: callers without editor access to the event's org |
+| Change the "Add weather" setting | Users who can open Backblast & Preblast Settings                                                                  | Users without access to the region's settings                                                                  |
+| Overwrite a stored reading       | Nobody through a backblast save or a weather capture: a stored reading is never replaced                          | Everyone, including admins, on those two paths                                                                 |
+
+`eventInstance.crupdate`, the general event update, writes `meta` as a
+whole, so a caller that sends `meta` there can replace or drop the reading.
 
 ## 6. Out of scope / non-goals
 

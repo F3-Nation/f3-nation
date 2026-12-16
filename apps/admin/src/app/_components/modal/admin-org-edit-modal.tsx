@@ -80,7 +80,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   const { parentTypes } = config;
   const hasParent = parentTypes.length > 0;
   const isRegionEditor = orgType === "region";
-  const isEditingRegion = isRegionEditor && id != null && id >= 0;
+  const isEditingExisting = id != null && id >= 0;
+  const isEditingRegion = isRegionEditor && isEditingExisting;
   const parentLabel = parentTypes
     .map((parentType) => orgTypeDisplay[parentType].label)
     .join(" or ");
@@ -97,9 +98,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       input: { id: id ?? -1, orgType },
       enabled: gte(id, 0),
     }),
-    ...(isRegionEditor ? { throwOnError: false } : {}),
+    // A failed load stays in the editor, which blocks saving until it recovers.
+    throwOnError: false,
   });
-  const org = orgResponse?.org;
+  const loadedOrg = orgResponse?.org;
+  // A record for another ID is never used, so it cannot reach the form,
+  // heading or Deactivate action.
+  const recordMismatch = loadedOrg != null && loadedOrg.id !== id;
+  const org = recordMismatch ? undefined : loadedOrg;
   const {
     data: sourceAccess,
     isPending: sourceAccessPending,
@@ -111,12 +117,12 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     }),
     throwOnError: false,
   });
-  const regionRecordUnavailable = isEditingRegion && !org;
+  const recordUnavailable = isEditingExisting && !org;
   const sourceAccessDenied =
     isEditingRegion && sourceAccess?.results[0]?.success === false;
   const canChangeRegionParent =
     !isEditingRegion ||
-    (!regionRecordUnavailable &&
+    (!recordUnavailable &&
       !sourceAccessPending &&
       !sourceAccessError &&
       sourceAccess.results[0]?.success === true);
@@ -179,16 +185,18 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       parentsPending ||
       parentsError ||
       !hasAlternativeParent);
-  const regionRecordMessage =
-    !org && orgError
-      ? "Unable to load this Region. Try again before saving."
-      : orgPending
-        ? "Loading Region details. Wait before saving."
-        : "This Region could not be found. Reload before saving.";
+  const recordMessage =
+    recordMismatch || org
+      ? `${label} details are not ready. Reload before saving.`
+      : orgError
+        ? `Unable to load this ${label}. Try again before saving.`
+        : orgPending
+          ? `Loading ${label} details. Wait before saving.`
+          : `This ${label} could not be found. Reload before saving.`;
   let parentHelp: string | undefined;
   if (isRegionEditor) {
-    if (regionRecordUnavailable) {
-      parentHelp = regionRecordMessage;
+    if (recordUnavailable) {
+      parentHelp = recordMessage;
     } else if (sourceAccessDenied) {
       parentHelp =
         "You need editor or admin access to this Region to change its parent.";
@@ -232,17 +240,12 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     | "saved"
     | null
   >(null);
+  // Matching reloads can mark the field pristine; retain confirmed intent
+  // independently of RHF dirtyFields.
+  const vaultDraft = useRef<boolean | undefined>(undefined);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
-  // Drop any picked logo whenever org.byId returns a new org object (first
-  // load, or a refetch with changed data), matching the form.reset effect.
-  const [loadedOrg, setLoadedOrg] = useState(org);
-  if (org !== loadedOrg) {
-    setLoadedOrg(org);
-    setSelectedLogoFile(null);
-    setLogoPreviewUrl(null);
-  }
   const form = useForm({
     schema,
     defaultValues: {
@@ -260,37 +263,51 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       facebook: org?.facebook ?? null,
       instagram: org?.instagram ?? null,
       lastAnnualReview: org?.lastAnnualReview ?? null,
-      meta: org?.meta ?? (config.defaultMetaNull ? null : {}),
+      meta:
+        org?.meta ?? (isRegionEditor ? {} : config.defaultMetaNull ? null : {}),
       ...(config.logoPosition ? { badImage: false } : {}),
     },
   });
 
   useEffect(() => {
-    // Preserve the original editors' reset contract: missing metadata becomes
-    // null, even where the initial default is {}. React Hook Form creates an
-    // object when a nested metadata field is edited. Logo editors omit
-    // badImage here; their schema supplies false on submission when absent.
-    form.reset({
-      ...(config.retainLoadedFields ? org : {}),
-      id: org?.id ?? undefined,
-      name: org?.name ?? config.defaultName,
-      ...(config.parentTypes.length > 0
-        ? { parentId: org?.parentId ?? -1 }
-        : {}),
-      defaultLocationId: org?.defaultLocationId ?? null,
-      isActive: org?.isActive ?? true,
-      description: org?.description ?? "",
-      ...(config.retainLogo ? { logoUrl: org?.logoUrl ?? null } : {}),
-      website: org?.website ?? null,
-      email: org?.email ?? null,
-      phone: org?.phone ?? null,
-      twitter: org?.twitter ?? null,
-      facebook: org?.facebook ?? null,
-      instagram: org?.instagram ?? null,
-      lastAnnualReview: org?.lastAnnualReview ?? null,
-      meta: org?.meta ?? null,
-    });
-  }, [form, org, config]);
+    if (id != null && id >= 0 && org?.id !== id) return;
+    // Wait for the requested record rather than loading create-form defaults.
+    // Keep edited fields while refreshing untouched values so saving a draft
+    // does not undo concurrent changes, such as another admin disabling a vault.
+    // Region metadata stays an object so dirty tracking remains per key.
+    // badImage is omitted here; logo schemas default it to false on submit.
+    // Reset clears errors; revalidate submitted drafts against merged values.
+    const wasSubmitted = form.formState.isSubmitted;
+    form.reset(
+      {
+        ...(config.retainLoadedFields ? org : {}),
+        id: org?.id ?? undefined,
+        name: org?.name ?? config.defaultName,
+        ...(config.parentTypes.length > 0
+          ? { parentId: org?.parentId ?? -1 }
+          : {}),
+        defaultLocationId: org?.defaultLocationId ?? null,
+        isActive: org?.isActive ?? true,
+        description: org?.description ?? "",
+        ...(config.retainLogo ? { logoUrl: org?.logoUrl ?? null } : {}),
+        website: org?.website ?? null,
+        email: org?.email ?? null,
+        phone: org?.phone ?? null,
+        twitter: org?.twitter ?? null,
+        facebook: org?.facebook ?? null,
+        instagram: org?.instagram ?? null,
+        lastAnnualReview: org?.lastAnnualReview ?? null,
+        meta: org?.meta ?? (isRegionEditor ? {} : null),
+      },
+      { keepDirtyValues: true, keepIsSubmitted: true },
+    );
+    if (vaultDraft.current !== undefined) {
+      form.setValue("meta.password_vault_enabled", vaultDraft.current, {
+        shouldDirty: true,
+      });
+    }
+    if (wasSubmitted) void form.trigger();
+  }, [form, org, config, id, isRegionEditor]);
 
   useEffect(
     () => () => {
@@ -397,7 +414,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       >
         <DialogHeader>
           <DialogTitle className="text-center">
-            {org?.id || isEditingRegion ? "Edit" : "Add"} {label}
+            {org?.id || isEditingExisting ? "Edit" : "Add"} {label}
           </DialogTitle>
         </DialogHeader>
 
@@ -411,17 +428,16 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                     createdOrgId.current === "unknown"
                   )
                     return;
+                  // The API creates an organization when no ID is sent, so an
+                  // edit waits for its record and the form to carry its ID.
+                  if (
+                    recordUnavailable ||
+                    (isEditingExisting && data.id !== org?.id)
+                  ) {
+                    toast.error(recordMessage);
+                    return;
+                  }
                   if (isRegionEditor) {
-                    if (regionRecordUnavailable) {
-                      toast.error(regionRecordMessage);
-                      return;
-                    }
-                    if (isEditingRegion && data.id !== org?.id) {
-                      toast.error(
-                        "Region details are not ready. Reload before saving.",
-                      );
-                      return;
-                    }
                     if (sourceAccessDenied) {
                       toast.error(
                         "You are not authorized to update this region",
@@ -463,6 +479,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   try {
                     const payload = {
                       ...data,
+                      // Empty metadata is sent as null without saved Region metadata,
+                      // including on create.
+                      ...(isRegionEditor &&
+                      org?.meta == null &&
+                      data.meta &&
+                      Object.keys(data.meta).length === 0
+                        ? { meta: null }
+                        : {}),
                       ...(!hasParent ? { parentId: undefined } : {}),
                       orgType,
                     };
@@ -666,7 +690,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           </p>
                         )}
                         {isEditingRegion &&
-                          !regionRecordUnavailable &&
+                          !recordUnavailable &&
                           !sourceAccessDenied &&
                           org?.parentId != null &&
                           field.value !== org.parentId && (
@@ -855,7 +879,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           savedEnabled={
                             org?.meta?.password_vault_enabled === true
                           }
-                          onChange={field.onChange}
+                          onChange={(value, confirmed) => {
+                            vaultDraft.current = confirmed ? value : undefined;
+                            field.onChange(value);
+                            if (!confirmed) {
+                              form.resetField("meta.password_vault_enabled", {
+                                defaultValue: value,
+                              });
+                            }
+                          }}
                         />
                         <FormMessage />
                       </FormItem>
@@ -919,6 +951,11 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                     : "mb-4 w-full px-2"
                 }
               >
+                {!isRegionEditor && recordUnavailable && (
+                  <p role="status" className="mb-4 text-sm">
+                    {recordMessage}
+                  </p>
+                )}
                 {saveRecovery && (
                   <p role="status" className="mb-4 text-sm">
                     {saveRecovery === "missing-id"
@@ -951,8 +988,8 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                       saveCompleted ||
                       saveRecovery === "missing-id" ||
                       saveRecovery === "saved" ||
-                      (isRegionEditor &&
-                        (regionRecordUnavailable || sourceAccessDenied))
+                      recordUnavailable ||
+                      sourceAccessDenied
                     }
                   >
                     {isSubmitting ? (

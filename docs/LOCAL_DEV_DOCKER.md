@@ -353,18 +353,27 @@ The slot is saved in the root `.env` (gitignored), which `docker compose`, `pnpm
 
 ## Understanding the .env files
 
-Each app and shared package has its own `.env` file, copied from a `.env.example` template during `pnpm local:setup`. All template values work out-of-the-box with Docker — you don't need to edit anything to get started.
+Each app, and each package whose scripts load one through `with-env`, has its own `.env` file, copied from a `.env.example` template during `pnpm local:setup`. All template values work out-of-the-box with Docker — you don't need to edit anything to get started.
 
-| Directory            | Purpose                                                                                                                            |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/api/.env`      | API app (Hono on port 3001)                                                                                                        |
-| `apps/auth/.env`     | Auth app (Next.js on port 3004)                                                                                                    |
-| `apps/map/.env`      | Map app (Next.js on port 3000)                                                                                                     |
-| `apps/admin/.env`    | Admin app (Next.js on port 3002)                                                                                                   |
-| `apps/me/.env`       | Me app (Next.js on port 3003)                                                                                                      |
-| `apps/slackbot/.env` | Slackbot app (Python Socket Mode app; health check on port 3007)                                                                   |
-| `packages/db/.env`   | Credentials for the `@acme/db` CLI scripts (migrations, resets, seeds, drizzle-kit, reset-test-db)                                 |
-| `packages/env/.env`  | Shared backend env read by the `@acme/api` package's test/script commands (`packages/api`); app services read their own app `.env` |
+A command whose `.env` file is missing runs without those settings; the `@acme/api` tests, for example, stop with `DATABASE_URL is not defined`. To create a missing file, copy its template and give it this checkout's ports (the defaults, or its slot's when it has one):
+
+```bash
+cp packages/api/.env.example packages/api/.env
+bash -c '. scripts/lib/local-ports.sh && load_local_ports && rewrite_env_ports packages/api/.env'
+```
+
+A plain `cp` keeps the default ports, so in a slotted checkout the file would point at the main checkout's Postgres. Re-running `pnpm local:setup` also creates it, but it replaces every `.env` file (it keeps the old ones as `.env.bak.*`).
+
+| Directory            | Purpose                                                                                            |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| `apps/api/.env`      | API app (Hono on port 3001)                                                                        |
+| `apps/auth/.env`     | Auth app (Next.js on port 3004)                                                                    |
+| `apps/map/.env`      | Map app (Next.js on port 3000)                                                                     |
+| `apps/admin/.env`    | Admin app (Next.js on port 3002)                                                                   |
+| `apps/me/.env`       | Me app (Next.js on port 3003)                                                                      |
+| `apps/slackbot/.env` | Slackbot app (Python Socket Mode app; health check on port 3007)                                   |
+| `packages/db/.env`   | Credentials for the `@acme/db` CLI scripts (migrations, resets, seeds, drizzle-kit, reset-test-db) |
+| `packages/api/.env`  | Settings for the `@acme/api` package's tests and scripts (`packages/api`)                          |
 
 Here's what each variable means:
 
@@ -385,6 +394,8 @@ The `5433` port is where the Docker Postgres container is exposed on your machin
 | `API_KEY`                | `local-api-key`         | Identifies internal API-to-API requests.                                                                                                          |
 | `SUPER_ADMIN_API_KEY`    | `local-super-admin-key` | Admin-level API access key.                                                                                                                       |
 | `PROXY_CLIENT_IP_SECRET` | _(unset)_               | Optional. Lets the API trust the browser IP the map and admin proxies report, so rate limits apply per visitor. Same value in api, map and admin. |
+| `STRAVA_CLIENT_ID`       | _(unset)_               | Optional. Strava OAuth client id for the API's Strava connection endpoints; unset, they fail closed. Same value as the bot's.                     |
+| `STRAVA_CLIENT_SECRET`   | _(unset)_               | Optional. Strava OAuth client secret for those endpoints; unset, they fail closed. Tests mock Strava.                                             |
 
 ### Email (Mailpit)
 

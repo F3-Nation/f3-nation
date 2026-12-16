@@ -73,35 +73,11 @@ export const STAGING_SLACKBOT = {
 /**
  * --snapshot-only: the developer snapshot (docs/STAGING_REFRESH.md), cut
  * from the same obfuscated, verify-target-passed copy as a refresh. Only
- * these public tables are exported; every other table in the copy is
- * emptied before the leak scan, so the scan covers exactly what is
- * published. Adding a table here publishes it to a public bucket: every
- * column it has must already be in obfuscate-db.columns.txt.
+ * these public tables (packages/db snapshot-tables.ts) are exported; every
+ * other table in the copy is emptied before the leak scan, so the scan
+ * covers exactly what is published.
  */
-export const SNAPSHOT_TABLES = [
-  "orgs",
-  "locations",
-  "events",
-  "event_types",
-  "event_tags",
-  "positions",
-  "attendance_types",
-  "achievements",
-  "users",
-  "events_x_event_types",
-  "event_tags_x_events",
-  "roles",
-  "permissions",
-  "roles_x_permissions",
-  "roles_x_users_x_org",
-  "positions_x_orgs_x_users",
-  "event_instances",
-  "event_instances_x_event_types",
-  "event_tags_x_event_instances",
-  "attendance",
-  "attendance_x_attendance_types",
-  "achievements_x_users",
-].map((t) => `public.${t}`);
+export { SNAPSHOT_TABLES } from "@acme/db/snapshot-tables";
 
 /** Must have rows, or the snapshot is refused rather than replace a good one. */
 export const SNAPSHOT_REQUIRED_TABLES = [

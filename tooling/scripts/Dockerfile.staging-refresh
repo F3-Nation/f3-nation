@@ -43,7 +43,7 @@ COPY --from=builder /app/out/full/ .
 COPY --from=builder /app/packages/db/drizzle/meta/_journal.json ./packages/db/drizzle/meta/_journal.json
 
 # ---------- Stage 3: runner ----------
-FROM postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336 AS runner
+FROM postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS runner
 # The node binary links libatomic (Node 25+), which the postgres image lacks.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libatomic1 \

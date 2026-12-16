@@ -33,7 +33,7 @@ const {
   slackLink,
   toSlackMarkdown,
 } = require("./codeowners-pr-report.cjs");
-const { DAY_MS } = require("./pr-author-nudge.cjs");
+const { DAY_MS, slackEscape } = require("./pr-author-nudge.cjs");
 
 const REPO = { owner: "F3-Nation", repo: "f3-nation" };
 // Open advisories; published and closed ones have nothing left to merge.
@@ -189,12 +189,17 @@ function authorWait(pr, facts) {
         return "merge conflict";
       case "threads":
         return `${r.count} ${r.count === 1 ? "thread" : "threads"} to answer`;
+      case "resolve":
+        return `${r.count} answered ${r.count === 1 ? "thread" : "threads"} to resolve`;
       case "changes":
         return "changes requested";
       default:
         return r.kind;
     }
   });
+  // pr-triage's own reason, such as an unanswered codeowner comment, which
+  // the nudge's reasons don't cover.
+  if (pr.owedNote) reasons.push(slackEscape(pr.owedNote));
   if (reasons.length) return reasons.join(", ");
   return pr.bucket === "THREADS"
     ? "unresolved threads"

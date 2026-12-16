@@ -36,6 +36,7 @@ import {
   resolveDelegatedSession,
 } from "./acting-user";
 import { checkHasPermissionsOnOrg } from "./check-has-role-on-org";
+import { recordApiKeyUsage, statusFromError } from "./api-key-usage";
 import { toAuditSource } from "./audit-source";
 import { jwksFetchFailure } from "./jwks-failure";
 import { logError, logInfo, logWarn } from "./logger";
@@ -50,9 +51,16 @@ type BaseContext = RequestHeadersPluginContext;
  * procedure in to delegated calls (an API key naming the acting F3 user,
  * ADR 0006); without it a request carrying the acting-user header is
  * refused. Never set it on API-key management or nation-admin procedures.
+ *
+ * `tier` is set by the two tiers that need no credential and never by a
+ * route: `"public"` on `publicProcedure`, `"publicRead"` on
+ * `publicReadProcedure`. Every other tier leaves it unset. Nothing reads it at
+ * runtime; apps/api's OpenAPI test uses it to check each endpoint's documented
+ * auth against the tier it was built on.
  */
 interface ProcedureMeta {
   actsForUser?: boolean;
+  tier?: "public" | "publicRead";
 }
 
 export interface Context extends BaseContext {
@@ -212,39 +220,86 @@ const base = os
     return next({ context });
   });
 
-const withSessionAndDb = base.use(async ({ context, next, path }) => {
-  const session = await getSession({ context });
-  const newContext: Context = { ...context, session, db };
-  const userId = toAuditUserId(session?.id);
-  if (session?.delegation) {
-    logInfo("api.auth.delegated_call", {
-      apiKeyId: session.delegation.apiKeyId,
-      actingUserId: session.id,
-      procedure: path.join("."),
-    });
-    // The acting user made the change. `changed_via` stays empty: the calling
-    // app is taken only from the key's own record, never from the client
-    // header, and keys don't record an app yet.
-    return runWithAuditContext({ userId, source: null }, () =>
-      next({ context: newContext }),
-    );
-  }
-  // An unmarked cookie for user 1 may be a person or a Development Mode login.
-  const ambiguousLegacyIdentity =
-    userId === 1 && session?.devMode === undefined;
-  return runWithAuditContext(
-    {
-      userId:
-        session?.apiKey || session?.devMode || ambiguousLegacyIdentity
-          ? null
-          : userId,
-      source: toAuditSource(context.reqHeaders?.get(Header.Client)),
-    },
-    () => next({ context: newContext }),
-  );
-});
+const withSessionAndDb = base.use(
+  async ({ context, next, path, procedure }, input: unknown) => {
+    const session = await getSession({ context });
+    const newContext: Context = { ...context, session, db };
+    const userId = toAuditUserId(session?.id);
 
-export const publicProcedure = base;
+    const finish = async <T>(run: () => T): Promise<Awaited<T>> => {
+      const usage = {
+        session,
+        path,
+        input,
+        inputSchema: procedure["~orpc"].inputSchema,
+      };
+      try {
+        const result = await run();
+        recordApiKeyUsage({ ...usage, status: 200 });
+        return result;
+      } catch (err) {
+        recordApiKeyUsage({ ...usage, status: statusFromError(err) });
+        // Passed on unchanged: this only observes the outcome. The handler's
+        // error reporter (`reportHandlerError` in apps/api) logs the original
+        // once, and oRPC answers an untyped throw with a generic 500. Wrapping
+        // it here would report every fault twice and hide the original from
+        // that reporter.
+        throw err;
+      }
+    };
+
+    if (session?.delegation) {
+      logInfo("api.auth.delegated_call", {
+        apiKeyId: session.delegation.apiKeyId,
+        actingUserId: session.id,
+        procedure: path.join("."),
+      });
+      // The acting user made the change. `changed_via` stays empty: the calling
+      // app is taken only from the key's own record, never from the client
+      // header, and keys don't record an app yet.
+      return finish(() =>
+        runWithAuditContext({ userId, source: null }, () =>
+          next({ context: newContext }),
+        ),
+      );
+    }
+    // An unmarked cookie for user 1 may be a person or a Development Mode login.
+    const ambiguousLegacyIdentity =
+      userId === 1 && session?.devMode === undefined;
+    return finish(() =>
+      runWithAuditContext(
+        {
+          userId:
+            session?.apiKey || session?.devMode || ambiguousLegacyIdentity
+              ? null
+              : userId,
+          source: toAuditSource(context.reqHeaders?.get(Header.Client)),
+        },
+        () => next({ context: newContext }),
+      ),
+    );
+  },
+);
+
+/**
+ * A middleware that does nothing at runtime and only sets the OpenAPI
+ * `security` of every operation built on the tier that uses it, so the API
+ * docs follow the tier: a procedure moved between tiers documents its auth
+ * correctly without a hand-kept path list in apps/api/src/docs.ts. Tiers that
+ * don't use it inherit the document-level requirement (a bearer token).
+ * `bearerAuth` is the security scheme name docs.ts declares. A route that
+ * sets its own `security` (through `.route({ spec })`) keeps it.
+ */
+const documentedSecurity = (security: Record<string, string[]>[]) =>
+  oo.spec(
+    os.$context<BaseContext>().middleware(({ next }) => next()),
+    (operation) => ({ ...operation, security: operation.security ?? security }),
+  );
+
+/** No credential is read: the docs show the operation needs no token. */
+export const publicProcedure = base
+  .use(documentedSecurity([]))
+  .meta({ tier: "public" });
 
 /**
  * No credential required — session is resolved if present (so a signed-in
@@ -256,8 +311,14 @@ export const publicProcedure = base;
  * caller; see the procedure-tier table in docs/AI_DEVELOPMENT_GUIDE.md before
  * adding an endpoint here. `protectedProcedure` remains the default for anything that
  * requires a real credential.
+ *
+ * The docs mark the bearer token optional (`[{}, { bearerAuth: [] }]`): the
+ * empty requirement means a call without one is accepted, and a key or
+ * session may widen what comes back.
  */
-export const publicReadProcedure = withSessionAndDb;
+export const publicReadProcedure = withSessionAndDb
+  .use(documentedSecurity([{}, { bearerAuth: [] }]))
+  .meta({ tier: "publicRead" });
 
 const hasBearerToken = (headers?: Headers | null): boolean => {
   const authHeader =
@@ -607,15 +668,21 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     });
   }
 
-  // Only editor and admin grants authorize anything, matching what `create`
-  // accepts; other role names on a key are ignored.
-  const orgRoles = grants.filter(
+  // editor and admin authorize what their permissions allow. strava_credentials
+  // authorizes only the Strava endpoints. Any other role name on a key is ignored.
+  const authorizing = grants.filter(
     (grant) => grant.roleName === "editor" || grant.roleName === "admin",
   );
+  const stravaGrants = grants.filter(
+    (grant) => grant.roleName === "strava_credentials",
+  );
+  const orgRoles = [...authorizing, ...stravaGrants];
 
-  // A key with no role grants authorizes nothing, so it resolves to no
-  // session and its caller is treated as anonymous. A session here would pass
-  // `protectedProcedure` and see the fields reads hide from anonymous callers.
+  // A key with none of those grants authorizes nothing, so it resolves to no
+  // session and its caller is treated as anonymous. A session with `user` set
+  // would pass `protectedProcedure` and see the fields reads hide from
+  // anonymous callers. A key that holds only strava_credentials keeps the
+  // role (so the Strava endpoints can see it) and leaves `user` unset.
   if (orgRoles.length === 0) {
     logInfo("api.auth.api_key_without_roles", {
       apiKeyId: apiKeyRecord.apiKeyId,
@@ -637,10 +704,9 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     id: API_KEY_SESSION_USER_ID,
     email: undefined,
     roles,
-    user: {
-      name: apiKeyRecord.name,
-      roles,
-    },
+    ...(authorizing.length > 0
+      ? { user: { name: apiKeyRecord.name, roles } }
+      : {}),
     apiKey: apiKeyInfo(orgRoles.map((or) => or.orgId)),
     expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(),
   };

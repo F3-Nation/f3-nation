@@ -7,12 +7,14 @@ export default mergeConfig(
     test: {
       include: ["src/**/*.test.ts"],
       coverage: {
+        // next-config.js is plain JS because next.config.js loads it in Node.
+        include: ["src/**/*.js"],
         thresholds: {
           autoUpdate: true,
-          statements: 98.98,
-          branches: 99.32,
-          functions: 97.82,
-          lines: 98.82,
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
         },
       },
     },

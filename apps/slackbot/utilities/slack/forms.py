@@ -451,7 +451,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
-            label="Default Slack channel desination for preblasts",
+            label="Default Slack channel destination for preblasts",
             action=actions.CONFIG_DEFAULT_PREBLAST_DESTINATION,
             optional=False,
             element=orm.RadioButtonsElement(
@@ -479,7 +479,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
-            label="Default Slack channel desination for backblasts",
+            label="Default Slack channel destination for backblasts",
             action=actions.CONFIG_DEFAULT_DESTINATION,
             optional=False,
             element=orm.RadioButtonsElement(
@@ -532,9 +532,15 @@ CONFIG_GENERAL_FORM = orm.BlockView(
             optional=False,
             element=orm.RadioButtonsElement(
                 options=orm.as_selector_options(
-                    names=["Send for Qs", "Send even if no Q", "Disable"], values=["q_only", "always", "disable"]
-                ),  # noqa: E501
-                initial_value="q_only",
+                    names=["Send for Qs", "Send even if no Q", "Send only if no Q", "Disable"],
+                    values=[
+                        constants.AUTOMATED_PREBLAST_Q_ONLY,
+                        constants.AUTOMATED_PREBLAST_ALWAYS,
+                        constants.AUTOMATED_PREBLAST_NO_Q_ONLY,
+                        constants.AUTOMATED_PREBLAST_DISABLE,
+                    ],
+                ),
+                initial_value=constants.AUTOMATED_PREBLAST_Q_ONLY,
             ),
         ),
         orm.InputBlock(
@@ -542,7 +548,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
             action=actions.CONFIG_AUTOMATED_PREBLAST_TIME,
             optional=True,
             element=orm.TimepickerElement(),
-            hint="Automated preblasts will be sent this time the day before if one has not been set by the Q.",  # noqa
+            hint="Generic preblasts for the events chosen above go out at this time the day before, when no preblast has been set.",  # noqa
         ),
         orm.InputBlock(
             label="Scheduled Preblast Time (CST)",

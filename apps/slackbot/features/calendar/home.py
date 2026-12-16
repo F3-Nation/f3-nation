@@ -12,7 +12,6 @@ import requests
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
     EventInstance,
     EventType,
     Location,
@@ -21,9 +20,9 @@ from f3_data_models.models import (
     Series_Exception,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
 
 from application.preblast.service import PreblastService
 from features.backblast import build_backblast_form
@@ -44,7 +43,10 @@ from features.calendar.other_region_preblast import (
     open_other_region_preblast_form,
     user_label_in_workspace,
 )
+from infrastructure.api_client.exceptions import F3ApiError
+from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
+from utilities.builders import send_error_response
 from utilities.constants import (
     LEADER_ATTENDANCE_TYPES,
     MAX_CALENDAR_WEEKS,
@@ -73,6 +75,7 @@ from utilities.helper_functions import (
     escape_mrkdwn,
     get_location_display_name,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
     sort_by_name,
@@ -360,7 +363,10 @@ def _fill_filter_options(
 
     event_types: List[EventType] = DbManager.find_records(
         EventType,
-        filters=[or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None))],
+        filters=[
+            or_(EventType.specific_org_id.in_(scope_ids), EventType.specific_org_id.is_(None)),
+            EventType.is_active.is_(True),
+        ],
     )
     _input(filter_inputs, actions.CALENDAR_HOME_EVENT_TYPE_FILTER).element.options = _cap_options(
         orm.as_selector_options(names=[t.name for t in event_types], values=[str(t.id) for t in event_types]),
@@ -407,6 +413,14 @@ def _event_title(event: CalendarHomeQuery) -> str:
     return f"{start_time} *{ao_name}* — {_event_types(event)}"
 
 
+def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
+    """HC for a user not signed up, Un-HC for a PAX, and neither for a Q or Co-Q, who steps down with Take myself
+    off Q in the preblast instead."""
+    if event.user_q:
+        return []
+    return ["Un-HC" if event.user_attending else "HC"]
+
+
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
     region's event never offers admin actions, and offers Take Q only when that region allows it."""
@@ -414,12 +428,12 @@ def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting:
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
-        option_names.append("Un-HC" if event.user_attending else "HC")
+        option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
         return option_names
     if not event.planned_qs:
         option_names.append("Take Q")
-    option_names.append("Un-HC" if event.user_attending else "HC")
+    option_names.extend(_hc_option_names(event))
     if not user_is_admin:
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
     if user_is_admin:
@@ -925,8 +939,16 @@ def build_calendar_image_form(
             blocks.append(orm.SectionBlock(label="Some weeks are still generating and will appear here shortly."))
     else:
         blocks = [orm.SectionBlock(label="No calendar images available. Please wait for them to generate.")]
+    # The rest matches the region's calendar channel post, less its Open Full Calendar button: this view is opened
+    # from the calendar.
+    blocks.append(
+        orm.ActionsBlock(
+            elements=[orm.ButtonElement(label=":world_map: Nearby Special Events", action=actions.NEARBY_EVENTS_OPEN)]
+        )
+    )
     form = orm.BlockView(blocks=blocks)
-    form.post_modal(
+    # Pushed before the special events are read: that lookup can outlast the few seconds the trigger stays valid.
+    pushed = form.post_modal(
         client=client,
         trigger_id=safe_get(body, "trigger_id"),
         title_text="Calendar Images",
@@ -934,6 +956,32 @@ def build_calendar_image_form(
         new_or_add="add",
         submit_button_text="None",
     )
+    # The images are still worth showing when the special events can't be read.
+    try:
+        special_events = special_events_text(vars(region_record))
+    except Exception as e:
+        log_error_event(logger, "slack.calendar_images.view_special_events_failed", e, region_id=region_record.org_id)
+        return
+    view_id = safe_get(pushed, "view", "id")
+    if not special_events or not view_id:
+        return
+    form.add_block(orm.HeaderBlock(label=":tada: Special Events:"))
+    for section in mrkdwn_sections(special_events):
+        form.add_block(orm.SectionBlock(label=section))
+    try:
+        form.update_modal(
+            client=client,
+            view_id=view_id,
+            title_text="Calendar Images",
+            callback_id=actions.CALENDAR_HOME_CALLBACK_ID,
+            submit_button_text="None",
+            # A rejected update must reach the dispatcher, which tells the reader.
+            raise_on_error=True,
+        )
+    except SlackApiError as e:
+        # The reader closed the view before the special events were added: nothing went wrong.
+        if safe_get(e.response, "error") != "not_found":
+            raise
 
 
 ASSIGN_Q_FORM = orm.BlockView(
@@ -971,9 +1019,10 @@ def build_assign_q_form(
     update_view_id: str = None,
 ):
     event_instance = DbManager.get(EventInstance, event_instance_id, joinedloads=[EventInstance.org])
+    # Planned leaders only: Assign Q saves planned attendance, so a backblast's leaders must not prefill it.
     attendance = DbManager.find_records(
         Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
+        filters=[Attendance.event_instance_id == event_instance_id, Attendance.is_planned],
         joinedloads=[Attendance.slack_users],
     )
 
@@ -1035,77 +1084,19 @@ def handle_assign_q_form(
     q_user_id = get_user(q_slack_user_id, region_record, client, logger).user_id if q_slack_user_id else None
     co_qs_slack_ids = safe_get(form_data, actions.CALENDAR_HOME_ASSIGN_Q_CO_QS) or []
     co_qs_user_ids = [get_user(co_q, region_record, client, logger).user_id for co_q in co_qs_slack_ids]
+    # Both pickers accept the same user; one picked in both is the Q, not also a Co-Q.
+    co_qs_user_ids = [co_q_user_id for co_q_user_id in co_qs_user_ids if co_q_user_id != q_user_id]
 
-    # Existing attendance records
-    existing_attendance_records = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
-    )
-
-    # Delete existing Q / Co-Q attendance records entirely
-    q_changed = False
-    for ea in existing_attendance_records:
-        if ea.attendance_type in LEADER_ATTENDANCE_TYPES:
-            q_changed = True
-            DbManager.delete_records(
-                cls=Attendance_x_AttendanceType,
-                filters=[Attendance_x_AttendanceType.attendance_id == ea.id],
-            )
-            DbManager.delete_records(
-                cls=Attendance,
-                filters=[Attendance.id == ea.id],
-            )
-
-    # Touch EventInstance.updated so calendar images are regenerated when Q changes
-    if q_changed or q_user_id or co_qs_user_ids:
-        DbManager.update_record(
-            EventInstance, event_instance_id, fields={"updated": datetime.datetime.now(datetime.timezone.utc)}
-        )
-
-    # Existing attendance records again (probably a better way to do this)
-    existing_attendance_records = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id],
-    )
-
-    if q_user_id:
-        if q_user_id in [ea.user_id for ea in existing_attendance_records]:
-            attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == q_user_id), None)
-            if attendance_record and attendance_record.attendance_type != Attendance_Type.q:
-                DbManager.create_record(
-                    Attendance_x_AttendanceType(attendance_id=attendance_record.id, attendance_type_id=2)
-                )
-        else:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=q_user_id,
-                    is_planned=True,
-                    attendance_x_attendance_types=[
-                        Attendance_x_AttendanceType(attendance_type_id=2)  # Q
-                    ],
-                )
-            )
-
-    if co_qs_user_ids:
-        for co_q_user_id in co_qs_user_ids:
-            if co_q_user_id in [ea.user_id for ea in existing_attendance_records]:
-                attendance_record = next((ea for ea in existing_attendance_records if ea.user_id == co_q_user_id), None)
-                if attendance_record and attendance_record.attendance_type != Attendance_Type.co_q:
-                    DbManager.create_record(
-                        Attendance_x_AttendanceType(attendance_id=attendance_record.id, attendance_type_id=3)
-                    )
-            else:
-                DbManager.create_record(
-                    Attendance(
-                        event_instance_id=event_instance_id,
-                        user_id=co_q_user_id,
-                        is_planned=True,
-                        attendance_x_attendance_types=[
-                            Attendance_x_AttendanceType(attendance_type_id=3)  # Co-Q
-                        ],
-                    )
-                )
+    # One API call replaces the event's Q and Co-Qs; leaders not picked again stay as PAX. The API also moves the
+    # event's `updated` time, so its calendar image is regenerated.
+    try:
+        _build_attendance_service().assign_qs(event_instance_id, q_user_id, co_qs_user_ids)
+    except F3ApiError as error:
+        if error.status_code != 409:
+            raise
+        logger.warning(f"Calendar Home Assign Q on event instance {event_instance_id} refused: someone took Q")
+        send_error_response(body=body, client=client, error=ASSIGN_Q_TAKEN_TEXT)
+        return
 
     # Update the home view if needed
     update_view_id = safe_get(metadata, "update_view_id")
@@ -1144,56 +1135,45 @@ def handle_assign_q_form(
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
 OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
 Q_TAKEN_TEXT = "Someone has already taken this Q."
+ASSIGN_Q_TAKEN_TEXT = "Someone else took this Q while you were assigning it, so nothing was changed. Please try again."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
 
 
-def _take_q(event_instance_id: int, user_id: int) -> None:
-    attendance_record = DbManager.find_records(
-        Attendance,
-        filters=[
-            Attendance.event_instance_id == event_instance_id,
-            Attendance.user_id == user_id,
-            Attendance.is_planned,
-        ],
-    )
-    if attendance_record:
-        if attendance_record[0].attendance_type != Attendance_Type.q:
-            DbManager.create_record(
-                Attendance_x_AttendanceType(attendance_id=attendance_record[0].id, attendance_type_id=2)
-            )
-    else:
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=2)],
-                is_planned=True,
-            )
-        )
+def _take_q(event_instance_id: int, user_id: int) -> bool:
+    """Make the user the event's planned Q. False, with nothing written, when someone else's Q was saved first."""
+    try:
+        _build_attendance_service().take_q(event_instance_id, user_id)
+    except F3ApiError as error:
+        if error.status_code != 409:
+            raise
+        return False
+    return True
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
-    """Record the user's HC; False when they already have an attendance record for the event."""
-    try:
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=event_instance_id,
-                user_id=user_id,
-                attendance_x_attendance_types=[Attendance_x_AttendanceType(attendance_type_id=1)],
-                is_planned=True,
-            )
-        )
-        return True
-    except IntegrityError as e:
-        logger.warning(
-            f"User {user_id} already has an attendance record for event instance {event_instance_id}, ignoring HC: {e}"  # noqa
-        )
+    """Record the user's HC, acting as them when the bot may act for users; False, writing nothing, when they already
+    have a planned record."""
+    service = _build_attendance_service()
+    if any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+        logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
         return False
+    try:
+        service.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+    except F3ApiError as error:
+        # The write may have been saved even though it failed here (a lost response, or the user's own simultaneous HC
+        # saved first). A saved record counts as signed up, so the views refresh; the preblast HC reply deduplicates.
+        if not any(a.user_id == user_id for a in service.get_planned_for_event_instance(event_instance_id)):
+            raise
+        logger.warning(
+            f"HC by user {user_id} on event instance {event_instance_id} failed with status {error.status_code}, "
+            "but their record is saved; refreshing"
+        )
+    return True
 
 
-def _un_hc(event_instance_id: int, user_id: int) -> None:
-    """Remove the user's HC. A planned attendance that also makes them Q or Co-Q keeps those roles."""
-    _build_attendance_service().remove_hc(event_instance_id, user_id)
+def _un_hc(event_instance_id: int, user_id: int) -> bool:
+    """Remove a PAX's HC; False, changing nothing, when the user is the Q or a Co-Q, who keeps their record."""
+    return _build_attendance_service().remove_hc(event_instance_id, user_id) is None
 
 
 def _update_preblast_post(
@@ -1329,10 +1309,9 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
     elif action == "Edit Backblast":
         build_backblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
     elif action == "Take Q":
-        if has_other_planned_q(event_instance_id, user_id):
+        if has_other_planned_q(event_instance_id, user_id) or not _take_q(event_instance_id, user_id):
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
-        _take_q(event_instance_id, user_id)
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "HC":
@@ -1341,9 +1320,10 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
             hc_action = True
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Un-HC":
-        _un_hc(event_instance_id, user_id)
-        update_post = True
-        hc_action = False
+        # A menu drawn before the user became a Q can still offer Un-HC; it then changes and announces nothing.
+        if _un_hc(event_instance_id, user_id):
+            update_post = True
+            hc_action = False
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Assign Q":
         build_assign_q_form(
@@ -1466,16 +1446,17 @@ def _handle_other_region_event(
             )
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
             return
-        if has_other_planned_q(event_instance_id, user_id):
+        if has_other_planned_q(event_instance_id, user_id) or not _take_q(event_instance_id, user_id):
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
-        _take_q(event_instance_id, user_id)
     elif action == "HC":
         if not _hc(event_instance_id, user_id, logger):
             return
         hc_action = True
+    elif not _un_hc(event_instance_id, user_id):
+        build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
+        return
     else:
-        _un_hc(event_instance_id, user_id)
         hc_action = False
     build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     update_other_region_preblast_post(

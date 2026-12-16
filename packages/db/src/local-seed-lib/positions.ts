@@ -1,4 +1,4 @@
-import { eq } from "..";
+import { and, eq, isNull } from "..";
 import { schema } from "..";
 import type { AppDb } from "../client";
 import { POSITIONS } from "./data";
@@ -6,46 +6,52 @@ import { POSITIONS } from "./data";
 export async function seedPositions(db: AppDb): Promise<void> {
   // 11. Positions — global standard F3 positions (orgId null = applies to all orgs)
   //
-  // Migration note: earlier versions seeded positions per-region (orgId = regionId).
-  // On re-run we migrate any such rows to global (orgId = null) and deduplicate.
+  // Only global rows are considered. A region can define a position with the same
+  // name as a nation position, a region's own "Site Q", and those rows belong to
+  // the region, so nothing here deletes or converts an org-owned row.
+  // When the name has exactly one global row, that row's org type is kept
+  // equal to POSITIONS. A name with several global rows is one the nation
+  // defines once per org type, and those rows are left alone.
   for (const position of POSITIONS) {
-    const existing = await db
+    const globalRows = await db
       .select()
       .from(schema.positions)
-      .where(eq(schema.positions.name, position.name));
-
-    const globalRow = existing.find((p) => p.orgId === null);
-    const legacyRows = existing.filter((p) => p.orgId !== null);
+      .where(
+        and(
+          eq(schema.positions.name, position.name),
+          isNull(schema.positions.orgId),
+        ),
+      );
+    const globalRow = globalRows[0];
 
     if (globalRow) {
-      // Already a global row — delete any leftover per-region duplicates
-      for (const legacy of legacyRows) {
-        await db
-          .delete(schema.positions)
-          .where(eq(schema.positions.id, legacy.id));
+      if (
+        globalRows.length > 1 &&
+        !globalRows.some((p) => p.orgType === position.orgType)
+      ) {
+        console.log(
+          `  ! Position "${position.name}" has ${globalRows.length} global rows, none with org type ${position.orgType}; left unchanged`,
+        );
       }
-    } else if (legacyRows.length > 0) {
-      // Migrate first legacy row to global, delete the rest
-      const [first, ...rest] = legacyRows;
-      await db
-        .update(schema.positions)
-        .set({ orgId: null, orgType: "region" })
-        .where(eq(schema.positions.id, first!.id));
-      for (const dup of rest) {
+      if (globalRows.length === 1 && globalRow.orgType !== position.orgType) {
         await db
-          .delete(schema.positions)
-          .where(eq(schema.positions.id, dup.id));
+          .update(schema.positions)
+          .set({ orgType: position.orgType })
+          .where(eq(schema.positions.id, globalRow.id));
+        console.log(
+          `  ~ Set position "${position.name}" org type to ${position.orgType}`,
+        );
       }
-      console.log(`  ~ Migrated position "${position.name}" to global`);
-    } else {
-      await db.insert(schema.positions).values({
-        name: position.name,
-        description: position.description,
-        orgId: null,
-        orgType: "region",
-        isActive: true,
-      });
-      console.log(`  + Inserted position "${position.name}" (global)`);
+      continue;
     }
+
+    await db.insert(schema.positions).values({
+      name: position.name,
+      description: position.description,
+      orgId: null,
+      orgType: position.orgType,
+      isActive: true,
+    });
+    console.log(`  + Inserted position "${position.name}" (global)`);
   }
 }

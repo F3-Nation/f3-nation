@@ -91,6 +91,14 @@ const APP_GROUPS: AppGroup[] = [
         localHref: "http://localhost:3002",
       },
       {
+        name: "Last Reviewed",
+        description:
+          "Orgs, locations and workouts not reviewed this cycle, and when they're due to be deactivated. Filter by org and jump to each one's list in Admin.",
+        href: "https://apps.f3nation.com/last-reviewed/",
+        // Same origin, so the link works from any local slot's port.
+        localHref: "/last-reviewed/",
+      },
+      {
         name: "Region Pages",
         description:
           "Dedicated pages for F3 regions — workout calendars, member directories, event info, and contact details for each local community.",
@@ -225,7 +233,7 @@ export default function HomePage() {
               alt="F3 Nation logo"
               width={64}
               height={64}
-              priority
+              preload
             />
           </div>
           <h1 className="text-4xl font-extrabold tracking-tight text-foreground sm:text-5xl">

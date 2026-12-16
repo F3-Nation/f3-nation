@@ -210,7 +210,7 @@ else
   commit_fixture
   assert_eq "TypeScript-only commit skips the Python job" "0" "$commit_status"
   assert_eq "Lefthook reports the Python job as skipped" "1" \
-    "$(grep -Ec 'python.*skip' "$fixture_repo/commit.log")"
+    "$(grep -Ec 'python.*(skip|no matching files)' "$fixture_repo/commit.log")"
   assert_eq "TypeScript-only commit has no Ruff output" "0" \
     "$(grep -Ec 'All checks passed|reformatted|left unchanged|F821' "$fixture_repo/commit.log")"
   assert_eq "unstaged Python file stays outside the commit" "?? unstaged.py" \
@@ -222,7 +222,7 @@ else
   commit_fixture
   assert_eq "Python deletion-only commit succeeds" "0" "$commit_status"
   assert_eq "Python deletion-only commit skips the Python job" "1" \
-    "$(grep -Ec 'python.*skip' "$fixture_repo/commit.log")"
+    "$(grep -Ec 'python.*(skip|no matching files)' "$fixture_repo/commit.log")"
   assert_eq "deleted Python file stays deleted" "" \
     "$(fixture_git ls-tree --name-only HEAD -- partial.py)"
   assert_eq "deletion-only commit has no Ruff output" "0" \

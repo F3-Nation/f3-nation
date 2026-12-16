@@ -5,8 +5,6 @@ import {
   achievementsXUsers,
   apiKeys,
   attendance,
-  attendanceTypes,
-  attendanceXAttendanceTypes,
   authAccounts,
   authSessions,
   eventInstances,
@@ -111,7 +109,7 @@ export const eventsRelations = relations(events, ({ one, many }) => ({
   eventsXEventTypes: many(eventsXEventTypes),
 }));
 
-export const attendanceRelations = relations(attendance, ({ one, many }) => ({
+export const attendanceRelations = relations(attendance, ({ one }) => ({
   eventInstance: one(eventInstances, {
     fields: [attendance.eventInstanceId],
     references: [eventInstances.id],
@@ -120,7 +118,6 @@ export const attendanceRelations = relations(attendance, ({ one, many }) => ({
     fields: [attendance.userId],
     references: [users.id],
   }),
-  attendanceXAttendanceTypes: many(attendanceXAttendanceTypes),
 }));
 
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -281,27 +278,6 @@ export const eventsXEventTypesRelations = relations(
       fields: [eventsXEventTypes.eventTypeId],
       references: [eventTypes.id],
     }),
-  }),
-);
-
-export const attendanceXAttendanceTypesRelations = relations(
-  attendanceXAttendanceTypes,
-  ({ one }) => ({
-    attendance: one(attendance, {
-      fields: [attendanceXAttendanceTypes.attendanceId],
-      references: [attendance.id],
-    }),
-    attendanceType: one(attendanceTypes, {
-      fields: [attendanceXAttendanceTypes.attendanceTypeId],
-      references: [attendanceTypes.id],
-    }),
-  }),
-);
-
-export const attendanceTypesRelations = relations(
-  attendanceTypes,
-  ({ many }) => ({
-    attendanceXAttendanceTypes: many(attendanceXAttendanceTypes),
   }),
 );
 

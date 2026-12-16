@@ -7,7 +7,7 @@
 
 ### The triggering incident
 
-@taterhead247 (Project Lead), in Slack:
+The Project Lead at the time, in Slack:
 
 > We set up the database such that users had roles, and roles were made up of
 > permissions. Roles were basically a grouping of more granular permissions.

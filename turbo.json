@@ -55,6 +55,8 @@
     "CHAR_TEST_SHARED_DB",
     "CHAR_TEST_SIGNING_JWK",
     "SUPER_ADMIN_API_KEY",
+    "STRAVA_CLIENT_ID",
+    "STRAVA_CLIENT_SECRET",
     "PROXY_CLIENT_IP_SECRET",
     "EMAIL_ADMIN_DESTINATIONS",
     "EMAIL_FROM",
@@ -77,6 +79,8 @@
     "F3_ADMIN_URL",
     "F3_API_TIMEOUT_MS",
     "F3_CHANNEL",
+    "POSTHOG_HOST",
+    "POSTHOG_KEY",
     "GA_MEASUREMENT_ID",
     "SITE_URL",
     "F3_GOOGLE_API_KEY",
@@ -91,6 +95,9 @@
     "NEXT_PUBLIC_CHANNEL",
     "NEXT_PUBLIC_POSTHOG_KEY",
     "NEXT_PUBLIC_POSTHOG_SESSION_RECORDING",
+    "POSTHOG_PERSONAL_API_KEY",
+    "POSTHOG_PROJECT_ID",
+    "RELEASE_VERSION",
     "GCS_EMULATOR_HOST",
     "NODE_TLS_REJECT_UNAUTHORIZED",
     "UV_PYTHON"
@@ -126,7 +133,7 @@
       "outputs": ["coverage/**"]
     },
     "test:characterization": {
-      "dependsOn": ["^topo", "reset-test-db", "^reset-test-db", "test"],
+      "dependsOn": ["^topo", "test", "^test"],
       "env": [
         "CHAR_TEST_AUTH_ISSUER",
         "CHAR_TEST_AUTH_PROVIDER_URL",

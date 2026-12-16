@@ -9,7 +9,7 @@ Each `preview`-labeled PR now deploys three Cloud Run services:
 | Service       | App         | Notes                                                               |
 | ------------- | ----------- | ------------------------------------------------------------------- |
 | `pr-<n>-map`  | `apps/map`  | Own NextAuth (`packages/auth`) on its own host                      |
-| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar                                  |
+| `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar + Mailpit sidecar                |
 | `pr-<n>-auth` | `apps/auth` | SSO / OIDC server + its **own copy** of the seeded Postgres sidecar |
 
 ## The cookie question, answered
@@ -77,7 +77,8 @@ even in production — each app mints its own session — so nothing is lost.
 Three independent recipes, from simplest to most complete. All data referenced
 is deterministic seed data (`packages/db/src/local-seed-lib/data.ts`) plus the
 preview-only fixtures injected by `.github/workflows/preview-env.yml` at
-seed-dump time.
+seed-dump time. The blocking tier refuses to run on a `preview-snapshot`
+preview, so its specs only ever see this data.
 
 ### Recipe 1 — Direct api RBAC via seeded API keys (no browser, no auth app)
 
@@ -206,8 +207,9 @@ deterministic.
   credential. The api only ever sees the public half via
   `/.well-known/jwks.json`. Every push redeploys api and auth together, so
   JWKS caches can't go stale across a key rotation.
-- All other env values are the same plainly-fake placeholders the api/map
-  previews use. `AUTH_SECRET` does **not** need to match between auth and
+- All other env values are the same plainly-fake placeholders the map
+  preview uses; the api preview differs only in sending mail to its Mailpit
+  sidecar. `AUTH_SECRET` does **not** need to match between auth and
   map/api (the auth↔api trust is asymmetric RS256, not shared-secret); map
   and api _do_ share it, as before, for the forwarded-cookie path.
 
@@ -225,13 +227,17 @@ than leaving implicit across three files:
   nation-admin mock user**, with no verification.
 
 **Net effect: every preview URL is an open, unauthenticated admin console.**
-That is fine — but _only_ because the data behind it is a synthetic seed on a
-tmpfs sidecar, never real data. That's the one load-bearing assumption:
+That is fine — but _only_ because the data behind it is the synthetic seed
+on a tmpfs sidecar, or the trimmed sanitized snapshot named below. That's
+the one load-bearing assumption:
 
-- A preview may **only ever** be pointed at the deterministic synthetic seed.
-  Never a production, staging, or restored-from-real-data database — the
-  public auto-admin surface makes any real data in a preview immediately
-  world-readable and world-writable.
+- A preview may only be pointed at the deterministic synthetic seed or,
+  with the `preview-snapshot` label, at the published sanitized Prod
+  snapshot trimmed by `.github/preview/trim-snapshot.sql` (no attendance,
+  achievements, positions, Slack users or non-dev users). Never a
+  production, staging or other restored-from-real-data database: the
+  public auto-admin surface makes any data in a preview world-readable and
+  world-writable.
 - Previews carry no real secrets: `AUTH_SECRET`, `API_KEY`,
   `SUPER_ADMIN_API_KEY`, etc. are placeholders in the service templates. The
   only live credential in the whole stack is the referrer-locked browser Maps
@@ -244,9 +250,12 @@ tmpfs sidecar, never real data. That's the one load-bearing assumption:
   ids) are identical, but runtime writes diverge: a user registered through
   the auth preview's UI exists in whichever DBs the code paths write to, not
   magically in both. E2E should stick to seeded users.
-- **No email delivery.** `EMAIL_SERVER` is fake; any flow that _sends_ an
-  email (new-user MFA send, magic links for arbitrary addresses) fails in
-  previews. Use the fixture code `424242` with the seeded dev users.
+- **No email delivery.** On the auth and map previews `EMAIL_SERVER` is fake;
+  any flow that _sends_ an email there (new-user MFA send, magic links for
+  arbitrary addresses) fails. Use the fixture code `424242` with the seeded
+  dev users. The api preview instead sends to a Mailpit sidecar on
+  `localhost:1025`, so its request and region-in-a-box emails succeed
+  but go nowhere; Mailpit's UI is not exposed.
 - **`NODE_ENV=production` semantics** in the auth image: session cookie is
   `__session` (Secure, SameSite=Lax), and the `/api/verify-email` rate limit
   (10/min/IP) is active — irrelevant when using the fixture-code recipe.

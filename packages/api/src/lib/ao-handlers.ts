@@ -6,7 +6,10 @@ import { removeUndefinedFromObject } from "@acme/shared/common/functions";
 
 import { assertValidParentType } from "../assert-valid-parent-type";
 import type { Context } from "../shared";
-import { moveAOLocsToNewRegion } from "./move-ao-locs-to-new-region";
+import {
+  assertDefaultLocationIsActive,
+  moveAOLocsToNewRegion,
+} from "./move-ao-locs-to-new-region";
 
 /**
  * Creates a new AO using the provided data
@@ -64,7 +67,18 @@ export const createAO = async (
  */
 export const updateAO = async (
   ctx: Context,
-  { id, ...params }: Partial<typeof schema.orgs.$inferInsert> & { id: number },
+  {
+    id,
+    internal,
+    ...params
+  }: Partial<typeof schema.orgs.$inferInsert> & {
+    id: number;
+    /**
+     * Already-authorized caller. Forwarded to the region move so a missing
+     * session does not switch a venue off. Never written onto the org row.
+     */
+    internal?: boolean;
+  },
 ) => {
   const set: Partial<typeof schema.orgs.$inferInsert> = {
     ...removeUndefinedFromObject(params),
@@ -97,6 +111,11 @@ export const updateAO = async (
     }
 
     const newLocationIds: number[] = [];
+    // Captured before the move rewrites an echoed default to its copy. The
+    // copy of an inactive venue is inactive too, and that is not a new choice.
+    const echoedStoredDefault =
+      typeof set.defaultLocationId === "number" &&
+      set.defaultLocationId === ao.defaultLocationId;
 
     if (params.parentId != null && params.parentId !== ao.parentId) {
       await assertValidParentType(txCtx.db, params.parentId, "ao");
@@ -106,9 +125,38 @@ export const updateAO = async (
           aoId: ao.id,
           oldRegionId: ao.parentId,
           newRegionId: params.parentId,
+          alsoLockLocationIds:
+            typeof set.defaultLocationId === "number"
+              ? [set.defaultLocationId]
+              : [],
+          // A different or cleared default is written below; only an omitted
+          // or echoed one follows the AO.
+          keepDefaultLocation:
+            set.defaultLocationId === undefined || echoedStoredDefault,
+          internal,
         });
         newLocationIds.push(...result.newLocationIds);
+        // The move already pointed the AO's default at its copy. A caller
+        // that echoes the old default back must not write it over the copy.
+        const copiedDefaultLocationId =
+          set.defaultLocationId != null
+            ? result.copiedLocationIds.get(set.defaultLocationId)
+            : undefined;
+        if (copiedDefaultLocationId !== undefined) {
+          set.defaultLocationId = copiedDefaultLocationId;
+        }
       }
+    }
+
+    if (
+      typeof set.defaultLocationId === "number" &&
+      set.defaultLocationId !== ao.defaultLocationId &&
+      !echoedStoredDefault
+    ) {
+      await assertDefaultLocationIsActive({
+        ctx: txCtx,
+        locationId: set.defaultLocationId,
+      });
     }
 
     const [updatedAO] = await txCtx.db

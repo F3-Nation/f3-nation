@@ -52,10 +52,32 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
+// A stored review date can be moved to a new date but never cleared; this is
+// the message for any attempt to clear one.
+export const LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE =
+  "A review date can't be removed. Pick a new date instead.";
+
+// The `last_annual_review` date on location and event inputs: a save may set
+// it or leave it out, never clear it. Added with `.extend()`, because a
+// drizzle-zod refinement of a nullable column also accepts null.
+const lastAnnualReview = () =>
+  z.iso
+    .date({
+      error: (issue) =>
+        issue.input === null
+          ? LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE
+          : "Last annual review must be in ISO format (YYYY-MM-DD)",
+    })
+    // Zod accepts year 0000, which Postgres rejects as out of range.
+    .refine((value) => !value.startsWith("0000-"), {
+      error: "Last annual review year must be 0001 or later",
+    })
+    .optional();
+
 // LOCATION SCHEMA
 export const LocationInsertSchema = createInsertSchema(locations, {
   name: (s: z.ZodString) => s.min(1, { error: "Name is required" }),
-});
+}).extend({ lastAnnualReview: lastAnnualReview() });
 export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
@@ -102,6 +124,7 @@ export const EventInsertSchema = createInsertSchema(events, {
       .optional(),
 })
   .extend({
+    lastAnnualReview: lastAnnualReview(),
     regionId: z.number(),
     aoId: z.number(),
     eventTypeIds: z

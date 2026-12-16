@@ -4,8 +4,6 @@ import pytest
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
-    Attendance_x_AttendanceType,
-    AttendanceType,
     Base,
     Event,
     EventInstance,
@@ -28,7 +26,6 @@ pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
 
 START = datetime.date(2026, 12, 1)
-HC, Q = 1, 2
 
 
 @pytest.fixture
@@ -62,8 +59,6 @@ def schedule(engine):
                 Org(id=10, parent_id=100, org_type=Org_Type.ao, name="The Forge", is_active=True),
                 EventType(id=1, name="Bootcamp", event_category="first_f"),
                 EventType(id=2, name="Ruck", event_category="first_f"),
-                AttendanceType(id=HC, type="PAX"),
-                AttendanceType(id=Q, type="Q"),
                 User(id=1, f3_name="Viewer", email="viewer@example.invalid"),
                 User(id=2, f3_name="Chip", email="chip@example.invalid"),
                 User(id=3, f3_name="Dale", email="dale@example.invalid"),
@@ -96,16 +91,14 @@ def schedule(engine):
         # Event 3 has two event types: it must still come back as one schedule entry.
         session.add(EventType_x_EventInstance(event_instance_id=3, event_type_id=2))
         session.flush()
-        # Chip HC'd and then took the Q, so one attendance carries both types; Pickle's attendance is a backblast
-        # record, not a planned HC. Neither may change the headcount of 3.
-        for attendance_id, user_id, types, is_planned in [
-            (1, 2, [HC, Q], True),
-            (2, 1, [HC], True),
-            (3, 3, [HC], True),
-            (4, 4, [HC], False),
+        # Chip is the Q, who counts toward the headcount; Pickle's attendance is a backblast record, not a planned
+        # HC, so it doesn't. The headcount is 3.
+        for attendance_id, user_id, attendance_type, is_planned in [
+            (1, 2, Attendance_Type.q, True),
+            (2, 1, Attendance_Type.pax, True),
+            (3, 3, Attendance_Type.pax, True),
+            (4, 4, Attendance_Type.pax, False),
         ]:
-            # This schema has no sync trigger, so set the column the query reads alongside the links.
-            attendance_type = Attendance_Type.q if Q in types else Attendance_Type.pax
             session.add(
                 Attendance(
                     id=attendance_id,
@@ -115,16 +108,10 @@ def schedule(engine):
                     attendance_type=attendance_type,
                 )
             )
-            session.flush()
-            session.add_all(
-                [Attendance_x_AttendanceType(attendance_id=attendance_id, attendance_type_id=t) for t in types]
-            )
         # Event 1 has a planned HC but no Q, so it stays in "open Q only" and must carry its headcount there.
         session.add(
             Attendance(id=5, event_instance_id=1, user_id=3, is_planned=True, attendance_type=Attendance_Type.pax)
         )
-        session.flush()
-        session.add(Attendance_x_AttendanceType(attendance_id=5, attendance_type_id=HC))
         session.commit()
     return engine
 
@@ -218,6 +205,41 @@ def test_attendance_filters_list_each_event_once(schedule, kwargs, expected_ids)
         assert (event_1.hc_count, event_1.planned_qs, event_1.user_attending) == (1, None, 0)
 
 
+def test_open_q_only_leaves_out_an_event_whose_only_q_has_no_f3_name(schedule):
+    # Event 4 gets a planned Q with no F3 name, so its Q list is empty but it already has a leader. Event 5 gets a
+    # nameless Co-Q who is not planned, which does not count.
+    with Session(schedule) as session:
+        session.add(User(id=7, f3_name=None, email="nameless@example.invalid"))
+        session.flush()
+        session.add_all(
+            [
+                Attendance(id=10, event_instance_id=4, user_id=7, is_planned=True, attendance_type=Attendance_Type.q),
+                Attendance(
+                    id=11, event_instance_id=5, user_id=7, is_planned=False, attendance_type=Attendance_Type.co_q
+                ),
+            ]
+        )
+        session.commit()
+
+    results = special_queries.home_schedule_query(1, _base_filters(), limit=10, open_q_only=True)
+
+    assert [r.event.id for r in results] == [5, 1, 2]
+    all_events = special_queries.home_schedule_query(1, _base_filters(), limit=10)
+    assert next(r for r in all_events if r.event.id == 4).planned_qs is None
+
+
+def test_open_q_only_leaves_out_an_event_led_only_by_a_planned_co_q(schedule):
+    with Session(schedule) as session:
+        session.add(
+            Attendance(id=12, event_instance_id=2, user_id=4, is_planned=True, attendance_type=Attendance_Type.co_q)
+        )
+        session.commit()
+
+    results = special_queries.home_schedule_query(1, _base_filters(), limit=10, open_q_only=True)
+
+    assert [r.event.id for r in results] == [5, 4, 1]
+
+
 def test_attendance_filters_page_with_offset(schedule):
     first = special_queries.home_schedule_query(1, _base_filters(), limit=2, open_q_only=True)
     second = special_queries.home_schedule_query(1, _base_filters(), limit=2, offset=2, open_q_only=True)
@@ -263,7 +285,6 @@ def three_regions(schedule):
             session.add(EventType_x_EventInstance(event_instance_id=event_id, event_type_id=1))
         session.add(Attendance(id=31, event_instance_id=31, user_id=1, is_planned=True))
         session.flush()
-        session.add(Attendance_x_AttendanceType(attendance_id=31, attendance_type_id=HC))
         session.commit()
     return schedule
 
@@ -378,7 +399,7 @@ def test_closed_events_are_not_open_to_other_regions(three_regions):
 
 
 def test_other_planned_q_counts_only_someone_elses_planned_q(schedule):
-    # Event 3: Chip (2) is HC and Q; the viewer (1) and Dale (3) are HCs. Event 1 has only Dale's HC.
+    # Event 3: Chip (2) is the Q; the viewer (1) and Dale (3) are HCs. Event 1 has only Dale's HC.
     assert special_queries.has_other_planned_q(3, 1) is True
     assert special_queries.has_other_planned_q(3, 2) is False
     assert special_queries.has_other_planned_q(1, 1) is False
@@ -391,7 +412,6 @@ def test_my_events_still_leave_out_other_regions_private_events(private_events):
         for attendance_id, event_id in [(41, 21), (42, 22), (43, 5)]:
             session.add(Attendance(id=attendance_id, event_instance_id=event_id, user_id=1, is_planned=True))
             session.flush()
-            session.add(Attendance_x_AttendanceType(attendance_id=attendance_id, attendance_type_id=HC))
         session.commit()
     mine = EventInstance.id.in_(
         select(Attendance.event_instance_id).where(Attendance.user_id == 1, Attendance.is_planned)
@@ -438,7 +458,6 @@ def test_qs_awaiting_a_preblast_cover_other_regions_open_events(three_regions):
         session.get(EventInstance, 2).preblast_ts = 1700000000.0001
         # The viewer's HC on 31 becomes a Q.
         session.get(Attendance, 31).attendance_type = Attendance_Type.q
-        session.add(Attendance_x_AttendanceType(attendance_id=31, attendance_type_id=Q))
         for attendance_id, event_id, user_id in [(51, 4, 1), (52, 21, 1), (53, 22, 1), (55, 2, 1), (56, 1, 2)]:
             session.add(
                 Attendance(
@@ -450,7 +469,6 @@ def test_qs_awaiting_a_preblast_cover_other_regions_open_events(three_regions):
                 )
             )
             session.flush()
-            session.add(Attendance_x_AttendanceType(attendance_id=attendance_id, attendance_type_id=Q))
         session.commit()
 
     events = special_queries.upcoming_qs_awaiting_preblast(1, 100, START)
@@ -471,7 +489,6 @@ def test_a_regions_own_event_is_open_to_other_regions_while_the_region_is_active
             Attendance(id=60, event_instance_id=40, user_id=1, is_planned=True, attendance_type=Attendance_Type.q)
         )
         session.flush()
-        session.add(Attendance_x_AttendanceType(attendance_id=60, attendance_type_id=Q))
         session.commit()
 
     assert special_queries.is_event_open_to_other_regions(40) is True

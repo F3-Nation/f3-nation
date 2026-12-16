@@ -15,10 +15,12 @@
 # the same rules as the team board. The report's sections, in order; each PR lands in the first
 # one that fits it:
 #
-#   Your PRs        checks failing, merge conflicts, feedback to address (unresolved threads, a
-#                   local test asking for changes, or a change request), approved and waiting to
-#                   merge; then, for reference, your drafts and the PRs waiting on someone else
-#   Reviewing       the author replied in a thread that is yours to answer; or, assigned to you,
+#   Your PRs        checks failing, merge conflicts, feedback to address (unresolved threads to
+#                   answer or resolve, a local test asking for changes or a description fix, a
+#                   codeowner's comment you haven't answered, or a change request), approved
+#                   and waiting to merge; then, for reference, your drafts and the PRs waiting
+#                   on someone else
+#   Reviewing       the author asked something in a thread that is yours to answer; or, assigned to you,
 #                   a skill to run, a review and approval, or a merge
 #   Your issues     open issues assigned to you with no open PR linked to them (a draft counts)
 #   Unassigned      codeowners only: PRs nobody but their author is assigned to, needing
@@ -42,7 +44,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/open-file.sh
 . "$script_dir/lib/open-file.sh"
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "my-work: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required. $2"; }
 
@@ -124,6 +126,7 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
         elif .conflicts then "MY_CONFLICTS"
         elif .bucket == "DRAFT" then "MY_DRAFTS"
         elif .bucket == "THREADS" or .changesRequested or (.threadsAwaitingAuthor // 0) > 0
+          or (.authorOwes // false)
           then "MY_FEEDBACK"
         elif .bucket == "OWN" and .approved then "MY_APPROVED"
         else "MY_WAITING" end
@@ -143,10 +146,17 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
 
   [$board.prs[] | {section: section, pr: .} | select(.section != null)
     | .pr as $pr
+    # Feedback a codeowner or local test asked for dates from that request; turnSince is when
+    # the PR last became the reviewers'"'"' turn, which can be earlier. Older feedback still open
+    # (a thread or a change request) keeps the card at turnSince.
+    | (if .section == "MY_FEEDBACK" and $pr.owedSince != null
+          and ($pr.unresolvedThreads // 0) == 0 and ($pr.changesRequested | not)
+       then $pr.owedSince else $pr.turnSince end)
+      as $since
     | {section, kind: "pr", ref: ($pr.ref // "#\($pr.number)"), number: $pr.number,
        title: $pr.title, url: $pr.url, author: $pr.author, assignee: $pr.assignee,
-       advisory: ($pr.advisory // null), since: $pr.turnSince, days: days_since($pr.turnSince),
-       note: ([($pr | stage), ($pr.note | split("; ")[]), ($pr | checks),
+       advisory: ($pr.advisory // null), since: $since, days: days_since($since),
+       note: ([($pr | stage), ($pr.note | split("; ")[]), (($pr.owedNote // "") | split("; ")[]), ($pr | checks),
                (if $pr.changesRequested then "changes requested" else "" end)]
               | reduce .[] as $part ([]; if $part == "" or any(.[]; . == $part) then . else . + [$part] end)
               | join("; "))}] as $prItems
@@ -174,9 +184,9 @@ report=$(printf '%s\n%s\n' "$board" "$issues" | jq -n 'input as $board | input a
       sections: [
         ["MY_CI", "Your PRs", "Checks failing", "A check on the latest commit failed."],
         ["MY_CONFLICTS", "Your PRs", "Merge conflicts", "Merge main into the branch and resolve the conflicts."],
-        ["MY_FEEDBACK", "Your PRs", "Feedback to address", "Unresolved review threads, a local test that asked for changes, or a change request."],
+        ["MY_FEEDBACK", "Your PRs", "Feedback to address", "Review threads to answer, threads you answered and still have to resolve, a local test that asked for changes or a description fix, a codeowner comment you have not answered, or a change request."],
         ["MY_APPROVED", "Your PRs", "Approved: waiting to merge", "Anyone with write access can add these to the merge queue."],
-        ["REPLY", "Reviewing", "The author replied: your turn in the threads", "Answer the threads the author replied to; the PR author resolves them."],
+        ["REPLY", "Reviewing", "The author replied: check the threads", "Answer the author, or tell them a thread is settled; the PR author resolves them."],
         ["ASSIGNED_SKILL", "Reviewing", "Assigned to you: run a review skill", "Run the skill named on each card."],
         ["ASSIGNED_APPROVE", "Reviewing", "Assigned to you: review and approve", "Both skills are done."],
         ["ASSIGNED_MERGE", "Reviewing", "Assigned to you: ready to merge", "Approved; add these to the merge queue."],

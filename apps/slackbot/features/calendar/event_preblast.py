@@ -34,6 +34,7 @@ from features import backblast, connect
 from features.calendar import get_preblast_action_blocks
 from features.calendar.preblast_views import PreblastViews
 from infrastructure.api_client import (
+    F3ApiNotFoundError,
     get_api_attendance_repository,
     get_api_event_instance_repository,
     get_api_event_type_repository,
@@ -57,6 +58,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     get_user,
     get_user_names,
+    log_error_event,
     parse_rich_block,
     replace_user_channel_ids,
     safe_convert,
@@ -217,7 +219,16 @@ def post_hc_thread_reply(
         logger.error(f"Error posting HC thread reply for event in channel {preblast_channel}: {e}")
 
 
-def post_hc_failure_ephemeral(
+# Two routes, because each misses someone: the Home tab offers an admin Edit Backblast instead on the event's
+# day, and this post's ⋯ menu lets in only admins, AOQs and the Qs saved on the post, which Assign Q doesn't update.
+Q_UN_HC_TEXT = (
+    "You're leading this event, so you stay on its HC list. "
+    "To step down, choose *Edit Preblast* for this event on the bot's Home tab or in this post's ⋯ menu, "
+    "then tap *Take myself off Q*."
+)
+
+
+def post_hc_ephemeral(
     body: dict,
     client: WebClient,
     logger: Logger,
@@ -225,7 +236,7 @@ def post_hc_failure_ephemeral(
     slack_user_id: str,
     text: str,
 ) -> None:
-    """Notify the acting user that their HC mutation failed, when a channel is available."""
+    """Send the acting user a private note about their HC tap, such as why it failed, when a channel is available."""
     channel_id = (
         safe_get(body, "channel", "id")
         or safe_get(body, "container", "channel_id")
@@ -233,13 +244,13 @@ def post_hc_failure_ephemeral(
         or safe_get(metadata, "preblast_channel_id")
     )
     if not channel_id:
-        logger.warning("Could not post HC failure ephemeral: no Slack channel available")
+        logger.warning("Could not post HC ephemeral: no Slack channel available")
         return
 
     try:
         client.chat_postEphemeral(channel=channel_id, user=slack_user_id, text=text)
     except Exception as e:
-        logger.error(f"Error posting HC failure ephemeral in channel {channel_id}: {e}")
+        logger.error(f"Error posting HC ephemeral in channel {channel_id}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +449,7 @@ def build_event_preblast_form(
     region_record: SlackSettings,
     event_instance_id: int = None,
     update_view_id: str = None,
+    refresh_in_place: bool = False,
 ):
     """Build and show the preblast edit/view form."""
     if not update_view_id:
@@ -457,25 +469,55 @@ def build_event_preblast_form(
             update_view_id,
         )
     except Exception as e:
-        logger.exception(f"Error building preblast form for event {event_instance_id}: {e}")
-        # Update the loading screen with an error message so it doesn't stay stuck
+        if (
+            isinstance(e, SlackApiError)
+            and e.response.get("error") == "not_found"
+            and (getattr(e.response, "api_url", None) or "").endswith("/views.update")
+        ):
+            log_error_event(
+                logger, "slack.preblast.view_gone", e, level=logging.WARNING, event_instance_id=event_instance_id
+            )
+            return
+        log_error_event(logger, "slack.preblast.form_build_failed", e, event_instance_id=event_instance_id)
         from slack_sdk.models.blocks import SectionBlock
-        from slack_sdk.models.blocks.basic_components import MarkdownTextObject
+        from slack_sdk.models.blocks.basic_components import PlainTextObject
 
         from utilities.slack.sdk_orm import SdkBlockView
 
-        error_view = SdkBlockView(
-            blocks=[
-                SectionBlock(text=MarkdownTextObject(text=f":warning: Error loading preblast form: {e}")),
-            ]
+        message = (
+            "Unable to refresh the preblast form. Your draft remains in the editor. "
+            "Try again; if the problem continues, contact your regional admin."
+            if refresh_in_place
+            else "Unable to load the preblast form. Close this window and try again. "
+            "If the problem continues, contact your regional admin."
         )
-        error_view.update_modal(
-            client=client,
-            view_id=loading_view_id,
-            title_text="Error",
-            callback_id=actions.EVENT_PREBLAST_CALLBACK_ID,
-            submit_button_text="None",
-        )
+        if not refresh_in_place:
+            error_view = SdkBlockView(blocks=[SectionBlock(text=PlainTextObject(text=":warning: " + message))])
+            try:
+                error_view.update_modal(
+                    client=client,
+                    view_id=loading_view_id,
+                    title_text="Error",
+                    callback_id=actions.EVENT_PREBLAST_CALLBACK_ID,
+                    submit_button_text="None",
+                    raise_on_error=True,
+                )
+                return
+            except Exception as recovery_error:
+                log_error_event(
+                    logger, "slack.preblast.recovery_failed", recovery_error, event_instance_id=event_instance_id
+                )
+        user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+        if user_id:
+            try:
+                client.chat_postMessage(channel=user_id, text=message)
+            except Exception as notification_error:
+                log_error_event(
+                    logger,
+                    "slack.preblast.notification_failed",
+                    notification_error,
+                    event_instance_id=event_instance_id,
+                )
 
 
 def _build_and_show_preblast_form(
@@ -543,7 +585,18 @@ def _build_and_show_preblast_form(
         "event_instance_id": event_instance_id,
         "preblast_ts": str(preblast_info.event_record.preblast_ts),
         "preblast_channel_id": preblast_channel,
+        "initial_coqs": {
+            preblast_info.attendance_slack_dict[attendance["user_id"]]: attendance["user_id"]
+            for attendance in preblast_info.attendance_records
+            if attendance.get("attendance_type") == Attendance_Type.co_q
+            and preblast_info.attendance_slack_dict
+            and attendance["user_id"] in preblast_info.attendance_slack_dict
+        },
     }
+    prior_metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
+    if prior_metadata.get("event_instance_id") == event_instance_id and "initial_coqs" in prior_metadata:
+        # Slack preserves edited picker state across updates with matching block/action IDs.
+        metadata["initial_coqs"] = prior_metadata["initial_coqs"]
 
     form.update_modal(
         client=client,
@@ -552,6 +605,7 @@ def _build_and_show_preblast_form(
         submit_button_text=submit_button_text,
         parent_metadata=metadata,
         callback_id=actions.EVENT_PREBLAST_CALLBACK_ID,
+        raise_on_error=True,
     )
 
 
@@ -642,20 +696,26 @@ def handle_event_preblast_edit(
     # Save via service
     svc.save_event_update(command, existing_event=event)
 
-    # Handle Co-Q list — use assign_qs to set Q + Co-Qs atomically. If the
-    # multiselect field is present, its value is authoritative; an empty value
-    # intentionally clears all Co-Qs while preserving the existing Q.
-    if actions.EVENT_PREBLAST_COQS in form_data:
+    # Apply picker edits relative to its opening state so stale selections cannot undo live attendance changes.
+    initial_coqs = metadata.get("initial_coqs")
+    selected_coqs = form_data.get(actions.EVENT_PREBLAST_COQS) or []
+    coqs_changed = initial_coqs is None or set(selected_coqs) != set(initial_coqs)
+    if actions.EVENT_PREBLAST_COQS in form_data and coqs_changed:
         # Leads the message: update_submission_wait_view cuts text at 200 characters,
         # and the Co-Q mentions that follow can run past that.
         photo_note = "The photo was not saved. " if image_upload_failed else ""
         coq_slack_ids = form_data.get(actions.EVENT_PREBLAST_COQS) or []
         coq_user_ids: list[int | str] = []
+        added_slack_ids: list[str] = []
+        removed_slack_ids: list[str] = []
         unresolved_coq_slack_ids: list[str] = []
         for slack_id in coq_slack_ids:
+            if initial_coqs is not None and slack_id in initial_coqs:
+                continue
             try:
                 user = get_user(slack_id, region_record, client, logger)
                 coq_user_ids.append(user.user_id)
+                added_slack_ids.append(slack_id)
             except Exception as e:
                 unresolved_coq_slack_ids.append(str(slack_id))
                 logger.error(f"Error resolving Co-Q {slack_id} for event {event_instance_id}: {e}")
@@ -677,30 +737,65 @@ def handle_event_preblast_edit(
             return
 
         try:
-            planned_attendance = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
-            q_user_id = next(
-                (
-                    attendance.user_id
-                    for attendance in planned_attendance
-                    if attendance.attendance_type == Attendance_Type.q
-                ),
-                None,
-            )
-            svc.assign_qs(event_instance_id, q_user_id, coq_user_ids)
+            if initial_coqs is not None:
+                baseline_user_ids = set(initial_coqs.values())
+                selected_user_ids = set(coq_user_ids) | {
+                    uid for sid, uid in initial_coqs.items() if sid in coq_slack_ids
+                }
+                removed_ids = [uid for uid in initial_coqs.values() if uid not in selected_user_ids]
+                added_slack_ids = [
+                    sid for sid, uid in zip(added_slack_ids, coq_user_ids, strict=True) if uid not in baseline_user_ids
+                ]
+                coq_user_ids = [uid for uid in coq_user_ids if uid not in baseline_user_ids]
+                removed_slack_ids = [sid for sid, uid in initial_coqs.items() if uid in removed_ids]
+                if coq_user_ids or removed_ids:
+                    svc.adjust_coqs(event_instance_id, coq_user_ids, removed_ids)
+            else:
+                planned_attendance = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
+                q_user_id = next(
+                    (
+                        attendance.user_id
+                        for attendance in planned_attendance
+                        if attendance.attendance_type == Attendance_Type.q
+                    ),
+                    None,
+                )
+                svc.assign_qs(event_instance_id, q_user_id, coq_user_ids)
+
         except Exception as e:
             logger.error(f"Error assigning Co-Qs for event {event_instance_id}: {e}")
-            coq_failure_detail = (
-                "These Co-Qs were not assigned: " + ", ".join(f"<@{slack_id}>" for slack_id in coq_slack_ids)
-                if coq_slack_ids
-                else "Existing Co-Qs were not cleared."
+            detail_sections = []
+            if initial_coqs is not None:
+                for label, slack_ids in (("Not added:", added_slack_ids), ("Not removed:", removed_slack_ids)):
+                    section = label
+                    for sid in slack_ids:
+                        mention = f" <@{sid}>"
+                        if len(section) + len(mention) > 3000:
+                            detail_sections.append(section)
+                            section = label
+                        section += mention
+                    if slack_ids:
+                        detail_sections.append(section)
+                coq_failure_detail = ""
+            else:
+                coq_failure_detail = (
+                    "These Co-Qs were not assigned: " + ", ".join(f"<@{slack_id}>" for slack_id in coq_slack_ids)
+                    if coq_slack_ids
+                    else "Existing Co-Qs were not cleared."
+                )
+            retry_guidance = (
+                "A selected Co-Q account is missing or inactive; remove it from the picker before saving."
+                if initial_coqs is not None
+                and isinstance(e, F3ApiNotFoundError)
+                and "An added user is missing or inactive" in e.detail
+                else "Please reopen the form and try again."
             )
+            failure_detail = retry_guidance if initial_coqs is not None else f"{coq_failure_detail} {retry_guidance}"
             update_submission_wait_view(
                 client=client,
                 title="Co-Qs not saved",
-                text=(
-                    f"{photo_note}Preblast details were saved, but Co-Qs were not updated. "
-                    f"{coq_failure_detail} Please reopen the form and try again."
-                ),
+                text=(f"{photo_note}Preblast details were saved, but Co-Qs were not updated. {failure_detail}"),
+                detail_sections=detail_sections,
                 level=constants.AlertLevel.ERROR,
                 logger=logger,
                 view_id=submission_view_id,
@@ -1359,7 +1454,7 @@ def handle_event_preblast_action(
             except Exception as e:
                 # The API's error body says why, e.g. ACTING_USER_NOT_ALLOWED.
                 logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
@@ -1370,16 +1465,29 @@ def handle_event_preblast_action(
                 return
         elif action_id == actions.EVENT_PREBLAST_UN_HC:
             try:
-                svc.remove_hc(event_instance_id, user_id)
+                kept = svc.remove_hc(event_instance_id, user_id)
             except Exception as e:
                 logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
                     metadata,
                     slack_user_id,
                     "Sorry, we couldn't update your HC — please try again.",
+                )
+                return
+            if kept is not None:
+                # A Q or Co-Q keeps their record, so there is no Un-HC to post or announce.
+                build_event_preblast_form(
+                    body,
+                    client,
+                    logger,
+                    context,
+                    region_record,
+                    event_instance_id=event_instance_id,
+                    update_view_id=view_id,
+                    refresh_in_place=True,
                 )
                 return
         elif action_id == actions.EVENT_PREBLAST_TAKE_Q:
@@ -1450,20 +1558,22 @@ def handle_event_preblast_action(
             region_record,
             event_instance_id=event_instance_id,
             update_view_id=view_id,
+            refresh_in_place=True,
         )
 
     else:
         # Message-embedded actions (outside modal)
         if action_id == actions.EVENT_PREBLAST_HC_UN_HC:
-            # A Q or Co-Q can't Un-HC their own event, so a click from one is
-            # ignored rather than stripping their HC and announcing it.
+            # A Q or Co-Q can't Un-HC their own event, so a click from one changes
+            # nothing and tells them how to step down instead.
             try:
                 if _user_is_q(event_instance_id, user_id):
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
                     return
             except Exception as e:
                 # Without confirmed Q status, an HC change could strip a Q's HC.
                 logger.warning(f"Error checking Q status for event {event_instance_id}: {e}")
-                post_hc_failure_ephemeral(
+                post_hc_ephemeral(
                     body,
                     client,
                     logger,
@@ -1475,10 +1585,10 @@ def handle_event_preblast_action(
             already_hcd = user_id in (safe_get(metadata, "attendees") or [])
             if already_hcd:
                 try:
-                    svc.remove_hc(event_instance_id, user_id)
+                    kept = svc.remove_hc(event_instance_id, user_id)
                 except Exception as e:
                     logger.warning(f"Error Un-HC for event {event_instance_id}: {e}")
-                    post_hc_failure_ephemeral(
+                    post_hc_ephemeral(
                         body,
                         client,
                         logger,
@@ -1487,12 +1597,16 @@ def handle_event_preblast_action(
                         "Sorry, we couldn't update your HC — please try again.",
                     )
                     return
+                # A user who became the Q or a Co-Q since the check above keeps their record.
+                if kept is not None:
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
+                    return
             else:
                 try:
                     svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
                     logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
-                    post_hc_failure_ephemeral(
+                    post_hc_ephemeral(
                         body,
                         client,
                         logger,

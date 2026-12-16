@@ -20,7 +20,10 @@ changes of each kind it would make. It only reads. For an active series:
   `series_exception` gets the series' values. Every exception date keeps its
   own (the series' earlier values aren't stored, so there's no telling which
   exception values were deliberate).
-- **Event types:** every date except a closed one gets the series' set.
+- **Event types:** a date without a `series_exception` gets the series' set.
+  Every exception date keeps its own, since an admin may have set them on
+  purpose. Here the repair keeps more than the cascade: a series edit through
+  the API still gives exception dates the series' event types.
 - **New dates:** a series with no future dates (one created through a map
   request) gets four years of them, as series creation does, with the
   series' values, event types and tags.
@@ -68,7 +71,7 @@ plans again, and rolls back if the plan changed. Audit history records the
 writes with source `series-drift-repair`. Pressing Ctrl+D at the prompt stops
 without writing.
 
-It connects to `DATABASE_URL` from `packages/env/.env` unless you export one
+It connects to `DATABASE_URL` from `packages/api/.env` unless you export one
 first (`dotenv` never overrides an exported variable), and prints only the
 database name, series ids and counts.
 

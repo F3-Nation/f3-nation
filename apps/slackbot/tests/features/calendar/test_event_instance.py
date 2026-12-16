@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
+from f3_data_models.models import Attendance_Type
+
 from application.event_instance import EventInstanceData
 from application.event_instance.service import EventInstanceService
 from application.series import SeriesData
@@ -1121,7 +1123,9 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         )
         self.assertEqual(service.create_instance.call_args.kwargs["location_id"], 20)
         mock_create_record.assert_called_once()
-        self.assertEqual(mock_create_record.call_args.args[0].user_id, 99)
+        attendance = mock_create_record.call_args.args[0]
+        self.assertEqual(attendance.user_id, 99)
+        self.assertEqual(attendance.attendance_type, Attendance_Type.q)
         mock_send_preblast.assert_called_once()
 
         service.reset_mock()
