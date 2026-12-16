@@ -553,8 +553,8 @@ If removal is still refused, don't work around it. Say which path is left behind
 user the exact command that removes it (`git worktree remove --force <path>`, or
 `rmdir <path>` for an empty parent directory).
 
-**Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path) and every lane was
-reviewed, append one line, even when zero comments were posted:
+**Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path), every lane was
+reviewed and Step 9 dropped no finding, append one line, even when zero comments were posted:
 
 ```bash
 [ -n "${PR_TRIAGE_LEDGER:-}" ] && mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")" && \
