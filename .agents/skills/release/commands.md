@@ -134,8 +134,10 @@ step's **Expected** and **Stop if** lines name the output.
     `created_at` column of `drizzle.__drizzle_migrations_<database>`. Every
     file is then a copy from before the migration, and the rollback uses the
     newest one;
-  - counts the rows and copies them in one read-only transaction, so live
-    writes can't make the two disagree;
+  - checks the journal, counts the rows and copies them in one read-only
+    transaction, so live writes can't make the count and the file disagree,
+    and a migration that commits during the backup can't turn the export
+    into a post-migration copy;
   - checks the header, and counts the file's records with Python's `csv`
     module (a quoted field can hold a newline, so `wc -l` miscounts);
   - renames the file into place only when both checks pass and no file
@@ -150,10 +152,9 @@ step's **Expected** and **Stop if** lines name the output.
     mkdir -p .personal && chmod 700 .personal && T=$(mktemp .personal/backup.XXXXXX) \
       || { echo "backup written: false"; exit 1; }
     trap 'rm -f "$T"' EXIT
-    psql "service=prod" -X -Atc "SELECT NOT EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations_f3_prod WHERE created_at >= 1796844495026)" | grep -qx t \
-      || { echo "backup written: false (the migration is already in, or the check failed)"; exit 1; }
     N=$(psql "service=prod" -X -q -At -v ON_ERROR_STOP=1 <<SQL
   BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+  DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations_f3_prod WHERE created_at >= 1796844495026) THEN RAISE EXCEPTION 'the migration is already in'; END IF; END \$\$;
   SELECT count(*) FROM public.example WHERE …;
   \copy (SELECT * FROM public.example WHERE …) TO '$T' WITH (FORMAT csv, HEADER)
   COMMIT;
@@ -188,8 +189,10 @@ A watchdog started before the first service is closed ends the block after
 migration can't keep the services closed (the migration's transaction rolls
 back when it's stopped). The `EXIT` trap stops the watchdog before it
 reopens anything, so the watchdog can't interrupt the restore, and gives
-each reopen call 60 seconds: one that hangs prints `reopened: false` with
-the service's old setting, and the next service is still reopened.
+each reopen call 60 seconds, then 5 more after `SIGTERM` before `SIGKILL`,
+so a call that ignores `SIGTERM` still ends: one that hangs prints
+`reopened: false` with the service's old setting, and the next service is
+still reopened.
 
 The parentheses run the block in a subshell, which an interactive shell
 runs as its own process group, so the trap fires as soon as the block ends
@@ -213,7 +216,7 @@ and the watchdog's `kill -TERM 0` reaches only the block:
       S=${R%%:*}; REST=${R#*:}
       gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null &
       G=$!
-      ( sleep 60; kill "$G" 2>/dev/null ) &
+      ( sleep 60; kill "$G"; sleep 5; kill -KILL "$G" ) 2>/dev/null &
       K=$!
       wait "$G" && echo "$S reopened: true" || echo "$S reopened: false (was ${REST##*:})"
       kill "$K" 2>/dev/null
