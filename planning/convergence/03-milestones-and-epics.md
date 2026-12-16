@@ -76,7 +76,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
   - **Commz Scope & Slack/Band Parity Charter (with Regional Leader Advisory Group):** Classify candidate features into **V1 In-Scope**, **Optional `M5`**, or **Out of Scope** relative to Slack and Band — specifically full-text search, rich-text formatting, polls/RSVPs/shared albums, pinned posts/attachments, third-party integrations/webhooks, and bot/MCP support.
   - `ADR-0008`: Validate `apps/convergence` Expo Universal (iOS/Android/Web) + `pnpm` Metro symlinks + universal styling library via 2-day prototype spike.
   - `ADR-0009`: Evaluate and decide **Commz & Unified Notification Backend** (F3-native Postgres/oRPC + stateless realtime broker vs. self-hosted Matrix/Mattermost vs. managed Chat SDK) against the Commz Parity Charter, 6-tier org RBAC, `#event_mumblechatter` joins, FNG single-Preblast exception, Cloud Run statelessness, isolated Staging support, and nonprofit cost.
-  - `ADR-0010`: Complete **Ecosystem Data Consolidation Audit** for The Codex (`codex_*` models in [`packages/db-python`](../../packages/db-python/f3_data_models/models.py)), PAX Vault stats/leaderboards ([`apps/analytics`](../../apps/analytics/)), and Digital Weinke — choose native Postgres/oRPC consolidation vs. external federation.
+  - `ADR-0010`: Complete **Ecosystem Data Consolidation Audit** for The Codex (`codex_*` models in [`packages/db-python`](../../packages/db-python/f3_data_models/models.py)) and PAX Vault stats/leaderboards ([`apps/analytics`](../../apps/analytics/)) — choose native Postgres/oRPC consolidation vs. external federation.
   - `ADR-0011`: Specify **Event/Q/Site-Q & FNG Commz Verification RBAC Model** (closing [ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md) API gaps).
   - `ADR-0012`: Define **Region Cutover & Non-Slack Onboarding State Machine** (`preblast_posted_at`/`backblast_posted_at` dual-read, `region_settings` + explicit IANA `timezone`, Slack one-way cutover, and Band/non-Slack region provisioning without `slack_spaces` assumptions).
 - **Exit Criteria:** Commz Parity Charter signed off by PO & Advisory Group; all 5 Phase 0 ADRs (`0008`–`0012`) reviewed and merged into `docs/adr/`.
@@ -430,7 +430,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 - **Blocked By:** `EPIC-M4-6`, `EPIC-M5-3`
 - **Starter Sub-Issues:**
   - Build responsive Web power-tables in Convergence Web for full Org Tree, Location, Series, Event Type/Tag, Position, Role/RBAC, API Key, OAuth Client, and Map Update Request review workflows (`apps/admin` parity).
-  - Execute graceful HTTP redirects & sunsetting plans for `apps/map`, `apps/me`, `PAX Vault`, `The Codex`, `Digital Weinke`, `SyncBot`, and `apps/slackbot` (once remaining regions finish one-way migration).
+  - Execute graceful HTTP redirects & sunsetting plans for `apps/map`, `apps/me`, `PAX Vault`, `The Codex`, `SyncBot`, and `apps/slackbot` (once remaining regions finish one-way migration).
 - **Exit Criteria:** Region & Nation Admins manage 100% of administrative workflows inside Convergence Web; legacy standalone apps can be decommissioned cleanly.
 
 ### `EPIC-M5-5`: Custom Challenges & CSAUP Event Hubs
