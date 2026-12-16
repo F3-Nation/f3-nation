@@ -513,7 +513,11 @@ line outside the PR diff, and doesn't say which. Check each comment's line again
 hunks (`gh api repos/{owner}/{name}/pulls/{n}/files --paginate`, each file's `patch`), move a
 comment that isn't on a diff line to the nearest changed line in that file, and submit again.
 If it still returns 422, take out the comments you can't place, record them for the report,
-and submit the rest — never let one bad line abort the whole run.
+and submit the rest — never let one bad line abort the whole run. A run that drops a finding
+here is incomplete, like one with an unreviewed lane: before submitting, switch every remaining
+comment body and the review body to the incomplete-run marker, rebuild `comments.json`, and
+give the count of comments actually submitted. A later `--rereview` then reviews the whole PR
+again instead of skipping the dropped findings.
 
 ## Step 10 — Cleanup and report
 
