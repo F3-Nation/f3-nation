@@ -170,11 +170,11 @@ It creates:
   `_Default` that showed every Cloud Run job's logs, and its bindings;
 - the public bucket `f3-dev-snapshots` in `f3data`, which holds only the
   developer snapshot. The script creates it if it's missing (uniform
-  bucket-level access, `allUsers` may read objects) and stops if a bucket of
-  that name exists in another project, has any bucket binding other than the exact
-  default project-role bindings, public object read and the job's
-  prefix-conditioned write grant, or holds
-  objects outside `dev-snapshots/`. The bucket is separate from the apps'
+  bucket-level access, `allUsers` may read objects). It stops if a bucket of
+  that name exists in another project, or if the bucket has object
+  versioning on, has any binding other than the exact default project-role
+  bindings, public object read and the job's prefix-conditioned write grant,
+  or holds objects outside `dev-snapshots/`. The bucket is separate from the apps'
   image uploads so their bucket grants don't reach the snapshot;
 - write access for the service account to `dev-snapshots/` in that bucket
   and nowhere else in it: the custom role
@@ -349,6 +349,9 @@ production operations:
    ([Rebuild the image](#rebuild-the-image-after-a-prod-migration)).
 2. Execute the job with `--args=--snapshot-only` and confirm the execution's
    logs contain `DEV SNAPSHOT: OK`.
+3. Confirm the snapshot downloads anonymously:
+   `curl -sI https://storage.googleapis.com/f3-dev-snapshots/dev-snapshots/f3-dev-snapshot.tar`
+   returns 200. A 403 means the bucket's public read grant is missing.
 
 From the moment the job uploads the tar, `pnpm db:load:snapshot` and new
 `preview-snapshot` builds use it. A preview already deployed keeps the

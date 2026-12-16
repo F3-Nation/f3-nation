@@ -226,16 +226,16 @@ if [ "$IMAGE_ONLY" = 0 ]; then
   if ! gcloud storage buckets describe "gs://$SNAPSHOT_BUCKET" >/dev/null 2>&1; then
     gcloud storage buckets create "gs://$SNAPSHOT_BUCKET" --project "$PROJECT" \
       --location "$SNAPSHOT_LOCATION" --uniform-bucket-level-access \
-      --public-access-prevention=inherited
+      --no-public-access-prevention
     echo "created gs://$SNAPSHOT_BUCKET"
   fi
   if ! bucket_info="$(gcloud storage buckets describe "gs://$SNAPSHOT_BUCKET" --raw \
-    --format='value(projectNumber,iamConfiguration.uniformBucketLevelAccess.enabled)')"; then
+    --format='value(projectNumber,iamConfiguration.uniformBucketLevelAccess.enabled,versioning.enabled)')"; then
     echo "can't read gs://$SNAPSHOT_BUCKET's settings." >&2
     exit 1
   fi
   project_number="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
-  read -r bucket_project ubla <<<"$bucket_info"
+  read -r bucket_project ubla versioning <<<"$bucket_info"
   if [ "$bucket_project" != "$project_number" ]; then
     echo "gs://$SNAPSHOT_BUCKET exists but is not in $PROJECT (project number $bucket_project)." >&2
     echo "Pick another SNAPSHOT_BUCKET and update SNAPSHOT_OBJECT and SNAPSHOT_URL to match." >&2
@@ -244,6 +244,12 @@ if [ "$IMAGE_ONLY" = 0 ]; then
   # The IAM condition below needs uniform bucket-level access.
   if ! printf '%s' "$ubla" | grep -qi '^true$'; then
     echo "gs://$SNAPSHOT_BUCKET doesn't use uniform bucket-level access, which the IAM condition needs." >&2
+    exit 1
+  fi
+  # Public read would also reach noncurrent generations, which the contents check
+  # below can't see.
+  if printf '%s' "$versioning" | grep -qi '^true$'; then
+    echo "gs://$SNAPSHOT_BUCKET has object versioning on; public read would expose old generations." >&2
     exit 1
   fi
   # Fail closed on any bucket-level grant beyond the bucket's default project-role
@@ -279,7 +285,9 @@ for b in json.load(open(path)).get("bindings", []):
         # one would let it write outside dev-snapshots/.
         if b["role"] == role and m == sa and cond and cond.get("expression") == condition:
             continue
-        bad.append(f"{b['role']} {m}" + (f" if {cond.get('expression')}" if cond else ""))
+        # Only the member's kind (user, group, serviceAccount...): no emails in the logs.
+        kind = m.split(":", 1)[0]
+        bad.append(f"{b['role']} for a {kind} member" + (" (with a condition)" if cond else ""))
 print("\n".join(bad))
 PY
   )"; then
@@ -289,7 +297,7 @@ PY
   if [ -n "$unexpected" ]; then
     echo "gs://$SNAPSHOT_BUCKET has grants beyond the project defaults, public read and $SA:" >&2
     printf '%s\n' "$unexpected" | sed 's/^/  /' >&2
-    echo "Remove them from the bucket before re-running." >&2
+    echo "Review the bucket's IAM in the console, remove them, then re-run." >&2
     exit 1
   fi
   # Public read covers the whole bucket, so it must hold nothing but the snapshot prefix.
@@ -325,7 +333,7 @@ PY
   }
   bind_or_print "roles/storage.objectViewer on gs://$SNAPSHOT_BUCKET for allUsers" \
     gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET" \
-    --member allUsers --role roles/storage.objectViewer
+    --member allUsers --role roles/storage.objectViewer --condition=None
   bind_or_print "$SNAPSHOT_ROLE on gs://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX for $SA" \
     gcloud storage buckets add-iam-policy-binding "gs://$SNAPSHOT_BUCKET" \
     --member "serviceAccount:$SA" --role "$SNAPSHOT_ROLE" \
