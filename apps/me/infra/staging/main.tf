@@ -16,18 +16,16 @@ locals {
   # declared as a google_service_account, so it is listed, not managed.
   compute_email = "${local.project_number}-compute@developer.gserviceaccount.com"
 
-  # The APIs enabled when this stack adopted the project, which imports.tf
-  # imports. Importing an API that isn't enabled fails the plan, so an API
-  # enabled later goes in services' second set, where the apply enables it.
+  # The APIs the app needs that were already enabled when this stack adopted
+  # the project, which imports.tf imports. Importing an API that isn't enabled
+  # fails the plan, so an API enabled later goes in services' second set, where
+  # the apply enables it.
   adopted_services = toset([
     "artifactregistry.googleapis.com",
-    "containerregistry.googleapis.com",
     "logging.googleapis.com",
-    "pubsub.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
-    "storage-api.googleapis.com",
-    "storage-component.googleapis.com",
+    # Cloud Logging depends on this one.
     "telemetry.googleapis.com",
   ])
   services = setunion(local.adopted_services, toset([
