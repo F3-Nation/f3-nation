@@ -175,7 +175,9 @@ describe("Event Instance Router", () => {
       .insert(schema.orgs)
       .values({
         name: `Test Other Org ${uniqueId()}`,
-        orgType: "nation",
+        // Not "nation": routers assume one nation org, and API test files
+        // share a database, so a second nation can be picked up elsewhere.
+        orgType: "sector",
         parentId: nationOrg.id,
         isActive: true,
       })
