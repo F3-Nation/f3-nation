@@ -255,21 +255,31 @@ if [ "$IMAGE_ONLY" = 0 ]; then
     exit 1
   fi
   if ! unexpected="$(python3 - "$TMP/snapshot-bucket-iam.json" "$project_number" "serviceAccount:$SA" \
-    "$SNAPSHOT_ROLE" <<'PY'
+    "$SNAPSHOT_ROLE" "$SNAPSHOT_CONDITION" "$PROJECT" <<'PY'
 import json, sys
-path, number, sa, role = sys.argv[1:]
-defaults = {f"{r}:{n}" for r in ("projectOwner", "projectEditor", "projectViewer")
-            for n in (number, "f3data")}
-legacy = {"roles/storage.legacyBucketOwner", "roles/storage.legacyBucketReader",
-          "roles/storage.legacyObjectOwner", "roles/storage.legacyObjectReader"}
+path, number, sa, role, condition, project = sys.argv[1:]
+# The exact bindings a new bucket gets: owners and editors own, viewers read.
+owners = {f"{r}:{p}" for r in ("projectOwner", "projectEditor") for p in (number, project)}
+viewers = {f"projectViewer:{p}" for p in (number, project)}
+defaults = {
+    "roles/storage.legacyBucketOwner": owners,
+    "roles/storage.legacyObjectOwner": owners,
+    "roles/storage.legacyBucketReader": viewers,
+    "roles/storage.legacyObjectReader": viewers,
+}
 bad = []
 for b in json.load(open(path)).get("bindings", []):
+    cond = b.get("condition")
     for m in b.get("members", []):
-        ok = ((b["role"] in legacy and m in defaults)
-              or (b["role"] == "roles/storage.objectViewer" and m == "allUsers")
-              or (b["role"] == role and m == sa))
-        if not ok:
-            bad.append(f"{b['role']} {m}")
+        if cond is None and m in defaults.get(b["role"], set()):
+            continue
+        if cond is None and b["role"] == "roles/storage.objectViewer" and m == "allUsers":
+            continue
+        # The job's grant only with the prefix condition: an unconditioned or broader
+        # one would let it write outside dev-snapshots/.
+        if b["role"] == role and m == sa and cond and cond.get("expression") == condition:
+            continue
+        bad.append(f"{b['role']} {m}" + (f" if {cond.get('expression')}" if cond else ""))
 print("\n".join(bad))
 PY
   )"; then

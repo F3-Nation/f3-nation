@@ -171,8 +171,9 @@ It creates:
 - the public bucket `f3-dev-snapshots` in `f3data`, which holds only the
   developer snapshot. The script creates it if it's missing (uniform
   bucket-level access, `allUsers` may read objects) and stops if a bucket of
-  that name exists in another project, has any bucket-level grant beyond the
-  project's default roles, public read and the job's own grant, or holds
+  that name exists in another project, has any bucket binding other than the exact
+  default project-role bindings, public object read and the job's
+  prefix-conditioned write grant, or holds
   objects outside `dev-snapshots/`. The bucket is separate from the apps'
   image uploads so their bucket grants don't reach the snapshot;
 - write access for the service account to `dev-snapshots/` in that bucket
