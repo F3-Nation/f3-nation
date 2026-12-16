@@ -115,8 +115,9 @@ the way a code change does (see
 module reaches an app's environments at the app's next release. Re-running a
 deploy for an older release tag deploys that release's image and config,
 unless a later release added a resource: that plan deletes it, so the
-deploy stops before applying. A release
-from before the app had stacks can't be redeployed, since its commit has no
+deploy stops before applying. A release whose `imports.tf` imports an API
+that has since been disabled fails its plan until that API is enabled again.
+A release from before the app had stacks can't be redeployed, since its commit has no
 stack to apply.
 
 Each apply records its release tag as the stack's `release` output, and the
