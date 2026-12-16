@@ -2,7 +2,7 @@ import { getTableColumns } from "drizzle-orm";
 import { lockHomeRegion } from "../lib/lock-home-region";
 import { rejectStravaMetadata } from "../lib/user-metadata";
 import chunk from "lodash/chunk";
-import { and, asc, eq, inArray, ne, schema, sql } from "@acme/db";
+import { and, eq, inArray, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ERRORS } from "@acme/shared/app/errors";
 import { isValidEmail, queryBooleanSchema } from "@acme/shared/app/functions";
@@ -250,33 +250,13 @@ export const userRouter = {
         ? await checkUserPiiAccess({ ctx, userId: input.id })
         : false;
 
-      const result = await buildSingleUserQuery({
+      return buildSingleUserQuery({
         ctx,
         whereCondition: eq(schema.users.id, input.id),
         includePii,
         includeListFields: true,
+        includeSlackIds: input.includeSlackIds,
       });
-      if (!input.includeSlackIds || !result.user) return result;
-
-      const slackUsers = await ctx.db
-        .select({
-          slackTeamId: schema.slackUsers.slackTeamId,
-          slackUserId: schema.slackUsers.slackId,
-        })
-        .from(schema.slackUsers)
-        .where(
-          and(
-            eq(schema.slackUsers.userId, result.user.id),
-            eq(schema.slackUsers.isBot, false),
-            ne(schema.slackUsers.slackId, "USLACKBOT"),
-          ),
-        )
-        .orderBy(
-          asc(schema.slackUsers.slackTeamId),
-          asc(schema.slackUsers.slackId),
-        );
-
-      return { ...result, user: { ...result.user, slackUsers } };
     }),
   byEmail: editorProcedure
     .input(

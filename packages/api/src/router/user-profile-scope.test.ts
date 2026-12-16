@@ -150,7 +150,7 @@ describe("user profile and PII scope", () => {
     }
   });
 
-  describe("user.byId Slack identities", () => {
+  describe("Slack identities in user lookups", () => {
     const addAccounts = async (
       accounts: Pick<
         typeof schema.slackUsers.$inferInsert,
@@ -286,6 +286,52 @@ describe("user profile and PII scope", () => {
       );
       expect(params).toContain(id);
     });
+
+    it.each([false, true])(
+      "byEmail skips Slack reads and omits slackUsers with includePii=%s",
+      async (includePii) => {
+        const target = await createUser({ homeRegionId: regionX.id });
+        await addAccounts([
+          {
+            userId: target.id,
+            slackTeamId: `T${target.id}`,
+            slackId: "UMEMBER",
+            isBot: false,
+          },
+        ]);
+        await mockAuthWithSession(sessionWithRole(regionX, "editor"));
+        const client = createTestClient();
+        const connection = globalThis.db;
+        if (!connection) throw new Error("Test database was not initialized");
+        const queries = vi.spyOn(connection.$client, "unsafe");
+        onTestFinished(() => queries.mockRestore());
+
+        const result = await client.user.byEmail({
+          email: target.email,
+          includePii,
+        });
+
+        expect(result).toMatchObject({
+          includePii,
+          user: { id: target.id, email: target.email },
+        });
+        expect(result.user).not.toHaveProperty("slackUsers");
+        if (includePii) {
+          expect(result.user).toMatchObject({
+            phone: target.phone,
+            emergencyPhone: target.emergencyPhone,
+          });
+        } else {
+          expect(result.user).not.toHaveProperty("phone");
+          expect(result.user).not.toHaveProperty("emergencyPhone");
+        }
+        const sql = queries.mock.calls.map(([query]) => query);
+        expect(sql).toContainEqual(expect.stringContaining('from "users"'));
+        expect(
+          sql.filter((query) => query.includes("slack_users")),
+        ).toHaveLength(0);
+      },
+    );
   });
 
   describe("a user with no home region who holds a role on the caller's org", () => {
