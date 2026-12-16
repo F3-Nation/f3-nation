@@ -366,8 +366,10 @@ variable doesn't count) and in the scopes the job reading it can see:
 
 - **Read by a job with no `environment:`**, such as a caller passing a secret
   to a reusable workflow: the repository's and the organization's lists only.
-- **Read by a job in the `<app>-production` environment:** those lists and
-  the environment's own.
+- **Read by a job with an `environment:`:** those lists and that
+  environment's own. Take `<env>` from the job, not the app's name: most
+  Production jobs run in `<app>-production`, but Homepage's build reads its
+  inputs in `github-pages`.
 
 Listing them needs admin access to the repository; it never reads a value.
 Every list must load, or the block prints `false`:
@@ -396,8 +398,8 @@ done
 
 For each namespace, the first loop lists the names jobs with no environment
 read, checked against the repository's and organization's lists only; the
-second lists the names jobs in `<app>-production` read, checked against
-those and the environment's list together. A plan leaves out a loop with no
+second lists the names jobs in `<env>` read, checked against those and
+that environment's list together. A plan leaves out a loop with no
 names, so it never writes `…`.
 
 A secret's value is never written in the issue or passed through
