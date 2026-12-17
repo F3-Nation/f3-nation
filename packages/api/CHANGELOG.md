@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.1.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.0.0...pkg-api@1.1.0) (2026-12-17)
+
+
+### Features
+
+* **api:** add optional Slack IDs to user.byId ([#2162](https://github.com/F3-Nation/f3-nation/issues/2162)) ([e7ef86a](https://github.com/F3-Nation/f3-nation/commit/e7ef86a808215cad45b84cb0512835d884537966))
+* **api:** log API key usage by procedure and parameter names ([#2159](https://github.com/F3-Nation/f3-nation/issues/2159)) ([8c41479](https://github.com/F3-Nation/f3-nation/commit/8c41479b98aa33f6aa7e293f5a110b83c98a904f))
+* **api:** make the map region count public ([#2177](https://github.com/F3-Nation/f3-nation/issues/2177)) ([c059f69](https://github.com/F3-Nation/f3-nation/commit/c059f698b2f6e3fec942458df65c055f5a93094a))
+* **db:** track codex schema in drizzle with primary keys ([#2049](https://github.com/F3-Nation/f3-nation/issues/2049)) ([21fc920](https://github.com/F3-Nation/f3-nation/commit/21fc920966a4de38220bbd8585090ef9eebca4fc))
+* **homepage,api:** filter the /org Table by position and role, with AOs per region ([#2054](https://github.com/F3-Nation/f3-nation/issues/2054)) ([3272e04](https://github.com/F3-Nation/f3-nation/commit/3272e04c1b26eb7b6daf4763d52f1d221d20d28d))
+
+
+### Bug Fixes
+
+* **slackbot:** fit preblast dropdown labels within Slack limits ([#2104](https://github.com/F3-Nation/f3-nation/issues/2104)) ([01e3f6a](https://github.com/F3-Nation/f3-nation/commit/01e3f6a5677954fba46b32284d8d3ada3ec63375))
+* **slackbot:** keep AO and F-indicator filter clauses when editing an achievement in Slack ([#2101](https://github.com/F3-Nation/f3-nation/issues/2101)) ([c3c21ea](https://github.com/F3-Nation/f3-nation/commit/c3c21eae4493edea7783a11427faff976c279875))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.4
+    * @acme/db bumped to 0.15.0
+    * @acme/validators bumped to 0.7.1
+
 ## [1.0.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@0.19.1...pkg-api@1.0.0) (2026-12-12)
 
 
