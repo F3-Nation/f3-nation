@@ -180,26 +180,31 @@ export default function AdminWorkoutsModal({
     },
   });
 
+  // A background refetch hands back a new `event`; keep fields the admin has
+  // edited and refresh only the untouched ones.
   useEffect(() => {
-    form.reset({
-      id: event?.id,
-      name: event?.name ?? "",
-      locationId: event?.locationId ?? null,
-      email: event?.email, // must keep undefined as "" is broken email
-      startTime: convertHHmmToHH_mm(event?.startTime ?? ""),
-      endTime: convertHHmmToHH_mm(event?.endTime ?? ""),
-      startDate: event?.startDate ?? "",
-      endDate: event?.endDate ?? null,
-      dayOfWeek: event?.dayOfWeek ?? undefined,
-      isActive: event?.isActive ?? true,
-      highlight: event?.highlight ?? false,
-      regionId: event?.regions[0]?.regionId ?? undefined,
-      aoId: event?.aos[0]?.aoId ?? undefined,
-      eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
-      description: event?.description ?? "",
-      isPrivate: event?.isPrivate ?? false,
-      lastAnnualReview: event?.lastAnnualReview ?? undefined,
-    });
+    form.reset(
+      {
+        id: event?.id,
+        name: event?.name ?? "",
+        locationId: event?.locationId ?? null,
+        email: event?.email, // must keep undefined as "" is broken email
+        startTime: convertHHmmToHH_mm(event?.startTime ?? ""),
+        endTime: convertHHmmToHH_mm(event?.endTime ?? ""),
+        startDate: event?.startDate ?? "",
+        endDate: event?.endDate ?? null,
+        dayOfWeek: event?.dayOfWeek ?? undefined,
+        isActive: event?.isActive ?? true,
+        highlight: event?.highlight ?? false,
+        regionId: event?.regions[0]?.regionId ?? undefined,
+        aoId: event?.aos[0]?.aoId ?? undefined,
+        eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
+        description: event?.description ?? "",
+        isPrivate: event?.isPrivate ?? false,
+        lastAnnualReview: event?.lastAnnualReview ?? undefined,
+      },
+      { keepDirtyValues: true },
+    );
   }, [form, event]);
 
   const crupdateEvent = useMutation(
@@ -416,7 +421,9 @@ export default function AdminWorkoutsModal({
                                 return;
                               }
                               if (selectedAO.parentId != null) {
-                                form.setValue("regionId", selectedAO.parentId);
+                                form.setValue("regionId", selectedAO.parentId, {
+                                  shouldDirty: true,
+                                });
                               }
 
                               const regionId = form.getValues("regionId");
@@ -436,6 +443,7 @@ export default function AdminWorkoutsModal({
                                 form.setValue(
                                   "locationId",
                                   regionLocations?.[0]?.id ?? null,
+                                  { shouldDirty: true },
                                 );
                               }
                             }}
@@ -506,6 +514,7 @@ export default function AdminWorkoutsModal({
                                 form.setValue(
                                   "regionId",
                                   selectedLocation.regionId,
+                                  { shouldDirty: true },
                                 );
                               }
                             }}
