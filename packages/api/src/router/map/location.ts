@@ -1093,7 +1093,8 @@ export const mapLocationRouter = os.router({
       path: "/region-count",
       tags: ["map.location"],
       summary: "Get region count",
-      description: "Get the total count of active F3 regions",
+      description:
+        "Get the total count of active F3 regions. Without a signed-in session, regions under an inactive parent organization are not counted",
     })
     .output(
       z.object({

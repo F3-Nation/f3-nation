@@ -13179,7 +13179,7 @@
     },
     "/v1/map/location/region-count": {
       "get": {
-        "description": "Get the total count of active F3 regions",
+        "description": "Get the total count of active F3 regions. Without a signed-in session, regions under an inactive parent organization are not counted",
         "operationId": "map.location.regionCount",
         "parameters": [
           {
