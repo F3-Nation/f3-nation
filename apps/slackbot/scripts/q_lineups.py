@@ -73,7 +73,7 @@ def send_lineups(force: bool = False, now: datetime | None = None):
     failed_team_ids: set[str] = set()
     slack_spaces = DbManager.find_records(SlackSpace, filters=[True])
     slack_settings_list: List[SlackSettings] = [
-        SlackSettings(**s.settings) for s in slack_spaces if safe_get(s.settings, "org_id")
+        SlackSettings.from_stored(s.settings) for s in slack_spaces if safe_get(s.settings, "org_id")
     ]
 
     def due(settings: LineupSettings) -> bool:

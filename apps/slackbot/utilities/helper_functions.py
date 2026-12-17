@@ -568,7 +568,7 @@ def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> Slack
         error_type = "team_id_mismatch" if isinstance(settings, Mapping) else "not_an_object"
     if error_type is None:
         try:
-            return SlackSettings(**settings)
+            return SlackSettings.from_stored(settings)
         except (TypeError, ValueError) as e:
             error_type = type(e).__name__
     event = "slack.settings.invalid"
@@ -751,7 +751,7 @@ def update_local_region_records() -> None:
                 continue
 
             try:
-                region_records.append(SlackSettings(**settings))
+                region_records.append(SlackSettings.from_stored(settings))
             except (TypeError, ValueError):
                 logging.getLogger(__name__).warning("Skipping Slack workspace with invalid settings")
 

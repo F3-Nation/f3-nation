@@ -1,4 +1,6 @@
-from dataclasses import dataclass
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
 from typing import Any, Optional
 
 
@@ -112,3 +114,25 @@ class SlackSettings:
     f3versary_announcements_lead_days: Optional[int] = None
     f3versary_announcements_activity_days: Optional[int] = None
     f3versary_announcements_last_processed_date: Optional[str] = None
+
+    @classmethod
+    def from_stored(cls, settings: Mapping[str, Any]) -> "SlackSettings":
+        """Build settings from a stored `slack_spaces.settings` document.
+
+        Keys this release doesn't define (for example ones a newer release
+        saved before a rollback) are logged and ignored, so they don't make
+        the whole document unreadable.
+        """
+        if not isinstance(settings, Mapping):
+            raise TypeError("Slack settings must be a mapping")
+        known_field_names = {field.name for field in fields(cls)}
+        unknown_keys = sorted(str(key) for key in settings if key not in known_field_names)
+        if unknown_keys:
+            event = "slack.settings.unknown_keys"
+            logging.getLogger(__name__).warning(
+                event,
+                extra={
+                    "json_fields": {"event": event, "team_id": settings.get("team_id"), "unknown_keys": unknown_keys}
+                },
+            )
+        return cls(**{key: value for key, value in settings.items() if key in known_field_names})

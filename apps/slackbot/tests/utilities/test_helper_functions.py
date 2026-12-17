@@ -58,7 +58,6 @@ def test_update_local_region_records_accepts_mapping_and_json(monkeypatch, setti
         ("T_LIST", '[{"team_id":"T_LIST"}]'),
         ("T_MISSING_ID", {"workspace_name": "Malformed"}),
         ("T_MISMATCH", {"team_id": "T_OTHER"}),
-        ("T_BAD_FIELD", {"team_id": "T_BAD_FIELD", "unexpected": True}),
     ],
 )
 def test_update_local_region_records_skips_malformed_settings(monkeypatch, caplog, team_id, settings):
@@ -74,6 +73,45 @@ def test_update_local_region_records_skips_malformed_settings(monkeypatch, caplo
     assert helper_functions.REGION_RECORDS == {}
     assert "Skipping Slack workspace with invalid settings" in caplog.text
     assert "synthetic-token" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": False},
+        '{"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": false}',
+    ],
+)
+def test_update_local_region_records_ignores_unknown_settings_keys(monkeypatch, caplog, settings):
+    monkeypatch.setattr(
+        helper_functions.DbManager,
+        "find_records",
+        lambda *_args, **_kwargs: [SimpleNamespace(team_id="T_NEWER", settings=settings)],
+    )
+    helper_functions.REGION_RECORDS.clear()
+
+    with caplog.at_level(logging.WARNING):
+        helper_functions.update_local_region_records()
+
+    assert helper_functions.REGION_RECORDS["T_NEWER"].editing_locked == 1
+    assert not hasattr(helper_functions.REGION_RECORDS["T_NEWER"], "some_future_setting")
+    assert "Skipping Slack workspace with invalid settings" not in caplog.text
+    unknown = [r for r in caplog.records if r.getMessage() == "slack.settings.unknown_keys"]
+    assert [r.json_fields["unknown_keys"] for r in unknown] == [["some_future_setting"]]
+    assert unknown[0].json_fields["team_id"] == "T_NEWER"
+
+
+def test_parse_stored_settings_ignores_unknown_settings_keys(caplog):
+    slack_space = SimpleNamespace(settings={"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": False})
+
+    with caplog.at_level(logging.WARNING):
+        parsed = helper_functions.parse_stored_settings(slack_space, "T_NEWER")
+
+    assert parsed is not None
+    assert parsed.team_id == "T_NEWER"
+    assert parsed.editing_locked == 1
+    assert "slack.settings.invalid" not in caplog.text
+    assert "slack.settings.unknown_keys" in caplog.text
 
 
 def test_get_region_record_creates_workspace_when_unrelated_settings_are_malformed(monkeypatch):
