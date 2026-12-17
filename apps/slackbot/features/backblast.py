@@ -583,8 +583,14 @@ def build_backblast_form(
     else:
         event_instance_id = safe_get(backblast_metadata, "event_instance_id")
     update_view_id = safe_get(body, actions.LOADING_ID) or safe_get(body, "view", "id")
-    if event_instance_id and get_event_region_id(event_instance_id) not in (None, region_record.org_id):
-        # Another region's event: its Q gets the form that posts in that region's Slack, which checks they are its Q.
+    if (
+        event_instance_id
+        and get_event_region_id(event_instance_id) not in (None, region_record.org_id)
+        and getattr(DbManager.get(EventInstance, event_instance_id), "backblast_ts", None) is None
+    ):
+        # Another region's unposted backblast: its Q gets the form that posts in that region's Slack, which checks
+        # they are its Q. A posted one is edited here with the regular form: it was posted in this workspace, under
+        # the region its AO belonged to then.
         from features.calendar.other_region_backblast import open_other_region_backblast_form
 
         open_other_region_backblast_form(
@@ -891,7 +897,8 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
     """What the user is told when a save didn't go through.
 
     `outcome` is `removed` (a new post was taken down), `edited` (the message was
-    already updated) or `unposted` (nothing was posted).
+    already updated), `unposted` (nothing was posted) or `left_posted` (a new post
+    couldn't be taken down).
     """
     if not _is_refusal(error):
         return (
@@ -904,6 +911,11 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
         message += " It has been removed from Slack."
     elif outcome == "edited":
         message += " The posted message shows your changes, but they were not saved."
+    elif outcome == "left_posted":
+        return message + (
+            " Its post in that region's Slack couldn't be removed, so ask one of that region's admins to delete it"
+            " before trying again."
+        )
     return message + " Please try again."
 
 

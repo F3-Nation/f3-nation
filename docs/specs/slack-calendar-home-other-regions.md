@@ -186,13 +186,16 @@ region decides whether PAX from other regions may take its Qs this way.
   Misery Index, which the API works out again from the new count. Mentions in
   the moleskine are converted as AC-13b describes.
   An attendee whose F3 account is inactive is named, and nothing is saved or
-  posted. When sent now, it is posted in the channel that region saved for
+  posted; when it is the event's Q or a Co-Q, the member is asked to have that
+  region change its Q. When sent now, it is posted in the channel that region saved for
   backblasts, or else the AO's channel, through that workspace's bot, named
   after the member's F3 name; the Q, Co-Qs and PAX are named as AC-12 does,
   and the post keeps its Edit button for that region's members. That region's
   bot log names the member as AC-12 does, and a copy goes to the downrange
   channel of each attendee's home region other than the event's that accepts
-  them. A save the API refuses takes the post down there. Saved to send later,
+  them. A save the API refuses takes the post down there; when it can't be
+  taken down, the member is told to ask that region's admins to delete it, and
+  its channel and timestamp are logged. Saved to send later,
   or when that region has nowhere to post it or no bot client, it is saved
   and not posted, and the member is told.
 - **AC-13i** — GIVEN the form of AC-13g WHEN the member is no longer the

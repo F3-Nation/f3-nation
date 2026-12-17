@@ -752,11 +752,52 @@ def test_another_regions_event_from_the_picker_opens_the_form_that_posts_there(
         patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
         patch("features.calendar.other_region_backblast.open_other_region_backblast_form") as open_form,
     ):
+        db_manager.get.return_value = SimpleNamespace(backblast_ts=None)
         build_backblast_form(body, client, MagicMock(), {}, region_record)
 
     open_form.assert_called_once_with(body, client, ANY, region_record, 42, update_view_id="V_LOADING")
-    db_manager.get.assert_not_called()
+    db_manager.find_records.assert_not_called()
     client.views_update.assert_not_called()
+
+
+def test_a_posted_backblast_from_a_moved_ao_opens_the_regular_edit_form(region_record, own_region_events):
+    # The AO now belongs to region 200, but its backblast was posted here, so this region edits it here.
+    own_region_events.return_value = 200
+    region_record.editing_locked = 0
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={},
+        backblast_ts=1700000000.0001,
+        pax_count=3,
+        backblast_rich=[{"type": "rich_text", "elements": []}],
+        backblast=None,
+    )
+    body = {
+        "user": {"id": "U_ADMIN"},
+        actions.LOADING_ID: "V_LOADING",
+        "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON, "value": "{}"}],
+        "message": {"metadata": {"event_payload": {"event_instance_id": 42}}},
+        "container": {"channel_id": "C_TEST", "message_ts": "123.456"},
+    }
+    client = MagicMock()
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.other_region_backblast.open_other_region_backblast_form") as open_form,
+    ):
+        db_manager.get.side_effect = lambda model, *_a, **_k: (
+            event_record if model is EventInstance else SimpleNamespace(id=10, event_types=[])
+        )
+        db_manager.find_records.return_value = []
+        backblast.handle_backblast_edit_button(body, client, MagicMock(), {}, region_record)
+
+    open_form.assert_not_called()
+    view = client.views_update.call_args.kwargs["view"]
+    assert view["callback_id"] == actions.BACKBLAST_EDIT_CALLBACK_ID
 
 
 def test_notify_q_on_an_event_closed_since_the_list_tells_the_admin_and_logs_the_skip(caplog):
@@ -1382,33 +1423,50 @@ def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting
     assert sorted(fields["paxUserIds"]) == [1, 2, 3]
 
 
-def _downrange(user_ids, *, existing_posts=(), update_existing=False, record=None, clients=None):
-    """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100."""
+def _downrange(
+    user_ids,
+    *,
+    existing_posts=(),
+    update_existing=False,
+    record=None,
+    clients=None,
+    region_name="Home Region",
+    org=None,
+):
+    """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100.
+
+    Both regions accept downrange copies: region 10's workspace is T_HOME and region 100's is T_DR.
+    """
     homes = {1: 10, 2: 100, 3: 100}
     names = {1: "User 1", 2: "User 2", 3: None}
     users = [SimpleNamespace(id=i, home_region_id=homes[i], f3_name=names[i]) for i in user_ids]
-    space = SimpleNamespace(
-        id=1,
-        team_id="T_DR",
-        settings={"team_id": "T_DR", "downrange_channel_posting": "enabled", "downrange_channel": "C_DR"},
-    )
+    spaces = {
+        team: SimpleNamespace(
+            id=space_id,
+            team_id=team,
+            settings={"team_id": team, "downrange_channel_posting": "enabled", "downrange_channel": f"C_{team}"},
+        )
+        for space_id, team in ((1, "T_DR"), (2, "T_HOME"))
+    }
+    spaces["T_DR"].settings["downrange_channel"] = "C_DR"
+    by_id = {s.id: s for s in spaces.values()}
+    clients = {"T_HOME": MagicMock(), **(clients or {})}
     with (
         patch("features.backblast.DbManager") as db_manager,
         patch("features.backblast.slack_client_for_team", side_effect=lambda team_id: clients[team_id]),
         patch("features.backblast.record_downrange_posts", record),
     ):
         db_manager.find_records.return_value = users
-        db_manager.find_first_record.side_effect = lambda _model, filters: (
-            SimpleNamespace(slack_space_id=1)
-            if "100" in str(filters[0].compile(compile_kwargs={"literal_binds": True}))
-            else None
+        db_manager.find_first_record.side_effect = lambda _model, filters: SimpleNamespace(
+            slack_space_id=1 if "100" in str(filters[0].compile(compile_kwargs={"literal_binds": True})) else 2
         )
-        db_manager.get.return_value = space
+        db_manager.get.side_effect = lambda model, record_id: org if model is Org else by_id[record_id]
         backblast.cross_post_downrange(
             MagicMock(),
             event_instance_id=42,
             event_region_id=10,
-            region_name="Home Region",
+            region_name=region_name,
+            fallback_region_name="Test Workspace",
             user_ids=user_ids,
             existing_posts=list(existing_posts),
             update_existing=update_existing,
@@ -1425,6 +1483,7 @@ def _downrange(user_ids, *, existing_posts=(), update_existing=False, record=Non
             image_urls=[],
             icon_url=None,
         )
+    return clients
 
 
 def test_downrange_copies_go_only_to_attendees_home_regions_other_than_the_events():
@@ -1432,8 +1491,10 @@ def test_downrange_copies_go_only_to_attendees_home_regions_other_than_the_event
     client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
     record = MagicMock()
 
-    _downrange([1, 2], record=record, clients={"T_DR": client})
+    clients = _downrange([1, 2], record=record, clients={"T_DR": client})
 
+    # User 1's home is the event's own region, which gets no copy even though it accepts them.
+    clients["T_HOME"].chat_postMessage.assert_not_called()
     client.chat_postMessage.assert_called_once()
     post = client.chat_postMessage.call_args.kwargs
     assert post["channel"] == "C_DR"
@@ -1508,3 +1569,34 @@ def test_downrange_blocks_slack_rejects_are_sent_as_text():
     retry = client.chat_postMessage.call_args.kwargs
     assert "blocks" not in retry and retry["text"].startswith(":airplane: *Downrange! Workout*")
     record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+
+
+@pytest.mark.parametrize(
+    ("org", "expected"), [(SimpleNamespace(name="Region Org"), "Region Org"), (None, "Test Workspace")]
+)
+def test_a_downrange_copy_names_the_events_region_or_else_the_workspace(org, expected):
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, region_name=None, org=org)
+
+    assert f"*REGION*: {expected}" in client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+
+
+@pytest.mark.parametrize(("edit", "update_existing"), [(True, True), (False, False)])
+def test_the_regular_backblast_updates_downrange_copies_only_when_edited(
+    submission_body, posting_context, region_record, monkeypatch, edit, update_existing
+):
+    cross_post = MagicMock()
+    monkeypatch.setattr("features.backblast.cross_post_downrange", cross_post)
+
+    _post_scheduled_backblast(
+        submission_body, posting_context, region_record, edit=edit, meta={"downrange_posts": [{"team_id": "T"}]}
+    )
+
+    kwargs = cross_post.call_args.kwargs
+    assert kwargs["update_existing"] is update_existing
+    assert kwargs["existing_posts"] == [{"team_id": "T"}]
+    # The region's name is looked up from its org, with the workspace's name as the fallback.
+    assert kwargs["region_name"] is None
+    assert kwargs["fallback_region_name"] == "Test Workspace"

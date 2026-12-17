@@ -229,6 +229,8 @@ def test_a_saved_backblast_starts_from_its_saved_attendees_and_text(brook):
     assert [o["value"] for o in pax["element"]["initial_options"]] == ["51"]
     text = json.dumps(view)
     assert "saved" in text and "brook template" not in text
+    count = next(b for b in view["blocks"] if b.get("block_id") == actions.BACKBLAST_COUNT)
+    assert count["element"]["initial_value"] == "4"
 
 
 def test_a_region_with_nowhere_to_post_gets_a_form_that_only_saves(brook):
@@ -334,7 +336,9 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     posted_text = json.dumps(post["blocks"][1])
     assert "U_HOME_5" not in posted_text and "a PAX" in posted_text
     assert '"broadcast"' not in posted_text and "@channel" in posted_text
-    edit = json.loads(post["blocks"][-1]["elements"][0]["value"])
+    # The Edit button carries only the event; its handler reads the rest from the message's metadata.
+    assert json.loads(post["blocks"][-1]["elements"][0]["value"]) == {"event_instance_id": 7}
+    edit = post["metadata"]["event_payload"]
     assert edit["event_instance_id"] == 7
     # When the region locks editing, the Edit button lets the Q, Co-Qs and poster with an account there edit it.
     assert edit[actions.BACKBLAST_Q] == "U_BROOK_42"
@@ -606,7 +610,7 @@ def test_the_post_links_a_photo_slack_cannot_fetch_and_notes_the_pax_vault(monke
         moleskin,
         ["https://img/a.png", "http://localhost/b.png"],
         "Hot & Heavy",
-        {"event_instance_id": 7},
+        7,
         exclude_from_pax_vault=True,
     )
 
@@ -720,3 +724,129 @@ def test_a_draft_reopened_and_submitted_unchanged_keeps_its_fngs_and_untaggable_
     assert resaved["paxUserIds"] == [50]
     assert "PAX: Brook Pax, Guest, Newbie\nFNGs: 1 Newbie\n" in resaved["backblast"]
     assert resaved["backblast"] == saved["backblast"]
+
+
+def test_the_text_fallback_keeps_a_typed_channel_mention_literal(brook):
+    brook.target_client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+    ]
+    moleskin = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "<!channel> wake up"}]}],
+    }
+
+    orb.handle_other_region_backblast_post(_submit_body(moleskin=moleskin), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    text = brook.target_client.chat_postMessage.call_args.kwargs["text"]
+    assert "<!channel>" not in text and "&lt;!channel&gt; wake up" in text
+    assert "<!channel> wake up" in brook.save.call_args.args[0]["backblast"]
+
+
+def test_long_free_text_names_still_post_with_a_small_edit_button(brook):
+    names = ", ".join(f"Guest{i:04d}" for i in range(200))
+    body = _submit_body()
+    body["view"]["state"]["values"][actions.BACKBLAST_NONSLACK_PAX][actions.BACKBLAST_NONSLACK_PAX]["value"] = names
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    post = brook.target_client.chat_postMessage.call_args.kwargs
+    button = next(b for b in post["blocks"] if b["type"] == "actions")["elements"][0]
+    assert len(button["value"]) < 2000
+    assert post["metadata"]["event_payload"][actions.BACKBLAST_NONSLACK_PAX] == names
+    assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
+
+
+def test_blocks_slack_sdk_will_not_build_are_posted_as_text(brook, monkeypatch):
+    def refuse(*_a, **_k):
+        raise orb.SlackObjectFormationError("too long")
+
+    monkeypatch.setattr(orb, "build_backblast_post_blocks", refuse)
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    retry = brook.target_client.chat_postMessage.call_args.kwargs
+    assert [b["type"] for b in retry["blocks"]] == ["actions"]
+    assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
+
+
+def test_a_post_left_up_after_a_refused_save_is_reported_and_logged(brook):
+    brook.save.side_effect = F3ApiError(400, '{"message": "Every attendee must be active."}')
+    brook.target_client.chat_delete.side_effect = SlackApiError("refused", {"error": "cant_delete_message"})
+    client = MagicMock()
+    logger = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, logger, {}, HOME_REGION)
+
+    text = _result(client)[1]
+    assert "couldn't be removed" in text and not text.endswith("Please try again.")
+    fields = logger.error.call_args.kwargs["extra"]["json_fields"]
+    assert fields["channel"] == "C_BROOK_BB" and fields["ts"] == "1700000000.000100"
+
+
+def test_the_form_names_the_events_region_and_its_ao(brook):
+    brook.database.get.side_effect = lambda model, record_id, **_k: (
+        brook.event
+        if model is EventInstance
+        else SimpleNamespace(id=record_id, name="Brook Region")
+        if model is Org
+        else SimpleNamespace(id=record_id, f3_name=USERS.get(record_id))
+    )
+    client = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V")
+
+    text = json.dumps(_opened_view(client))
+    assert "*REGION:* Brook Region" in text and "*AO:* Brook AO" in text
+
+
+def test_an_inactive_q_is_left_to_that_region_to_change(brook):
+    brook.inactive = [SimpleNamespace(id=42, f3_name="Visitor")]
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    text = _result(client)[1]
+    assert "Visitor" in text and "Ask that region to change its Q" in text
+    brook.save.assert_not_called()
+
+
+def test_a_bug_while_posting_is_logged_with_its_traceback_and_the_backblast_kept(brook):
+    brook.target_client.chat_postMessage.side_effect = KeyError("ts")
+    client = MagicMock()
+    logger = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, logger, {}, HOME_REGION)
+
+    assert logger.error.call_args.kwargs["exc_info"] is True
+    assert brook.save.call_args.args[0]["backblastTs"] is None
+    assert _result(client)[0] == "Not posted"
+
+
+def test_a_dropped_photo_is_mentioned_when_the_backblast_is_not_posted(brook):
+    brook.settings = _brook_settings(default_backblast_destination=None)
+    brook.event.org.meta = {}
+    brook.upload.return_value = ([], [], [], [])
+    client = MagicMock()
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    assert "photo couldn't be saved" in _result(client)[1]
+
+
+def test_a_typed_count_replaces_the_computed_one(brook):
+    body = _submit_body(**{actions.BACKBLAST_COUNT: {"type": "number_input", "value": "9"}})
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert brook.save.call_args.args[0]["paxCount"] == 9
+
+
+def test_a_leader_also_picked_as_pax_is_counted_once(brook):
+    orb.handle_other_region_backblast_post(_submit_body(pax=("42", "50")), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert fields["paxUserIds"] == [50]
+    # The Q, the Co-Q, one PAX and one FNG.
+    assert fields["paxCount"] == 4
