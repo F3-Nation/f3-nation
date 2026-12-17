@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## [2.17.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.16.0...slackbot@2.17.0) (2026-12-17)
+
+
+### Features
+
+* **slackbot:** make the Gloom Misery Index opt-in and show only its number ([#2183](https://github.com/F3-Nation/f3-nation/issues/2183)) ([70a34d0](https://github.com/F3-Nation/f3-nation/commit/70a34d0ecac5e3d8fef265e63c95402c0960986a))
+
+
+### Bug Fixes
+
+* **slackbot:** fit preblast dropdown labels within Slack limits ([#2104](https://github.com/F3-Nation/f3-nation/issues/2104)) ([01e3f6a](https://github.com/F3-Nation/f3-nation/commit/01e3f6a5677954fba46b32284d8d3ada3ec63375))
+* **slackbot:** fix destination spelling in general settings modal ([#2148](https://github.com/F3-Nation/f3-nation/issues/2148)) ([#2155](https://github.com/F3-Nation/f3-nation/issues/2155)) ([530a17a](https://github.com/F3-Nation/f3-nation/commit/530a17a2847f804c5021a8de81b538e97f0ec4f9))
+* **slackbot:** keep AO and F-indicator filter clauses when editing an achievement in Slack ([#2101](https://github.com/F3-Nation/f3-nation/issues/2101)) ([c3c21ea](https://github.com/F3-Nation/f3-nation/commit/c3c21eae4493edea7783a11427faff976c279875))
+* **slackbot:** leave closed events out of the region's Special Events list ([#2151](https://github.com/F3-Nation/f3-nation/issues/2151)) ([8eac23c](https://github.com/F3-Nation/f3-nation/commit/8eac23c89489eb19f71f821dc4daa04e0e40f97a))
+
 ## [2.16.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.15.0...slackbot@2.16.0) (2026-12-12)
 
 
