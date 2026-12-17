@@ -886,7 +886,7 @@ def test_when_slack_refuses_even_the_text_section_the_backblast_posts_as_plain_t
     title, text = _result(client)
     assert (title, text) == (
         "Posted as text",
-        "Backblast posted in that region's Slack as text: the post has no Edit button.",
+        "Backblast posted in that region's Slack, but the post has no Edit button.",
     )
 
 
@@ -912,7 +912,13 @@ def test_a_typed_zero_count_is_kept_and_a_blank_one_worked_out(brook, typed, exp
 
 @pytest.mark.parametrize("typed", ["-3", "2147483648"])
 def test_a_count_the_api_would_refuse_is_refused_before_anything_is_posted(brook, typed):
-    body = _submit_body(**{actions.BACKBLAST_COUNT: {"type": "number_input", "value": typed}})
+    body = _submit_body(
+        **{
+            actions.BACKBLAST_COUNT: {"type": "number_input", "value": typed},
+            # With a photo, so the check is shown to run before the upload too.
+            actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]},
+        }
+    )
     client = MagicMock()
 
     orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
@@ -970,7 +976,7 @@ def test_a_text_fallback_says_the_photo_is_not_on_the_post(brook):
     title, text = _result(client)
     assert (title, text) == (
         "Posted as text",
-        "Backblast posted in that region's Slack as text: its saved photo isn't on the post.",
+        "Backblast posted in that region's Slack, but its saved photo isn't on the post.",
     )
 
 
@@ -987,6 +993,26 @@ def test_a_plain_text_post_names_everything_it_left_off(brook):
 
     assert _result(client) == (
         "Posted as text",
-        "Backblast posted in that region's Slack as text: its saved photo isn't on the post and the post has no "
+        "Backblast posted in that region's Slack, but its saved photo isn't on the post and the post has no "
         "Edit button.",
+    )
+
+
+def test_a_failed_new_photo_and_a_text_post_are_reported_together(brook):
+    brook.event.meta = {"files": ["https://img/old.png"], "file_ids": ["F_OLD"]}
+    brook.upload.return_value = ([], [], [], [])
+    brook.target_client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+    ]
+    client = MagicMock()
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    assert _result(client) == (
+        "Photo not saved",
+        "Backblast posted in that region's Slack, but its new photo couldn't be saved and its saved photo isn't on "
+        "the post and the post has no Edit button.",
     )

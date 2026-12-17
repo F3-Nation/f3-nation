@@ -620,17 +620,17 @@ def handle_other_region_backblast_post(
             "slack.backblast.other_region_after_post_failed",
             extra={"json_fields": {"event_instance_id": event_instance_id}},
         )
-    if photo_failed:
-        result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
-    elif photo_left_off or not buttons_kept:
-        left_off = [
-            *(["its saved photo isn't on the post"] if photo_left_off else []),
-            *(["the post has no Edit button"] if not buttons_kept else []),
-        ]
+    # Every problem with the post is named together, so none hides another.
+    problems = [
+        *(["its new photo couldn't be saved"] if photo_failed else []),
+        *(["its saved photo isn't on the post"] if photo_left_off else []),
+        *(["the post has no Edit button"] if not buttons_kept else []),
+    ]
+    if problems:
         result(
-            "Posted as text",
-            f"Backblast posted in that region's Slack as text: {' and '.join(left_off)}.",
-            constants.AlertLevel.WARNING,
+            "Photo not saved" if photo_failed else "Posted as text",
+            f"Backblast posted in that region's Slack, but {' and '.join(problems)}.",
+            constants.AlertLevel.ERROR if photo_failed else constants.AlertLevel.WARNING,
         )
     else:
         result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
