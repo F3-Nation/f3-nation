@@ -174,7 +174,8 @@ only if it lies inside this PR: an ancestor of `HEAD_SHA` and a descendant of `M
 It then replaces `MERGE_BASE` as `DIFF_BASE` for this step and Step 5; say so in the report.
 Otherwise (force-push, merged-in target branch, a checkpoint from someone else, or none found)
 review the whole PR. Also review the whole PR when your newest comment on it carries
-`<!-- pr-review-inline-incomplete -->` (Step 9): that run left a lane unreviewed.
+`<!-- pr-review-inline-incomplete -->` (Step 9): that run left a lane unreviewed or dropped a
+finding.
 
 Read the diff from the pinned commits, not `gh pr diff`, which shows whatever the PR is now and
 may be newer than `HEAD_SHA`. `DIFF_BASE` is `MERGE_BASE` unless `--rereview` set it:
@@ -472,10 +473,17 @@ Write each comment body to its own file first (`bodies/<k>.md`), with a quoted h
 (`<<'BODY'`) so nothing expands: the bodies are markdown containing backticks, fenced blocks
 and `$`, and interpolating them through the shell mangles them. Then add one entry per finding
 to `comments.json` with `jq`, which reads the body file and quotes every value, so no
-PR-derived path or body passes through the shell unquoted:
+PR-derived path or body passes through the shell unquoted.
+
+Once, before the first finding:
 
 ```bash
 echo '[]' > comments.json
+```
+
+Then, for each finding:
+
+```bash
 jq --rawfile body bodies/<k>.md --arg path '<path>' --argjson line <line> --arg side "<side>" \
   '. + [{path:$path, line:$line, side:$side, body:$body}]' comments.json > comments.next \
   && mv comments.next comments.json
@@ -488,8 +496,15 @@ jq --rawfile body bodies/<k>.md --arg path '<path>' --argjson line <line> --arg 
 ```
 
 Run one `jq` command per finding, as **plain sequential commands, not a shell function** (see
-Harness notes). Then write the review body to `bodies/review.md`: one line, the marker, and the
-signature.
+Harness notes). A failed `jq` leaves `comments.json` without that finding, so check the count
+before going on, where `<N>` is the number of findings Step 8 kept:
+
+```bash
+[ "$(jq length comments.json)" -eq <N> ] || echo "comments.json holds $(jq length comments.json) of <N> findings" >&2
+```
+
+If it prints, find the missing findings, add them, and check again. Then write the review body
+to `bodies/review.md`: one line, the marker, and the signature.
 
 ```markdown
 **pr-review-inline:** <N> findings at commit `<HEAD_SHA>`, each in its own thread below.
@@ -499,8 +514,9 @@ signature.
 _written by <model name>_
 ```
 
-On a run with an unreviewed lane, add a second line naming the unreviewed lanes and use the
-incomplete-run marker instead. Submit the review:
+On an incomplete run, add a second line naming the unreviewed lanes or, on a run that dropped
+findings, saying how many couldn't be posted, and use the incomplete-run marker instead. Submit
+the review:
 
 ```bash
 jq -n --arg sha "$HEAD_SHA" --rawfile body bodies/review.md --slurpfile comments comments.json \
@@ -508,17 +524,38 @@ jq -n --arg sha "$HEAD_SHA" --rawfile body bodies/review.md --slurpfile comments
 gh api repos/{owner}/{name}/pulls/{n}/reviews --input review.json
 ```
 
-**Line-not-in-diff (HTTP 422):** GitHub rejects the whole review when any one comment is on a
-line outside the PR diff, and doesn't say which. Check each comment's line against the PR's
-hunks (`gh api repos/{owner}/{name}/pulls/{n}/files --paginate`, each file's `patch`), move a
-comment that isn't on a diff line to the nearest changed line in that file, rebuild
-`comments.json`, rerun the `jq -n` command that writes `review.json`, and submit again.
-If it still returns 422, take out the comments you can't place, record them for the report,
-and submit the rest — never let one bad line abort the whole run. A run that drops a finding
-here is incomplete, like one with an unreviewed lane: before submitting, switch every remaining
-comment body and the review body to the incomplete-run marker, give the count of comments
-actually submitted, and rebuild `comments.json` and then `review.json`. A later `--rereview` then reviews the whole PR
+Rebuild `review.json` with the `jq -n` command after every change to `comments.json` or the
+review body, before submitting again.
+
+**Submit failed with HTTP 422.** GitHub rejects the whole review when any one comment can't be
+placed, and doesn't say which. Work through these in order, and stop at the first submit that
+succeeds:
+
+1. Read the response's `message` and `errors`. If they don't point at a line, path or position
+   (for example, `HEAD_SHA` is no longer part of the PR because the author pushed), move and
+   drop nothing: stop, quote the error in the report, say no findings were posted, and offer a
+   `--rereview`.
+2. Check every comment against each file's `patch` in the PR's hunks
+   (`gh api repos/{owner}/{name}/pulls/{n}/files --paginate`): its `path` is in the list; its `line` is inside a hunk on
+   its `side` (base-file numbering for `LEFT`, head-file numbering for `RIGHT`); and for a
+   span, `start_line` is in the same hunk, on `start_side`, and before `line`. Move a comment
+   that fails to the nearest changed line in that file, without `start_line` and
+   `start_side`. Submit again.
+3. Turn every remaining span into a single-line comment on its `line`. Submit again.
+4. Take out the comments you still can't place and record them for the report. The run is now
+   incomplete: switch every remaining comment body and the review body to the incomplete-run
+   marker and give the count actually submitted. Submit once more. If that fails too, stop and
+   report as in item 1 instead of trying again.
+
+A run that drops a finding is incomplete so that a later `--rereview` reviews the whole PR
 again instead of skipping the dropped findings.
+
+**Submit failed any other way** (a network error, 5xx, 401, 403 or a rate limit). The request
+may have landed anyway, and submitting again would post every comment twice. List
+`gh api repos/{owner}/{name}/pulls/{n}/reviews --paginate` and look for a review by your login
+with this `commit_id`. If there is one, the review was posted. If there isn't, submit once
+more. If that fails too, post nothing more: quote the error in the report, say no findings were
+posted, and keep `bodies/` and `review.json` so the review can be submitted by hand.
 
 ## Step 10 — Cleanup and report
 
@@ -554,7 +591,8 @@ user the exact command that removes it (`git worktree remove --force <path>`, or
 `rmdir <path>` for an empty parent directory).
 
 **Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path), every lane was
-reviewed and Step 9 dropped no finding, append one line, even when zero comments were posted:
+reviewed, Step 9's review or clean-review comment was actually posted, and Step 9 dropped no
+finding, append one line, even when zero comments were posted:
 
 ```bash
 [ -n "${PR_TRIAGE_LEDGER:-}" ] && mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")" && \

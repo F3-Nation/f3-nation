@@ -249,8 +249,9 @@ different agents, so match the signature, not a particular model name.
 
 Keep feedback from bot **reviewers** — AI code-review bots (CodeRabbit, Copilot, Codex, adversarial
 review workflows) raise real findings. Drop only noise: CI/status/coverage summaries,
-dependency-bot and release-bot chatter, empty review bodies, the one-line count body of a
-`pr-review-inline` review (its findings are the inline threads), standalone APPROVED reviews
+dependency-bot and release-bot chatter, empty review bodies, the count body of a
+`pr-review-inline` review (a review body carrying `<!-- pr-review-inline -->` or
+`<!-- pr-review-inline-incomplete -->`; its findings are the inline threads), standalone APPROVED reviews
 with no comment, and this skill's own replies: a review body or conversation comment that would mark an
 earlier comment as already addressed under the rule for unresolvable feedback. A signed comment
 that raises something new is feedback. A dropped reply still counts as evidence that the comment
