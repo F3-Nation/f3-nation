@@ -683,3 +683,40 @@ def test_a_header_past_slacks_section_limit_is_cut_and_saved_whole(brook):
     header = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
     assert len(header) == 3000 and header.endswith("…")
     assert title in brook.save.call_args.args[0]["backblast"]
+
+
+def test_a_draft_reopened_and_submitted_unchanged_keeps_its_fngs_and_untaggable_pax(brook):
+    first = _submit_body(send="Save and send later", pax=("50",))
+    values = first["view"]["state"]["values"]
+    values[actions.BACKBLAST_NONSLACK_PAX][actions.BACKBLAST_NONSLACK_PAX]["value"] = "Guest"
+    orb.handle_other_region_backblast_post(first, MagicMock(), MagicMock(), {}, HOME_REGION)
+    saved = brook.save.call_args.args[0]
+    # The event as the save left it.
+    brook.event.meta = saved["meta"]
+    brook.event.pax_count = saved["paxCount"]
+    brook.actual = [_attendance(50, Attendance_Type.pax, "Brook Pax", is_planned=False)]
+
+    client = MagicMock()
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V")
+    reopened = {b.get("block_id"): b for b in _opened_view(client)["blocks"]}
+    again = _submit_body(
+        send="Save and send later",
+        pax=[o["value"] for o in reopened[actions.USER_OPTION_LOAD]["element"]["initial_options"]],
+    )
+    values = again["view"]["state"]["values"]
+    for action in (actions.BACKBLAST_FNGS, actions.BACKBLAST_NONSLACK_PAX):
+        values[action][action]["value"] = reopened[action]["element"]["initial_value"]
+    values[actions.BACKBLAST_COUNT] = {
+        actions.BACKBLAST_COUNT: {
+            "type": "number_input",
+            "value": reopened[actions.BACKBLAST_COUNT]["element"]["initial_value"],
+        }
+    }
+    orb.handle_other_region_backblast_post(again, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    resaved = brook.save.call_args.args[0]
+    assert saved["fngCount"] == resaved["fngCount"] == 1
+    assert saved["paxCount"] == resaved["paxCount"] == 5
+    assert resaved["paxUserIds"] == [50]
+    assert "PAX: Brook Pax, Guest, Newbie\nFNGs: 1 Newbie\n" in resaved["backblast"]
+    assert resaved["backblast"] == saved["backblast"]
