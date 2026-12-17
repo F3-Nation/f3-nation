@@ -399,7 +399,10 @@ jobs:
           # 0 and no file written, so a plain exit-code/git-status check goes
           # green while the migration silently never gets generated. Catch
           # both: a real crash, and this silent-success-with-stderr shape.
-          if ! pnpm exec drizzle-kit generate 2>drizzle-kit-stderr.log; then
+          # Run the installed binary directly rather than through `pnpm exec`,
+          # so pnpm's own warnings (e.g. deprecated pnpm-workspace.yaml
+          # settings) don't land in the log and read as a drizzle-kit prompt.
+          if ! ./node_modules/.bin/drizzle-kit generate 2>drizzle-kit-stderr.log; then
             cat drizzle-kit-stderr.log >&2
             echo "::error::drizzle-kit generate exited non-zero"
             exit 1
