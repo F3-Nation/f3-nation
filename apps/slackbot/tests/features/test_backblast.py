@@ -793,6 +793,8 @@ def test_a_posted_backblast_from_a_moved_ao_opens_the_regular_edit_form(region_r
     with (
         patch("features.backblast.DbManager") as db_manager,
         patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
         patch("features.calendar.other_region_backblast.open_other_region_backblast_form") as open_form,
     ):
         db_manager.get.side_effect = lambda model, *_a, **_k: (
