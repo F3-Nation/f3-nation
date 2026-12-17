@@ -13179,7 +13179,7 @@
     },
     "/v1/map/location/region-count": {
       "get": {
-        "description": "Get the total count of active F3 regions",
+        "description": "Get the total count of active F3 regions. Unless the caller is signed in or uses an API key with a role, regions under an inactive parent organization are not counted",
         "operationId": "map.location.regionCount",
         "parameters": [
           {
@@ -13204,6 +13204,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get region count",
         "tags": [
           "map.location"
