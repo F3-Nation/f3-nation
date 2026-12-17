@@ -228,6 +228,13 @@ class PreblastService:
             raise ValueError("AttendanceService is required to update attendance")
         return self._attendance_service.assign_qs(event_instance_id, q_user_id, co_q_user_ids)
 
+    def adjust_coqs(
+        self, event_instance_id: int | str, add_user_ids: list[int | str], remove_user_ids: list[int | str]
+    ) -> None:
+        if self._attendance_service is None:
+            raise ValueError("AttendanceService is required to update attendance")
+        self._attendance_service.adjust_coqs(event_instance_id, add_user_ids, remove_user_ids)
+
     def check_and_mark_hc_announcement(self, event_instance_id: int, slack_user_id: str, *, is_hc: bool) -> bool:
         """Return True if the HC announcement should be posted (and mark it sent)."""
         if not self._event_instance_service:

@@ -451,7 +451,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
-            label="Default Slack channel desination for preblasts",
+            label="Default Slack channel destination for preblasts",
             action=actions.CONFIG_DEFAULT_PREBLAST_DESTINATION,
             optional=False,
             element=orm.RadioButtonsElement(
@@ -479,7 +479,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
-            label="Default Slack channel desination for backblasts",
+            label="Default Slack channel destination for backblasts",
             action=actions.CONFIG_DEFAULT_DESTINATION,
             optional=False,
             element=orm.RadioButtonsElement(

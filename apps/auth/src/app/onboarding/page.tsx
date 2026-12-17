@@ -189,7 +189,7 @@ function OnboardingForm() {
             alt="F3 Nation Logo"
             width={96}
             height={96}
-            priority
+            preload
           />
           <h1 className="text-3xl font-bold">
             {isExistingUser ? "Welcome Back!" : "Welcome to F3 Nation!"}

@@ -12,10 +12,13 @@ import {
   ilike,
   inArray,
   isNotNull,
+  isNull,
   ne,
+  or,
   schema,
   sql,
 } from "@acme/db";
+import type { SQL } from "@acme/db";
 import { OrgType } from "@acme/shared/app/enums";
 
 import {
@@ -23,6 +26,7 @@ import {
   orgAndAncestorsAreActive,
 } from "../../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../../org-tree";
+import type { Context } from "../../shared";
 import { publicReadProcedure } from "../../shared";
 
 /** Roles the directory lists: who to contact, not access grants. */
@@ -50,6 +54,183 @@ interface RoleRow {
   userId: number;
   f3Name: string | null;
   avatarUrl: string | null;
+}
+
+/** Most regions one `leadershipAos` request may name. */
+const MAX_LEADERSHIP_REGIONS = 1000;
+
+const leadershipOutput = z.object({
+  orgs: z.array(
+    z.object({
+      id: z.number().describe("Organization ID"),
+      name: z.string().nullable().describe("Organization name"),
+      orgType: z.enum(OrgType).describe("Organization type"),
+      parentId: z.number().nullable().describe("Parent organization ID"),
+    }),
+  ),
+  positions: z
+    .array(
+      z.object({
+        id: z.number().describe("Position ID"),
+        name: z.string().describe("Position name"),
+        orgType: z
+          .enum(OrgType)
+          .nullable()
+          .describe("Org level the position belongs to; null for any level"),
+        orgId: z
+          .number()
+          .nullable()
+          .describe(
+            "Org that owns this position; null when every org at its level can hold it",
+          ),
+      }),
+    )
+    .describe(
+      "Active positions the listed orgs can hold, filled or not (unfilled ones are open positions)",
+    ),
+  leaders: z.array(
+    z.object({
+      orgId: z.number().describe("Organization ID"),
+      kind: z
+        .enum(["position", "role"])
+        .describe("Whether this is a leadership position or a role"),
+      id: z.number().describe("Position or role ID"),
+      title: z.string().describe("Position or role title"),
+      userId: z.number().describe("User ID"),
+      f3Name: z.string().nullable().describe("User F3 name"),
+      avatarUrl: z.string().nullable().describe("User avatar URL"),
+      homeRegionName: z
+        .string()
+        .nullable()
+        .describe("Name of the user's home region, when active"),
+    }),
+  ),
+});
+
+const leadershipOrgColumns = {
+  id: schema.orgs.id,
+  name: schema.orgs.name,
+  orgType: schema.orgs.orgType,
+  parentId: schema.orgs.parentId,
+};
+
+const leadershipPositionColumns = {
+  id: schema.positions.id,
+  name: schema.positions.name,
+  orgType: schema.positions.orgType,
+  orgId: schema.positions.orgId,
+};
+
+/**
+ * Every active user holding an active position, or an admin/editor role, at an
+ * active org (with active ancestors) that `orgCondition` picks, with their
+ * home region's name when that region is active.
+ */
+async function leadersAt(db: Context["db"], orgCondition: SQL | undefined) {
+  const orgFilter = and(
+    eq(schema.orgs.isActive, true),
+    orgCondition,
+    ancestorOrgsAreActive(schema.orgs.id),
+  );
+
+  const positionRows = await db
+    .select({
+      orgId: schema.positionsXOrgsXUsers.orgId,
+      id: schema.positions.id,
+      title: schema.positions.name,
+      userId: schema.users.id,
+      f3Name: schema.users.f3Name,
+      avatarUrl: schema.users.avatarUrl,
+      homeRegionId: schema.users.homeRegionId,
+    })
+    .from(schema.positionsXOrgsXUsers)
+    .innerJoin(
+      schema.orgs,
+      and(eq(schema.orgs.id, schema.positionsXOrgsXUsers.orgId), orgFilter),
+    )
+    .innerJoin(
+      schema.positions,
+      and(
+        eq(schema.positions.id, schema.positionsXOrgsXUsers.positionId),
+        eq(schema.positions.isActive, true),
+      ),
+    )
+    .innerJoin(
+      schema.users,
+      and(
+        eq(schema.users.id, schema.positionsXOrgsXUsers.userId),
+        eq(schema.users.status, "active"),
+      ),
+    );
+
+  const roleRows = await db
+    .select({
+      orgId: schema.rolesXUsersXOrg.orgId,
+      id: schema.roles.id,
+      title: schema.roles.name,
+      userId: schema.users.id,
+      f3Name: schema.users.f3Name,
+      avatarUrl: schema.users.avatarUrl,
+      homeRegionId: schema.users.homeRegionId,
+    })
+    .from(schema.rolesXUsersXOrg)
+    .innerJoin(
+      schema.orgs,
+      and(eq(schema.orgs.id, schema.rolesXUsersXOrg.orgId), orgFilter),
+    )
+    .innerJoin(
+      schema.roles,
+      and(
+        eq(schema.roles.id, schema.rolesXUsersXOrg.roleId),
+        // Only the contact roles the directory shows; other roles are
+        // access grants and stay out of this bulk listing.
+        inArray(schema.roles.name, LEADERSHIP_ROLE_NAMES),
+      ),
+    )
+    .innerJoin(
+      schema.users,
+      and(
+        eq(schema.users.id, schema.rolesXUsersXOrg.userId),
+        eq(schema.users.status, "active"),
+      ),
+    );
+
+  const homeRegionIds = [
+    ...new Set(
+      [...positionRows, ...roleRows].flatMap((row) =>
+        row.homeRegionId == null ? [] : [row.homeRegionId],
+      ),
+    ),
+  ];
+  const homeRegions = homeRegionIds.length
+    ? await db
+        .select({ id: schema.orgs.id, name: schema.orgs.name })
+        .from(schema.orgs)
+        .where(
+          and(
+            inArray(schema.orgs.id, homeRegionIds),
+            eq(schema.orgs.isActive, true),
+            ancestorOrgsAreActive(schema.orgs.id),
+          ),
+        )
+    : [];
+  const regionName = new Map(homeRegions.map((r) => [r.id, r.name]));
+  const withRegion = <T extends { homeRegionId: number | null }>({
+    homeRegionId,
+    ...row
+  }: T) => ({
+    ...row,
+    homeRegionName:
+      homeRegionId == null ? null : (regionName.get(homeRegionId) ?? null),
+  });
+
+  return [
+    ...positionRows.map((row) => ({
+      ...withRegion(row),
+      kind: "position" as const,
+    })),
+    ...roleRows.map((row) => ({ ...withRegion(row), kind: "role" as const })),
+  ];
 }
 
 export const orgChartRouter = {
@@ -454,163 +635,116 @@ export const orgChartRouter = {
       tags: ["Org Chart"],
       summary: "List org chart leadership",
       description:
-        "Return every active non-AO org whose ancestors are all active, with every position holder and admin/editor role holder at those orgs, in one response, for the directory's Table view. Unlike the org chart, orgs are listed whether or not they have active locations.",
+        "Return every active non-AO org whose ancestors are all active (Nation included), every active position those orgs can hold (none at AO level), and every position holder and admin/editor role holder at those orgs, in one response, for the directory's Table view. Unlike the org chart, orgs are listed whether or not they have active locations. AOs come from /org-chart/leadership/aos, per region.",
     })
-    .output(
-      z.object({
-        orgs: z.array(
-          z.object({
-            id: z.number().describe("Organization ID"),
-            name: z.string().nullable().describe("Organization name"),
-            orgType: z.enum(OrgType).describe("Organization type"),
-            parentId: z.number().nullable().describe("Parent organization ID"),
-          }),
-        ),
-        leaders: z.array(
-          z.object({
-            orgId: z.number().describe("Organization ID"),
-            kind: z
-              .enum(["position", "role"])
-              .describe("Whether this is a leadership position or a role"),
-            id: z.number().describe("Position or role ID"),
-            title: z.string().describe("Position or role title"),
-            userId: z.number().describe("User ID"),
-            f3Name: z.string().nullable().describe("User F3 name"),
-            avatarUrl: z.string().nullable().describe("User avatar URL"),
-            homeRegionName: z
-              .string()
-              .nullable()
-              .describe("Name of the user's home region, when active"),
-          }),
-        ),
-      }),
-    )
+    .output(leadershipOutput)
     .handler(async ({ context: ctx }) => {
       void logIfOrgTreeExceedsMaxDepth(ctx.db);
-      const orgFilter = and(
-        eq(schema.orgs.isActive, true),
-        ne(schema.orgs.orgType, "ao"),
-        ancestorOrgsAreActive(schema.orgs.id),
-      );
-
+      const notAo = ne(schema.orgs.orgType, "ao");
       const orgs = await ctx.db
-        .select({
-          id: schema.orgs.id,
-          name: schema.orgs.name,
-          orgType: schema.orgs.orgType,
-          parentId: schema.orgs.parentId,
-        })
+        .select(leadershipOrgColumns)
         .from(schema.orgs)
-        .where(
-          and(
-            ne(schema.orgs.orgType, "ao"),
-            orgAndAncestorsAreActive(schema.orgs.id),
-          ),
-        );
+        .where(and(notAo, orgAndAncestorsAreActive(schema.orgs.id)));
+      const orgIds = new Set(orgs.map((o) => o.id));
 
-      const positionRows = await ctx.db
-        .select({
-          orgId: schema.positionsXOrgsXUsers.orgId,
-          id: schema.positions.id,
-          title: schema.positions.name,
-          userId: schema.users.id,
-          f3Name: schema.users.f3Name,
-          avatarUrl: schema.users.avatarUrl,
-          homeRegionId: schema.users.homeRegionId,
-        })
-        .from(schema.positionsXOrgsXUsers)
-        .innerJoin(
-          schema.orgs,
-          and(eq(schema.orgs.id, schema.positionsXOrgsXUsers.orgId), orgFilter),
-        )
-        .innerJoin(
-          schema.positions,
-          and(
-            eq(schema.positions.id, schema.positionsXOrgsXUsers.positionId),
-            eq(schema.positions.isActive, true),
-          ),
-        )
-        .innerJoin(
-          schema.users,
-          and(
-            eq(schema.users.id, schema.positionsXOrgsXUsers.userId),
-            eq(schema.users.status, "active"),
-          ),
-        );
-
-      const roleRows = await ctx.db
-        .select({
-          orgId: schema.rolesXUsersXOrg.orgId,
-          id: schema.roles.id,
-          title: schema.roles.name,
-          userId: schema.users.id,
-          f3Name: schema.users.f3Name,
-          avatarUrl: schema.users.avatarUrl,
-          homeRegionId: schema.users.homeRegionId,
-        })
-        .from(schema.rolesXUsersXOrg)
-        .innerJoin(
-          schema.orgs,
-          and(eq(schema.orgs.id, schema.rolesXUsersXOrg.orgId), orgFilter),
-        )
-        .innerJoin(
-          schema.roles,
-          and(
-            eq(schema.roles.id, schema.rolesXUsersXOrg.roleId),
-            // Only the contact roles the directory shows; other roles are
-            // access grants and stay out of this bulk listing.
-            inArray(schema.roles.name, LEADERSHIP_ROLE_NAMES),
-          ),
-        )
-        .innerJoin(
-          schema.users,
-          and(
-            eq(schema.users.id, schema.rolesXUsersXOrg.userId),
-            eq(schema.users.status, "active"),
-          ),
-        );
-
-      const homeRegionIds = [
-        ...new Set(
-          [...positionRows, ...roleRows].flatMap((row) =>
-            row.homeRegionId == null ? [] : [row.homeRegionId],
-          ),
-        ),
-      ];
-      const homeRegions = homeRegionIds.length
-        ? await ctx.db
-            .select({ id: schema.orgs.id, name: schema.orgs.name })
-            .from(schema.orgs)
-            .where(
-              and(
-                inArray(schema.orgs.id, homeRegionIds),
-                eq(schema.orgs.isActive, true),
-                ancestorOrgsAreActive(schema.orgs.id),
+      // Every position these orgs can hold, filled or not, for the Position
+      // filter and open-position rows. AO-level positions come with the AOs;
+      // an org-owned position is dropped with its org.
+      const positions = (
+        await ctx.db
+          .select(leadershipPositionColumns)
+          .from(schema.positions)
+          .where(
+            and(
+              eq(schema.positions.isActive, true),
+              or(
+                isNull(schema.positions.orgType),
+                ne(schema.positions.orgType, "ao"),
               ),
-            )
-        : [];
-      const regionName = new Map(homeRegions.map((r) => [r.id, r.name]));
-      const withRegion = <T extends { homeRegionId: number | null }>({
-        homeRegionId,
-        ...row
-      }: T) => ({
-        ...row,
-        homeRegionName:
-          homeRegionId == null ? null : (regionName.get(homeRegionId) ?? null),
-      });
+            ),
+          )
+      ).filter((p) => p.orgId == null || orgIds.has(p.orgId));
 
       return {
         orgs,
-        leaders: [
-          ...positionRows.map((row) => ({
-            ...withRegion(row),
-            kind: "position" as const,
-          })),
-          ...roleRows.map((row) => ({
-            ...withRegion(row),
-            kind: "role" as const,
-          })),
-        ],
+        positions,
+        leaders: await leadersAt(ctx.db, notAo),
+      };
+    }),
+
+  leadershipAos: publicReadProcedure
+    .input(
+      z.object({
+        // One id or several. The bounds sit on the array itself (not after a
+        // pipe) so the OpenAPI spec shows them.
+        regionIds: z
+          .preprocess(
+            (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]),
+            z
+              .array(z.coerce.number().int().min(1).max(2_147_483_647))
+              .min(1)
+              .max(MAX_LEADERSHIP_REGIONS),
+          )
+          .describe(
+            `Regions whose AOs to list (1 to ${MAX_LEADERSHIP_REGIONS})`,
+          ),
+      }),
+    )
+    .route({
+      method: "GET",
+      path: "/leadership/aos",
+      tags: ["Org Chart"],
+      summary: "List AO leadership for regions",
+      description:
+        "Return the active AOs of the given active regions, the AO-level positions they can hold (shared ones, and those owned by the regions or AOs) and the no-level positions those AOs own, and every position holder and admin/editor role holder at those AOs, for the directory's Table view once regions are picked.",
+    })
+    .output(leadershipOutput)
+    .handler(async ({ context: ctx, input }) => {
+      void logIfOrgTreeExceedsMaxDepth(ctx.db);
+      const inRegions = and(
+        eq(schema.orgs.orgType, "ao"),
+        inArray(schema.orgs.parentId, input.regionIds),
+      );
+      const orgs = await ctx.db
+        .select(leadershipOrgColumns)
+        .from(schema.orgs)
+        .where(and(inRegions, orgAndAncestorsAreActive(schema.orgs.id)));
+      if (orgs.length === 0) return { orgs, positions: [], leaders: [] };
+      // Owners come from the active AOs and their regions (active, since an
+      // AO is only listed when all its ancestors are), never from the raw
+      // input: an inactive region's positions must not leak.
+      const owners = new Set(
+        orgs.flatMap((o) => (o.parentId == null ? [o.id] : [o.id, o.parentId])),
+      );
+
+      const aoIds = new Set(orgs.map((o) => o.id));
+
+      // AO-level positions (shared, or owned by these AOs or their regions),
+      // and any-level ones owned by these AOs: /leadership drops those, as
+      // their owner isn't one of its orgs.
+      const positions = (
+        await ctx.db
+          .select(leadershipPositionColumns)
+          .from(schema.positions)
+          .where(
+            and(
+              eq(schema.positions.isActive, true),
+              or(
+                eq(schema.positions.orgType, "ao"),
+                isNull(schema.positions.orgType),
+              ),
+            ),
+          )
+      ).filter((p) =>
+        p.orgType == null
+          ? p.orgId != null && aoIds.has(p.orgId)
+          : p.orgId == null || owners.has(p.orgId),
+      );
+
+      return {
+        orgs,
+        positions,
+        leaders: await leadersAt(ctx.db, inRegions),
       };
     }),
 

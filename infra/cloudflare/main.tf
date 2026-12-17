@@ -11,11 +11,13 @@ locals {
       type    = "CNAME"
       content = "ghs.googlehosted.com"
       proxied = false
+      comment = "Points to GCP\\F3 Me\\Cloud Run"
     }
     "staging.me.f3nation.com" = {
       type    = "CNAME"
       content = "ghs.googlehosted.com"
       proxied = false
+      comment = "For GCP\\F3 Me Staging\\Cloud Run"
     }
   }
 }
