@@ -106,8 +106,8 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
 
 /**
  * Gets or creates the F3 Nation org (required for admin operations)
- * Like the routers, it looks for any nation org, but it orders by id so the
- * seeded nation (id 1) is returned even when tests have created other nations.
+ * Matches any nation org, whatever its name, and orders by id so the seeded
+ * nation (id 1) is returned even when tests have created other nations.
  *
  * Constraint for auth fixtures: in the seeded test DB this returns the existing
  * nation org `{ id: 1, name: "Test Nation" }`. isNationAdminFromSession

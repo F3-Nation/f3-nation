@@ -2175,12 +2175,13 @@ describe("User Router", () => {
           ),
         )
         .limit(1);
-      f3Nation ??= (
-        await db
+      if (!f3Nation) {
+        [f3Nation] = await db
           .insert(schema.orgs)
           .values({ name: "F3 Nation", orgType: "nation", isActive: true })
-          .returning({ id: schema.orgs.id })
-      )[0];
+          .returning({ id: schema.orgs.id });
+        if (f3Nation) createdF3NationIds.push(f3Nation.id);
+      }
       if (!f3Nation) throw new Error("F3 Nation org not found");
 
       const adminRoles = [
@@ -2300,12 +2301,13 @@ describe("User Router", () => {
           ),
         )
         .limit(1);
-      f3Nation ??= (
-        await db
+      if (!f3Nation) {
+        [f3Nation] = await db
           .insert(schema.orgs)
           .values({ name: "F3 Nation", orgType: "nation", isActive: true })
-          .returning({ id: schema.orgs.id })
-      )[0];
+          .returning({ id: schema.orgs.id });
+        if (f3Nation) createdF3NationIds.push(f3Nation.id);
+      }
       if (!f3Nation) throw new Error("F3 Nation org not found");
 
       const adminRoles = [
