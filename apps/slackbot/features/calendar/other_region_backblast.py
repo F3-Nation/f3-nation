@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from logging import Logger
 from typing import Any, List
 
@@ -21,6 +22,8 @@ from slack_sdk.web import WebClient
 
 from features.backblast import (
     META_EXCLUDE_FROM_PAX_VAULT,
+    META_FNGS,
+    META_UNTAGGABLE_PAX,
     RESERVED_META_KEYS,
     SLACK_SECTION_TEXT_LIMIT,
     _is_refusal,
@@ -76,8 +79,6 @@ _LEFT_OUT = (actions.BACKBLAST_Q, actions.BACKBLAST_COQ, actions.BACKBLAST_PAX, 
 _PLACE = "the event region's Slack"
 SLACK_OPTION_LABEL_MAX_CHARS = 75
 SLACK_IMAGE_ALT_TEXT_MAX_CHARS = 2000
-META_FNGS = "backblast_fngs"
-META_UNTAGGABLE_PAX = "backblast_untaggable_pax"
 _NAMES_KEPT_IN_META = {META_FNGS: actions.BACKBLAST_FNGS, META_UNTAGGABLE_PAX: actions.BACKBLAST_NONSLACK_PAX}
 
 
@@ -259,6 +260,12 @@ def open_other_region_backblast_form(
             for key, action in _NAMES_KEPT_IN_META.items():
                 if (event.meta or {}).get(key):
                     initial[action] = event.meta[key]
+            if META_FNGS not in (event.meta or {}):
+                # Saved before its names were kept in meta: its FNGs are read back from its text. Untaggable PAX
+                # share the PAX line there with everyone else, so they can't be.
+                saved_fngs = _fngs_from_text(event.backblast)
+                if saved_fngs:
+                    initial[actions.BACKBLAST_FNGS] = saved_fngs
         if safe_get(event.meta or {}, META_EXCLUDE_FROM_PAX_VAULT):
             initial[actions.BACKBLAST_OPTIONS] = [META_EXCLUDE_FROM_PAX_VAULT]
         form.set_initial_values(initial)
@@ -340,7 +347,12 @@ def handle_other_region_backblast_post(
     fngs = form_data.get(actions.BACKBLAST_FNGS) or ""
     fng_count = fngs.count(",") + 1 if fngs else 0
     auto_count = len(attendee_ids) + (untaggable.count(",") + 1 if untaggable else 0) + fng_count
-    count = safe_convert(form_data.get(actions.BACKBLAST_COUNT), int) or auto_count
+    typed_count = safe_convert(form_data.get(actions.BACKBLAST_COUNT), int)
+    # A typed 0 counts; only a blank count is worked out.
+    count = typed_count if typed_count is not None else auto_count
+    if count < 0:
+        result("Backblast not saved", "The PAX count can't be negative.", constants.AlertLevel.ERROR)
+        return
     selected_options = form_data.get(actions.BACKBLAST_OPTIONS) or []
 
     inactive_leaders = _inactive_names(leader_ids)
@@ -426,7 +438,7 @@ def handle_other_region_backblast_post(
     # Values the event's region saved in its own custom fields, which this form doesn't offer, still show.
     field_names = {f.get("name") for f in (getattr(target_settings, "custom_fields", None) or {}).values()}
     custom_fields = {k: v for k, v in meta.items() if k in field_names and v}
-    custom_text = "".join(f"\n*{k}*: {v}" for k, v in custom_fields.items())
+    custom_text = "".join(f"\n*{escape_mrkdwn(k)}*: {escape_mrkdwn(str(v))}" for k, v in custom_fields.items())
     pax_labels = ", ".join([*(label(i) for i in pax_ids), *(escape_mrkdwn(p) for p in (untaggable, fngs) if p)])
     post_header = (
         f"*Backblast! {escape_mrkdwn(title)}*\n"
@@ -471,7 +483,9 @@ def handle_other_region_backblast_post(
     def with_photo_note(text: str) -> str:
         return text + (" Its photo couldn't be saved either." if photo_failed else "")
 
-    send_now = form_data.get(actions.BACKBLAST_SEND_OPTIONS) != "Save and send later"
+    # Only an explicit choice posts: a form that said it would only save has no send choice, and must not post if
+    # the region added a channel while it was open.
+    send_now = form_data.get(actions.BACKBLAST_SEND_OPTIONS) == "Send now"
     if not send_now or not _can_post(target_settings, event):
         if _save(save_fields, logger, result, None, None):
             if send_now:
@@ -488,7 +502,11 @@ def handle_other_region_backblast_post(
                 result("Complete!", "Backblast saved. Use /backblast to post it later.", constants.AlertLevel.SUCCESS)
         return
 
-    target_client = slack_client_for_team(team_id)
+    try:
+        target_client = slack_client_for_team(team_id)
+    except Exception:
+        logger.exception(f"Could not load the Slack client for the workspace of region {event_region_id}")
+        target_client = None
     if target_client is None:
         logger.error(f"No Slack client for the workspace of region {event_region_id}; its backblast was not posted")
         if _save(save_fields, logger, result, None, None):
@@ -534,11 +552,13 @@ def handle_other_region_backblast_post(
             )
             posted = target_client.chat_postMessage(**post, text=post_text[:1500], blocks=blocks)
             buttons_kept = True
+            photo_left_off = False
         except (SlackApiError, SlackObjectFormationError) as error:
             if isinstance(error, SlackApiError) and error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
                 raise
             logger.warning(f"Slack rejected the backblast blocks of event instance {event_instance_id}; posting text")
             posted, buttons_kept = _post_as_text(target_client, post, escape_mrkdwn(backblast_plain), event_instance_id)
+            photo_left_off = bool(images)
     except Exception as error:
         slack_error = isinstance(error, SlackApiError)
         code = error.response.get("error") if slack_error else type(error).__name__
@@ -596,6 +616,12 @@ def handle_other_region_backblast_post(
         )
     if photo_failed:
         result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
+    elif photo_left_off:
+        result(
+            "Posted without photo",
+            "Backblast posted in that region's Slack as text, so its saved photo isn't on the post.",
+            constants.AlertLevel.WARNING,
+        )
     elif not buttons_kept:
         result(
             "Posted without Edit",
@@ -604,6 +630,12 @@ def handle_other_region_backblast_post(
         )
     else:
         result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
+
+
+def _fngs_from_text(backblast: str | None) -> str:
+    """The FNG names in a backblast's saved text, whose FNGs line reads ``FNGs: <count> <names>``."""
+    match = re.search(r"^FNGs: (?:\d+ )?(.*)$", backblast or "", re.MULTILINE)
+    return match.group(1).strip() if match else ""
 
 
 def _post_as_text(client: WebClient, post: dict, text: str, event_instance_id: int) -> tuple[dict, bool]:

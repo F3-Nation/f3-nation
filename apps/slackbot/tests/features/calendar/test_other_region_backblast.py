@@ -74,6 +74,7 @@ def brook(monkeypatch):
             location_id=4,
             backblast_ts=None,
             backblast_rich=None,
+            backblast=None,
             pax_count=None,
             meta={"Coupons": "yes", "weather": {"status": "captured"}, "preblast_image": "x"},
         ),
@@ -127,7 +128,8 @@ def brook(monkeypatch):
             return state.planned if planned else state.actual
         if model is User:
             if any("status" in str(f) for f in filters):
-                return state.inactive
+                ids = set(filters[0].right.value)
+                return [u for u in state.inactive if u.id in ids]
             ids = filters[0].right.value
             return [SimpleNamespace(id=i, f3_name=USERS.get(i)) for i in ids]
         return []
@@ -443,7 +445,8 @@ def test_an_inactive_attendee_is_named_and_nothing_is_saved_or_posted(brook):
 
     brook.save.assert_not_called()
     brook.target_client.chat_postMessage.assert_not_called()
-    assert "Far Pax" in _result(client)[1]
+    text = _result(client)[1]
+    assert "Far Pax" in text and "Remove them" in text and "change its Q" not in text
 
 
 @pytest.mark.parametrize(
@@ -882,3 +885,83 @@ def test_when_slack_refuses_even_the_text_section_the_backblast_posts_as_plain_t
     assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
     title, text = _result(client)
     assert title == "Posted without Edit" and "no Edit button" in text
+
+
+def test_a_draft_saved_in_the_event_regions_slack_reopens_with_its_fngs(brook):
+    brook.event.pax_count = 5
+    brook.event.backblast = "Backblast! The Grind\nDate: 2026-07-01\nPAX: A, B\nFNGs: 2 Newbie, Rookie\nCOUNT: 5\n"
+    client = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V")
+
+    blocks = {b.get("block_id"): b for b in _opened_view(client)["blocks"]}
+    assert blocks[actions.BACKBLAST_FNGS]["element"]["initial_value"] == "Newbie, Rookie"
+
+
+@pytest.mark.parametrize(("typed", "expected"), [("0", 0), (None, 5)])
+def test_a_typed_zero_count_is_kept_and_a_blank_one_worked_out(brook, typed, expected):
+    body = _submit_body(**{actions.BACKBLAST_COUNT: {"type": "number_input", "value": typed}})
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert brook.save.call_args.args[0]["paxCount"] == expected
+
+
+def test_a_negative_count_is_refused_before_anything_is_posted(brook):
+    body = _submit_body(**{actions.BACKBLAST_COUNT: {"type": "number_input", "value": "-3"}})
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    brook.upload.assert_not_called()
+    brook.target_client.chat_postMessage.assert_not_called()
+    brook.save.assert_not_called()
+    assert "negative" in _result(client)[1]
+
+
+def test_saved_custom_field_values_are_escaped_in_the_post(brook):
+    brook.event.meta = {"Coupons": "<!channel> bring them"}
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    header = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+    assert "<!channel>" not in header and "*Coupons*: &lt;!channel&gt; bring them" in header
+
+
+def test_a_form_without_a_send_choice_only_saves(brook):
+    body = _submit_body()
+    del body["view"]["state"]["values"][actions.BACKBLAST_SEND_OPTIONS]
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    brook.target_client.chat_postMessage.assert_not_called()
+    assert brook.save.call_args.args[0]["backblastTs"] is None
+
+
+def test_a_failed_client_lookup_saves_without_posting(brook, monkeypatch):
+    def broken(_team_id):
+        raise RuntimeError("token read failed")
+
+    monkeypatch.setattr(orb, "slack_client_for_team", broken)
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    assert brook.save.call_args.args[0]["backblastTs"] is None
+    assert _result(client)[0] == "Not posted"
+
+
+def test_a_text_fallback_says_the_photo_is_not_on_the_post(brook):
+    brook.target_client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+    ]
+    client = MagicMock()
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    assert brook.save.call_args.args[0]["meta"]["files"] == ["https://img/full.png"]
+    title, text = _result(client)
+    assert title == "Posted without photo" and "photo isn't on the post" in text

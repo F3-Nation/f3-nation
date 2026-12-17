@@ -766,6 +766,25 @@ def test_another_regions_event_from_the_picker_opens_the_form_that_posts_there(
     client.views_update.assert_not_called()
 
 
+def test_a_posted_foreign_event_picked_from_the_picker_gets_the_already_posted_notice(region_record, own_region_events):
+    own_region_events.return_value = 200
+    body = {
+        "user": {"id": "U_Q"},
+        actions.LOADING_ID: "V_LOADING",
+        "actions": [{"action_id": actions.BACKBLAST_FILL_SELECT, "selected_option": {"value": "42"}}],
+    }
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.other_region_backblast.open_other_region_backblast_form") as open_form,
+    ):
+        db_manager.get.return_value = SimpleNamespace(backblast_ts=1700000000.0001)
+        build_backblast_form(body, MagicMock(), MagicMock(), {}, region_record)
+
+    # The foreign form refuses a posted backblast with its notice.
+    open_form.assert_called_once()
+
+
 def test_a_posted_backblast_from_a_moved_ao_opens_the_regular_edit_form(region_record, own_region_events):
     # The AO now belongs to region 200, but its backblast was posted here, so this region edits it here.
     own_region_events.return_value = 200
@@ -1628,3 +1647,93 @@ def test_the_regular_backblast_updates_downrange_copies_only_when_edited(
     # The region's name is looked up from its org, with the workspace's name as the fallback.
     assert kwargs["region_name"] is None
     assert kwargs["fallback_region_name"] == "Test Workspace"
+
+
+def test_a_failed_destination_lookup_skips_only_that_region():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    record = MagicMock()
+    users = [
+        SimpleNamespace(id=2, home_region_id=100, f3_name="User 2"),
+        SimpleNamespace(id=4, home_region_id=300, f3_name="User 4"),
+    ]
+    space = SimpleNamespace(
+        id=1,
+        team_id="T_DR",
+        settings={"team_id": "T_DR", "downrange_channel_posting": "enabled", "downrange_channel": "C_DR"},
+    )
+
+    def find_first(_model, filters):
+        if "300" in str(filters[0].compile(compile_kwargs={"literal_binds": True})):
+            raise RuntimeError("lookup failed")
+        return SimpleNamespace(slack_space_id=1)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.slack_client_for_team", return_value=client),
+        patch("features.backblast.record_downrange_posts", record),
+        patch("features.backblast.time.sleep"),
+    ):
+        db_manager.find_records.return_value = users
+        db_manager.find_first_record.side_effect = find_first
+        db_manager.get.return_value = space
+        backblast.cross_post_downrange(
+            MagicMock(),
+            event_instance_id=42,
+            event_region_id=10,
+            region_name="Home Region",
+            user_ids=[2, 4],
+            existing_posts=[],
+            update_existing=False,
+            title="Workout",
+            the_date=datetime.date(2026, 10, 5),
+            ao_name="The AO",
+            q_name="Q",
+            coqs_names="",
+            pax_names="User 2, User 4",
+            fngs_formatted="",
+            count=2,
+            custom_fields={"<!here>": "x"},
+            moleskin={"type": "rich_text", "elements": []},
+            image_urls=[],
+            icon_url=None,
+        )
+
+    client.chat_postMessage.assert_called_once()
+    assert "<!here>" not in client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+
+
+def test_downrange_copies_follow_the_regions_saved_settings_over_the_cache(monkeypatch):
+    client = MagicMock()
+    record = MagicMock()
+    # The saved row turned copies off; this process's cache still says on.
+    monkeypatch.setitem(
+        backblast.REGION_RECORDS,
+        "T_DR",
+        SimpleNamespace(downrange_channel_posting="enabled", downrange_channel="C_DR"),
+    )
+    monkeypatch.setattr(
+        backblast,
+        "parse_stored_settings",
+        lambda space, team_id: SimpleNamespace(downrange_channel_posting="disabled", downrange_channel="C_DR"),
+    )
+
+    _downrange([2], record=record, clients={"T_DR": client})
+
+    client.chat_postMessage.assert_not_called()
+
+
+def test_a_draft_saved_without_posting_keeps_its_fngs_and_untaggable_pax(
+    submission_body, posting_context, region_record
+):
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_FNGS] = {actions.BACKBLAST_FNGS: {"type": "plain_text_input", "value": "Newbie"}}
+    values[actions.BACKBLAST_NONSLACK_PAX] = {
+        actions.BACKBLAST_NONSLACK_PAX: {"type": "plain_text_input", "value": "Guest"}
+    }
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send="Save and send later")
+
+    assert fields["meta"]["backblast_fngs"] == "Newbie"
+    assert fields["meta"]["backblast_untaggable_pax"] == "Guest"
