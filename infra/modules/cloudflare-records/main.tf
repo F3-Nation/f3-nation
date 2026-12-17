@@ -9,6 +9,7 @@ resource "cloudflare_dns_record" "this" {
   type    = each.value.type
   content = each.value.content
   proxied = each.value.proxied
+  comment = each.value.comment
   # 1 is Cloudflare's automatic TTL.
   ttl = 1
 

@@ -399,7 +399,10 @@ jobs:
           # 0 and no file written, so a plain exit-code/git-status check goes
           # green while the migration silently never gets generated. Catch
           # both: a real crash, and this silent-success-with-stderr shape.
-          if ! pnpm exec drizzle-kit generate 2>drizzle-kit-stderr.log; then
+          # Run the installed binary directly rather than through `pnpm exec`,
+          # so pnpm's own warnings (e.g. deprecated pnpm-workspace.yaml
+          # settings) don't land in the log and read as a drizzle-kit prompt.
+          if ! ./node_modules/.bin/drizzle-kit generate 2>drizzle-kit-stderr.log; then
             cat drizzle-kit-stderr.log >&2
             echo "::error::drizzle-kit generate exited non-zero"
             exit 1
@@ -463,7 +466,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
       - name: Log in to GHCR

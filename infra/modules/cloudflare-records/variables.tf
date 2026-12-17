@@ -9,10 +9,11 @@ variable "zone_name" {
 }
 
 variable "records" {
-  description = "Record name => its type, content and whether Cloudflare proxies it."
+  description = "Record name => its type, content, whether Cloudflare proxies it, and the comment Cloudflare shows beside it (none when null)."
   type = map(object({
     type    = string
     content = string
     proxied = bool
+    comment = optional(string)
   }))
 }

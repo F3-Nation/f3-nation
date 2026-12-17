@@ -26482,6 +26482,30 @@
               "description": "Include personally identifiable information (email, phone, emergency contacts). Only available if requester is an editor or admin of the user's home region (the nation, for a user with none) or an org above it.",
               "type": "boolean"
             }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeSlackIds",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": false,
+              "description": "Include linked Slack workspace and member IDs across regions, independently of PII access."
+            }
           }
         ],
         "responses": {
@@ -26729,6 +26753,27 @@
                               },
                               "type": "array"
                             },
+                            "slackUsers": {
+                              "description": "Linked Slack accounts excluding bots and USLACKBOT, ordered by workspace ID then member ID. Omitted unless includeSlackIds is true. Empty if none qualify.",
+                              "items": {
+                                "properties": {
+                                  "slackTeamId": {
+                                    "description": "Slack workspace ID",
+                                    "type": "string"
+                                  },
+                                  "slackUserId": {
+                                    "description": "Slack member ID in this workspace",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "slackTeamId",
+                                  "slackUserId"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "status": {
                               "enum": [
                                 "active",
@@ -26750,7 +26795,8 @@
                         {
                           "type": "null"
                         }
-                      ]
+                      ],
+                      "description": "The requested user, or null if the ID does not exist"
                     }
                   },
                   "required": [

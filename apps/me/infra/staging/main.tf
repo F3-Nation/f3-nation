@@ -10,28 +10,30 @@ locals {
 
   tofu_plan  = "serviceAccount:tofu-plan@f3-github.iam.gserviceaccount.com"
   tofu_apply = "serviceAccount:tofu-me-staging@f3-github.iam.gserviceaccount.com"
-  deploy     = "serviceAccount:github-actions-deploy@${local.project_id}.iam.gserviceaccount.com"
   # Google creates this account with the project. Its domain can't be
   # declared as a google_service_account, so it is listed, not managed.
   compute_email = "${local.project_number}-compute@developer.gserviceaccount.com"
 
-  # The APIs enabled when this stack adopted the project, which imports.tf
-  # imports. Importing an API that isn't enabled fails the plan, so an API
-  # enabled later goes in services' second set, where the apply enables it.
+  # The APIs this stack keeps from those already enabled when it adopted the
+  # project, which imports.tf imports. Importing an API that isn't enabled
+  # fails the plan, so an API enabled later goes in services' second set, where
+  # the apply enables it.
   adopted_services = toset([
     "artifactregistry.googleapis.com",
-    "containerregistry.googleapis.com",
     "logging.googleapis.com",
-    "pubsub.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
+    # Cloud Run depends on these two.
     "storage-api.googleapis.com",
     "storage-component.googleapis.com",
+    # Cloud Logging depends on this one.
     "telemetry.googleapis.com",
   ])
   services = setunion(local.adopted_services, toset([
     # Lets the plan list the project's service accounts.
     "iam.googleapis.com",
+    # Enabling iam.googleapis.com enables this one too, as a dependency.
+    "iamcredentials.googleapis.com",
   ]))
 }
 
@@ -52,12 +54,9 @@ module "app" {
 
   services = local.services
   project_iam_bindings = {
-    "roles/owner"                   = ["user:patrick@pstaylor.net", "user:tackle@f3nation.com", local.tofu_apply]
-    "roles/viewer"                  = [local.tofu_plan]
-    "roles/iam.securityReviewer"    = [local.tofu_plan]
-    "roles/run.admin"               = [local.deploy]
-    "roles/iam.serviceAccountUser"  = [local.deploy]
-    "roles/artifactregistry.writer" = [local.deploy]
+    "roles/owner"                = ["user:patrick@pstaylor.net", "user:tackle@f3nation.com", local.tofu_apply]
+    "roles/viewer"               = [local.tofu_plan]
+    "roles/iam.securityReviewer" = [local.tofu_plan]
     # Production's deploy job pulls the image staging built.
     "roles/artifactregistry.reader"        = ["serviceAccount:github-actions-deploy@f3-me-app.iam.gserviceaccount.com"]
     "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
