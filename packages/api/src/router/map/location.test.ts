@@ -928,11 +928,51 @@ describe("Map Location Router", () => {
     });
   });
 
+  /**
+   * Counts active regions from the org rows, walking each parent chain here
+   * rather than through the router's SQL, so a wrong count can't hide in the
+   * expected value. The walk stops at ORG_TREE_MAX_DEPTH because public reads
+   * ignore inactive ancestors beyond it; the bound also ends a parent cycle.
+   */
+  const countActiveRegionRows = async ({
+    requireActiveAncestors,
+  }: {
+    requireActiveAncestors: boolean;
+  }) => {
+    const rows = await db
+      .select({
+        id: schema.orgs.id,
+        parentId: schema.orgs.parentId,
+        orgType: schema.orgs.orgType,
+        isActive: schema.orgs.isActive,
+      })
+      .from(schema.orgs);
+    const orgsById = new Map(rows.map((row) => [row.id, row]));
+    const parentOf = (row: (typeof rows)[number]) =>
+      row.parentId === null ? undefined : orgsById.get(row.parentId);
+    const hasActiveAncestors = (row: (typeof rows)[number]) => {
+      let ancestor = parentOf(row);
+      for (let depth = 1; ancestor && depth <= ORG_TREE_MAX_DEPTH; depth++) {
+        if (!ancestor.isActive) return false;
+        ancestor = parentOf(ancestor);
+      }
+      return true;
+    };
+    return rows.filter(
+      (row) =>
+        row.orgType === "region" &&
+        row.isActive &&
+        (!requireActiveAncestors || hasActiveAncestors(row)),
+    ).length;
+  };
+
   describe("regions and regionCount", () => {
     it("lists a region with its logo and counts only active regions", async () => {
       await mockAuthWithSession(await createAdminSession());
       const client = createTestClient();
-      const before = (await client.map.location.regionCount()).count ?? 0;
+      const before = await countActiveRegionRows({
+        requireActiveAncestors: false,
+      });
       const region = await createTestRegion({
         logoUrl: "https://example.com/region.png",
       });
@@ -990,14 +1030,21 @@ describe("Map Location Router", () => {
       event: Awaited<ReturnType<typeof createDatedEvent>>;
     }[] = [];
     const baselineCounts = { anonymous: 0, signedIn: 0 };
+    const baselineRegionCounts = { anonymous: 0, signedIn: 0 };
 
     beforeAll(async () => {
       await mockAuthWithSession(null);
       baselineCounts.anonymous =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
+      baselineRegionCounts.anonymous = await countActiveRegionRows({
+        requireActiveAncestors: true,
+      });
       await mockAuthWithSession(await createAdminSession());
       baselineCounts.signedIn =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
+      baselineRegionCounts.signedIn = await countActiveRegionRows({
+        requireActiveAncestors: false,
+      });
 
       for (const state of [
         "active",
@@ -1078,6 +1125,22 @@ describe("Map Location Router", () => {
           signedIn
             ? baselineCounts.signedIn + branches.length
             : baselineCounts.anonymous + 1,
+        );
+      },
+    );
+
+    it.each([false, true])(
+      "counts active regions, leaving out retired branches when signed out (signedIn=%s)",
+      async (signedIn) => {
+        await mockAuthWithSession(signedIn ? await createAdminSession() : null);
+        const { count } = await createTestClient().map.location.regionCount();
+
+        // Signed in: every region but the retired one. Signed out: also not
+        // the region under the retired area.
+        expect(count).toBe(
+          signedIn
+            ? baselineRegionCounts.signedIn + branches.length - 1
+            : baselineRegionCounts.anonymous + branches.length - 2,
         );
       },
     );

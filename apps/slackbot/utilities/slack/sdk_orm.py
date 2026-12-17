@@ -19,7 +19,7 @@ def as_selector_options(names: List[str], values: List[str] = None, descriptions
     for i, name in enumerate(names):
         value = values[i] if values else name
         description = descriptions[i] if descriptions else None
-        options.append(Option(text=name, value=value, description=description))
+        options.append(Option(text=name if len(name) <= 75 else name[:74] + "…", value=value, description=description))
     if not options:
         options.append(Option(text="No options available", value="none"))
     return options
@@ -245,6 +245,7 @@ class SdkBlockView:
         close_button_text: str = "Close",
         notify_on_close: bool = False,
         external_id: str = None,
+        raise_on_error: bool = False,
     ):
         """Updates an existing modal view."""
         view = View(
@@ -268,5 +269,7 @@ class SdkBlockView:
             else:
                 return client.views_update(view_id=view_id, view=view.to_dict())
         except Exception as e:
+            if raise_on_error:
+                raise
             # TODO: handle "not found" errors; post new instead of update?
             logging.getLogger(__name__).error("SdkBlockView.update_modal failed for view_id=%s: %s", view_id, e)

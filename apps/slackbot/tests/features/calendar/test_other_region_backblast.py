@@ -850,3 +850,17 @@ def test_a_leader_also_picked_as_pax_is_counted_once(brook):
     assert fields["paxUserIds"] == [50]
     # The Q, the Co-Q, one PAX and one FNG.
     assert fields["paxCount"] == 4
+
+
+@pytest.mark.parametrize("index_on", [True, None])
+def test_weather_follows_the_event_regions_settings(brook, monkeypatch, index_on):
+    brook.settings = _brook_settings(backblast_gloom_index_enabled=index_on)
+    reading = {"status": "captured", "temperature_f": 20.0, "description": "Clear"}
+    monkeypatch.setattr(orb, "capture_backblast_weather", MagicMock(return_value=reading))
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    header = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+    assert "*WEATHER*: " in header
+    assert ("GLOOM MISERY INDEX" in header) is bool(index_on)
+    assert ("GLOOM MISERY INDEX" in brook.save.call_args.args[0]["backblast"]) is bool(index_on)

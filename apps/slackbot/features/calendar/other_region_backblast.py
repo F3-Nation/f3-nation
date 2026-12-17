@@ -417,8 +417,12 @@ def handle_other_region_backblast_post(
 
     weather = capture_backblast_weather(event_instance_id, event.location_id, logger)
     show_weather = getattr(target_settings, "backblast_weather_enabled", None) is not False
-    weather_text = "".join(f"\n{line}" for line in weather_lines(weather, count)) if show_weather else ""
-    weather_plain = "".join(f"{line}\n" for line in weather_lines(weather, count, bold=False)) if show_weather else ""
+    # The event region's settings decide what its posts show, as they do for its own backblasts.
+    show_gloom_index = getattr(target_settings, "backblast_gloom_index_enabled", None) is True
+    lines = weather_lines(weather, count, show_gloom_index=show_gloom_index) if show_weather else []
+    weather_text = "".join(f"\n{line}" for line in lines)
+    plain_lines = weather_lines(weather, count, show_gloom_index=show_gloom_index, bold=False) if show_weather else []
+    weather_plain = "".join(f"{line}\n" for line in plain_lines)
     # Values the event's region saved in its own custom fields, which this form doesn't offer, still show.
     field_names = {f.get("name") for f in (getattr(target_settings, "custom_fields", None) or {}).values()}
     custom_fields = {k: v for k, v in meta.items() if k in field_names and v}
