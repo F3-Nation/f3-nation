@@ -1,0 +1,2586 @@
+<!doctype html>
+<html lang="en" data-f3-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Convergence — F3 Nation Tech Team Project Plan</title>
+    <style>
+      [data-f3-theme="dark"] {
+        --bg: #09090b;
+        --bg-elevated: rgba(17, 17, 20, 0.92);
+        --card: #111114;
+        --card-muted: #18181b;
+        --fg: #fafafa;
+        --muted-fg: #a1a1aa;
+        --border: #27272a;
+        --border-strong: #3f3f46;
+        --primary: #ef4444;
+        --primary-soft: rgba(239, 68, 68, 0.14);
+        --primary-border: rgba(239, 68, 68, 0.42);
+        --emerald: #22c55e;
+        --emerald-soft: rgba(34, 197, 94, 0.13);
+        --amber: #fb923c;
+        --amber-soft: rgba(251, 146, 60, 0.14);
+        --violet: #a855f7;
+        --violet-soft: rgba(168, 85, 247, 0.14);
+        --grid-stroke: rgba(250, 250, 250, 0.045);
+        --road-stroke: rgba(250, 250, 250, 0.075);
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+        --logo-fill: #fafafa;
+        --logo-bg: #18181b;
+      }
+
+      [data-f3-theme="light"] {
+        --bg: #f8fafc;
+        --bg-elevated: rgba(255, 255, 255, 0.94);
+        --card: #ffffff;
+        --card-muted: #f4f4f5;
+        --fg: #09090b;
+        --muted-fg: #52525b;
+        --border: #e4e4e7;
+        --border-strong: #d4d4d8;
+        --primary: #ef4444;
+        --primary-soft: rgba(239, 68, 68, 0.1);
+        --primary-border: rgba(239, 68, 68, 0.35);
+        --emerald: #16a34a;
+        --emerald-soft: rgba(22, 163, 74, 0.1);
+        --amber: #ea580c;
+        --amber-soft: rgba(234, 88, 12, 0.1);
+        --violet: #9333ea;
+        --violet-soft: rgba(147, 51, 234, 0.1);
+        --grid-stroke: rgba(9, 9, 11, 0.05);
+        --road-stroke: rgba(9, 9, 11, 0.08);
+        --shadow: 0 8px 24px rgba(9, 9, 11, 0.08);
+        --logo-fill: #18181b;
+        --logo-bg: #ffffff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        width: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font-family:
+          ui-sans-serif,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Inter,
+          Roboto,
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+      }
+
+      .mono {
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      /* Map Background Layer */
+      .map-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+
+      .map-backdrop svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      /* Shell Layout */
+      .deck-shell {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        width: 100vw;
+      }
+
+      /* Top Floating Control Bar (DesktopFilterButtons style) */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 20px;
+        background: var(--bg-elevated);
+        border-bottom: 1px solid var(--border);
+        backdrop-filter: blur(10px);
+        flex-shrink: 0;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .brand-title {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.15;
+      }
+
+      .brand-title strong {
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+      }
+
+      .brand-title span {
+        font-size: 12px;
+        color: var(--muted-fg);
+      }
+
+      .filter-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .map-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--fg);
+        border-radius: 6px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease,
+          color 0.15s ease;
+        white-space: nowrap;
+      }
+
+      .map-pill:hover {
+        border-color: var(--border-strong);
+        background: var(--card-muted);
+      }
+
+      .map-pill.active {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #ffffff;
+      }
+
+      .toolbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* Stage / Slides Viewport */
+      .stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 18px 28px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .slide {
+        display: none;
+        width: 100%;
+        max-width: 1180px;
+        min-height: 0;
+        margin: auto;
+        flex-direction: column;
+        gap: 14px;
+        animation: slideIn 0.18s ease-out;
+      }
+
+      .slide.active {
+        display: flex;
+      }
+
+      @keyframes slideIn {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      /* Slide Header */
+      .slide-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 10px;
+        flex-wrap: wrap;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--primary);
+        margin-bottom: 4px;
+      }
+
+      .slide-head h1,
+      .slide-head h2 {
+        margin: 0;
+        font-size: clamp(22px, 2.5vw, 30px);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+      }
+
+      .subtitle {
+        margin: 4px 0 0;
+        font-size: 14px;
+        color: var(--muted-fg);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--card-muted);
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .badge.red {
+        background: var(--primary-soft);
+        border-color: var(--primary-border);
+        color: var(--primary);
+      }
+
+      .badge.emerald {
+        background: var(--emerald-soft);
+        border-color: rgba(34, 197, 94, 0.35);
+        color: var(--emerald);
+      }
+
+      .badge.amber {
+        background: var(--amber-soft);
+        border-color: rgba(251, 146, 60, 0.35);
+        color: var(--amber);
+      }
+
+      .badge.violet {
+        background: var(--violet-soft);
+        border-color: rgba(168, 85, 247, 0.35);
+        color: var(--violet);
+      }
+
+      /* Grids & Cards */
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .grid-5 {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px 16px;
+        box-shadow: var(--shadow);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .card.accent-red {
+        border-top: 3px solid var(--primary);
+      }
+
+      .card.accent-emerald {
+        border-top: 3px solid var(--emerald);
+      }
+
+      .card.accent-amber {
+        border-top: 3px solid var(--amber);
+      }
+
+      .card.accent-violet {
+        border-top: 3px solid var(--violet);
+      }
+
+      .card-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 15px;
+        font-weight: 700;
+        margin: 0;
+      }
+
+      ul.clean {
+        margin: 0;
+        padding-left: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      ul.clean li {
+        font-size: 13px;
+        color: var(--fg);
+      }
+
+      ul.clean li span.muted,
+      .muted {
+        color: var(--muted-fg);
+      }
+
+      /* Hero Metrics Strip */
+      .kpi-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .kpi {
+        background: var(--card-muted);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+
+      .kpi .val {
+        font-size: 22px;
+        font-weight: 800;
+        color: var(--fg);
+        letter-spacing: -0.02em;
+      }
+
+      .kpi .val.red {
+        color: var(--primary);
+      }
+
+      .kpi .lbl {
+        font-size: 12px;
+        color: var(--muted-fg);
+        margin-top: 2px;
+      }
+
+      /* Tables */
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        box-shadow: var(--shadow);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+
+      th,
+      td {
+        padding: 9px 11px;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--card-muted);
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--muted-fg);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      /* Callout Strip */
+      .callout {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--primary-border);
+        background: var(--primary-soft);
+        font-size: 13px;
+        flex-wrap: wrap;
+      }
+
+      .callout.neutral {
+        border-color: var(--border);
+        background: var(--card-muted);
+      }
+
+      /* Epic Board Mini Cards */
+      .epic-col {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        box-shadow: var(--shadow);
+      }
+
+      .epic-col-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .epic-chip {
+        padding: 7px 8px;
+        border-radius: 7px;
+        background: var(--card-muted);
+        border: 1px solid var(--border);
+        border-left: 3px solid var(--primary);
+        font-size: 12px;
+        line-height: 1.3;
+      }
+
+      .epic-chip.seam-plat {
+        border-left-color: var(--amber);
+      }
+
+      .epic-chip.seam-core {
+        border-left-color: var(--primary);
+      }
+
+      .epic-chip.seam-vol {
+        border-left-color: var(--emerald);
+      }
+
+      .epic-chip.seam-rt {
+        border-left-color: var(--violet);
+      }
+
+      .epic-chip .eid {
+        font-weight: 700;
+        display: block;
+        margin-bottom: 2px;
+      }
+
+      .epic-chip .eseam {
+        display: block;
+        font-size: 12px;
+        color: var(--muted-fg);
+        margin-top: 2px;
+      }
+
+      /* Bottom Navigation Bar */
+      .bottombar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 20px;
+        background: var(--bg-elevated);
+        border-top: 1px solid var(--border);
+        flex-shrink: 0;
+        position: relative;
+      }
+
+      .progress-rail {
+        position: absolute;
+        top: -2px;
+        left: 0;
+        right: 0;
+        height: 2px;
+        background: var(--border);
+      }
+
+      .progress-fill {
+        height: 100%;
+        background: var(--primary);
+        width: 9.09%;
+        transition: width 0.2s ease;
+      }
+
+      .dots {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background: var(--card-muted);
+        cursor: pointer;
+        padding: 0;
+        transition:
+          transform 0.15s ease,
+          background 0.15s ease,
+          width 0.15s ease;
+      }
+
+      .dot:hover {
+        transform: scale(1.2);
+      }
+
+      .dot.active {
+        width: 24px;
+        background: var(--primary);
+        border-color: var(--primary);
+      }
+
+      .nav-btns {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      /* Overview Grid Modal */
+      .overview-modal {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        background: rgba(9, 9, 11, 0.86);
+        backdrop-filter: blur(8px);
+        padding: 24px;
+        overflow-y: auto;
+      }
+
+      [data-f3-theme="light"] .overview-modal {
+        background: rgba(244, 244, 245, 0.92);
+      }
+
+      .overview-modal.open {
+        display: block;
+      }
+
+      .overview-inner {
+        max-width: 1180px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .overview-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        gap: 12px;
+      }
+
+      .overview-card {
+        text-align: left;
+        background: var(--card);
+        color: var(--fg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        transition:
+          border-color 0.15s ease,
+          transform 0.12s ease;
+      }
+
+      .overview-card:hover {
+        border-color: var(--primary);
+        transform: translateY(-2px);
+      }
+
+      .overview-card.current {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 1px var(--primary);
+      }
+
+      code {
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--card-muted);
+        border: 1px solid var(--border);
+      }
+
+      /* Responsive Adjustments */
+      @media (max-width: 980px) {
+        .grid-5 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .grid-4,
+        .kpi-row {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .grid-3 {
+          grid-template-columns: 1fr;
+        }
+        .stage {
+          align-items: flex-start;
+          padding: 14px 16px;
+        }
+      }
+
+      @media (max-width: 720px) {
+        .grid-2,
+        .grid-4,
+        .grid-5,
+        .kpi-row {
+          grid-template-columns: 1fr;
+        }
+        .filter-pills {
+          display: none;
+        }
+      }
+
+      /* Print / Save to PDF */
+      @media print {
+        @page {
+          size: landscape;
+          margin: 0.35in;
+        }
+        html,
+        body {
+          height: auto;
+          overflow: visible;
+          background: #ffffff;
+          color: #09090b;
+        }
+        .topbar,
+        .bottombar,
+        .overview-modal,
+        .map-backdrop {
+          display: none !important;
+        }
+        .deck-shell {
+          display: block;
+          height: auto;
+          width: 100%;
+        }
+        .stage {
+          display: block;
+          overflow: visible;
+          padding: 0;
+        }
+        .slide {
+          display: flex !important;
+          break-after: page;
+          page-break-after: always;
+          padding: 12px 0;
+          max-width: 100%;
+          min-height: 92vh;
+          --bg: #ffffff;
+          --card: #ffffff;
+          --card-muted: #f4f4f5;
+          --fg: #09090b;
+          --muted-fg: #52525b;
+          --border: #d4d4d8;
+          --shadow: none;
+        }
+        .slide:last-child {
+          break-after: auto;
+          page-break-after: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Subtle Vector Dark-Map + Cluster Halo Backdrop (map.f3nation.com motif) -->
+    <div class="map-backdrop" aria-hidden="true">
+      <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+        <g stroke="var(--grid-stroke)" stroke-width="1" fill="none">
+          <path
+            d="M0 150 H1600 M0 300 H1600 M0 450 H1600 M0 600 H1600 M0 750 H1600"
+          />
+          <path
+            d="M200 0 V900 M400 0 V900 M600 0 V900 M800 0 V900 M1000 0 V900 M1200 0 V900 M1400 0 V900"
+          />
+        </g>
+        <g stroke="var(--road-stroke)" stroke-width="1.5" fill="none">
+          <path d="M-40 620 Q 320 510 680 570 T 1640 430" />
+          <path d="M180 -20 Q 420 280 520 540 T 910 920" />
+          <path d="M980 -20 Q 1120 340 1340 620 T 1620 880" />
+        </g>
+        <!-- F3 Map Cluster Rings (features-cluster-marker 3-ring motif) -->
+        <g transform="translate(1360 190)">
+          <circle r="86" fill="var(--primary)" fill-opacity="0.06" />
+          <circle r="60" fill="var(--primary)" fill-opacity="0.09" />
+          <circle r="34" fill="var(--primary)" fill-opacity="0.14" />
+        </g>
+        <g transform="translate(170 760)">
+          <circle r="72" fill="var(--emerald)" fill-opacity="0.05" />
+          <circle r="48" fill="var(--emerald)" fill-opacity="0.08" />
+          <circle r="26" fill="var(--emerald)" fill-opacity="0.12" />
+        </g>
+      </svg>
+    </div>
+
+    <div class="deck-shell">
+      <!-- Floating Filter/Control Header styled after map.f3nation.com -->
+      <header class="topbar">
+        <div class="brand" id="homeBtn" title="Go to Slide 1">
+          <!-- F3 Circular Stencil Logo -->
+          <svg
+            width="34"
+            height="34"
+            viewBox="0 0 100 100"
+            aria-label="F3 Logo"
+          >
+            <circle
+              cx="50"
+              cy="50"
+              r="45"
+              fill="var(--logo-bg)"
+              stroke="var(--logo-fill)"
+              stroke-width="6.5"
+            />
+            <text
+              x="25"
+              y="69"
+              fill="var(--logo-fill)"
+              font-family="Georgia, 'Times New Roman', serif"
+              font-weight="900"
+              font-size="48"
+            >
+              F
+            </text>
+            <text
+              x="56"
+              y="52"
+              fill="var(--primary)"
+              font-family="Georgia, 'Times New Roman', serif"
+              font-weight="900"
+              font-size="28"
+            >
+              3
+            </text>
+          </svg>
+          <div class="brand-title">
+            <strong>CONVERGENCE</strong>
+            <span>F3 Nation Tech Team Project Plan &amp; PRD</span>
+          </div>
+        </div>
+
+        <nav class="filter-pills" aria-label="Section Navigation">
+          <button class="map-pill active" data-section="vision" data-jump="0">
+            Vision
+          </button>
+          <button class="map-pill" data-section="scope" data-jump="1">
+            Scope &amp; UX
+          </button>
+          <button class="map-pill" data-section="arch" data-jump="3">
+            Architecture
+          </button>
+          <button class="map-pill" data-section="exec" data-jump="6">
+            Execution
+          </button>
+          <button class="map-pill" data-section="team" data-jump="9">
+            Team &amp; Next
+          </button>
+        </nav>
+
+        <div class="toolbar-actions">
+          <button class="map-pill" id="gridBtn" title="All Slides Grid (G)">
+            Grid (G)
+          </button>
+          <button
+            class="map-pill"
+            id="themeBtn"
+            title="Toggle Dark/Light Map Mode (T)"
+          >
+            Light Mode
+          </button>
+          <button class="map-pill" id="printBtn" title="Print / Save PDF (P)">
+            PDF (P)
+          </button>
+          <button class="map-pill" id="fullBtn" title="Fullscreen (F)">
+            Full (F)
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Slide Stage -->
+      <main class="stage" id="stage">
+        <!-- SLIDE 1: TITLE & VISION -->
+        <section
+          class="slide active"
+          data-index="0"
+          data-section="vision"
+          data-title="Vision & Headline Architecture"
+          data-summary="Unified iOS/Android/Web app replacing daily Slackbot ops + Commz in a disciplined 4-tab V1."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">
+                01 · Project Convergence · apps/convergence
+              </div>
+              <h1>One Platform for Daily F3 Operations, Commz &amp; Growth</h1>
+              <p class="subtitle">
+                Standalone multi-platform client (iOS, Android &amp; Web via
+                Expo) built inside
+                <code>F3-Nation/f3-nation</code>, sharing existing Postgres,
+                Auth, and oRPC APIs.
+              </p>
+            </div>
+            <span class="badge red">On-Paper Blueprint · Unmerged Plan</span>
+          </div>
+
+          <div class="kpi-row">
+            <div class="kpi">
+              <div class="val red">4 Tabs → 5</div>
+              <div class="lbl">
+                V1 ships 4 bottom tabs; 5th Resources tab in M5
+              </div>
+            </div>
+            <div class="kpi">
+              <div class="val">4 Stages / M0–M5</div>
+              <div class="lbl">
+                Alpha → Regional Beta → Countrywide GA → Future
+              </div>
+            </div>
+            <div class="kpi">
+              <div class="val">24 V1 + 12 M5</div>
+              <div class="lbl">
+                36 modular Epics scoped for parallel team delivery
+              </div>
+            </div>
+            <div class="kpi">
+              <div class="val">100% Staging</div>
+              <div class="lbl">
+                Full-stack isolated Staging across Web, Mobile, API &amp; Push
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-red">
+              <h3 class="card-title">
+                Why Convergence Exists
+                <span class="badge red">Strategic Pillars</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Daily Operational Loop Parity:</strong> Unify
+                  Map/Calendar discovery, Hard Commits (HCs), Q claiming, public
+                  Preblasts, and <code>&lt;30s</code> Backblasts across regions.
+                </li>
+                <li>
+                  <strong>Turnkey Region Commz &amp; Push:</strong> Native
+                  announcements, event threads, global DMs, and App Store UGC
+                  safety — eliminating Slackbot &amp; SyncBot sprawl.
+                </li>
+                <li>
+                  <strong>Clean Slack Cutover &amp; Band Onboarding:</strong>
+                  One-way migration off Slack (zero fragile sync bridges) plus
+                  first-class provisioning for Band &amp; non-Slack regions.
+                </li>
+                <li>
+                  <strong>Disciplined V1 Ship Target:</strong> Focus
+                  <code>M0</code>–<code>M4</code> on core daily ops + Commz +
+                  Profile/Stats Snapshot; sequence Codex/QSource/Q Planner
+                  cleanly into <code>M5</code>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-emerald">
+              <h3 class="card-title">
+                Explicit Non-Goals (Scope Guardrails)
+                <span class="badge emerald">Aligned Decisions</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>No Bidirectional Slack Sync:</strong> Cutover regions
+                  freeze Slackbot writes cleanly;
+                  <code>users.id</code> preserves all workout, Q, role, and
+                  badge history automatically.
+                </li>
+                <li>
+                  <strong>No AI Beatdown / Backblast Co-Pilots:</strong>
+                  Excluded across V1 and <code>M5</code> to preserve peer-led
+                  05:30 AM F3 leadership culture.
+                </li>
+                <li>
+                  <strong>No Offline Database Complexity in V1:</strong>
+                  <code>M0</code>–<code>M4</code> run online-first via
+                  <code>@orpc/tanstack-query</code>; true offline sync is
+                  optional in <code>M5</code> (<code>EPIC-M5-12</code>).
+                </li>
+                <li>
+                  <strong>No Premature Frontend Teardown:</strong>
+                  <code>apps/map</code>, <code>apps/me</code>,
+                  <code>The Codex</code>, <code>PAX Vault</code>, and
+                  <code>apps/admin</code> stay live alongside Convergence until
+                  superseded.
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 2: V1 VS M5 SCOPE BOUNDARY -->
+        <section
+          class="slide"
+          data-index="1"
+          data-section="scope"
+          data-title="V1 (M0–M4) vs. Post-1.0 (M5) Scope"
+          data-summary="Sharp V1 boundary replicating the daily loop + Commz + Core Profile while deferring Q Planner & heavy analytics."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">02 · Product Scope Boundary</div>
+              <h2>
+                What Ships in V1 (<code>M0</code>–<code>M4</code>) vs. Post-1.0
+                (<code>M5</code>)
+              </h2>
+              <p class="subtitle">
+                V1 replicates the Slackbot daily loop + Commz + Core Profile
+                without stalling launch on content hubs or Q planning tools.
+              </p>
+            </div>
+            <span class="badge red">24 V1 Epics · 12 M5 Backlog Epics</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-red">
+              <h3 class="card-title">
+                V1 Core Launch Scope (<code>M0</code>–<code>M4</code> ·
+                Online-First · 4 Tabs)
+                <span class="badge red">Ship to GA</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Discovery &amp; Daily Workout Loop:</strong>
+                  Unauthenticated Map/Cal browse, weekly Calendar filters, 1-tap
+                  HC &amp; Open Q claim, <strong>public Preblasts</strong> (gear
+                  chips + notes), and atomic <code>&lt;30s</code> Backblasts w/
+                  GCS photos.
+                </li>
+                <li>
+                  <strong>Home Hub &amp; Onboarding:</strong> FNG intake +
+                  auto-unlock when tagged in a Backblast, 90s Intro Video +
+                  starter lingo, SLT Announcements w/ unread cursors &amp;
+                  reactions, Special Events.
+                </li>
+                <li>
+                  <strong>Native Commz &amp; Push:</strong> Home Region rooms,
+                  <code>#event_mumblechatter</code>, FNG single-Preblast access,
+                  Global DMs w/ region suffix, Unified Push, App Store UGC
+                  safety, and <code>M4</code> Downrange + Area/Nation hierarchy
+                  rooms.
+                </li>
+                <li>
+                  <strong>Ops Decoupling &amp; Migrations:</strong> Reminders, Q
+                  lineups &amp; <code>award_achievements</code> off Slackbot
+                  (<code>M3</code>); One-way Slack Cutover &amp; Band Onboarding
+                  CLI (<code>M3</code>) + Self-Service Wizard (<code>M4</code>).
+                </li>
+                <li>
+                  <strong>Core Profile, Safety &amp; Links:</strong>
+                  <code>F3 Me</code> edit, PAX email-claim/merge, Audited
+                  Emergency Lookup,
+                  <strong>Personal Stats Snapshot &amp; Backblast Log</strong>,
+                  App Help/Bug Reporter, &amp; outbound links
+                  (<code>codex.f3nation.com</code>, QSource, Q-Tips,
+                  <code>pax-vault.f3nation.com</code>).
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-violet">
+              <h3 class="card-title">
+                Moved / Scoped to Ideal Future State (<code>M5</code> Post-GA
+                Backlog)
+                <span class="badge violet">Prioritize Near GA</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong
+                    >5th <code>Resources</code> Tab &amp; Native Content
+                    (<code>EPIC-M5-2</code>, <code>M5-5</code>):</strong
+                  >
+                  Searchable Exicon &amp; Lexicon, QSource E-Book Reader,
+                  Individual/Regional LDP Playbooks,
+                  <code>Freed to Lead</code> E-Book &amp;
+                  <code>43Feet</code> audio player.
+                </li>
+                <li>
+                  <strong
+                    >Complete Q Planner Suite (<code>EPIC-M5-3</code>):</strong
+                  >
+                  Private <code>q_plan</code> column + Q/Co-Q/Site-Q RBAC,
+                  <code>📖 Open</code> Gloom Field View, Q-Tips &amp; Anatomy,
+                  Beatdown Generator, Live Runner (<code>WakeLock</code>/Tabata
+                  timers/Backblast fill), &amp; <code>3x5</code>
+                  Print Weinke.
+                </li>
+                <li>
+                  <strong
+                    >Full PAX Vault Analytics UI
+                    (<code>EPIC-M5-4</code>):</strong
+                  >
+                  Posting Cadence Trend Charts, AO % Breakdown, Activity Badges
+                  Progress UI, &amp; Region/AO Leaderboards.
+                </li>
+                <li>
+                  <strong
+                    >Additional Culture &amp; Admin Absorption
+                    (<code>EPIC-M5-1</code>, <code>M5-6..M5-11</code>):</strong
+                  >
+                  Slack <code>.zip</code> archive importer,
+                  F3versary/Kotter/Monthly/Strava sync,
+                  <code>apps/admin</code> Web parity + legacy app sunsetting,
+                  CSAUP hubs, Desktop, Wearables, Q-School.
+                </li>
+                <li>
+                  <strong
+                    >Optional Offline-First Field Mode
+                    (<code>EPIC-M5-12</code>):</strong
+                  >
+                  MMKV/SQLite caches, offline content packs, &amp; queued
+                  HC/Backblast sync.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="callout neutral">
+            <span>
+              <strong>Companion App Reality During V1:</strong>
+              <code>The Codex</code> (<code>codex.f3nation.com</code>) and
+              <code>PAX Vault</code> (<code>pax-vault.f3nation.com</code>) stay
+              live and are linked cleanly from Convergence until
+              <code>M5</code>; heavy org/RBAC admin stays in
+              <code>apps/admin</code>.
+            </span>
+            <span class="badge">Zero Re-Work · Clean Upgrade Path</span>
+          </div>
+        </section>
+
+        <!-- SLIDE 3: 4-TAB SHELL & FNG COMMZ ACCESS -->
+        <section
+          class="slide"
+          data-index="2"
+          data-section="scope"
+          data-title="4-Tab V1 UX & FNG Commz Security Model"
+          data-summary="4 bottom tabs in V1 plus the 3-tier FNG verification boundary protecting Region Commz."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">03 · V1 Navigation &amp; Access Rules</div>
+              <h2>4-Tab V1 Shell &amp; Normative FNG Commz Access Boundary</h2>
+              <p class="subtitle">
+                Every core daily workflow lives in 4 persistent bottom tabs;
+                Help &amp; outbound F3 links live inside Profile/Home until M5
+                adds Tab 5.
+              </p>
+            </div>
+            <span class="badge emerald"
+              >5:30 AM High-Contrast Gloom Mode Default</span
+            >
+          </div>
+
+          <div class="grid-4">
+            <div class="card accent-red">
+              <h3 class="card-title">
+                1. Home <span class="badge red">M1/M2</span>
+              </h3>
+              <ul class="clean">
+                <li>Region switcher (single in M1–M3; Downrange in M4)</li>
+                <li>SLT Announcements w/ unread counters &amp; reactions</li>
+                <li>Special Events + SLT Leadership roster</li>
+              </ul>
+            </div>
+            <div class="card accent-amber">
+              <h3 class="card-title">
+                2. Map / Cal <span class="badge amber">M1</span>
+              </h3>
+              <ul class="clean">
+                <li>Public browse w/ <code>Skip for now</code> visitor flow</li>
+                <li>Weekly Calendar, Open-Q filter &amp; 1-tap HC / Take Q</li>
+                <li>
+                  Public Preblasts &amp; <code>&lt;30s</code> Backblast logging
+                </li>
+              </ul>
+            </div>
+            <div class="card accent-violet">
+              <h3 class="card-title">
+                3. Commz <span class="badge violet">M2/M4</span>
+              </h3>
+              <ul class="clean">
+                <li>Region rooms + muted <code>#event_mumblechatter</code></li>
+                <li>
+                  Global 1:1 &amp; Group DMs w/ <code>(Region)</code> suffix
+                </li>
+                <li>
+                  <code>M4</code>: Area / Territory / Sector / Nation channels
+                </li>
+              </ul>
+            </div>
+            <div class="card accent-emerald">
+              <h3 class="card-title">
+                4. Profile <span class="badge emerald">M1/M3</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <code>F3 Me</code> edit, Emergency notes &amp; Audited Q
+                  Lookup
+                </li>
+                <li>
+                  <code>M3</code>: Personal Stats Snapshot &amp; Backblast Log
+                </li>
+                <li>
+                  App Help, Bug Reporter, 4-Tab Tour &amp; Codex/Vault links
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>User Verification State</th>
+                  <th>Map / Cal Browse</th>
+                  <th>HC to Workout</th>
+                  <th>Single HC'd Preblast Thread</th>
+                  <th>Region Channels &amp; Global DMs</th>
+                  <th>Home Tab SLT Posts</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Unauthenticated Visitor</strong></td>
+                  <td><span class="badge emerald">Public Read-Only</span></td>
+                  <td>Redirect to Sign Up / In</td>
+                  <td>Denied</td>
+                  <td>Denied (<code>🔒 Commz</code> modal)</td>
+                  <td>Public Region Info only</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong
+                      >Signed-In FNG (<code>PENDING_APPROVAL</code>)</strong
+                    >
+                  </td>
+                  <td><span class="badge emerald">Full Browse</span></td>
+                  <td><span class="badge emerald">Allowed</span></td>
+                  <td>
+                    <span class="badge amber"
+                      >Allowed ONLY on HC'd workout</span
+                    >
+                  </td>
+                  <td>Denied (Pending Approval banner)</td>
+                  <td>Read-only (requested region)</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong
+                      >Verified PAX (<code>APPROVED</code> via
+                      Backblast/Admin)</strong
+                    >
+                  </td>
+                  <td><span class="badge emerald">Full Browse</span></td>
+                  <td><span class="badge emerald">Allowed + Can Q</span></td>
+                  <td>
+                    <span class="badge emerald">All region event threads</span>
+                  </td>
+                  <td>
+                    <span class="badge emerald"
+                      >Unlocked + Auto-joined AOs</span
+                    >
+                  </td>
+                  <td>Read, React &amp; Discuss in Commz</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- SLIDE 4: MONOREPO REUSE VS GAPS -->
+        <section
+          class="slide"
+          data-index="3"
+          data-section="arch"
+          data-title="Monorepo Reuse Wins & Critical V1 Gaps"
+          data-summary="What packages/db, apps/api, and apps/auth already provide vs. new schemas & oRPC endpoints required."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">04 · Codebase Audit</div>
+              <h2>Monorepo Reuse Wins vs. Critical V1 Backend Gaps</h2>
+              <p class="subtitle">
+                Audited directly against <code>packages/db</code>,
+                <code>packages/api</code>, <code>apps/auth</code>,
+                <code>apps/api</code>, and <code>apps/slackbot</code>.
+              </p>
+            </div>
+            <span class="badge">TypeScript · Drizzle · oRPC · Hono</span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Domain</th>
+                  <th>Existing Monorepo Assets to Reuse</th>
+                  <th>Critical V1 Gaps to Build</th>
+                  <th>Target</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>API &amp; Audit</strong></td>
+                  <td>
+                    Hono + oRPC dual <code>/v1</code> router, public Bearer
+                    CORS, <code>public_history.*</code> audit stamping
+                  </td>
+                  <td>
+                    <code>Client.F3_CONVERGENCE</code> in
+                    <code>enums.ts</code> &amp; <code>handler.ts</code>;
+                    full-stack <code>convergence-staging</code> &amp; EAS
+                    Staging wiring
+                  </td>
+                  <td><span class="badge">M0</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Auth / SSO</strong></td>
+                  <td>
+                    RFC 8252 public PKCE clients, Email OTP/MFA, 30-day rotating
+                    <code>offline_access</code>,
+                    <code>getSessionFromJWT</code>
+                  </td>
+                  <td>
+                    Optional <code>clientSecret</code> in
+                    <code>@f3nation/sso</code>; register Staging + Prod OAuth
+                    clients; serialized mobile refresh mutex
+                  </td>
+                  <td><span class="badge">M0–M1</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Event RBAC &amp; Blasts</strong></td>
+                  <td>
+                    4-yr <code>event_instances</code> cascade,
+                    <code>attendance</code> (single planned Q index), 6-tier
+                    <code>orgs</code> helpers
+                  </td>
+                  <td>
+                    Close ADR 0006 Q/Co-Q/Site-Q auth gap (block
+                    <code>co_q</code> self-assign);
+                    <code>preblast_posted_at</code
+                    >/<code>backblast_posted_at</code>,
+                    <code>recommended_gear</code>, GCS
+                    <code>event_instance_media</code>, atomic
+                    <code>backblast.submit</code>
+                  </td>
+                  <td><span class="badge red">M1</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Identity, Safety &amp; Stats</strong></td>
+                  <td>
+                    <code>users.id</code> canonical key,
+                    <code>/v1/me/*</code> router, <code>attendance</code> +
+                    <code>achievements_x_users</code>
+                  </td>
+                  <td>
+                    <code>user_region_memberships</code>,
+                    <code>user_preferences</code>, FNG intake API, audited
+                    Emergency Lookup API, PAX email-claim/merge
+                    (<code>M3</code>), <code>user_id</code> personal stats
+                    snapshot &amp; Backblast log (<code>M3</code>)
+                  </td>
+                  <td><span class="badge amber">M1 / M3</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Home, Commz &amp; Push</strong></td>
+                  <td>
+                    <code>event_instances</code> + <code>event_tags</code> for
+                    Special Events; zero native chat DB
+                  </td>
+                  <td>
+                    <code>announcements*</code> tables;
+                    <strong>greenfield Commz + Unified Push engine</strong>
+                    (<code>ADR-0009</code>); UGC <code>content_reports</code>,
+                    <code>user_blocks</code>,
+                    <code>tos_accepted_at</code>
+                  </td>
+                  <td><span class="badge violet">M1–M2</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Cutover &amp; Band Setup</strong></td>
+                  <td>
+                    <code>users.id</code> preserves workout/badge history across
+                    tools
+                  </td>
+                  <td>
+                    <code>region_settings</code> w/ explicit IANA
+                    <code>timezone</code> (zero
+                    <code>slack_spaces</code> required); decouple
+                    <code>hourly_runner.py</code> jobs &amp;
+                    <code>award_achievements.py</code>; Slackbot write-freeze
+                    guard
+                  </td>
+                  <td><span class="badge emerald">M1 / M3</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- SLIDE 5: PRE-GATES, STAGING & TRIAGE -->
+        <section
+          class="slide"
+          data-index="4"
+          data-section="arch"
+          data-title="Pre-Gates, Full-Stack Staging & Legacy Triage"
+          data-summary="How convergence-pre-dependency blockers, isolated Staging parity, and legacy maintenance posture protect delivery."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">05 · Operational Guardrails</div>
+              <h2>
+                Pre-Convergence Gates, Full-Stack Staging &amp; Legacy Triage
+              </h2>
+              <p class="subtitle">
+                Run in-flight monorepo prerequisites in parallel rather than
+                stalling behind a Pre-M0 wall, while protecting production PAX
+                cleanly.
+              </p>
+            </div>
+            <span class="badge amber">Label: convergence-pre-dependency</span>
+          </div>
+
+          <div class="grid-3">
+            <div class="card accent-red">
+              <h3 class="card-title">
+                1. Monorepo Pre-Gates
+                <span class="badge red">Parallel to M0</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong
+                    ><code>apps/auth</code> Cleanup &amp; Better Auth
+                    Consolidation:</strong
+                  >
+                  Gates <code>EPIC-M0-5</code> (SSO Walking Skeleton).
+                </li>
+                <li>
+                  <strong
+                    ><code>packages/api</code> Permission RBAC Rollout:</strong
+                  >
+                  Gates <code>EPIC-M1-1</code> (Event/Q/Site-Q auth) &amp;
+                  <code>EPIC-M2-1</code> (Commz RBAC).
+                </li>
+                <li>
+                  <strong
+                    ><code>apps/slackbot</code> Shared-Table API
+                    Migration:</strong
+                  >
+                  Eliminates direct SQLAlchemy writes on shared tables; gates
+                  <code>EPIC-M1-1</code>, <code>M3-1</code>, <code>M3-2</code>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-amber">
+              <h3 class="card-title">
+                2. Full-Stack Staging Parity
+                <span class="badge amber">Every Service</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Web Deploy:</strong> Dedicated
+                  <code>convergence-staging</code>
+                  (<code>staging.convergence.f3nation.com</code>).
+                </li>
+                <li>
+                  <strong>Mobile Variant:</strong> Distinct EAS
+                  <code>staging</code> bundle ID + <code>Staging</code>
+                  label (installs side-by-side w/ Prod on TestFlight &amp; Play
+                  Internal).
+                </li>
+                <li>
+                  <strong>Isolated Backends:</strong> Points strictly to
+                  <code>staging.api</code>, <code>staging.auth</code>, sanitized
+                  Staging DB/GCS, and
+                  <strong>isolated Staging Commz + Push</strong>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-emerald">
+              <h3 class="card-title">
+                3. Legacy App Triage Posture
+                <span class="badge emerald">Focus Team Energy</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Prioritize:</strong> Production bugs,
+                  security/reliability fixes, and
+                  <code>convergence-pre-dependency</code> API/auth refactors.
+                </li>
+                <li>
+                  <strong>Defer / Redirect:</strong> Net-new overlapping UI
+                  features on <code>apps/map</code>, <code>apps/me</code>,
+                  <code>apps/slackbot</code>, or <code>SyncBot</code> route into
+                  Convergence.
+                </li>
+                <li>
+                  <strong>Keep Live Until M5:</strong> <code>The Codex</code>,
+                  <code>PAX Vault</code>, and <code>apps/admin</code> stay
+                  active as linked/authoritative tools through V1.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="callout">
+            <span>
+              <strong>Why Staging Isolation Matters on Day 1:</strong> A buggy
+              5:30 AM Q reminder or Commz test blast in Staging must never
+              cross-notify real production regions or corrupt live attendance
+              tables.
+            </span>
+            <span class="badge red">Mandatory M0 Exit Criterion</span>
+          </div>
+        </section>
+
+        <!-- SLIDE 6: PHASE 0 ARCHITECTURE & ADRs -->
+        <section
+          class="slide"
+          data-index="5"
+          data-section="arch"
+          data-title="Commz Parity Charter & 4 Phase 0 ADRs"
+          data-summary="Settling the sole Phase 0 undecided fork (Commz/Push) plus client stack, RBAC, and cutover state machine."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">06 · Phase 0 Decisions (M0)</div>
+              <h2>
+                Early Commz Parity Charter &amp; 4 Phase 0 ADRs
+                (<code>0008</code>–<code>0011</code>)
+              </h2>
+              <p class="subtitle">
+                Streamlined from 5 Phase 0 ADRs down to 4 by deferring Ecosystem
+                Consolidation &amp; Offline ADRs to
+                <code>M5</code>.
+              </p>
+            </div>
+            <span class="badge violet">1 Undecided Backend Fork: ADR-0009</span>
+          </div>
+
+          <div class="callout">
+            <span>
+              <strong
+                >M0 Prerequisite — Commz Slack/Band Parity Charter (with
+                Advisory Group):</strong
+              >
+              Explicitly classify
+              <em
+                >Full-Text Search · Rich-Text Formatting · Polls / RSVPs /
+                Shared Photo Albums · Pinned Posts / Files · 3rd-Party Webhooks
+                · Bot / MCP Support</em
+              >
+              into <strong>V1 In-Scope</strong> vs. <strong>M5</strong> vs.
+              <strong>Out of Scope</strong> <em>before</em> locking an engine in
+              <code>ADR-0009</code>.
+            </span>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-amber">
+              <h3 class="card-title">
+                <code>ADR-0008</code> · Universal Client Stack
+                <span class="badge amber">2-Day Spike</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  Validate
+                  <strong>Expo (React Native + Expo Web + Expo Router)</strong>
+                  inside <code>pnpm</code>
+                  workspaces &amp; Metro symlinks.
+                </li>
+                <li>
+                  Pick universal styling library + 5:30 AM Gloom Mode tokens
+                  across a 4-tab V1 shell cleanly extensible to 5 tabs in
+                  <code>M5</code>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-violet">
+              <h3 class="card-title">
+                <code>ADR-0009</code> · Commz &amp; Unified Push
+                <span class="badge violet">Undecided Fork</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  Evaluate
+                  <strong
+                    >(A) F3-native Postgres/oRPC + Redis/Valkey WS/SSE</strong
+                  >
+                  vs. <strong>(B) Self-hosted Matrix/Mattermost</strong> vs.
+                  <strong>(C) Managed Chat SDK</strong>.
+                </li>
+                <li>
+                  Must satisfy 6-tier <code>orgs</code> RBAC,
+                  <code>#event_mumblechatter</code> joins, FNG single-Preblast
+                  rule, stateless Cloud Run, Staging isolation, &amp; nonprofit
+                  cost.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-red">
+              <h3 class="card-title">
+                <code>ADR-0010</code> · Event &amp; FNG Verification RBAC
+                <span class="badge red">Security Boundary</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  Close ADR 0006 gaps in <code>packages/api</code>: formalize Q,
+                  Co-Q, and AO Site-Q permissions and block
+                  <code>co_q</code> self-assignment.
+                </li>
+                <li>
+                  Lock audited Emergency Lookup rules and FNG auto-approval /
+                  single-HC'd-Preblast enforcement.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-emerald">
+              <h3 class="card-title">
+                <code>ADR-0011</code> · Cutover &amp; Band Onboarding
+                <span class="badge emerald">State Machine</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  Define <code>region_settings</code> (w/ IANA
+                  <code>timezone</code>), dual-read blast timestamps, and
+                  <code>comm_mode</code> with
+                  <strong>zero <code>slack_spaces</code> assumptions</strong>.
+                </li>
+                <li>
+                  Lock Slackbot write-freeze enforcement, PAX email-claim/merge
+                  protocol, &amp; reversible Staging dry-runs.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="callout neutral">
+            <span>
+              <strong
+                >Deferred to <code>M5</code> (Drafted Closer to GA):</strong
+              >
+              (1) <em>Ecosystem Data Consolidation ADR</em> (<code
+                >codex_*</code
+              >
+              models in <code>packages/db-python</code> &amp;
+              <code>apps/analytics</code> Parquet vs. native Postgres), (2)
+              <em>Offline Field Mode &amp; Local Sync ADR</em>.
+            </span>
+          </div>
+        </section>
+
+        <!-- SLIDE 7: 4-STAGE / 6-MILESTONE ROADMAP -->
+        <section
+          class="slide"
+          data-index="6"
+          data-section="exec"
+          data-title="4-Stage / 6-Milestone Rollout & Gates"
+          data-summary="Stepped release gates from Sandbox Alpha and Slack+Band Beta Pilots to lean V1 GA and M5 Ideal Future State."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">
+                07 · Delivery Phases &amp; Promotion Gates
+              </div>
+              <h2>
+                4-Stage / 6-Milestone Rollout Roadmap
+                (<code>M0</code>–<code>M5</code>)
+              </h2>
+              <p class="subtitle">
+                Each stage finishes with a crisp operational soak and user
+                validation gate before widening distribution.
+              </p>
+            </div>
+            <span class="badge">M0–M4 = V1 GA · M5 = Ideal Future State</span>
+          </div>
+
+          <div class="grid-4">
+            <div class="card accent-amber">
+              <h3 class="card-title">
+                Stage 1 · Alpha <span class="badge amber">M0–M2</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong><code>M0</code> Foundation:</strong> Store orgs,
+                  Staging parity, Commz Charter, 4 ADRs, Gloom 4-tab shell, SSO
+                  Skeleton.
+                </li>
+                <li>
+                  <strong><code>M1</code> Core Loop:</strong> Onboarding/FNG,
+                  Home, Map/Cal HC &amp; Q, public Preblasts,
+                  <code>&lt;30s</code> Backblasts, <code>F3 Me</code> &amp;
+                  Safety.
+                </li>
+                <li>
+                  <strong><code>M2</code> Commz &amp; Store Gate:</strong>
+                  Region rooms, Global DMs, Unified Push, UGC safety, Sandbox
+                  dogfood.
+                </li>
+                <li>
+                  <span class="muted"
+                    ><strong>Gate:</strong> TestFlight External + Play Closed +
+                    2-wk soak.</span
+                  >
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-red">
+              <h3 class="card-title">
+                Stage 2 · Beta <span class="badge red">M3</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Off Slackbot:</strong> Decouple reminders, lineups
+                  &amp; <code>award_achievements</code> into platform-neutral
+                  workers.
+                </li>
+                <li>
+                  <strong>Dual Onboarding CLI:</strong> One-way Slack Cutover +
+                  Email Claim <strong>and</strong> Band / non-Slack setup.
+                </li>
+                <li>
+                  <strong>Slim V1 Polish:</strong> FNG Video/Lingo, Profile App
+                  Help &amp; outbound links, Personal Stats Snapshot &amp; Log.
+                </li>
+                <li>
+                  <span class="muted"
+                    ><strong>Gate:</strong> 1–3 Slack + Band pilots, &gt;=2 wks
+                    0 P0/P1.</span
+                  >
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-emerald">
+              <h3 class="card-title">
+                Stage 3 · V1 GA <span class="badge emerald">M4</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Self-Service Wizard:</strong> Region Admins run Slack
+                  dry-run/cutover or Band/AO setup solo.
+                </li>
+                <li>
+                  <strong>Downrange &amp; Hierarchy:</strong> Multi-region
+                  switching + <code>Area</code>→<code>Nation</code>
+                  channels (replacing SyncBot).
+                </li>
+                <li>
+                  <strong>Nationwide Load &amp; Soak:</strong> 05:30–06:30 AM
+                  Cloud Run scale validation + Store GA release.
+                </li>
+                <li>
+                  <span class="muted"
+                    ><strong>Gate:</strong> App Store, Play &amp; Web GA live
+                    nationwide.</span
+                  >
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-violet">
+              <h3 class="card-title">
+                Stage 4 · Future <span class="badge violet">M5</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>5th Resources Tab:</strong> Native Searchable Codex,
+                  QSource/LDP Reader, <code>Freed to Lead</code> &amp;
+                  <code>43Feet</code> audio.
+                </li>
+                <li>
+                  <strong>Q Planner &amp; PAX Vault:</strong> Private
+                  <code>q_plan</code>, Q Builder, Live Runner, Print Weinke,
+                  Charts/Badges/Leaderboards.
+                </li>
+                <li>
+                  <strong>Consolidation &amp; Beyond:</strong> Slack
+                  <code>.zip</code> import, F3versary/Kotter/Strava, absorb
+                  <code>apps/admin</code>, CSAUPs, Desktop, Wearables, Optional
+                  Offline Mode.
+                </li>
+                <li>
+                  <span class="muted"
+                    ><strong>Cadence:</strong> Prioritized closer to V1 GA
+                    launch.</span
+                  >
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 8: ONE-WAY SLACK CUTOVER & BAND ONBOARDING -->
+        <section
+          class="slide"
+          data-index="7"
+          data-section="exec"
+          data-title="Slack Cutover & Band / Non-Slack Onboarding"
+          data-summary="How Slack regions migrate one-way without SyncBot and Band regions onboard natively from M3 onward."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">08 · Dual-Path Region Rollout</div>
+              <h2>One-Way Slack Cutover &amp; First-Class Band Onboarding</h2>
+              <p class="subtitle">
+                <code>region_settings</code> + <code>comm_mode</code> + explicit
+                IANA <code>timezone</code> never assume a
+                <code>slack_spaces</code> row exists.
+              </p>
+            </div>
+            <span class="badge emerald">Both Paths Validated in M3 Pilots</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-red">
+              <h3 class="card-title">
+                Path A · One-Way Slack Cutover
+                <span class="badge red">M3 CLI → M4 Wizard</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Zero History Loss:</strong> Existing workouts, Qs,
+                  roles &amp; badges key on Postgres <code>users.id</code> and
+                  appear immediately.
+                </li>
+                <li>
+                  <strong>Settings Import &amp; Channel Gen:</strong> Migrate
+                  <code>slack_spaces.settings</code> + IANA
+                  <code>timezone</code>; generate <code>#ao-*</code> &amp; core
+                  rooms.
+                </li>
+                <li>
+                  <strong>PAX Email-Claim Flow:</strong> Secondary-email OTP +
+                  Admin assist merges defunct work/old Slack emails cleanly.
+                </li>
+                <li>
+                  <strong>Hard Write Freeze:</strong> Flip
+                  <code>comm_mode = "convergence_native"</code>, block Slackbot
+                  writes/crons, leave Slack read-only (<code>.zip</code> archive
+                  import optional in <code>M5</code>).
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-amber">
+              <h3 class="card-title">
+                Path B · Band / Non-Slack Provisioning
+                <span class="badge amber">Zero Slack Dependency</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Clean Provisioning:</strong> Create
+                  <code>region_settings</code> + explicit IANA
+                  <code>timezone</code> from scratch without touching
+                  <code>slack_spaces</code>.
+                </li>
+                <li>
+                  <strong>Schedule &amp; AO Setup:</strong> Verify locations,
+                  weekly workouts &amp; leadership roster alongside
+                  <code>apps/admin</code>.
+                </li>
+                <li>
+                  <strong>Turnkey Commz Boot:</strong> Auto-provision
+                  <code>#ao-*</code> &amp; core rooms; bulk-invite or onboard
+                  region PAX emails directly.
+                </li>
+                <li>
+                  <strong>Same Automated Engine:</strong> Immediately receives
+                  48h Q Reminders, Preblast/Backblast nudges, Open-Q lineups
+                  &amp; badge awards.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="callout neutral">
+            <span>
+              <strong>Slackbot Automation Cutover Split:</strong>
+              <strong><code>M3</code> Required Loop:</strong> 48h Q Reminders ·
+              Preblast/Backblast Nudges · Auto-Preblasts · Open-Q Lineups ·
+              <code>award_achievements</code> (Push/Commz) · Emergency Lookup
+              &amp; FNG Flow (<code>M1</code>). &nbsp;|&nbsp;
+              <strong><code>M5</code> Backlog:</strong> F3versary Posts · Kotter
+              MIA Reports · Monthly Summaries · Strava Attach.
+            </span>
+          </div>
+        </section>
+
+        <!-- SLIDE 9: V1 EXECUTION MAP (24 EPICS) -->
+        <section
+          class="slide"
+          data-index="8"
+          data-section="exec"
+          data-title="V1 Execution Map: 24 Epics Across M0–M4"
+          data-summary="Color-coded milestone breakdown showing parallel Platform, Backend/Realtime, Code Q, and Volunteer Dev vertical slices."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">09 · Modular Epic Breakdown</div>
+              <h2>
+                V1 Execution Map: 24 Parallelizable Epics
+                (<code>M0</code>–<code>M4</code>)
+              </h2>
+              <p class="subtitle">
+                Architected around owner seams so Platform, Realtime/Commz,
+                API/RBAC, and UI slices run in parallel.
+              </p>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <span class="badge amber">Platform / UX</span>
+              <span class="badge violet">Backend / Realtime</span>
+              <span class="badge red">Core / Code Q</span>
+              <span class="badge emerald">Volunteer Slice</span>
+            </div>
+          </div>
+
+          <div class="grid-5">
+            <div class="epic-col">
+              <div class="epic-col-head">
+                <span>M0 · Foundation</span><span class="badge">5</span>
+              </div>
+              <div class="epic-chip seam-plat">
+                <span class="eid">M0-1 Stores &amp; Staging</span>EAS variants,
+                Web &amp; isolated Staging
+                <span class="eseam">PO + Platform (Lead)</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M0-2 Charter &amp; 4 ADRs</span>Commz Parity +
+                ADRs 0008–0011
+                <span class="eseam">Code Q + Advisory</span>
+              </div>
+              <div class="epic-chip seam-plat">
+                <span class="eid">M0-3 Expo Scaffold</span
+                ><code>apps/convergence</code> + <code>AGENTS.md</code>
+                <span class="eseam">Platform (Lead)</span>
+              </div>
+              <div class="epic-chip seam-plat">
+                <span class="eid">M0-4 Gloom Design</span>Tokens, primitives
+                &amp; 4-tab shell
+                <span class="eseam">UX / UI Lead</span>
+              </div>
+              <div class="epic-chip seam-plat">
+                <span class="eid">M0-5 SSO Skeleton</span>PKCE + refresh mutex
+                on Staging
+                <span class="eseam">Platform (Pre-Gate)</span>
+              </div>
+            </div>
+
+            <div class="epic-col">
+              <div class="epic-col-head">
+                <span>M1 · Daily Loop</span><span class="badge">6</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M1-1 Event RBAC &amp; API</span>Q/Site-Q auth
+                &amp; atomic blasts
+                <span class="eseam">Code Q (Pre-Gates)</span>
+              </div>
+              <div class="epic-chip seam-vol">
+                <span class="eid">M1-2 Onboarding &amp; FNG</span>Unauth skip,
+                intake &amp; 4-tab tour
+                <span class="eseam">Volunteer + Code Q</span>
+              </div>
+              <div class="epic-chip seam-vol">
+                <span class="eid">M1-3 Home Hub</span>SLT announcements &amp;
+                Special Events
+                <span class="eseam">Volunteer UI Slice</span>
+              </div>
+              <div class="epic-chip seam-vol">
+                <span class="eid">M1-4 Map / Cal &amp; HC</span>Search, filters,
+                HC &amp; Open Q
+                <span class="eseam">Volunteer UI Slice</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M1-5 Blasts Loop</span>Public Preblasts &amp;
+                &lt;30s Backblasts
+                <span class="eseam">Core Feature Dev</span>
+              </div>
+              <div class="epic-chip seam-vol">
+                <span class="eid">M1-6 F3 Me &amp; Safety</span>Profile edit +
+                audited emergency lookup
+                <span class="eseam">Volunteer UI Slice</span>
+              </div>
+            </div>
+
+            <div class="epic-col">
+              <div class="epic-col-head">
+                <span>M2 · Alpha Gate</span><span class="badge">5</span>
+              </div>
+              <div class="epic-chip seam-rt">
+                <span class="eid">M2-1 Commz &amp; Push</span
+                ><code>ADR-0009</code> engine + Staging push
+                <span class="eseam">Backend/Realtime (Lead)</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M2-2 Region Commz UI</span>Rooms,
+                <code>#event_mumblechatter</code>, setup
+                <span class="eseam">Core Feature Dev</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M2-3 Global DMs</span>1:1 &amp; group DMs w/
+                Region suffix
+                <span class="eseam">Core Feature Dev</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M2-4 App Store UGC</span>Report, Block, ToS
+                &amp; mod queue
+                <span class="eseam">Code Q + PO</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M2-5 Sandbox Alpha</span>TestFlight / Play
+                Closed 2-wk soak
+                <span class="eseam">PO + QA + Advisory</span>
+              </div>
+            </div>
+
+            <div class="epic-col">
+              <div class="epic-col-head">
+                <span>M3 · Regional Beta</span><span class="badge">5</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M3-1 Off Slackbot</span>Reminders, IANA TZ
+                &amp; badge awards
+                <span class="eseam">Code Q (Pre-Gate)</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M3-2 Cutover Tooling</span>Slack cutover +
+                Band setup + claim
+                <span class="eseam">Code Q + PO</span>
+              </div>
+              <div class="epic-chip seam-vol">
+                <span class="eid">M3-3 Help &amp; Lingo</span>Intro video, App
+                Help &amp; F3 links (GFI)
+                <span class="eseam">Volunteer UI Slice</span>
+              </div>
+              <div class="epic-chip seam-vol">
+                <span class="eid">M3-4 Personal Stats</span>MTD/YTD/ALL snapshot
+                &amp; Blast Log
+                <span class="eseam">Volunteer UI Slice</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M3-5 Beta Pilots</span>1–3 Slack + Band
+                regions soak
+                <span class="eseam">PO + QA + Advisory</span>
+              </div>
+            </div>
+
+            <div class="epic-col">
+              <div class="epic-col-head">
+                <span>M4 · V1 GA</span><span class="badge red">3</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M4-1 Cutover Wizard</span>Self-serve Slack
+                &amp; Band onboarding
+                <span class="eseam">Code Q + Core Dev</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M4-2 Org Channels</span>Downrange +
+                Area→Nation (SyncBot out)
+                <span class="eseam">Core Feature Dev</span>
+              </div>
+              <div class="epic-chip seam-core">
+                <span class="eid">M4-3 V1 Public GA</span>05:30 AM load test,
+                Staging soak &amp; GA
+                <span class="eseam">Code Q + PO + QA</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 10: TEAM TOPOLOGY & GITHUB GOVERNANCE -->
+        <section
+          class="slide"
+          data-index="9"
+          data-section="team"
+          data-title="Team Roles, Open Leads & GitHub Governance"
+          data-summary="Ownership boundaries across core leads, Volunteer Devs, Advisory Group, and repo-native GitHub Projects v2 workflows."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">
+                10 · People &amp; Execution Operating System
+              </div>
+              <h2>Team Topology, Seeking Leads &amp; GitHub Projects v2</h2>
+              <p class="subtitle">
+                Everything runs natively on GitHub Issues + Projects v2 +
+                repo-native ADRs &amp; specs — zero extra paid project tools
+                required.
+              </p>
+            </div>
+            <span class="badge emerald">501(c)(3) · GitHub for Nonprofits</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-amber">
+              <h3 class="card-title">
+                Team Roles &amp; Open Leadership Seams
+                <span class="badge amber">Seeking 2 Leads</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Product Owner &amp; Code Q (Lead Architect):</strong>
+                  Owns stage gates &amp; device acceptance (PO) and
+                  <code>packages/*</code>, <code>apps/api</code> &amp; ADRs
+                  (Code Q).
+                </li>
+                <li>
+                  <strong>UX / UI Lead:</strong> Owns Gloom Mode tokens, 4-tab
+                  layout, responsive Web UX &amp; design review parity.
+                </li>
+                <li>
+                  <strong
+                    >Platform Engineering Lead
+                    <span class="badge red">Seeking / Assigning</span>:</strong
+                  >
+                  Owns Expo universal scaffold, PKCE, EAS Staging/Prod &amp;
+                  Staging wiring end-to-end.
+                </li>
+                <li>
+                  <strong
+                    >Backend / Realtime Lead
+                    <span class="badge red">Seeking / Assigning</span>:</strong
+                  >
+                  Owns <code>ADR-0009</code> Commz &amp; Unified Push pipeline
+                  across stateless Cloud Run.
+                </li>
+                <li>
+                  <strong>Volunteer Devs + Advisory Group + 5:30 AM QA:</strong>
+                  Vertical UI/API slices + mixed Slack &amp; Band regional
+                  leaders embedded from <code>M0</code> + pre-dawn field
+                  testers.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-emerald">
+              <h3 class="card-title">
+                4-Layer Docs &amp; GitHub Projects v2 Workflow
+                <span class="badge emerald">durable-docs</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Layer 1 — Local Plan → GitHub Issues:</strong>
+                  <code>planning/convergence/*</code> translates into
+                  <code>M0</code>–<code>M5</code> Milestones, Parent Epics &amp;
+                  2–6h Sub-Issues (keep <code>Done</code> unarchived so Insights
+                  burn-up stays accurate).
+                </li>
+                <li>
+                  <strong>Layer 2 — 4 Phase 0 ADRs:</strong>
+                  <code>docs/adr/0008–0011</code> settled via 72-hr proposals in
+                  <code>M0</code>.
+                </li>
+                <li>
+                  <strong>Layer 3 — Just-in-Time Feature Specs:</strong>
+                  <code>docs/specs/convergence-*.md</code>
+                  approved before code &amp; merged with each feature PR.
+                </li>
+                <li>
+                  <strong
+                    >Layer 4 — App Constitution &amp; Executive Views:</strong
+                  >
+                  <code>apps/convergence/AGENTS.md</code> + Project v2
+                  <em>Executive Roadmap (Epics Only)</em>, native
+                  <em>Status Updates</em> &amp;
+                  <code>convergence-pre-dependency</code> filters.
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 11: FIRST 30 DAYS & DISCUSSION PROMPTS -->
+        <section
+          class="slide"
+          data-index="10"
+          data-section="team"
+          data-title="First-30-Days M0 Plan & Tech Team Prompts"
+          data-summary="Week 1–4 M0 kickoff sequence and immediate alignment decisions for today's tech team conversation."
+        >
+          <div class="slide-head">
+            <div>
+              <div class="eyebrow">11 · Actionable Kickoff</div>
+              <h2>
+                First-30-Days <code>M0</code> Roadmap &amp; Tech Team Alignment
+              </h2>
+              <p class="subtitle">
+                Concrete Week 1–4 steps to go from planning docs to an
+                authenticated Staging skeleton.
+              </p>
+            </div>
+            <span class="badge red">Ready to Mobilize M0</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-red">
+              <h3 class="card-title">
+                First 30 Days (<code>M0</code> Sequence)
+                <span class="badge red">Weeks 1–4</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Week 1:</strong> Start Apple Developer (DUNS/waiver),
+                  Google Play &amp; full-stack Staging provisioning
+                  (<code>M0-1</code>); convene Slack+Band Advisory Group; assign
+                  Platform &amp; Backend Leads; label existing
+                  <code>convergence-pre-dependency</code> epics.
+                </li>
+                <li>
+                  <strong>Weeks 1–2:</strong> Author
+                  <strong>Commz Slack/Band Parity Charter</strong>, run 2-day
+                  Expo + <code>pnpm</code> spike (<code>ADR-0008</code>), and
+                  review Commz/Push options (<code>ADR-0009</code>).
+                </li>
+                <li>
+                  <strong>Weeks 2–3:</strong> UX/UI Lead locks Gloom Mode tokens
+                  &amp; 4-tab primitives (<code>M0-4</code>); scaffold
+                  <code>apps/convergence</code> + <code>AGENTS.md</code>; merge
+                  <code>ADR-0010</code> &amp; <code>ADR-0011</code>.
+                </li>
+                <li>
+                  <strong>Week 4:</strong> Once <code>apps/auth</code> pre-gate
+                  lands, ship the <strong>Staging Walking Skeleton</strong> (F3
+                  Email MFA PKCE login calling <code>/v1/me/profile</code>) to
+                  Web Staging, TestFlight Internal &amp; Play Internal.
+                </li>
+              </ul>
+            </div>
+
+            <div class="card accent-violet">
+              <h3 class="card-title">
+                Open Questions for Today's Tech Team Review
+                <span class="badge violet">Decision Check</span>
+              </h3>
+              <ul class="clean">
+                <li>
+                  <strong>Workstream Ownership:</strong> Who can step up as
+                  Lead/Owner for
+                  <strong>Platform Engineering</strong> (Expo/EAS/Staging) and
+                  <strong>Backend / Realtime</strong>
+                  (<code>ADR-0009</code>)?
+                </li>
+                <li>
+                  <strong>Pre-Dependency Timeline:</strong> Are realistic target
+                  dates known for <code>apps/auth</code> cleanup,
+                  <code>packages/api</code> RBAC, and Slackbot shared-table
+                  migration?
+                </li>
+                <li>
+                  <strong><code>ADR-0009</code> Leanings:</strong> Which Commz +
+                  Push path (Native Postgres/oRPC+WS vs. Matrix/Mattermost vs.
+                  Managed SDK) best fits our Cloud Run footprint &amp; volunteer
+                  maintainer capacity?
+                </li>
+                <li>
+                  <strong><code>M3</code> Pilot Regions:</strong> Which 1–2
+                  Slack regions and 1–2 Band / non-Slack regions should join the
+                  Regional Leader Advisory Group right away?
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="callout neutral">
+            <span>
+              <strong>Next Step After Tech Team Sign-Off:</strong> Convert
+              <code>planning/convergence/</code> into live GitHub Milestones
+              (<code>M0</code>–<code>M5</code>), Parent Epics, and the GitHub
+              Project v2 board via
+              <code>bash scripts/gh-check.sh --require-write</code>.
+            </span>
+            <span class="badge red"
+              >Press G for Slide Overview · P for PDF</span
+            >
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Control Rail -->
+      <footer class="bottombar">
+        <div class="progress-rail">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+
+        <div class="nav-btns">
+          <button class="map-pill" id="prevBtn" aria-label="Previous slide">
+            &larr; Prev
+          </button>
+          <button class="map-pill" id="nextBtn" aria-label="Next slide">
+            Next &rarr;
+          </button>
+        </div>
+
+        <div class="dots" id="dotsWrap" aria-label="Slide Dots"></div>
+
+        <div
+          class="mono"
+          id="counter"
+          style="
+            font-size: 13px;
+            font-weight: 700;
+            min-width: 68px;
+            text-align: right;
+          "
+        >
+          01 / 11
+        </div>
+      </footer>
+    </div>
+
+    <!-- All-Slides Overview Modal (G) -->
+    <div
+      class="overview-modal"
+      id="overviewModal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Slide Overview"
+    >
+      <div class="overview-inner">
+        <div
+          style="
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+          "
+        >
+          <div>
+            <strong style="font-size: 18px"
+              >Convergence Deck Overview (11 Slides)</strong
+            >
+            <div class="muted" style="font-size: 13px">
+              Click any slide card to jump directly, or press Esc to close.
+            </div>
+          </div>
+          <button class="map-pill" id="closeGridBtn">Close (Esc)</button>
+        </div>
+        <div class="overview-grid" id="overviewGrid"></div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var html = document.documentElement;
+        var slides = Array.prototype.slice.call(
+          document.querySelectorAll(".slide"),
+        );
+        var total = slides.length;
+        var current = 0;
+
+        var dotsWrap = document.getElementById("dotsWrap");
+        var counter = document.getElementById("counter");
+        var progressFill = document.getElementById("progressFill");
+        var prevBtn = document.getElementById("prevBtn");
+        var nextBtn = document.getElementById("nextBtn");
+        var homeBtn = document.getElementById("homeBtn");
+        var themeBtn = document.getElementById("themeBtn");
+        var gridBtn = document.getElementById("gridBtn");
+        var printBtn = document.getElementById("printBtn");
+        var fullBtn = document.getElementById("fullBtn");
+        var closeGridBtn = document.getElementById("closeGridBtn");
+        var overviewModal = document.getElementById("overviewModal");
+        var overviewGrid = document.getElementById("overviewGrid");
+        var sectionButtons = Array.prototype.slice.call(
+          document.querySelectorAll("[data-section][data-jump]"),
+        );
+
+        function pad(n) {
+          return n < 10 ? "0" + n : String(n);
+        }
+
+        function buildNavigation() {
+          slides.forEach(function (slide, idx) {
+            var title =
+              slide.getAttribute("data-title") || "Slide " + (idx + 1);
+            var summary = slide.getAttribute("data-summary") || "";
+            var sec = slide.getAttribute("data-section") || "";
+
+            var dot = document.createElement("button");
+            dot.className = "dot";
+            dot.setAttribute("title", pad(idx + 1) + ". " + title);
+            dot.setAttribute(
+              "aria-label",
+              "Go to slide " + (idx + 1) + ": " + title,
+            );
+            dot.addEventListener("click", function () {
+              goTo(idx);
+            });
+            dotsWrap.appendChild(dot);
+
+            var card = document.createElement("button");
+            card.className = "overview-card";
+            card.innerHTML =
+              '<div style="display:flex;justify-content:space-between;align-items:center">' +
+              '<span class="mono" style="font-size:12px;font-weight:700;color:var(--primary)">' +
+              pad(idx + 1) +
+              " / " +
+              pad(total) +
+              "</span>" +
+              '<span class="badge">' +
+              sec.toUpperCase() +
+              "</span></div>" +
+              '<strong style="font-size:14px">' +
+              title +
+              "</strong>" +
+              '<span class="muted" style="font-size:12.5px">' +
+              summary +
+              "</span>";
+            card.addEventListener("click", function () {
+              goTo(idx);
+              closeOverview();
+            });
+            overviewGrid.appendChild(card);
+          });
+        }
+
+        function goTo(index) {
+          if (index < 0) index = 0;
+          if (index >= total) index = total - 1;
+          current = index;
+
+          slides.forEach(function (s, i) {
+            s.classList.toggle("active", i === current);
+          });
+
+          var dots = dotsWrap.querySelectorAll(".dot");
+          dots.forEach(function (d, i) {
+            d.classList.toggle("active", i === current);
+          });
+
+          var cards = overviewGrid.querySelectorAll(".overview-card");
+          cards.forEach(function (c, i) {
+            c.classList.toggle("current", i === current);
+          });
+
+          var activeSec = slides[current].getAttribute("data-section");
+          sectionButtons.forEach(function (btn) {
+            btn.classList.toggle(
+              "active",
+              btn.getAttribute("data-section") === activeSec,
+            );
+          });
+
+          counter.textContent = pad(current + 1) + " / " + pad(total);
+          progressFill.style.width = ((current + 1) / total) * 100 + "%";
+          prevBtn.disabled = current === 0;
+          nextBtn.disabled = current === total - 1;
+
+          var stage = document.getElementById("stage");
+          if (stage) stage.scrollTop = 0;
+        }
+
+        function toggleTheme() {
+          var isDark = html.getAttribute("data-f3-theme") !== "light";
+          html.setAttribute("data-f3-theme", isDark ? "light" : "dark");
+          themeBtn.textContent = isDark ? "Dark Mode" : "Light Mode";
+        }
+
+        function openOverview() {
+          overviewModal.classList.add("open");
+        }
+
+        function closeOverview() {
+          overviewModal.classList.remove("open");
+        }
+
+        function toggleOverview() {
+          overviewModal.classList.toggle("open");
+        }
+
+        function toggleFullscreen() {
+          try {
+            if (!document.fullscreenElement) {
+              document.documentElement.requestFullscreen();
+            } else {
+              document.exitFullscreen();
+            }
+          } catch (e) {
+            /* Graceful fallback inside sandboxed iframes */
+          }
+        }
+
+        sectionButtons.forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var jump = parseInt(btn.getAttribute("data-jump"), 10);
+            if (!isNaN(jump)) goTo(jump);
+          });
+        });
+
+        homeBtn.addEventListener("click", function () {
+          goTo(0);
+        });
+        prevBtn.addEventListener("click", function () {
+          goTo(current - 1);
+        });
+        nextBtn.addEventListener("click", function () {
+          goTo(current + 1);
+        });
+        themeBtn.addEventListener("click", toggleTheme);
+        gridBtn.addEventListener("click", toggleOverview);
+        closeGridBtn.addEventListener("click", closeOverview);
+        printBtn.addEventListener("click", function () {
+          window.print();
+        });
+        fullBtn.addEventListener("click", toggleFullscreen);
+
+        overviewModal.addEventListener("click", function (e) {
+          if (e.target === overviewModal) closeOverview();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          var key = e.key;
+          if (key === "Escape") {
+            closeOverview();
+            return;
+          }
+          if (overviewModal.classList.contains("open")) return;
+
+          if (key === "ArrowRight" || key === "PageDown" || key === " ") {
+            e.preventDefault();
+            goTo(current + 1);
+          } else if (key === "ArrowLeft" || key === "PageUp") {
+            e.preventDefault();
+            goTo(current - 1);
+          } else if (key === "Home") {
+            e.preventDefault();
+            goTo(0);
+          } else if (key === "End") {
+            e.preventDefault();
+            goTo(total - 1);
+          } else if (key === "g" || key === "G") {
+            toggleOverview();
+          } else if (key === "t" || key === "T") {
+            toggleTheme();
+          } else if (key === "p" || key === "P") {
+            window.print();
+          } else if (key === "f" || key === "F") {
+            toggleFullscreen();
+          }
+        });
+
+        var touchStartX = null;
+        var touchStartY = null;
+        document.addEventListener(
+          "touchstart",
+          function (e) {
+            if (e.changedTouches && e.changedTouches.length) {
+              touchStartX = e.changedTouches[0].clientX;
+              touchStartY = e.changedTouches[0].clientY;
+            }
+          },
+          { passive: true },
+        );
+        document.addEventListener(
+          "touchend",
+          function (e) {
+            if (
+              touchStartX === null ||
+              !e.changedTouches ||
+              !e.changedTouches.length
+            )
+              return;
+            var dx = e.changedTouches[0].clientX - touchStartX;
+            var dy = e.changedTouches[0].clientY - touchStartY;
+            touchStartX = null;
+            touchStartY = null;
+            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+              if (dx < 0) goTo(current + 1);
+              else goTo(current - 1);
+            }
+          },
+          { passive: true },
+        );
+
+        buildNavigation();
+        goTo(0);
+      })();
+    </script>
+  </body>
+</html>
