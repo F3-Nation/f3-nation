@@ -79,6 +79,8 @@ _LEFT_OUT = (actions.BACKBLAST_Q, actions.BACKBLAST_COQ, actions.BACKBLAST_PAX, 
 _PLACE = "the event region's Slack"
 SLACK_OPTION_LABEL_MAX_CHARS = 75
 SLACK_IMAGE_ALT_TEXT_MAX_CHARS = 2000
+# The largest count the save API takes (a Postgres integer).
+MAX_PAX_COUNT = 2_147_483_647
 _NAMES_KEPT_IN_META = {META_FNGS: actions.BACKBLAST_FNGS, META_UNTAGGABLE_PAX: actions.BACKBLAST_NONSLACK_PAX}
 
 
@@ -350,8 +352,12 @@ def handle_other_region_backblast_post(
     typed_count = safe_convert(form_data.get(actions.BACKBLAST_COUNT), int)
     # A typed 0 counts; only a blank count is worked out.
     count = typed_count if typed_count is not None else auto_count
-    if count < 0:
-        result("Backblast not saved", "The PAX count can't be negative.", constants.AlertLevel.ERROR)
+    if not 0 <= count <= MAX_PAX_COUNT:
+        result(
+            "Backblast not saved",
+            f"The PAX count must be between 0 and {MAX_PAX_COUNT:,}.",
+            constants.AlertLevel.ERROR,
+        )
         return
     selected_options = form_data.get(actions.BACKBLAST_OPTIONS) or []
 
@@ -616,16 +622,14 @@ def handle_other_region_backblast_post(
         )
     if photo_failed:
         result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
-    elif photo_left_off:
+    elif photo_left_off or not buttons_kept:
+        left_off = [
+            *(["its saved photo isn't on the post"] if photo_left_off else []),
+            *(["the post has no Edit button"] if not buttons_kept else []),
+        ]
         result(
-            "Posted without photo",
-            "Backblast posted in that region's Slack as text, so its saved photo isn't on the post.",
-            constants.AlertLevel.WARNING,
-        )
-    elif not buttons_kept:
-        result(
-            "Posted without Edit",
-            "Backblast posted in that region's Slack as plain text, so its post has no Edit button.",
+            "Posted as text",
+            f"Backblast posted in that region's Slack as text: {' and '.join(left_off)}.",
             constants.AlertLevel.WARNING,
         )
     else:
