@@ -10,7 +10,6 @@ locals {
 
   tofu_plan  = "serviceAccount:tofu-plan@f3-github.iam.gserviceaccount.com"
   tofu_apply = "serviceAccount:tofu-me-production@f3-github.iam.gserviceaccount.com"
-  compute    = "serviceAccount:${local.compute_email}"
   # Google creates this account with the project. Its domain can't be
   # declared as a google_service_account, so it is listed, not managed.
   compute_email = "${local.project_number}-compute@developer.gserviceaccount.com"
@@ -61,7 +60,6 @@ module "app" {
     "roles/owner"                          = ["user:patrick@pstaylor.net", "user:tackle@f3nation.com", local.tofu_apply]
     "roles/viewer"                         = [local.tofu_plan]
     "roles/iam.securityReviewer"           = [local.tofu_plan]
-    "roles/editor"                         = [local.compute]
     "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
     "roles/containerregistry.ServiceAgent" = ["serviceAccount:service-${local.project_number}@containerregistry.iam.gserviceaccount.com"]
     "roles/pubsub.serviceAgent"            = ["serviceAccount:service-${local.project_number}@gcp-sa-pubsub.iam.gserviceaccount.com"]
@@ -70,8 +68,8 @@ module "app" {
   extra_service_accounts = [local.compute_email, google_service_account.gcs_upload.email]
 
   secrets = {
-    "oauth-client-secret" = [local.compute]
-    "gcs-credentials"     = [local.compute]
+    "oauth-client-secret" = []
+    "gcs-credentials"     = []
   }
 
   env = {
