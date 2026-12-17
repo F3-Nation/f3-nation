@@ -106,8 +106,12 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
 
 /**
  * Gets or creates the F3 Nation org (required for admin operations)
- * Matches any nation org, whatever its name, and orders by id so the seeded
- * nation (id 1) is returned even when tests have created other nations.
+ * Matches any nation org, whatever its name, and takes the lowest id so the
+ * seeded nation wins over any that a test created.
+ *
+ * Tests must not leave a second nation org behind: API code looks the nation up
+ * by org type and expects one, and API test files share a database, so an extra
+ * nation can change the results of other test files.
  *
  * Constraint for auth fixtures: in the seeded test DB this returns the existing
  * nation org `{ id: 1, name: "Test Nation" }`. isNationAdminFromSession
@@ -119,10 +123,6 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
  * that name check.
  */
 export const getOrCreateF3NationOrg = async (): Promise<FixtureOrg> => {
-  // First check for any nation org. Order by id so the seeded nation (id 1,
-  // which has the seeded admin) wins over nation orgs other tests create:
-  // without an ORDER BY, Postgres may return any of them, and tests that rely
-  // on the nation admin flake.
   const [nationOrg] = await db
     .select({ id: schema.orgs.id, name: schema.orgs.name })
     .from(schema.orgs)

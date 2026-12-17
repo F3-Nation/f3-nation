@@ -301,8 +301,6 @@ describe("Me Router", () => {
       regionUnderInactiveId = await createOrg(
         "region",
         true,
-        // An area, not a second nation: routers assume one nation org, and
-        // API test files share a database.
         await createOrg("area", false),
       );
       aoId = await createOrg("ao", true, activeRegionId);

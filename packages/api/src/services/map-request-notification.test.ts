@@ -233,9 +233,7 @@ describe("notifyMapChangeRequest", () => {
   });
 
   it("throws NOT_FOUND when no org up to a parentless sector has admins/editors", async () => {
-    // A parentless sector stands in for the top of the tree. Don't create a
-    // second nation org here: routers and fixtures assume one nation, and
-    // API test files share a database, so other files could pick it up.
+    // A parentless sector stands in for the top of the tree.
     const top = await createOrg({ orgType: "sector", parentId: null });
     const sector = await createOrg({ orgType: "sector", parentId: top.id });
     const area = await createOrg({ orgType: "area", parentId: sector.id });

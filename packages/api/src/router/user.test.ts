@@ -66,9 +66,8 @@ import {
 import { router } from "../index";
 
 describe("User Router", () => {
-  // "F3 Nation" orgs this file had to create (the seed's nation has another
-  // name). Removed in afterAll: routers assume a single nation org, and a
-  // second one left behind can be picked up by later test files.
+  // Nation orgs created by the tests in this file, deleted afterwards so none is
+  // left behind. getOrCreateF3NationOrg's doc comment says why that matters.
   const createdF3NationIds: number[] = [];
 
   beforeAll(async () => {
