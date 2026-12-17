@@ -77,7 +77,7 @@ run "grants_only_what_the_app_needs" {
 
   assert {
     condition     = length(data.google_iam_policy.runtime.binding) == 0
-    error_message = "The runtime account's policy must let nobody act as it."
+    error_message = "The runtime account's own policy grants nobody direct access; the stack applier acts as it through its project role."
   }
 
   assert {
