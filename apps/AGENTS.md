@@ -93,8 +93,8 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
 - A Next.js upgrade, including one that an upgrade reminder from `next dev` or
   `next build` proposes, bumps `next` and `@next/eslint-plugin-next` in the root
   `pnpm-workspace.yaml` catalog for every Next.js app together, keeps each
-  app's `catalog:` reference, uses a worktree under `.claude/worktrees/`, and
-  goes in its own PR, never inside an unrelated task.
+  app's `catalog:` reference, runs in a second checkout as the root
+  `AGENTS.md` describes, and goes in its own PR, never inside an unrelated task.
 
 ## UI and accessibility
 
