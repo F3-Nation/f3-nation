@@ -1500,7 +1500,10 @@ def _downrange(
             fngs_formatted="",
             count=2,
             custom_fields={},
-            moleskin={"type": "rich_text", "elements": []},
+            moleskin={
+                "type": "rich_text",
+                "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Great workout"}]}],
+            },
             image_urls=[],
             icon_url=None,
         )
@@ -1589,6 +1592,8 @@ def test_downrange_blocks_slack_rejects_are_sent_as_text():
 
     retry = client.chat_postMessage.call_args.kwargs
     assert "blocks" not in retry and retry["text"].startswith(":airplane: *Downrange! Workout*")
+    # Readers see only the text, so it carries the moleskine too.
+    assert retry["text"].endswith("\n\nGreat workout")
     record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
 
 

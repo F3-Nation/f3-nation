@@ -533,13 +533,12 @@ def handle_other_region_backblast_post(
                 exclude_from_pax_vault=META_EXCLUDE_FROM_PAX_VAULT in selected_options,
             )
             posted = target_client.chat_postMessage(**post, text=post_text[:1500], blocks=blocks)
+            buttons_kept = True
         except (SlackApiError, SlackObjectFormationError) as error:
             if isinstance(error, SlackApiError) and error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
                 raise
             logger.warning(f"Slack rejected the backblast blocks of event instance {event_instance_id}; posting text")
-            # The text alone, escaped, with the buttons kept so the post can still be edited in that region's Slack.
-            fallback_text = escape_mrkdwn(backblast_plain)[:SLACK_TEXT_FALLBACK_MAX_CHARS]
-            posted = target_client.chat_postMessage(**post, text=fallback_text, blocks=[_buttons(event_instance_id)])
+            posted, buttons_kept = _post_as_text(target_client, post, escape_mrkdwn(backblast_plain), event_instance_id)
     except Exception as error:
         slack_error = isinstance(error, SlackApiError)
         code = error.response.get("error") if slack_error else type(error).__name__
@@ -597,8 +596,33 @@ def handle_other_region_backblast_post(
         )
     if photo_failed:
         result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
+    elif not buttons_kept:
+        result(
+            "Posted without Edit",
+            "Backblast posted in that region's Slack as plain text, so its post has no Edit button.",
+            constants.AlertLevel.WARNING,
+        )
     else:
         result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
+
+
+def _post_as_text(client: WebClient, post: dict, text: str, event_instance_id: int) -> tuple[dict, bool]:
+    """Post the backblast as text, for when Slack won't take its blocks. Returns Slack's response, and whether the
+    Edit and New backblast buttons came with it.
+
+    A message with blocks shows only its blocks, so the text goes in a section beside the buttons; when Slack
+    refuses even those, the text is posted alone.
+    """
+    blocks = [
+        SectionBlock(text=MarkdownTextObject(text=text[:SLACK_SECTION_TEXT_LIMIT])).to_dict(),
+        _buttons(event_instance_id),
+    ]
+    try:
+        return client.chat_postMessage(**post, text=text[:SLACK_TEXT_FALLBACK_MAX_CHARS], blocks=blocks), True
+    except SlackApiError as error:
+        if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
+            raise
+        return client.chat_postMessage(**post, text=text[:SLACK_TEXT_FALLBACK_MAX_CHARS]), False
 
 
 def _buttons(event_instance_id: int) -> dict:

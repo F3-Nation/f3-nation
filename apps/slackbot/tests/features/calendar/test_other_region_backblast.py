@@ -526,8 +526,9 @@ def test_blocks_slack_rejects_are_posted_as_text(brook):
     orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
 
     retry = brook.target_client.chat_postMessage.call_args.kwargs
-    # Only the buttons stay, so the post can still be edited in that region's Slack.
-    assert [b["type"] for b in retry["blocks"]] == ["actions"]
+    # The backblast as text in a section, which readers see, with the buttons kept so it can still be edited.
+    assert [b["type"] for b in retry["blocks"]] == ["section", "actions"]
+    assert retry["blocks"][0]["text"]["text"].startswith("Backblast! Hot &amp; Heavy")
     assert retry["text"].startswith("Backblast! Hot &amp; Heavy")
     assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
     assert _result(client)[0] == "Complete!"
@@ -766,7 +767,7 @@ def test_blocks_slack_sdk_will_not_build_are_posted_as_text(brook, monkeypatch):
     orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
 
     retry = brook.target_client.chat_postMessage.call_args.kwargs
-    assert [b["type"] for b in retry["blocks"]] == ["actions"]
+    assert [b["type"] for b in retry["blocks"]] == ["section", "actions"]
     assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
 
 
@@ -864,3 +865,20 @@ def test_weather_follows_the_event_regions_settings(brook, monkeypatch, index_on
     assert "*WEATHER*: " in header
     assert ("GLOOM MISERY INDEX" in header) is bool(index_on)
     assert ("GLOOM MISERY INDEX" in brook.save.call_args.args[0]["backblast"]) is bool(index_on)
+
+
+def test_when_slack_refuses_even_the_text_section_the_backblast_posts_as_plain_text(brook):
+    brook.target_client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+    ]
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    last = brook.target_client.chat_postMessage.call_args.kwargs
+    assert "blocks" not in last and last["text"].startswith("Backblast! Hot &amp; Heavy")
+    assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
+    title, text = _result(client)
+    assert title == "Posted without Edit" and "no Edit button" in text

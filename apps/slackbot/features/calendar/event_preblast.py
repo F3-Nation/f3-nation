@@ -927,7 +927,7 @@ def _insert_preblast_image(blocks: list[dict[str, Any]], meta: dict[str, Any] | 
 
 
 SLACK_BLOCK_REJECTION_ERRORS = backblast.SLACK_BLOCK_REJECTION_ERRORS
-SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
+SLACK_TEXT_FALLBACK_MAX_CHARS = backblast.SLACK_TEXT_FALLBACK_MAX_CHARS
 
 
 def _preblast_plain_text(blocks: list[dict[str, Any]]) -> str:

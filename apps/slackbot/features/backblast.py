@@ -83,6 +83,7 @@ SLACK_SECTION_TEXT_LIMIT = 3000
 SLACK_STATIC_SELECT_MAX_OPTIONS = 100
 # Slack's errors for a message whose blocks it won't accept; the message can still be sent as text.
 SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
+SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
 
 
 def add_custom_field_blocks(
@@ -1523,15 +1524,15 @@ COUNT: {count}
     )
 
 
-def _send_with_text_fallback(send, blocks: list, logger: Logger, **kwargs) -> dict:
-    """Send a message with its blocks, or as its plain ``text`` alone when Slack rejects the blocks."""
+def _send_with_text_fallback(send, blocks: list, fallback_text: str, logger: Logger, **kwargs) -> dict:
+    """Send a message with its blocks, or as ``fallback_text`` alone when Slack rejects the blocks."""
     try:
         return send(**kwargs, blocks=blocks)
     except SlackApiError as error:
         if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
             raise
         logger.warning(f"Slack rejected a downrange copy's blocks ({error.response.get('error')}); sending text")
-        return send(**kwargs)
+        return send(**{**kwargs, "text": fallback_text})
 
 
 def cross_post_downrange(
@@ -1643,6 +1644,10 @@ def cross_post_downrange(
             ).as_form_field()
         )
 
+        # Shown alone when Slack won't take the blocks, so it carries the moleskine too.
+        fallback_text = f"{cross_post_msg}\n\n{parse_rich_block(moleskin, escape_text=True)}"[
+            :SLACK_TEXT_FALLBACK_MAX_CHARS
+        ]
         try:
             dr_client = slack_client_for_team(dr_slack_space.team_id)
             if dr_client is None:
@@ -1653,6 +1658,7 @@ def cross_post_downrange(
                 _send_with_text_fallback(
                     dr_client.chat_update,
                     cross_blocks,
+                    fallback_text,
                     logger,
                     channel=existing_post["channel"],
                     ts=existing_post["ts"],
@@ -1664,6 +1670,7 @@ def cross_post_downrange(
                 dr_res = _send_with_text_fallback(
                     dr_client.chat_postMessage,
                     cross_blocks,
+                    fallback_text,
                     logger,
                     channel=dr_settings.downrange_channel,
                     text=cross_post_msg[:1500],
