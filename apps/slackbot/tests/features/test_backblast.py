@@ -633,6 +633,8 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
 
 
 def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submission_body, posting_context, monkeypatch):
+    region_record.backblast_gloom_index_enabled = True
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
 
@@ -645,6 +647,9 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 6},
     )
 
+    # The home region's own post carries both lines, so the cross-posts below must drop them.
+    posted = _posted_text(posting_context)
+    assert "*WEATHER*" in posted and "*GLOOM MISERY INDEX*" in posted
     assert downrange_client.chat_postMessage.call_count == 2
     for call in downrange_client.chat_postMessage.call_args_list:
         text = json.dumps(call.kwargs["blocks"])

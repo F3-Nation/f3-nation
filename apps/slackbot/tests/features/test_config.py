@@ -132,6 +132,9 @@ def _submit_general_form(monkeypatch, weather_choice):
         (constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX, (True, True)),
         (constants.BACKBLAST_WEATHER_ONLY, (True, False)),
         (constants.BACKBLAST_WEATHER_OFF, (False, False)),
+        # Values a settings modal opened on the previous version still submits.
+        ("yes", (True, False)),
+        ("no", (False, False)),
     ],
 )
 def test_backblast_weather_setting_saves_choice(monkeypatch, choice, expected):
