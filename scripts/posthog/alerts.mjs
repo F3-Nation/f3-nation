@@ -8,6 +8,7 @@
 //   backtest [--days N] [--threshold N] [--multiplier N] [--snooze MINUTES]
 //            How often the config (or the overrides) would have alerted.
 //   plan     What `apply` would change in PostHog. Read-only.
+//            [--check] exits 2 when PostHog differs and 0 when it matches.
 //   apply    Write the config to PostHog. [--settings-only] skips the Slack
 //            alerts, for use before the Slack app is connected.
 //   test     Post a sample "issue spiking" message to the alert channel.
@@ -561,11 +562,11 @@ async function slackIntegration(api, config) {
 // override passed to `apply` can't be silently ignored.
 const COMMAND_FLAGS = {
   backtest: ["days", "threshold", "multiplier", "snooze"],
-  plan: ["settings-only"],
+  plan: ["check", "settings-only"],
   apply: ["settings-only"],
   test: [],
 };
-const BOOLEAN_FLAGS = new Set(["settings-only"]);
+const BOOLEAN_FLAGS = new Set(["check", "settings-only"]);
 
 export function parseFlags(command, argv) {
   const allowed = COMMAND_FLAGS[command] ?? [];
@@ -742,12 +743,15 @@ export async function plan(
   }
   if (changes.length === 0) {
     console.log("PostHog already matches the config.");
-    return;
+    return false;
   }
   console.log(
     `${write ? "Applying" : "Would apply"}:\n  ${changes.join("\n  ")}`,
   );
-  if (!write) return;
+  // True means the read found drift. Callers that pass --check exit 2;
+  // `plan` without --check still exits 0, because a difference is what
+  // `apply` is about to write.
+  if (!write) return true;
 
   try {
     // PATCH only the fields this config owns, so other settings stay as they are.
@@ -784,6 +788,7 @@ export async function plan(
     );
   }
   console.log("Done.");
+  return false;
 }
 
 async function sendTest(config) {
@@ -832,8 +837,10 @@ async function sendTest(config) {
   console.log(`Test message sent to ${config.slackChannel.name}.`);
 }
 
-async function main() {
-  const [command, ...rest] = process.argv.slice(2);
+// Returns a process exit code. 2 is reserved for `plan --check` finding
+// drift; a thrown error is a failure and the caller exits 1.
+export async function run(argv, { api } = {}) {
+  const [command, ...rest] = argv;
   const configPath = join(
     dirname(fileURLToPath(import.meta.url)),
     "alerts.config.json",
@@ -842,19 +849,26 @@ async function main() {
   const flags = parseFlags(command, rest);
   switch (command) {
     case "backtest":
-      return backtest(config, flags);
-    case "plan":
-      return plan(config, {
+      await backtest(config, flags);
+      return 0;
+    case "plan": {
+      const drifted = await plan(config, {
         write: false,
         settingsOnly: flags["settings-only"],
+        ...(api ? { api } : {}),
       });
+      return flags.check && drifted ? 2 : 0;
+    }
     case "apply":
-      return plan(config, {
+      await plan(config, {
         write: true,
         settingsOnly: flags["settings-only"],
+        ...(api ? { api } : {}),
       });
+      return 0;
     case "test":
-      return sendTest(config);
+      await sendTest(config);
+      return 0;
     default:
       throw new Error(
         "Usage: node scripts/posthog/alerts.mjs <backtest|plan|apply|test> [flags]",
@@ -863,8 +877,12 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  main().catch((err) => {
-    console.error(err.message);
-    process.exit(1);
-  });
+  run(process.argv.slice(2))
+    .then((code) => {
+      if (code) process.exit(code);
+    })
+    .catch((err) => {
+      console.error(err.message);
+      process.exit(1);
+    });
 }

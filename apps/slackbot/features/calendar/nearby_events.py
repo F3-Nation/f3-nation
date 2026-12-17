@@ -11,23 +11,29 @@ from f3_data_models.models import (
     EventInstance,
     Location,
     Org,
+    Org_Type,
     Org_x_SlackSpace,
+    Series_Exception,
     SlackSpace,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
+from sqlalchemy import or_
 
+from application.preblast import PREBLAST_POST_CHANNEL_META_KEY
 from utilities.database.orm import SlackSettings
-from utilities.database.special_queries import region_midpoints
+from utilities.database.special_queries import open_to_other_regions, region_midpoints
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
     get_user,
+    listed_name,
     parse_stored_settings,
     safe_convert,
     safe_get,
 )
-from utilities.slack import actions, orm
+from utilities.slack import actions, forms, orm
 from utilities.slack_tokens.client import slack_client_for_team
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -42,6 +48,8 @@ DEFAULT_DISTANCE = "50"
 DEFAULT_SORT = "distance"
 DEFAULT_DAYS_AHEAD = 60
 MAX_EVENTS_DISPLAYED = 20
+# Longest event, region, AO or location name shown in full on an event's row.
+ROW_NAME_LIMIT = 100
 # How far from a region's centre another region's centre may be to be offered as a nearby region on Calendar Home.
 NEARBY_REGION_MILES = 25
 
@@ -78,8 +86,24 @@ def get_target_settings(region_org_id: int, stored: bool = False) -> Optional[Sl
     return (saved or cached) if stored else (cached or saved)
 
 
+def _event_region_id(org: Optional[Org]) -> Optional[int]:
+    """The id of the org an event is listed under: an AO event's parent region, otherwise the event's own org."""
+    if org is None:
+        return None
+    return org.parent_id if org.org_type == Org_Type.ao else org.id
+
+
 def _get_event_preblast_channel(target_settings: Optional[SlackSettings], event: EventInstance) -> Optional[str]:
-    """Return the preblast channel for a target region's event."""
+    """Return the channel a target region's event preblast was posted in.
+
+    The channel it was last posted in comes first: a Q's request to move it is saved before the repost, which can fail.
+    Then `get_preblast_channel`'s order."""
+    if event.meta and event.meta.get(PREBLAST_POST_CHANNEL_META_KEY):
+        return str(event.meta[PREBLAST_POST_CHANNEL_META_KEY])
+    if event.meta and event.meta.get("preblast_channel_id"):
+        return str(event.meta["preblast_channel_id"])
+    if event.meta and event.meta.get("slack_channel_id"):
+        return str(event.meta["slack_channel_id"])
     if (
         target_settings
         and target_settings.default_preblast_destination == "specified_channel"
@@ -174,7 +198,7 @@ def get_nearby_special_events(
     days_ahead: int = DEFAULT_DAYS_AHEAD,
 ) -> List[NearbyEventRow]:
     """
-    Return upcoming special events (highlight=True) from other regions
+    Return upcoming special events (highlight=True) of any region, this one included,
     within max_miles of (center_lat, center_lon).
     """
     today = current_date_cst()
@@ -188,17 +212,24 @@ def get_nearby_special_events(
             EventInstance.is_active,
             EventInstance.start_date >= today,
             EventInstance.start_date <= end_date,
+            or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),
+            # Only another region's events must be open to other regions, so the reader's own private events appear.
+            or_(
+                EventInstance.org_id == org_id,
+                EventInstance.org.has(Org.parent_id == org_id),
+                open_to_other_regions(),
+            ),
         ],
         joinedloads=[EventInstance.org, EventInstance.location],
     )
 
-    # Filter: AO-level events from other regions with location data within range
+    # Events of every region, this one included, with a mapped location within range; each is paired with the id
+    # of the region it belongs to.
     candidates: List[tuple] = []
     for event in all_events:
-        if not event.org or not event.org.parent_id:
-            continue  # skip region-level events without an AO parent
-        if event.org.parent_id == org_id:
-            continue  # skip current region's events
+        region_id = _event_region_id(event.org)
+        if region_id is None:
+            continue
 
         loc = event.location
         if not loc or not loc.latitude or not loc.longitude:
@@ -206,18 +237,18 @@ def get_nearby_special_events(
 
         dist = haversine_miles(center_lat, center_lon, loc.latitude, loc.longitude)
         if dist <= max_miles:
-            candidates.append((event, dist))
+            candidates.append((event, region_id, dist))
 
     if not candidates:
         return []
 
     # Batch-fetch region orgs
-    region_ids = list({event.org.parent_id for event, _ in candidates})
+    region_ids = list({region_id for _, region_id, _ in candidates})
     region_orgs: List[Org] = DbManager.find_records(Org, [Org.id.in_(region_ids)])
     region_org_dict = {org.id: org for org in region_orgs}
 
     # Batch-fetch all planned attendance for candidate events
-    event_ids = [event.id for event, _ in candidates]
+    event_ids = [event.id for event, _, _ in candidates]
     attendances: List[Attendance] = DbManager.find_records(
         Attendance,
         filters=[
@@ -233,12 +264,12 @@ def get_nearby_special_events(
             user_attending_set.add(att.event_instance_id)
 
     rows = []
-    for event, dist in candidates:
+    for event, region_id, dist in candidates:
         rows.append(
             NearbyEventRow(
                 event=event,
                 ao_org=event.org,
-                region_org=region_org_dict.get(event.org.parent_id),
+                region_org=region_org_dict.get(region_id),
                 distance_miles=dist,
                 hc_count=hc_count_dict.get(event.id, 0),
                 user_attending=event.id in user_attending_set,
@@ -313,22 +344,29 @@ def _build_nearby_events_blocks(
             blocks.append(orm.DividerBlock())
             blocks.append(orm.HeaderBlock(label=f":calendar: {active_date.strftime('%A, %B %d')}"))
 
-        region_name = row.region_org.name if row.region_org else "Unknown Region"
-        ao_name = row.ao_org.name if row.ao_org else "Unknown AO"
+        # A row holds four names, each capped so the row fits a Slack section once they are escaped.
+        region_name = listed_name(row.region_org.name, ROW_NAME_LIMIT) if row.region_org else "Unknown Region"
+        # A region-level event's org is the region itself, so it names no AO.
+        if row.region_org and row.ao_org and row.ao_org.id == row.region_org.id:
+            where = region_name
+        else:
+            where = f"{region_name} • {listed_name(row.ao_org.name, ROW_NAME_LIMIT) if row.ao_org else 'Unknown AO'}"
         dist_str = f"{row.distance_miles:.0f} mi"
         time_str = row.event.start_time or "TBD"
         hc_emoji = " :white_check_mark:" if row.user_attending else ""
-        location_name = row.event.location.name if row.event.location else "Maps Link"
+        location_name = listed_name(row.event.location.name, ROW_NAME_LIMIT) if row.event.location else "Maps Link"
         location_link = f"<https://www.google.com/maps/search/?api=1&query={row.event.location.latitude},{row.event.location.longitude}|{location_name}>"
 
         label = (
-            f":star: *{row.event.name}*\n"
-            f":house: {region_name} • {ao_name} ({dist_str})\n"
+            f":star: *{listed_name(row.event.name, ROW_NAME_LIMIT)}*\n"
+            f":house: {where} ({dist_str})\n"
             f":round_pushpin: {location_link}\n"
             f":clock1: {time_str}   :muscle: {row.hc_count} HC(s){hc_emoji}"
         )
 
-        action_value = json.dumps({"event_instance_id": row.event.id, "region_org_id": row.ao_org.parent_id})
+        action_value = json.dumps(
+            {"event_instance_id": row.event.id, "region_org_id": row.region_org.id if row.region_org else None}
+        )
         if row.user_attending:
             action_element = orm.ButtonElement(
                 label="Un-HC",
@@ -360,13 +398,28 @@ def build_nearby_events_modal(
     region_record: SlackSettings,
 ):
     """Open or refresh the Nearby Special Events modal."""
-    slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    user = get_user(slack_user_id, region_record, client, logger, require_link=False)
-    user_id = user.user_id if user else None
-
     existing_view_id = safe_get(body, "view", "id")
     loading_id = safe_get(body, actions.LOADING_ID)
     action_id = safe_get(body, "actions", 0, "action_id")
+
+    if not loading_id and action_id == actions.NEARBY_EVENTS_OPEN:
+        # The lookups below can outlast the few seconds the button's trigger stays valid, so a loading view uses it
+        # first: stacked on the modal the button is in, so Back returns there, or opened from a message.
+        opened = forms.LOADING_FORM.post_modal(
+            client=client,
+            trigger_id=safe_get(body, "trigger_id"),
+            title_text="Loading...",
+            callback_id="loading-id",
+            submit_button_text="None",
+            new_or_add="add" if existing_view_id else "new",
+        )
+        loading_id = safe_get(opened, "view", "id")
+        # If a lookup below fails, the dispatcher replaces this view with its error view.
+        body[actions.LOADING_ID] = loading_id
+
+    slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    user = get_user(slack_user_id, region_record, client, logger, require_link=False)
+    user_id = user.user_id if user else None
 
     # Read filter state from current view (if any)
     state_values = safe_get(body, "view", "state", "values") or {}
@@ -425,24 +478,21 @@ def build_nearby_events_modal(
     callback_id = actions.NEARBY_EVENTS_CALLBACK_ID
 
     if loading_id:
-        # Opened via loading-modal mechanism (e.g. from a Slack message button with loading=True)
-        form.update_modal(
-            client=client,
-            view_id=loading_id,
-            title_text=title,
-            callback_id=callback_id,
-            submit_button_text="None",
-        )
-    elif existing_view_id and action_id == actions.NEARBY_EVENTS_OPEN:
-        # Button clicked while inside another modal → push as sub-modal
-        form.post_modal(
-            client=client,
-            trigger_id=safe_get(body, "trigger_id"),
-            title_text=title,
-            callback_id=callback_id,
-            new_or_add="add",
-            submit_button_text="None",
-        )
+        # Replace the placeholder without adding another view to Slack's modal stack.
+        try:
+            form.update_modal(
+                client=client,
+                view_id=loading_id,
+                title_text=title,
+                callback_id=callback_id,
+                submit_button_text="None",
+                # A rejected update must reach the dispatcher, which tells the reader.
+                raise_on_error=True,
+            )
+        except SlackApiError as e:
+            # The reader closed the view before the results were ready: nothing went wrong.
+            if safe_get(e.response, "error") != "not_found":
+                raise
     elif existing_view_id:
         # Filter dispatch action or HC action from within the nearby events modal → update in place
         form.update_modal(
@@ -471,7 +521,7 @@ def handle_nearby_events_hc_action(
     context: dict,
     region_record: SlackSettings,
 ):
-    """HC or Un-HC on a nearby region's special event, then refresh the modal."""
+    """HC or Un-HC on a special event listed in Nearby Special Events, then refresh the modal."""
     from features.calendar.event_preblast import post_hc_thread_reply
 
     action_id = safe_get(body, "actions", 0, "action_id")
@@ -526,15 +576,22 @@ def handle_nearby_events_hc_action(
                 )
                 if event_record and event_record.preblast_ts:
                     preblast_channel = _get_event_preblast_channel(target_settings, event_record)
+                    # The reader's Slack ID doesn't resolve in another region's workspace.
+                    user_label = None
+                    if target_settings.team_id != region_record.team_id and user_id:
+                        from features.calendar.other_region_preblast import user_label_in_workspace
+
+                        user_label = user_label_in_workspace(user_id, target_settings.team_id)
                     post_hc_thread_reply(
                         client=target_client,
                         logger=logger,
                         region_record=target_settings,
                         preblast_channel=preblast_channel,
-                        preblast_ts=str(event_record.preblast_ts),
+                        preblast_ts=f"{event_record.preblast_ts:.6f}",
                         slack_user_id=slack_user_id,
                         is_hc=is_hc,
                         event_instance_id=event_instance_id,
+                        user_label=user_label,
                     )
         except Exception as e:
             logger.error(f"Error posting HC announcement to target region for event {event_instance_id}: {e}")

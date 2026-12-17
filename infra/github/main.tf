@@ -1,0 +1,73 @@
+# This repository's GitHub Actions environments, managed through
+# modules/github-environments. Secrets are added by hand (infra/README.md)
+# and never reach state.
+
+locals {
+  repository = "f3-nation"
+
+  # Reviewers by login => GitHub user ID; the API takes the ID.
+  users = {
+    BigGillyStyle  = 1938508
+    evanpetzoldt   = 48631145
+    michaeldpotter = 6589130
+    taterhead247   = 26818765
+  }
+
+  environments = {
+    "me-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["me@*"]
+      variables = {
+        WIF_SA        = "github-actions-deploy@f3-me-app-staging.iam.gserviceaccount.com"
+        TOFU_APPLY_SA = "tofu-me-staging@f3-github.iam.gserviceaccount.com"
+      }
+    }
+    "me-production" = {
+      reviewers         = ["BigGillyStyle", "evanpetzoldt", "michaeldpotter", "taterhead247"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["me@*"]
+      variables = {
+        WIF_SA        = "github-actions-deploy@f3-me-app.iam.gserviceaccount.com"
+        TOFU_APPLY_SA = "tofu-me-production@f3-github.iam.gserviceaccount.com"
+      }
+    }
+    # The daily drift run plans as this environment's account, and reads the
+    # "F3 Nation Tofu Plan" app's private key and the Cloudflare read token
+    # from secrets set by hand (infra/README.md).
+    "tofu-plan" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = []
+      variables = {
+        TOFU_PLAN_SA = "tofu-plan@f3-github.iam.gserviceaccount.com"
+        GH_APP_ID    = "6144110"
+      }
+    }
+  }
+
+  # Environments this root doesn't manage yet: other apps' (each app's own
+  # adoption adds them to local.environments) and the release and docs
+  # workflows'. Listing them keeps a new environment from going unnoticed.
+  unmanaged_environments = [
+    "admin-production", "admin-staging", "analytics-nonprod", "analytics-production",
+    "api-production", "api-staging", "auth-production", "auth-staging",
+    "auth3-production", "auth3-staging", "copilot", "github-pages",
+    "map-production", "map-staging", "posthog-production", "region-pages-production", "region-pages-staging",
+    "release-plan", "release-please", "slackbot-production", "slackbot-staging",
+    "staging-refresh",
+  ]
+}
+
+module "environments" {
+  source = "../modules/github-environments"
+
+  owner                  = "F3-Nation"
+  repository             = local.repository
+  users                  = local.users
+  environments           = local.environments
+  unmanaged_environments = local.unmanaged_environments
+}

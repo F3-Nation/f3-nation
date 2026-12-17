@@ -9,7 +9,10 @@
  * - on a date without a `series_exception`, sets its time, location, name and
  *   description to the series' values (the series' earlier values aren't
  *   stored, so every exception date keeps its own);
- * - on every date except a closed one, sets the event types to the series';
+ * - on a date without a `series_exception`, sets the event types to the
+ *   series' (an exception date keeps its own, as an admin may have set them
+ *   on purpose, e.g. a convergence marked Ruck; unlike a series edit through
+ *   the API, which still rewrites them);
  * - on the schedule (`seriesScheduleDates`, the cascade's own recurrence
  *   walk): gives a series with no future dates four years of them, adds the
  *   dates a later end date calls for, and moves a series whose schedule
@@ -290,7 +293,7 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
              AND ei.description IS DISTINCT FROM s.description
            ) AS description_drift,
            (NOT ${options.skipEventTypes}::boolean
-             AND ei.series_exception IS DISTINCT FROM 'closed'
+             AND ei.series_exception IS NULL
              AND ${dateTypeIds(sql)}
                IS DISTINCT FROM ${seriesTypeIds(sql)}
            ) AS types_drift
@@ -557,7 +560,7 @@ async function repairDrift(
     expectCount("update", driftIds.length, updated.length);
   }
 
-  // Event types follow the series' set, as the cascade writes them.
+  // Dates without an exception take the series' event types.
   const typeDrift = current.drifted
     .filter((d) => d.eventTypes)
     .map((d) => d.id);

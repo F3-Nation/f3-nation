@@ -1,7 +1,7 @@
 # ---------- Stage 1: Prune monorepo ----------
 # Node 25+ images no longer bundle Corepack; install it so pnpm comes from
 # the root packageManager pin (version and hash).
-ARG COREPACK_VERSION=0.36.0
+ARG COREPACK_VERSION=0.37.0
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS builder
 
 ENV TURBO_TELEMETRY_DISABLED=1

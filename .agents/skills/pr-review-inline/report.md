@@ -9,7 +9,7 @@ Write these sections in this order:
    inventory, blast radius, mechanical changes.
 2. **Description accuracy** — the block from "Compare the diff against the PR's stated intent": unsupported claims, undocumented changes,
    contradictions.
-3. **Comments posted** — count by severity, with links from each API response's `html_url`
+3. **Comments posted** — count by severity, with the link to the review (its `html_url`)
    (or, for `--dry-run`, the drafts in full with their `path:line`). For a clean review, the
    link to the "no issues" comment.
 4. **Skipped** — duplicates (and which existing comment each matched), findings dropped or

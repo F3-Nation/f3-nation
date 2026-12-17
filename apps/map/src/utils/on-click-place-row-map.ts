@@ -4,11 +4,13 @@ import { setView } from "./set-view";
 import { filterStore } from "./store/filter";
 import { mapStore } from "./store/map";
 import { searchStore } from "./store/search";
-import { setSelectedItem } from "./store/selected-item";
+import { closePanel, setSelectedItem } from "./store/selected-item";
 
 export const onClickPlaceRowMap = (result: GeoMapSearchResult) => {
   searchStore.setState({ shouldShowResults: false });
   setSelectedItem({ locationId: null, eventId: null, showPanel: false });
+  // Open details fill the panel the new place's nearby list shows in.
+  closePanel();
   void placesDetails(result.destination.placeId).then((place) => {
     const latitude = place.location.latitude;
     const longitude = place.location.longitude;

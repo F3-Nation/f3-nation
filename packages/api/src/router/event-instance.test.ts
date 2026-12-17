@@ -175,7 +175,7 @@ describe("Event Instance Router", () => {
       .insert(schema.orgs)
       .values({
         name: `Test Other Org ${uniqueId()}`,
-        orgType: "nation",
+        orgType: "sector",
         parentId: nationOrg.id,
         isActive: true,
       })

@@ -28,7 +28,18 @@ it's verified_, that belongs in [`docs/specs/`](../specs/) instead.
 ## ADRs don't get rewritten
 
 Once an ADR is accepted and merged, don't edit its Decision or Consequences later,
-even if things change. If a decision gets reversed, write a **new** ADR
-explaining the change, then come back and update the _old_ one
-to point at it. This keeps the history honest — you can always see what
-was decided and when, not just what's true today.
+even if things change. If a decision gets reversed or narrowed, write a
+**new** ADR explaining the change, then come back and mark the _old_ one:
+
+1. Add a row to the old ADR's **Amendments** table at the top (add the
+   section if it predates the template's): the next number, the date, a link
+   to the new ADR, and one line on what changed. A factual correction that
+   needs no new decision gets a row too, with "Correction to this ADR" in
+   place of the link.
+2. Strike through (`~~…~~`) each sentence that no longer holds, without
+   rewording or deleting it, and follow it with
+   `(see [Amendment N](#amendments))`, using that row's number. A sentence
+   that still holds in part keeps its text and gets only that pointer.
+
+This keeps the history honest — you can always see what was decided and
+when, and a reader of the old ADR can't miss that part of it changed.

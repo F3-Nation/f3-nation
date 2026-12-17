@@ -7,7 +7,11 @@
  *
  * Nothing is changed until every pre-flight check has passed, and the
  * truncate and the restore are one transaction: a bad URL, a damaged archive,
- * a schema mismatch or a failing restore all leave the database as it was.
+ * a schema mismatch, a restore script that fails its check or a failing
+ * restore all leave the database as it was.
+ *
+ * Anyone who can publish can replace the published tar, so the loader treats
+ * it as untrusted and checks everything it unpacks.
  */
 import { sql } from "drizzle-orm/sql";
 import pgConnectionString from "pg-connection-string";
@@ -20,9 +24,12 @@ import { LOCAL_PG_CONTAINER } from "./local-docker";
 import { LOCAL_SEED_REGION_NAMES } from "./local-seed-lib/data";
 import { resetAllSequences } from "./local-seed-lib/sequences";
 import { DISPOSABLE_MARKER, DISPOSABLE_REMEDY } from "./migrate-guards";
+import { checkRestoreScript } from "./restore-script-check";
+import { SNAPSHOT_TABLES } from "./snapshot-tables";
 
 export const SNAPSHOT_URL =
   "https://storage.googleapis.com/f3-public-images/dev-snapshots/f3-dev-snapshot.tar";
+
 const CONTAINER = LOCAL_PG_CONTAINER;
 const PG_USER = "f3local";
 export const PG_DB = "f3nation";
@@ -154,6 +161,11 @@ export function parseManifest(raw: string): SnapshotManifest {
   for (const name of names) {
     if (!TABLE_KEY.test(name)) {
       throw manifestError(`"${name}" is not a public table name`);
+    }
+    // The loader truncates every table the manifest lists, so only the
+    // tables a snapshot holds may be named.
+    if (!SNAPSHOT_TABLES.includes(name) && !RETIRED_TABLES.has(name)) {
+      throw manifestError(`"${name}" is not a snapshot table`);
     }
     const table = TableSchema.safeParse(tables[name]);
     if (!table.success) {
@@ -330,25 +342,42 @@ const EXEC_STDIN = ["exec", "-i"];
 export const LIST_ARGS = [...EXEC_STDIN, CONTAINER, "pg_restore", "-l"];
 
 /**
- * Runs in the container with the dump on stdin: the script is the truncate
- * plus pg_restore's data-only SQL (triggers off, no ownership), applied by
- * psql in a single transaction. It is built in full before psql starts, so a
- * failing pg_restore never reaches the database, and any SQL error rolls the
- * truncate back. The dev logins need exactly one nation org, so that is
- * checked before the commit too. Only TABLE DATA entries, the ones checked
- * against the manifest, are restored: that leaves out large objects, and
- * SEQUENCE SET, whose setval survives a rollback (the loader resets
- * sequences after the commit instead).
+ * Runs in the container with the dump on stdin and writes the restore script
+ * to stdout: pg_restore's data-only SQL (triggers off, no ownership). Only
+ * TABLE DATA entries, the ones checked against the manifest, are restored:
+ * that leaves out large objects, and SEQUENCE SET, whose setval survives a
+ * rollback (the loader resets sequences after the commit instead). The script
+ * reaches the database only through APPLY_SCRIPT, after checkRestoreScript
+ * (restore-script-check.ts).
  * tooling/scripts/src/obfuscate-db.verify.ts replays these steps to check a
  * published file; change both together.
  */
-const RESTORE_SCRIPT = `set -euo pipefail
-d=$(mktemp) l=$(mktemp) f=$(mktemp)
-trap 'rm -f "$d" "$l" "$f"' EXIT
+const BUILD_SCRIPT = `set -euo pipefail
+d=$(mktemp) l=$(mktemp)
+trap 'rm -f "$d" "$l"' EXIT
 cat > "$d"
 pg_restore -l "$d" | awk '/^[0-9]+; [0-9]+ [0-9]+ TABLE DATA /' > "$l"
+pg_restore --data-only --disable-triggers --no-owner -L "$l" -f - "$d"`;
+
+export const BUILD_ARGS = [
+  ...EXEC_STDIN,
+  CONTAINER,
+  "bash",
+  "-c",
+  BUILD_SCRIPT,
+];
+
+/**
+ * Runs in the container with the checked restore script on stdin: the
+ * truncate, the script and the nation check, applied by psql in a single
+ * transaction, so any SQL error rolls the truncate back. The dev logins need
+ * exactly one nation org, so that is checked before the commit.
+ */
+const APPLY_SCRIPT = `set -euo pipefail
+f=$(mktemp)
+trap 'rm -f "$f"' EXIT
 printf 'SET client_min_messages = warning;\\n%s;\\n' "$TRUNCATE_SQL" > "$f"
-pg_restore --data-only --disable-triggers --no-owner -L "$l" -f - "$d" >> "$f"
+cat >> "$f"
 printf '%s\n' "$NATION_CHECK_SQL" >> "$f"
 psql -U ${PG_USER} -d ${PG_DB} -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -f "$f"`;
 
@@ -358,7 +387,7 @@ export const NATION_CHECK_SQL = `DO $check$ BEGIN
   END IF;
 END $check$;`;
 
-export const restoreArgs = (truncate: string) => [
+export const applyArgs = (truncate: string) => [
   ...EXEC_STDIN,
   "-e",
   `TRUNCATE_SQL=${truncate}`,
@@ -367,7 +396,7 @@ export const restoreArgs = (truncate: string) => [
   CONTAINER,
   "bash",
   "-c",
-  RESTORE_SCRIPT,
+  APPLY_SCRIPT,
 ];
 
 export interface ProcResult {
@@ -399,12 +428,22 @@ export interface Seeders {
     regionIds: Record<string, number>,
   ) => Promise<{
     adminUserId: number;
-    roleIds: { adminId: number; editorId: number; actForUsersId: number };
+    roleIds: {
+      adminId: number;
+      editorId: number;
+      actForUsersId: number;
+      stravaCredentialsId: number;
+    };
   }>;
   seedApiKeys: (
     adminUserId: number,
     nationId: number,
-    roleIds: { adminId: number; editorId: number; actForUsersId: number },
+    roleIds: {
+      adminId: number;
+      editorId: number;
+      actForUsersId: number;
+      stravaCredentialsId: number;
+    },
     regionIds: Record<string, number>,
   ) => Promise<string[]>;
   seedOAuthClients: () => Promise<void>;
@@ -425,8 +464,16 @@ export interface LoadDeps {
   fetchToFile: (url: URL, dest: string) => Promise<void>;
   copyFile: (src: string, dest: string) => Promise<void>;
   readText: (path: string) => Promise<string>;
+  /** The file's lines, read as they are needed. */
+  readLines: (path: string) => Iterable<string> | AsyncIterable<string>;
   tar: (args: string[]) => Promise<ProcResult>;
   docker: (args: string[], stdinFile?: string) => Promise<ProcResult>;
+  /** `docker` with stdout written to `outFile` instead of returned. */
+  dockerToFile: (
+    args: string[],
+    stdinFile: string,
+    outFile: string,
+  ) => Promise<ProcResult>;
   confirm: (question: string) => Promise<string>;
   db: LoadDb;
   seeders: Seeders;
@@ -589,6 +636,15 @@ export async function runLoad(
     assertColumns(manifest, await deps.db.localColumns(tables));
     assertMigration(await deps.db.newestMigration(), manifest);
 
+    const scriptPath = `${dir}/restore.sql`;
+    const built = await deps.dockerToFile(BUILD_ARGS, dumpPath, scriptPath);
+    if (built.code !== 0) {
+      throw new Error(
+        `pg_restore could not build the restore script: ${redactStderr(built.stderr)}`,
+      );
+    }
+    await checkRestoreScript(deps.readLines(scriptPath), manifest);
+
     if (!args.yes) {
       if (!deps.isTTY) {
         throw new Error("Not a terminal: pass --yes to load without a prompt.");
@@ -602,8 +658,8 @@ export async function runLoad(
     }
 
     const restored = await deps.docker(
-      restoreArgs(truncateSql(tables)),
-      dumpPath,
+      applyArgs(truncateSql(tables)),
+      scriptPath,
     );
     if (restored.code !== 0) {
       throw new Error(

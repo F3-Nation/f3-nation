@@ -101,7 +101,7 @@ nothing is changed until every check passes:
   4. Read-only first: the server's `current_database()` must be that database;
      the login must own (directly or through role membership) every table,
      type and function in schemas tracked by drizzle (`public`, `auth`,
-     `slackbot` and `drizzle`; extension members aside), and may create
+     `slackbot`, `drizzle` and `codex`; extension members aside), and may create
      objects in them and new schemas (see [Database roles](#database-roles));
      and the database's migration rows must agree with the checkout's
      journal:
@@ -135,9 +135,9 @@ in [CLOUD_SQL_PROXY.md](CLOUD_SQL_PROXY.md). If nothing
 is listening at the local address, the command says which address it tried and
 prints the proxy command; if the proxy is running but can't reach Cloud SQL, it
 points at the credentials step above. A Cloud SQL socket URL (`?host=/cloudsql/…`) also
-works where one is mounted. It must be a direct connection, never the
-PgBouncer pooler: the runner's lock against two people migrating at once is a
-session lock, which transaction pooling doesn't keep. Your own `gcloud` login
+works where one is mounted. It must be a direct connection, never through a
+transaction-pooling pooler: the runner's lock against two people migrating at
+once is a session lock, which transaction pooling doesn't keep. Your own `gcloud` login
 reads the secret.
 
 **What an admin sets up once.** In project `f3data`, secrets
@@ -162,20 +162,20 @@ FROM (
     CASE c.relkind WHEN 'S' THEN 'sequence' WHEN 'v' THEN 'view'
       WHEN 'm' THEN 'materialized view' ELSE 'table' END AS kind
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle')
+  WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle', 'codex')
     AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
   UNION ALL
   SELECT t.typowner, t.oid, 'pg_type'::regclass, 'type'
   FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-  WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle')
+  WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle', 'codex')
     AND t.typtype IN ('e', 'd', 'c', 'r', 'm') AND t.typrelid = 0
   UNION ALL
   SELECT p.proowner, p.oid, 'pg_proc'::regclass, 'function'
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle')
+  WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle', 'codex')
   UNION ALL
   SELECT nspowner, oid, 'pg_namespace'::regclass, 'schema'
-  FROM pg_namespace WHERE nspname IN ('public', 'auth', 'slackbot', 'drizzle')
+  FROM pg_namespace WHERE nspname IN ('public', 'auth', 'slackbot', 'drizzle', 'codex')
 ) o
 WHERE NOT EXISTS (SELECT 1 FROM pg_depend d   -- skip extension objects (citext)
   WHERE d.classid = o.cls AND d.objid = o.oid AND d.deptype = 'e')
@@ -198,7 +198,12 @@ GRANT app_auth, app_codex, app_materializedviewrefresher, f3slackbot, tackle
 GRANT CREATE ON DATABASE f3_staging TO db_migrator;   -- f3_prod on prod
 ```
 
-Its URL (ending exactly in `/f3_staging` or `/f3_prod`) goes into
+On a database that has an `app_codex` role but no `codex` schema, migration
+`0046_codex_schema` hands the new schema to `app_codex`. The grants above are
+enough: Postgres checks `CREATE` on the database for the login that runs
+`ALTER SCHEMA ... OWNER TO` (`db_migrator`), not for the new owner.
+
+The `db_migrator` login's URL (ending exactly in `/f3_staging` or `/f3_prod`) goes into
 `MIGRATE_DATABASE_URL_STAGING` / `MIGRATE_DATABASE_URL_PROD`. If a migration
 later creates objects owned by a new role, the command names the role it is
 missing.

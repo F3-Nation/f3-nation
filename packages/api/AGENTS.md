@@ -71,13 +71,22 @@ a permission, on _some_ org. More in
   verify it belongs to an org the caller can edit; only this permission check
   is waived for the home-region correction destination described above. An
   unchanged home region is not revalidated, so profiles remain editable when
-  their existing region becomes inactive.
+  their existing region becomes inactive. An achievement filter clause
+  resubmitted unchanged on the same list is not revalidated for AO, event type
+  or tag activity, so the achievement stays editable after one is deactivated;
+  it must still be in the achievement's range.
 - Anonymous or `publicReadProcedure` paths:
   - Force `isActive` on the row, its series and its full ancestor org chain
     (`orgAndAncestorsAreActive` / `ancestorOrgsAreActive`), and `!isPrivate`
     on the event or series, whatever filters the caller sends.
   - Select an explicit column allowlist (no emails, phones, `meta` or tokens).
   - Bound the page size.
+  - The one exception to the first rule is `lastReviewed.all`, the list of
+    rows due for annual review. It lists active private events, active
+    locations with no active public event in an active branch, and active
+    rows under an inactive org, flagged by `isPrivate` and
+    `inInactiveBranch`, and returns only names, ids, the owning org and
+    review dates.
 - Put a joined table's active/private predicate in the `LEFT JOIN`, not in
   `WHERE`, which drops the base row.
 - An API key acts only through its own role grants, never as its owner: its

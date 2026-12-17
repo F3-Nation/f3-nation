@@ -53,7 +53,7 @@ def test_saving_settings_stores_whether_other_regions_may_take_q(monkeypatch, su
 
     assert record.downrange_allow_take_q is stored
     saved_settings = update.call_args.kwargs["fields"]
-    assert next(iter(saved_settings.values()))["downrange_allow_take_q"] is stored
+    assert next(iter(saved_settings.values())).right.clause.value["downrange_allow_take_q"] is stored
 
 
 def test_region_select_keeps_the_admins_unsaved_take_q_choice(monkeypatch):

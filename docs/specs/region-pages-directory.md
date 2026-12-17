@@ -122,5 +122,14 @@ page's contact link.
 - Events/metrics emitted via `@acme/logger`:
   `region_pages.api.upstream_http_error`,
   `region_pages.api.upstream_request_failed`,
-  `region_pages.health.endpoint_failed`.
+  `region_pages.health.endpoint_failed`,
+  `region_pages.request.unhandled_error`,
+  `region_pages.startup.invalid_env`.
+- With `NEXT_PUBLIC_POSTHOG_KEY` set, server errors (`logError`,
+  `onRequestError`) and browser errors (unhandled exceptions and promise
+  rejections, `error.tsx`, `global-error.tsx`) go to PostHog error tracking
+  through `@acme/observability`, tagged `region-pages`. No analytics. Unset
+  turns reporting off. A startup env failure
+  (`region_pages.startup.invalid_env`) goes to Cloud Logging only: it happens
+  before reporting is configured.
 - `/health` checks the upstream API (`F3_API_BASE_URL` `/ping`).

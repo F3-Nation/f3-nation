@@ -45,7 +45,9 @@ gcloud run jobs execute f3-staging-refresh --project f3data --region us-central1
    `public_history` schemas with a read-only login. History table data is
    excluded; the audit helpers and empty history tables keep source triggers
    usable in the copy. Never `codex`, `regionpages` or `temp`: they hold PII
-   nothing here classifies.
+   nothing here classifies. `obfuscate-db`'s coverage checks skip `codex`, so
+   drop that schema from any copy you scrub by hand: its admin emails and its
+   submitters' names, emails and submission data would otherwise stay in place.
 3. Restores the dump into a throwaway Postgres inside the job's container and
    deletes the dump. Raw prod data never leaves that container.
 4. Obfuscates the copy (`obfuscate-db`), then runs the verification suite
@@ -343,8 +345,10 @@ production operations:
    ([Rebuild the image](#rebuild-the-image-after-a-prod-migration)).
 2. Execute the job with `--args=--snapshot-only` and confirm the execution's
    logs contain `DEV SNAPSHOT: OK`.
-3. Attach the tar's `manifest.json` and the job log's leak-scan output to the
-   tracking issue for the data-privacy reviewer's sign-off.
+
+From the moment the job uploads the tar, `pnpm db:load:snapshot` and new
+`preview-snapshot` builds use it. A preview already deployed keeps the
+snapshot baked into its database image until it's rebuilt.
 
 The scoped-access check (a write outside `dev-snapshots/` is refused) was
 done once when the grant was first applied, and is recorded on the pull
@@ -352,10 +356,11 @@ request that added it.
 
 **Publishing is public.** The job writes straight to a world-readable
 bucket, and the URL is in this public repo, so the tar is downloadable from
-the moment step 2 finishes; sign-off happens after that, and not announcing
-the link is the only thing holding it back. If the leak scan was wrong, delete
-the object right away (`gcloud storage rm`, as a bucket admin) and fix the
-cause before publishing again. If the bucket has object versioning on,
+the moment the job uploads it, before it prints `DEV SNAPSHOT: OK`. The
+leak scan, which runs before the upload, is
+the only privacy check. If it was wrong, delete the object right away
+(`gcloud storage rm`, as a bucket admin) and fix the cause before publishing
+again. If the bucket has object versioning on,
 earlier generations stay readable by generation number until they are
 deleted.
 
@@ -370,8 +375,11 @@ to that URL, which developers then restore into their local databases:
 members of `STAGING_REFRESH_RUNNERS` (the IAM members passed to
 `setup.sh`, see [How to refresh staging](#how-to-refresh-staging); job overrides can set the command's
 environment and arguments), whoever can push the job's image, and anyone
-with token-creator rights on the service account. The tar carries no
-signature beyond its manifest, so keep those groups small.
+with token-creator rights on the service account. Keep those groups small.
+The tar carries no signature, so the loader treats it as untrusted: it
+checks the restore script built from the dump line by line and refuses
+anything but rows for the manifest's own tables and columns, so a crafted
+tar can fill a local database with bad rows but can't run other SQL.
 
 Outside Cloud Run the snapshot is never uploaded. Pass an absolute
 `--snapshot-out <file>` to write it locally instead:
@@ -379,6 +387,9 @@ Outside Cloud Run the snapshot is never uploaded. Pass an absolute
 ```bash
 pnpm -F @acme/scripts staging-refresh -- --snapshot-only --snapshot-out /tmp/f3-dev-snapshot.tar
 ```
+
+That file is not uploaded. Load it with
+`pnpm db:load:snapshot --file /tmp/f3-dev-snapshot.tar`.
 
 `--snapshot-only` refuses `--yes`, `--dry-run`, `--reuse-existing-stash`,
 `--skip-slackbot-restart` and `--allow-staging-db`, and a refresh refuses
@@ -540,10 +551,10 @@ SET NULL` would do; the summary gives the count) and keeps the old
    dumps. Only the obfuscated dump may outlive the run.
 
 The seed for per-PR preview databases (`.github/workflows/preview-env.yml`)
-currently uses the synthetic local seed (`packages/db/src/local-seed.ts`).
-Once this pipeline is approved and running, the preview seed switches from
-synthetic data to this pipeline's obfuscated output, giving previews
-production-shaped data with zero PII.
+is the synthetic local seed (`packages/db/src/local-seed.ts`). A PR that also
+carries the `preview-snapshot` label gets this pipeline's published snapshot
+instead, trimmed by `.github/preview/trim-snapshot.sql`, with the local seed
+added on top.
 
 ## Running the obfuscator by hand
 
@@ -727,8 +738,9 @@ grants, overriding default privileges.
 The coverage gate covers every table, partitioned table and materialized view
 in every non-system schema (not just `public` and `auth`), so a new schema
 stops the run until it's classified here. Excluded: `drizzle` (migration
-bookkeeping) and the `refresh_keep*` holding schemas the staging scripts
-create.
+bookkeeping), the `refresh_keep*` holding schemas the staging scripts create,
+and `codex` (never copied by staging refresh; drop it before any manual
+scrub).
 
 ### `auth` schema (OAuth/OIDC provider, apps/auth)
 
@@ -901,5 +913,5 @@ above). Legacy `auth.user` /
 2026-07-10 and 2026-09-22 runs checked their constraints by hand, and their
 columns are in the snapshot as they were on 2026-10-07.
 
-The preview-environment seed still uses the synthetic local seed; switching
-it to this pipeline's output is a separate change.
+The preview-environment seed uses the synthetic local seed unless the PR
+carries the `preview-snapshot` label (see `docs/CI_PIPELINE.md`).

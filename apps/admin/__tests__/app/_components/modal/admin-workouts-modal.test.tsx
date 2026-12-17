@@ -9,7 +9,15 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { toast } from "@acme/ui/toast";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
@@ -20,8 +28,9 @@ import type * as ModalStore from "~/utils/store/modal";
 const mocks = vi.hoisted(() => ({
   byId: vi.fn<(input: unknown) => Promise<unknown>>(),
   save: vi.fn<(input: unknown) => Promise<unknown>>(),
-  orgs: [] as { id: number; name: string; orgType: string; parentId: number }[],
-  locations: [] as { id: number; locationName: string; regionId: number }[],
+  orgs: vi.fn<(input: { orgTypes: string[] }) => Promise<unknown>>(),
+  locations: vi.fn<() => Promise<unknown>>(),
+  eventTypes: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -41,32 +50,25 @@ vi.mock("@acme/ui/dialog", () => ({
   DialogHeader: ({ children }: { children: ReactNode }) => <>{children}</>,
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
 }));
-// Replace only the virtualized UI so the region can be picked in jsdom.
 vi.mock("@acme/ui/virtualized-combobox", () => ({
   VirtualizedCombobox: ({
-    value,
     options,
     onSelect,
-    searchPlaceholder,
+    isMulti,
   }: {
-    value?: string;
     options: { value: string; label: string }[];
     onSelect: (value: string | string[]) => void;
-    searchPlaceholder: string;
-  }) => (
-    <select
-      aria-label={searchPlaceholder}
-      value={value ?? ""}
-      onChange={(event) => onSelect(event.target.value || [])}
-    >
-      <option value="">Choose</option>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  ),
+    isMulti: boolean;
+  }) =>
+    options.map(({ value, label }) => (
+      <button
+        key={value}
+        type="button"
+        onClick={() => onSelect(isMulti ? [value] : value)}
+      >
+        {label}
+      </button>
+    )),
 }));
 vi.mock("~/orpc/react", async () => ({
   ...(await import("@tanstack/react-query")),
@@ -98,22 +100,9 @@ vi.mock("~/orpc/react", async () => ({
 }));
 vi.mock("~/orpc/client", () => ({
   client: {
-    org: {
-      all: ({ orgTypes }: { orgTypes: string[] }) => {
-        const orgs = mocks.orgs.filter((org) => orgTypes.includes(org.orgType));
-        return Promise.resolve({ orgs, total: orgs.length });
-      },
-    },
-    location: {
-      all: () =>
-        Promise.resolve({
-          locations: mocks.locations,
-          totalCount: mocks.locations.length,
-        }),
-    },
-    eventType: {
-      all: () => Promise.resolve({ eventTypes: [], totalCount: 0 }),
-    },
+    org: { all: mocks.orgs },
+    location: { all: mocks.locations },
+    eventType: { all: mocks.eventTypes },
   },
 }));
 
@@ -130,11 +119,30 @@ function mount(id: number) {
   );
 }
 
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {
+        /* no-op */
+      }
+      unobserve() {
+        /* no-op */
+      }
+      disconnect() {
+        /* no-op */
+      }
+    },
+  );
+  Object.assign(Element.prototype, { scrollIntoView: vi.fn() });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.save.mockResolvedValue({});
-  mocks.orgs = [];
-  mocks.locations = [];
+  mocks.orgs.mockResolvedValue({ orgs: [], total: 0 });
+  mocks.locations.mockResolvedValue({ locations: [], totalCount: 0 });
+  mocks.eventTypes.mockResolvedValue({ eventTypes: [], totalCount: 0 });
 });
 afterEach(() => {
   cleanup();
@@ -192,6 +200,7 @@ describe("AdminWorkoutsModal", () => {
       consoleWarn.mockRestore();
     }
   });
+
   it("keeps an unsaved edit when the event refetches", async () => {
     const event = {
       id: 12,
@@ -238,18 +247,24 @@ describe("AdminWorkoutsModal", () => {
   });
 
   it("keeps the AO pick's region and location when the event refetches", async () => {
-    // Radix Select scrolls the picked option into view; jsdom has no scrolling.
-    Element.prototype.scrollIntoView = vi.fn();
-    mocks.orgs = [
+    const orgs = [
       { id: 5, name: "Region A", orgType: "region", parentId: 1 },
       { id: 6, name: "Region B", orgType: "region", parentId: 1 },
       { id: 8, name: "AO A", orgType: "ao", parentId: 5 },
       { id: 9, name: "AO B", orgType: "ao", parentId: 6 },
     ];
-    mocks.locations = [
+    mocks.orgs.mockImplementation(({ orgTypes }) => {
+      const matching = orgs.filter((org) => orgTypes.includes(org.orgType));
+      return Promise.resolve({ orgs: matching, total: matching.length });
+    });
+    const locations = [
       { id: 20, locationName: "Park A", regionId: 5 },
       { id: 30, locationName: "Park B", regionId: 6 },
     ];
+    mocks.locations.mockResolvedValue({
+      locations,
+      totalCount: locations.length,
+    });
     const event = {
       id: 12,
       name: "The Grind",
@@ -269,8 +284,6 @@ describe("AdminWorkoutsModal", () => {
     };
     mocks.byId.mockResolvedValue({ event });
     mount(12);
-    const region = () =>
-      screen.getByLabelText<HTMLSelectElement>("Select a region");
     // These selects aren't wired to their labels, so find each trigger by
     // the label next to it.
     const trigger = (label: string) =>
@@ -283,7 +296,7 @@ describe("AdminWorkoutsModal", () => {
     expect(ao().textContent).toBe("AO A");
 
     // Move to region B, then pick its AO; that pick moves the location too.
-    fireEvent.change(region(), { target: { value: "6" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Region B" }));
     fireEvent.keyDown(ao(), { key: "Enter" });
     fireEvent.click(await screen.findByRole("option", { name: "AO B" }));
     await waitFor(() => expect(location().textContent).toBe("Park B"));
@@ -301,15 +314,25 @@ describe("AdminWorkoutsModal", () => {
         "site-q@example.com",
       ),
     );
-    expect(region().value).toBe("6");
     expect(ao().textContent).toBe("AO B");
     expect(location().textContent).toBe("Park B");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ regionId: 6, aoId: 9, locationId: 30 }),
+        expect.anything(),
+      ),
+    );
   });
 
-  describe("Last Annual Review", () => {
+  describe("saving an existing event", () => {
     const reviewInput = () =>
       screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
-    const loadEvent = async (lastAnnualReview: string | null) => {
+    const loadEvent = async (
+      lastAnnualReview: string | null,
+      meta: Record<string, unknown> | null = null,
+    ) => {
       mocks.byId.mockResolvedValue({
         event: {
           id: 12,
@@ -328,7 +351,7 @@ describe("AdminWorkoutsModal", () => {
           regions: [{ regionId: 5 }],
           aos: [{ aoId: 8 }],
           eventTypes: [{ eventTypeId: 3 }],
-          meta: null,
+          meta,
           lastAnnualReview,
         },
       });
@@ -338,6 +361,20 @@ describe("AdminWorkoutsModal", () => {
     };
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    it("leaves stored metadata out of a workout rename", async () => {
+      await loadEvent(null, { mapSeed: true, note: "keep" });
+
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "The Grind North" },
+      });
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]?.[0];
+      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+      expect(sent).not.toHaveProperty("meta");
+    });
 
     it("shows the stored date and saves a new one", async () => {
       await loadEvent("2025-01-01");
@@ -395,5 +432,61 @@ describe("AdminWorkoutsModal", () => {
         lastAnnualReview: undefined,
       });
     });
+  });
+
+  it("keeps the default map seed value for a new workout", async () => {
+    mocks.orgs.mockImplementation(({ orgTypes }) =>
+      Promise.resolve({
+        orgs: orgTypes.includes("region")
+          ? [{ id: 5, name: "Test Region" }]
+          : [{ id: 8, name: "Test AO", parentId: 5 }],
+        total: 1,
+      }),
+    );
+    mocks.eventTypes.mockResolvedValue({
+      eventTypes: [{ id: 3, name: "Bootcamp", eventCategory: "test" }],
+      totalCount: 1,
+    });
+    mount(-1);
+
+    fireEvent.change(screen.getByPlaceholderText("Name"), {
+      target: { value: "The Grind" },
+    });
+    fireEvent.change(screen.getByLabelText("Start Time"), {
+      target: { value: "05:30" },
+    });
+    fireEvent.change(screen.getByLabelText("End Time"), {
+      target: { value: "06:15" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Start Date"), {
+      target: { value: "2026-01-05" },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Test Region" }));
+    fireEvent.keyDown(screen.getByText("Select an AO"), { key: "ArrowDown" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Test AO" }), {
+      key: "Enter",
+    });
+    fireEvent.keyDown(screen.getByLabelText("Day of Week"), {
+      key: "ArrowDown",
+    });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Monday" }), {
+      key: "Enter",
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Bootcamp (test)" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "The Grind",
+          meta: { mapSeed: false },
+        }),
+        expect.anything(),
+      ),
+    );
   });
 });

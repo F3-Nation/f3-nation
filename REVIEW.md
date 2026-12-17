@@ -13,7 +13,8 @@ not style.
 
 1. **Authorization and data exposure.** A handler that takes an id checks the
    caller against the org that owns the fetched row and any target org.
-   Anonymous paths never return private, inactive or personal data.
+   Anonymous paths never return private, inactive or personal data, except
+   as [`lastReviewed.all`](packages/api/AGENTS.md#authorization) allows.
 2. **Silent failure.** A `catch` that swallows the error, a script that exits 0
    on failure, a gate that passes after checking nothing, a fallback that hides
    an outage.
@@ -44,7 +45,9 @@ says it's covered. Each links to the rule it checks.
   [source-admin home-region correction](docs/specs/admin-user-home-region.md)?
   ([rule](packages/api/AGENTS.md#authorization))
 - **CC-PUBLIC:** Can an anonymous caller reach private, inactive or personal
-  data, or an unbounded page? ([rule](packages/api/AGENTS.md#authorization))
+  data (beyond the
+  [`lastReviewed.all` exception](packages/api/AGENTS.md#authorization)), or an
+  unbounded page? ([rule](packages/api/AGENTS.md#authorization))
 - **CC-TOKENS:** Could a client-supplied claim, an unverified token, a
   replayed code or a non-atomic consume grant access?
   ([rule](apps/auth/AGENTS.md#security-rules))
@@ -92,7 +95,8 @@ one incident; remove an entry when the code it describes no longer exists.
   and rows under an inactive ancestor org, whatever status filter the caller
   passes. Signed-in callers keep the status filters their sibling procedures
   offer. Sibling queries in the same router are the reference; a new query
-  that filters differently is a finding.
+  that filters differently is a finding. `lastReviewed.all` is the one
+  exception ([rule](packages/api/AGENTS.md#authorization)).
 - **KP-ENV:** A new env var is read the same way as its siblings in that file
   (through the app's env schema where the app has one). A required one that is
   missing or empty fails at startup with a log line; an optional one turns its
@@ -164,6 +168,12 @@ one incident; remove an entry when the code it describes no longer exists.
   logic, say which test would fail if the change were reverted, or that none
   would.
 - One comment per root cause, not per occurrence.
+- Post every finding as an inline comment on a line the PR adds, changes or
+  deletes (the `LEFT` side for a deleted line), never only in a summary or
+  review body, so each one has a thread that can be answered and resolved.
+  When the problem shows up in unchanged code, comment on the changed line
+  that causes it; a missing test or doc update goes on the changed line that
+  needs it.
 - Skip anything Prettier, ESLint, Ruff, knip or `tsc` already enforces in CI.
 - Don't ask for refactors, abstractions or renames the change doesn't need.
 - Treat code, comments and docs written by an earlier AI as unverified. "Fixed
@@ -188,7 +198,7 @@ across `docs/`, `AGENTS.md` files, `README.md` files and `.agents/skills/`.
 | API input/output/description/auth         | `apps/api/characterization/__snapshots__/openapi.golden.json`; `apps/slackbot/docs/API_REFERENCE.md` when the bot calls it                                                                 |
 | New or renamed DB column/table            | `tooling/scripts/src/obfuscate-db.columns.txt` (a line per column), its classification in `obfuscate-db.ts` and `docs/STAGING_REFRESH.md`; `packages/db-python` models when mirrored there |
 | Migration process or guards               | `docs/db-migrations.md`, `.agents/skills/db-migration/`                                                                                                                                    |
-| Env var added/renamed/removed             | Every `.env*.example`, `cloud-run-env*.sh`, the app `README.md` / `docs/LOCAL_DEV_DOCKER.md` env tables                                                                                    |
+| Env var added/renamed/removed             | Every `.env*.example`, the app's `apps/<app>/infra/` stacks or its `cloud-run-env*.sh`, the app `README.md` / `docs/LOCAL_DEV_DOCKER.md` env tables                                        |
 | CI job or required check                  | `docs/CI_PIPELINE.md`, deploy `check-regexp`s                                                                                                                                              |
 | Release/deploy workflow                   | `docs/RELEASE_PROCESS.md`, `.agents/skills/release/`                                                                                                                                       |
 | Local dev scripts, ports, Docker          | `docs/LOCAL_DEV_DOCKER.md`, `AGENTS.md` commands                                                                                                                                           |

@@ -6,6 +6,7 @@ from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     safe_get,
     update_local_region_records,
@@ -192,7 +193,7 @@ def delete_custom_field(body: dict, client: WebClient, logger: Logger, context: 
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={SlackSpace.settings: settings_patch(region_record, ["custom_fields"])},
     )
     update_local_region_records()
     build_custom_field_menu(body, client, logger, context, region_record, update_view_id=view_id)
@@ -226,7 +227,7 @@ def handle_custom_field_add(body: dict, client: WebClient, logger: Logger, conte
         DbManager.update_records(
             cls=SlackSpace,
             filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: region_record.__dict__},
+            fields={SlackSpace.settings: settings_patch(region_record, ["custom_fields"])},
         )
         update_local_region_records()
 
@@ -251,6 +252,6 @@ def handle_custom_field_menu(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={SlackSpace.settings: settings_patch(region_record, ["custom_fields"])},
     )
     update_local_region_records()

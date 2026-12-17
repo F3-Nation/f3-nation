@@ -250,7 +250,7 @@ export const POSITIONS = [
     name: "Site Q",
     description:
       "He plants the flag for the AO, makes folks feel welcome, makes sure the disclaimer is correctly spoken, cadence is called, picks up the 6, makes sure the FNGs have a battle buddy, watches for hydration issues, etc.",
-    orgType: "region" as const,
+    orgType: "ao" as const,
   },
   {
     name: "ITQ",
@@ -280,6 +280,11 @@ export interface LocalApiKeySeed {
    * calls on behalf of an F3 user (the acting-user-id header).
    */
   actsForUsers?: boolean;
+  /**
+   * Also grants the Strava credentials role on the nation, so the key can
+   * store and refresh Strava connections.
+   */
+  managesStrava?: boolean;
 }
 
 export const LOCAL_API_KEYS: LocalApiKeySeed[] = [
@@ -317,6 +322,7 @@ export const LOCAL_API_KEYS: LocalApiKeySeed[] = [
       "Used by apps/slackbot for full Admin access, and to act for Slack users when F3_API_ACT_FOR_USERS=true",
     role: "admin",
     actsForUsers: true,
+    managesStrava: true,
   },
 ];
 

@@ -12,6 +12,7 @@
     "docker-compose",
     "dockerfile",
     "pep621",
+    "terraform",
     "custom.regex"
   ],
   "timezone": "America/New_York",
@@ -33,21 +34,34 @@
       "matchStrings": ["ARG COREPACK_VERSION=(?<currentValue>\\S+)"],
       "depNameTemplate": "corepack",
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the OpenTofu version CI and the stacks run with",
+      "managerFilePatterns": ["/^infra/\\.opentofu-version$/"],
+      "matchStrings": ["^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"],
+      "depNameTemplate": "opentofu/opentofu",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "packageRules": [
     {
-      "description": "Group first-party GitHub Actions (actions/*); auto-merge minor and patch — low supply-chain risk",
+      "description": "Group first-party GitHub Actions (actions/*) minor, patch and digest updates; require manual review — they also run in the release and deploy workflows",
       "groupName": "GitHub Actions (first-party)",
-      "matchDatasources": ["github-actions"],
+      "groupSlug": "github-actions-first-party",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
       "matchPackageNames": ["actions/*"],
-      "automerge": true,
-      "matchUpdateTypes": ["minor", "patch"]
+      "automerge": false,
+      "matchUpdateTypes": ["minor", "patch", "digest"]
     },
     {
       "description": "Group third-party GitHub Actions; require manual review — these run with deploy secrets",
       "groupName": "GitHub Actions (third-party)",
-      "matchDatasources": ["github-actions"],
+      "groupSlug": "github-actions-third-party",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
       "matchPackageNames": ["!actions/*"]
     },
     {
@@ -96,6 +110,19 @@
       "matchDatasources": ["npm"],
       "matchPackageNames": ["@vis.gl/react-google-maps"],
       "allowedVersions": "<1.9.0"
+    },
+    {
+      "description": "OpenTofu providers: look versions up in the OpenTofu registry, which every .terraform.lock.hcl names as their source, and update every stack's lock file in one PR",
+      "matchManagers": ["terraform"],
+      "registryUrls": ["https://registry.opentofu.org"],
+      "groupName": "OpenTofu providers",
+      "groupSlug": "opentofu-providers"
+    },
+    {
+      "description": "Leave each stack's required_version floor alone: the terraform manager reads it as a Terraform version, but these stacks run OpenTofu, whose version lives in infra/.opentofu-version",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["required_version"],
+      "enabled": false
     }
   ]
 }

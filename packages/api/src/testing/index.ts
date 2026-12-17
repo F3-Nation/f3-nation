@@ -10,7 +10,7 @@
 import type { Session } from "@acme/auth";
 import type { OrgType } from "@acme/shared/app/enums";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
-import { eq, schema } from "@acme/db";
+import { asc, eq, schema } from "@acme/db";
 import { db } from "@acme/db/client";
 
 /**
@@ -106,7 +106,12 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
 
 /**
  * Gets or creates the F3 Nation org (required for admin operations)
- * This uses the same query pattern as the routers do to find the nation org.
+ * Matches any nation org, whatever its name, and takes the lowest id so the
+ * seeded nation wins over any that a test created.
+ *
+ * Tests must not leave a second nation org behind: API code looks the nation up
+ * by org type and expects one, and API test files share a database, so an extra
+ * nation can change the results of other test files.
  *
  * Constraint for auth fixtures: in the seeded test DB this returns the existing
  * nation org `{ id: 1, name: "Test Nation" }`. isNationAdminFromSession
@@ -118,11 +123,11 @@ export const createMixedOrgTree = async (createdOrgIds: number[]) => {
  * that name check.
  */
 export const getOrCreateF3NationOrg = async (): Promise<FixtureOrg> => {
-  // First check for any nation org (matching how routers find the nation)
   const [nationOrg] = await db
     .select({ id: schema.orgs.id, name: schema.orgs.name })
     .from(schema.orgs)
     .where(eq(schema.orgs.orgType, "nation"))
+    .orderBy(asc(schema.orgs.id))
     .limit(1);
 
   if (nationOrg) {

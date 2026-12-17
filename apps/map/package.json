@@ -1,6 +1,6 @@
 {
   "name": "f3-map",
-  "version": "7.12.1",
+  "version": "7.13.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -83,6 +83,7 @@
     "postcss-load-config": "catalog:",
     "postgres": "catalog:",
     "prettier": "catalog:",
+    "rrule": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

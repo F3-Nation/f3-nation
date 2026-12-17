@@ -153,7 +153,7 @@ def test_q_lineups_serve_next_region_then_report_failure(monkeypatch):
     db = q_lineups.DbManager
     monkeypatch.setattr(db, "find_records", lambda *args, **kwargs: spaces)
     monkeypatch.setattr(db, "get", lambda cls, org_id: SimpleNamespace(id=org_id, name="Region", meta={}))
-    monkeypatch.setattr(db, "update_record", MagicMock())
+    monkeypatch.setattr(q_lineups, "_record_lineup_ts", MagicMock())
     monkeypatch.setattr(q_lineups.PreblastList, "pull_data", lambda self, *args, **kwargs: None)
     installed_client = MagicMock()
     monkeypatch.setattr(q_lineups, "slack_client_for_team", _client_for(installed_client))

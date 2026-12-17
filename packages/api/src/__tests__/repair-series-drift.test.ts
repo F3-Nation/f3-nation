@@ -50,6 +50,8 @@ describe("series drift repair against Postgres", () => {
   let home: number;
   let away: number;
   let eventType: number | undefined;
+  // A type an admin gave one exception date in place of the series'.
+  let ownType: number | undefined;
   const series = {} as Record<
     "s" | "e" | "f" | "g" | "h" | "m" | "r" | "d" | "p" | "x",
     number
@@ -223,6 +225,12 @@ describe("series drift repair against Postgres", () => {
       .returning({ id: schema.eventTypes.id });
     if (!type) throw new Error("Missing event type");
     eventType = type.id;
+    const [own] = await db
+      .insert(schema.eventTypes)
+      .values({ name: `Repair own ${tag}`, eventCategory: "first_f" })
+      .returning({ id: schema.eventTypes.id });
+    if (!own) throw new Error("Missing event type");
+    ownType = own.id;
 
     // A weekly series named by an approved event request, which also records
     // its AO, with a date every week from today through four weeks out.
@@ -240,14 +248,18 @@ describe("series drift repair against Postgres", () => {
       name: "Q title",
       description: "custom",
     });
-    ids.b = await insertDate(series.s, {
-      startDate: day(14),
-      seriesException: "different-time",
-      startTime: "0600",
-      endTime: "0645",
-      orgId: ao2,
-      description: "own",
-    });
+    ids.b = await insertDate(
+      series.s,
+      {
+        startDate: day(14),
+        seriesException: "different-time",
+        startTime: "0600",
+        endTime: "0645",
+        orgId: ao2,
+        description: "own",
+      },
+      [own.id],
+    );
     ids.c = await insertDate(series.s, {
       startDate: day(-7),
       startTime: "0530",
@@ -352,10 +364,9 @@ describe("series drift repair against Postgres", () => {
         .delete(schema.events)
         .where(inArray(schema.events.id, seriesIds));
     }
-    if (eventType !== undefined) {
-      await db
-        .delete(schema.eventTypes)
-        .where(eq(schema.eventTypes.id, eventType));
+    for (const id of [eventType, ownType]) {
+      if (id === undefined) continue;
+      await db.delete(schema.eventTypes).where(eq(schema.eventTypes.id, id));
     }
     if (locationIds.length > 0) {
       await db
@@ -379,8 +390,8 @@ describe("series drift repair against Postgres", () => {
       description: true,
       eventTypes: true,
     });
-    // An exception date keeps its own time and description, but follows the
-    // series' AO and event types.
+    // An exception date keeps its own time, description and event types, but
+    // follows the series' AO.
     expect(plan.drifted.find(({ id }) => id === ids.b)).toEqual({
       id: ids.b,
       seriesId: series.s,
@@ -389,7 +400,7 @@ describe("series drift repair against Postgres", () => {
       org: true,
       name: false,
       description: false,
-      eventTypes: true,
+      eventTypes: false,
     });
     expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.b, ids.g]));
     expect(
@@ -470,7 +481,7 @@ describe("series drift repair against Postgres", () => {
         description: true,
         eventTypes: true,
       },
-      { ...fields, id: ids.b, seriesId: series.s, org: true, eventTypes: true },
+      { ...fields, id: ids.b, seriesId: series.s, org: true },
       { ...fields, id: ids.g, seriesId: series.g, time: true },
     ];
     const schedule = {
@@ -593,7 +604,8 @@ describe("series drift repair against Postgres", () => {
       orgId: ao1,
       description: "own",
     });
-    expect(await typesOf(ids.b)).toEqual([eventType]);
+    // The exception date keeps the type an admin gave it.
+    expect(await typesOf(ids.b)).toEqual([ownType]);
     expect(await read(ids.g)).toMatchObject({ startTime: "0515" });
 
     // Missing dates get the series' values and event types.

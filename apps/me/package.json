@@ -1,7 +1,7 @@
 {
   "name": "f3-me",
   "type": "module",
-  "version": "2.5.1",
+  "version": "2.6.1",
   "private": true,
   "scripts": {
     "dev": "next dev --port ${F3_ME_PORT:-3003}",
@@ -12,9 +12,7 @@
     "format": "prettier --write . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",
     "test": "vitest --run --coverage",
     "test:watch": "vitest -w",
-    "typecheck": "tsc --noEmit",
-    "deploy:variables-secrets:staging": "/usr/bin/env bash scripts/cloud-run-env.sh --env staging",
-    "deploy:variables-secrets:prod": "/usr/bin/env bash scripts/cloud-run-env.sh --env prod"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@acme/api": "workspace:*",

@@ -172,6 +172,24 @@ describe("captureException", () => {
     expect("skipped" in properties).toBe(false);
   });
 
+  it("falls back to String() for attribute values JSON can't encode", async () => {
+    const { registerObservability, captureException } = await freshModule();
+    registerObservability(config);
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await captureException(new Error("boom"), {
+      circular,
+      symbol: Symbol("marker"),
+    });
+    const [, , properties] = captureExceptionImmediateMock.mock.calls[0] as [
+      Error,
+      undefined,
+      Record<string, unknown>,
+    ];
+    expect(properties.circular).toBe("[object Object]");
+    expect(properties.symbol).toBe("Symbol(marker)");
+  });
+
   it("logs (but never throws) when the pipeline itself fails", async () => {
     // Covers captureException's own catch — distinct from the exporter's
     // catch (tested above via a transport failure): here emit() explodes

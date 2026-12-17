@@ -22,7 +22,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from sqlalchemy import and_, case, func, literal, select, union_all
 
-from utilities.constants import LEADER_ATTENDANCE_TYPES
+from utilities.constants import AO_SKIP_MONTHLY_SUMMARY_META_KEY, LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_get
 from utilities.slack_tokens.client import slack_client_for_team
@@ -237,6 +237,8 @@ def run_reporting_single_org(body: dict, client: WebClient, logger: any, context
         # AO reports
         ao_orgs = DbManager.find_records(Org, filters=[Org.parent_id == region_record.org_id, Org.is_active])
         for ao in ao_orgs:
+            if safe_get(ao.meta, AO_SKIP_MONTHLY_SUMMARY_META_KEY):
+                continue
             upload_files = []
             channel = safe_get(ao.meta, "slack_channel_id") or region_record.backblast_destination_channel
             if ao.id in org_leaderboard_dict and region_record.reporting_ao_leaderboard_enabled:
@@ -292,6 +294,8 @@ def cycle_all_orgs(run_org_id: int = None):
                         # AO reports
                         ao_orgs = DbManager.find_records(Org, filters=[Org.parent_id == org.id, Org.is_active])
                         for ao in ao_orgs:
+                            if safe_get(ao.meta, AO_SKIP_MONTHLY_SUMMARY_META_KEY):
+                                continue
                             upload_files = []
                             channel = ao.meta.get("slack_channel_id") or settings.backblast_destination_channel
                             # if ao.id in org_leaderboard_dict and settings.reporting_ao_leaderboard_enabled:

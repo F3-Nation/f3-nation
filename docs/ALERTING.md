@@ -13,11 +13,19 @@ browser errors are not.
 2. Open the issue from the alert's **View Issue** button and decide:
    - **Real and new:** open a GitHub issue (or fix it) and link it in the thread.
    - **Already known:** link the existing issue in the thread.
-   - **Noise:** say why in the thread, then change PostHog so it stops (for
-     example, a suppression rule for an error we can't fix) or raise the
-     threshold, as described below.
+   - **Noise:** say why in the thread. Accepting it means an entry in
+     [`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md), approved in a PR, before any
+     suppression rule or suppressed status is applied. Raising a spike
+     threshold is described below.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
+4. Cloud Monitoring alerts (titles start with "Production …") have no PostHog
+   issue. Open the incident link in the alert, then search Cloud Logging in
+   the project it names for the event or platform line it reports. A platform
+   or pipeline incident stays open until 30 minutes after the series stops
+   reporting. A repeated-error incident closes when its 10-minute count falls
+   back to the threshold or below, which can be up to 10 minutes after the
+   last matching line.
 
 Alert text comes from the exception, and anyone who can send a browser error
 can write it, so don't follow links in it. Use the **View Issue** button.
@@ -70,7 +78,10 @@ project. Reopened and new-issue alerts filter on `environment = prod`.
 filterable on exception properties such as `environment` (at most it carries
 one sample exception's), and a filter there could drop real spikes. In practice non-production environments almost never cross the
 threshold, because previews and staging see little traffic. If that changes,
-add a PostHog suppression rule that drops `environment = branch` exceptions.
+don't add a suppression rule for `environment = branch`: those rules match
+only exception type and message, so they can't select an environment. Noise
+that is accepted anyway is recorded in
+[`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md).
 
 ### Why not every new issue
 
@@ -90,10 +101,34 @@ it hit the limit.
 
 ## Changing the settings
 
-You need a PostHog **personal API key** with access to F3 Monorepo (Settings →
-Personal API keys; scopes: error tracking, hog functions, integrations,
-project and query, with write access to error tracking and hog functions).
-Export it as `POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
+Merging a change to
+[`scripts/posthog/alerts.config.json`](../scripts/posthog/alerts.config.json) or
+[`scripts/posthog/alerts.mjs`](../scripts/posthog/alerts.mjs) into `main` applies
+the config.
+[`.github/workflows/posthog-alerts.yml`](../.github/workflows/posthog-alerts.yml)
+runs `plan`, then `apply`, on that push. A run skips `plan` and `apply` only
+when `main` has a newer `alerts.config.json` or `alerts.mjs` than that
+commit, and the log carries a warning saying which file changed. This also
+happens when two alert changes merge close together: the earlier change's
+run is skipped and the later one applies. The same check runs
+again immediately before `apply` writes, so a newer alert file that lands
+during `plan` is not overwritten. If `main` moved for another reason, the run
+still applies, so an unrelated merge cannot leave the config unapplied. A change to the workflow file itself does not match the path
+filter; after one of those merges, run the workflow once with `workflow_dispatch`
+on `main`. Once a day the same workflow runs
+`plan --check` on its own concurrency group. When PostHog no longer matches
+the file, the run fails and opens or updates a GitHub issue
+(`PostHog alerts: live settings differ from scripts/posthog/`). A later clean
+run closes that issue.
+
+Running `apply` by hand is for emergencies only. It writes the config to
+production PostHog, so follow it with a PR the same day. Before a PR, run
+`backtest`, `plan`, and `plan --check`. `plan` shows what would change and
+writes nothing. You need a PostHog **personal API key** with
+access to F3 Monorepo (Settings → Personal API keys; scopes: error tracking,
+hog functions, integrations, project and query, with write access to error
+tracking and hog functions). Export it as `POSTHOG_CLI_API_KEY`, the variable
+`posthog-cli` also uses.
 
 ```bash
 # How often a setting would have alerted over the last 30 days. Flags try
@@ -101,14 +136,20 @@ Export it as `POSTHOG_CLI_API_KEY`, the variable `posthog-cli` also uses.
 node scripts/posthog/alerts.mjs backtest --threshold 15 --multiplier 5 --snooze 60
 node scripts/posthog/alerts.mjs backtest --days 14
 
-# Edit scripts/posthog/alerts.config.json, then:
-node scripts/posthog/alerts.mjs plan    # shows what would change; changes nothing
-node scripts/posthog/alerts.mjs apply   # writes it to PostHog
-node scripts/posthog/alerts.mjs test    # posts a sample spiking alert to the channel
+# Edit scripts/posthog/alerts.config.json, then check before the PR.
+# `plan` and `plan --check` write nothing. That is the pre-PR check.
+node scripts/posthog/alerts.mjs plan          # shows what would change; changes nothing
+node scripts/posthog/alerts.mjs plan --check  # exits 2 when PostHog differs
+
+# Emergency only. This writes the config to production PostHog.
+# Follow it with a PR the same day. Merging to main is how a change
+# normally goes live.
+node scripts/posthog/alerts.mjs apply
+node scripts/posthog/alerts.mjs test          # posts a sample spiking alert to the channel
 ```
 
 Commit the config change in a PR with the backtest output, so the reason for
-the new value is recorded.
+the new value is recorded. The workflow never runs `test` or `backtest`.
 
 The backtest imitates PostHog's spike detector from exception history. It
 groups events by when they happened, while PostHog groups them by when they
@@ -123,3 +164,141 @@ member and a Slack workspace admin. `#prod-alerts` is public, so the app needs
 no invite. A private channel would need `/invite @PostHog`. Until Slack is
 connected, `apply --settings-only` applies the spike and ingestion settings
 without the alerts.
+
+## Google Cloud Monitoring
+
+Cloud Monitoring is the backstop for production failures that never reach
+PostHog. Cloud Run writes some of them itself (the process ran out of memory,
+or a request was dropped because no instance was free). The same alerts also
+fire when one application event is logged many times in a few minutes, which
+is the signal that something is looping. Both post to **`#prod-alerts`**, the
+same channel as the PostHog alerts.
+
+The policies live in **`f3data`**. That project is the metrics scope: it
+already monitors itself, and it is granted read access to the metrics of every
+other production app project. One scope means one Slack authorization and one
+set of policies. The projects are:
+
+| Project               | What runs there                |
+| --------------------- | ------------------------------ |
+| `f3-slackbot`         | Slackbot service and jobs      |
+| `f3-api-app`          | API                            |
+| `f3-map-app`          | Map                            |
+| `f3-admin-portal`     | Admin                          |
+| `f3-authentication`   | Auth                           |
+| `f3-me-app`           | Me                             |
+| `f3-region-pages-app` | Region pages                   |
+| `f3data`              | Analytics jobs, and this scope |
+
+Staging, preview, and sandbox projects are not members. The setup script
+refuses a project id that contains `staging`, `preview`, `nonprod`, or
+`sandbox`, and it refuses `f3-nation-dev`. Adding the seven production
+projects to the `f3data` metrics scope lets every Monitoring Viewer on
+`f3data` read those projects' metrics, including log-metric event labels.
+Check who holds monitoring roles on `f3data` before running the script.
+
+### Metrics
+
+Each production project has three counters. They count log lines; they are
+not log-match alerts. A log-match alert only sees logs that originate in its
+own project, and a Slack notification channel belongs to one project, so a
+log-match alert in `f3data` would miss every other app.
+
+| Metric                            | Counts                                                                            |
+| --------------------------------- | --------------------------------------------------------------------------------- |
+| `app_error_count`                 | `severity>=ERROR` on a Cloud Run service or job                                   |
+| `cloudrun_platform_failure_count` | Cloud Run's own out-of-memory, no-instance, non-zero exit, and failed-start lines |
+| `error_pipeline_failure_count`    | `observability.capture_exception_failed` and `posthog.capture_exception_failed`   |
+
+`app_error_count` keeps two labels, because the Logging API reads one field
+per label. `event` is `jsonPayload.event` when that value is an event id
+(`api.rpc.handler_error`). `message_event` is the leading event id on
+`jsonPayload.message`, which is where the Slackbot logger puts it. A line
+that matches neither stays unlabeled. The alert ignores unlabeled series, so
+request logs (HTTP 5xx with no event id) and a pile of unrelated errors cannot
+add up into one page. Most Slackbot error lines are free text with no leading
+event id, so this alert only sees the Slackbot paths that log one (for example
+`slack.api.handler_failed`). An alert on the total would fire constantly.
+
+All three counters skip a Cloud Run job whose name ends in `-nonprod`.
+`f3data` also runs `analytics-etl-nonprod`, and a nonprod failure must not
+page `#prod-alerts`.
+
+The definitions are `scripts/monitoring/metrics/*.json`.
+
+### Policies
+
+All three policies are in `f3data`. The numbers below are the ones in
+`scripts/monitoring/policies/`. Change them there, then re-run the script.
+
+| Policy                                | Fires when                                                                                                           | Window     |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Production repeated app errors        | The same event on one service or job reaches 30 lines in `f3-slackbot`, or 5 lines in any other project in the scope | 10 minutes |
+| Production Cloud Run platform failure | One matching platform line                                                                                           | 30 minutes |
+| Production error pipeline down        | One `console.error` from `@acme/observability` when a PostHog export fails                                           | 30 minutes |
+
+Monitoring accepts only greater-than and less-than comparisons. The files use
+`COMPARISON_GT` with 29, 4, and 0. For these integer counters that is 30 lines,
+5 lines, and one line.
+
+A service and a job are separate conditions inside the same policy, because a
+Monitoring condition aggregates one resource type. That is still one policy
+per kind of failure, not one policy per app. The higher threshold is the
+project `f3-slackbot` exactly, not every project whose id starts with that
+prefix.
+
+The platform and pipeline policies sum matches over 30 minutes
+(`alignmentPeriod` 1800s, `ALIGN_SUM`). They notify only when an incident
+opens (`notificationPrompts` is `OPENED`) and do not send a close message.
+Missing data does not close the incident (`evaluationMissingData` is
+`EVALUATION_MISSING_DATA_NO_OP`). `autoClose` of 1800s closes it 30 minutes
+after the series stops reporting. The 30-minute sum can keep that series
+non-empty for up to another 30 minutes after the last matching line, so an
+incident can stay open longer than 30 minutes. The repeated-error policy
+stays on `EVALUATION_MISSING_DATA_INACTIVE`: its 10-minute window is the
+rule, and treating missing data as a no-op would hold those incidents for
+the extra 30-minute `autoClose`. Every condition has a `duration` of 60s,
+because Cloud Monitoring applies `evaluationMissingData` only when the
+duration is at least 60 seconds. An incident therefore opens about a minute
+after the count first crosses its threshold. This is not a notification cooldown: after
+the incident closes, a new match opens a new incident and pages again. A
+log-match alert's "time between notifications" cannot be used here, because
+those alerts cannot see the other projects.
+
+### Run the script
+
+A GCP owner runs this from a machine that is already logged in to gcloud.
+It creates or updates the metrics, the metrics-scope membership, and the
+policies. Running it again updates the same objects.
+
+```bash
+scripts/monitoring/setup-prod-alerts.sh --dry-run
+scripts/monitoring/setup-prod-alerts.sh
+```
+
+`--dry-run` prints each create or update and does not change Google Cloud. It
+still looks up the Slack channel, so the channel has to exist.
+
+The script does not create the Slack channel, print an access token, or send
+a test message.
+
+### Slack, once
+
+The Slack channel type cannot be created from a script. A Slack workspace
+admin does this once:
+
+1. Open Cloud Monitoring for project `f3data`.
+2. Go to Alerting → Edit notification channels → Slack.
+3. Approve the Google Cloud Monitoring Slack app and choose `#prod-alerts`.
+4. Run `scripts/monitoring/setup-prod-alerts.sh`.
+
+Do not point a webhook notification channel at a Slack incoming webhook.
+Slack rejects the payload Cloud Monitoring sends.
+
+After the script succeeds, send a test notification from that channel's page
+in the console and confirm it arrives in `#prod-alerts`.
+
+Cloud Monitoring charges for alert conditions. The current rates are on
+Google's [Observability pricing](https://cloud.google.com/stackdriver/pricing)
+page. Keeping the failure kinds to these three policies is what holds that
+cost down.

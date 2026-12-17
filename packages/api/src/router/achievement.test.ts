@@ -1018,6 +1018,182 @@ describe("Achievement Router", () => {
       });
     });
 
+    describe("a stored clause naming an AO that is no longer usable", () => {
+      const setUp = async () => {
+        const otherRegion = await createOrg("region");
+        const region = await createOrg("region");
+        const ao = await createOrg("ao", { parentId: region.id });
+        const eventType = await createEventType(region.id);
+        const otherType = await createEventType(region.id);
+        const row = await insertAchievement({
+          specificOrgId: region.id,
+          ...autoFields,
+          autoFilters: {
+            include: [
+              {
+                ao_org_id: ao.id,
+                event_type_id: [eventType.id],
+                first_f_ind: true,
+              },
+            ],
+          },
+        });
+        const kept = {
+          event_type_id: [eventType.id],
+          first_f_ind: 1 as const,
+          ao_org_id: ao.id,
+        };
+        await editorOf(region);
+        return { otherRegion, ao, eventType, otherType, row, kept };
+      };
+
+      const deactivate = (aoId: number) =>
+        db
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, aoId));
+
+      const deactivateType = (typeId: number) =>
+        db
+          .update(schema.eventTypes)
+          .set({ isActive: false })
+          .where(eq(schema.eventTypes.id, typeId));
+
+      const save = (rowId: number, autoFilters: object) =>
+        createTestClient().achievement.crupdate({ id: rowId, autoFilters });
+
+      const storedFilters = async (rowId: number) =>
+        (await readAchievement(rowId))?.autoFilters;
+
+      it("accepts the unchanged clause after the AO is deactivated", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        await createTestClient().achievement.crupdate({
+          id: row.id,
+          name: "Kept AO",
+          autoFilters: { include: [kept] },
+        });
+        expect(await readAchievement(row.id)).toMatchObject({
+          name: "Kept AO",
+          autoFilters: { include: [kept] },
+        });
+      });
+
+      it("rejects a new clause reusing the deactivated AO", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        const before = await storedFilters(row.id);
+        await expect(
+          save(row.id, { include: [kept, { ao_org_id: ao.id }] }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await storedFilters(row.id)).toEqual(before);
+      });
+
+      it("accepts the unchanged clause after its event type is deactivated", async () => {
+        const { eventType, row, kept } = await setUp();
+        await deactivateType(eventType.id);
+
+        await save(row.id, { include: [kept] });
+        expect(await storedFilters(row.id)).toEqual({ include: [kept] });
+      });
+
+      it("rejects a new clause naming the deactivated event type", async () => {
+        const { eventType, row, kept } = await setUp();
+        await deactivateType(eventType.id);
+
+        const before = await storedFilters(row.id);
+        await expect(
+          save(row.id, {
+            include: [kept],
+            exclude: [{ event_type_id: [eventType.id] }],
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await storedFilters(row.id)).toEqual(before);
+      });
+
+      it("rejects the unchanged clause moved to the other list", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        const before = await storedFilters(row.id);
+        await expect(save(row.id, { exclude: [kept] })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+        expect(await storedFilters(row.id)).toEqual(before);
+      });
+
+      it("rejects the clause with a changed condition", async () => {
+        const { ao, otherType, row, kept } = await setUp();
+        await deactivate(ao.id);
+
+        const before = await storedFilters(row.id);
+        await expect(
+          save(row.id, {
+            include: [{ ...kept, event_type_id: [otherType.id] }],
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await storedFilters(row.id)).toEqual(before);
+      });
+
+      it("rejects the unchanged clause after the AO leaves the region", async () => {
+        const { otherRegion, ao, row, kept } = await setUp();
+        await db
+          .update(schema.orgs)
+          .set({ parentId: otherRegion.id })
+          .where(eq(schema.orgs.id, ao.id));
+
+        const before = await storedFilters(row.id);
+        await expect(save(row.id, { include: [kept] })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+        expect(await storedFilters(row.id)).toEqual(before);
+      });
+
+      it("rejects the unchanged clause once another save removes it first", async () => {
+        const { ao, row, kept } = await setUp();
+        await deactivate(ao.id);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let locked!: () => void;
+        const removed = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+
+        let blockerPid = 0;
+        const removing = db.transaction(async (tx) => {
+          await tx
+            .update(schema.achievements)
+            .set({ autoFilters: {} })
+            .where(eq(schema.achievements.id, row.id));
+          blockerPid = await backendPid(tx);
+          locked();
+          await gate;
+        });
+        try {
+          // `removing` settles first only if its setup failed, so that failure
+          // surfaces here instead of as a test timeout.
+          await Promise.race([removed, removing]);
+          const outcome = save(row.id, { include: [kept] }).then(
+            () => "saved",
+            (error: unknown) => error,
+          );
+          await waitForLockWait(blockerPid);
+          release();
+          await removing;
+
+          expect(await outcome).toMatchObject({ code: "CONFLICT" });
+          expect(await storedFilters(row.id)).toEqual({});
+        } finally {
+          release();
+          await removing.catch(() => undefined);
+        }
+      });
+    });
+
     it("lets a nation admin change and delete a nation-wide achievement", async () => {
       const row = await insertAchievement({ specificOrgId: null });
       await mockAuthWithSession(await createAdminSession());

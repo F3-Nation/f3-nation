@@ -4,11 +4,13 @@ import { z } from "zod";
 
 import { and, desc, eq, gt, inArray, isNull, or, schema, sql } from "@acme/db";
 
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { UserRole } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
+import { STRAVA_CREDENTIALS_ROLE } from "../lib/strava-credentials";
 import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { logError, logInfo, logWarn } from "../logger";
@@ -44,17 +46,23 @@ const actForUsersSchema = z.object({
   ),
 });
 
+const stravaGrantSchema = z.object({
+  id: idSchema.describe("The unique identifier of the API key"),
+  orgId: idSchema.describe(
+    "F3 Nation organization ID; no other organization is accepted",
+  ),
+});
+
 const actForUsersOutputSchema = z.object({
   apiKeyId: z.number().describe("API key ID"),
   orgId: z.number().describe("Organization the grant is on"),
 });
 
-/** Only a nation admin may let a key act for users, or stop it. */
+/** Only a nation admin may change a key's act-for-users or Strava credentials grant. */
 const assertNationAdmin = (ctx: Context) => {
   if (!isNationAdminFromSession(ctx.session)) {
     throw new ORPCError("UNAUTHORIZED", {
-      message:
-        "Only an F3 Nation admin can change whether a key acts for users",
+      message: "Only an F3 Nation admin can change this API key grant",
     });
   }
 };
@@ -688,6 +696,143 @@ export const apiKeyRouter = {
         .returning({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId });
 
       logInfo("api.api_key.act_for_users_revoked", {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+        removed: removed.length > 0,
+      });
+      return {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+        removed: removed.length > 0,
+      };
+    }),
+  grantStravaCredentials: userSessionAdminProcedure
+    .input(stravaGrantSchema)
+    .route({
+      method: "POST",
+      path: "/{id}/strava-credentials",
+      tags: ["api-key"],
+      summary: "Let an API key store Strava connections",
+      description:
+        "Grant an API key the Strava credentials role on F3 Nation. The key may then store and refresh Strava connections for F3 users. It cannot be granted on any other org, or to a person. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(actForUsersOutputSchema)
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+      if (input.orgId !== F3_NATION_ORG_ID) {
+        throw new ORPCError("BAD_REQUEST", {
+          message:
+            "The Strava credentials role can only be granted on F3 Nation",
+        });
+      }
+      await assertKeyAndOrgExist(ctx, input);
+      const [org] = await ctx.db
+        .select({ orgType: schema.orgs.orgType })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, input.orgId))
+        .limit(1);
+      if (org?.orgType !== "nation") {
+        throw new ORPCError("BAD_REQUEST", {
+          message:
+            "The Strava credentials role can only be granted on F3 Nation",
+        });
+      }
+
+      await ctx.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`roles:${STRAVA_CREDENTIALS_ROLE}`}))`,
+        );
+        const [existingRole] = await tx
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, STRAVA_CREDENTIALS_ROLE))
+          .limit(1);
+        const inserted = existingRole
+          ? undefined
+          : (
+              await tx
+                .insert(schema.roles)
+                .values({
+                  name: STRAVA_CREDENTIALS_ROLE,
+                  description:
+                    "Lets an API key store and refresh Strava connections",
+                })
+                .returning({ id: schema.roles.id })
+            )[0];
+        const roleId = existingRole?.id ?? inserted?.id;
+        if (roleId === undefined) {
+          throw new ORPCError("INTERNAL_SERVER_ERROR", {
+            message: "Could not create the Strava credentials role",
+          });
+        }
+        const [existingGrant] = await tx
+          .select({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId })
+          .from(schema.rolesXApiKeysXOrg)
+          .where(
+            and(
+              eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
+              eq(schema.rolesXApiKeysXOrg.roleId, roleId),
+              eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
+            ),
+          )
+          .limit(1);
+        if (!existingGrant) {
+          await tx.insert(schema.rolesXApiKeysXOrg).values({
+            apiKeyId: input.id,
+            roleId,
+            orgId: input.orgId,
+          });
+        }
+      });
+
+      logInfo("api.api_key.strava_credentials_granted", {
+        apiKeyId: input.id,
+        orgId: input.orgId,
+      });
+      return { apiKeyId: input.id, orgId: input.orgId };
+    }),
+  revokeStravaCredentials: userSessionAdminProcedure
+    .input(stravaGrantSchema)
+    .route({
+      method: "DELETE",
+      path: "/{id}/strava-credentials/{orgId}",
+      tags: ["api-key"],
+      summary: "Stop an API key storing Strava connections",
+      description:
+        "Remove an API key's Strava credentials role on F3 Nation. The key's next Strava call is refused. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(
+      actForUsersOutputSchema.extend({
+        removed: z
+          .boolean()
+          .describe("False when the key held no such grant on the org"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+      if (input.orgId !== F3_NATION_ORG_ID) {
+        throw new ORPCError("BAD_REQUEST", {
+          message:
+            "The Strava credentials role can only be granted on F3 Nation",
+        });
+      }
+
+      const roleIds = ctx.db
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, STRAVA_CREDENTIALS_ROLE));
+      const removed = await ctx.db
+        .delete(schema.rolesXApiKeysXOrg)
+        .where(
+          and(
+            eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
+            eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
+            inArray(schema.rolesXApiKeysXOrg.roleId, roleIds),
+          ),
+        )
+        .returning({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId });
+
+      logInfo("api.api_key.strava_credentials_revoked", {
         apiKeyId: input.id,
         orgId: input.orgId,
         removed: removed.length > 0,

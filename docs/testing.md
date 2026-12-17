@@ -141,10 +141,16 @@ enforces these rules. It fails a workspace's `vitest.config.*` when the config
 has no `thresholds` block, when the block lacks a number for any of
 `statements`, `branches`, `functions` or `lines`, when it lacks
 `autoUpdate: true`, or when the workspace's `test` script doesn't pass
-`--coverage`. It runs both as a `pre-commit` job (scoped to staged
-`vitest.config.*` and `package.json` files) and inside `pnpm lint`, which is
-what the `lint` CI check executes. The pre-commit job is fast local feedback; the `lint` job is the
-backstop that `--no-verify` cannot skip.
+`--coverage`. For missing numbers its message gives the fix: restore any number
+removed from an existing config (`git log -p --` that file); for a new
+workspace, or a metric that never had a number, set it to `0`, make sure the
+block has `autoUpdate: true`, run that workspace's `pnpm test` once, and commit
+the raised numbers. Its regression tests are
+[`scripts/check-vitest-thresholds.test.sh`](../scripts/check-vitest-thresholds.test.sh).
+The checker runs as a `pre-commit` job, scoped to staged `vitest.config.*` and
+`package.json` files. `pnpm lint` runs the checker and those regression tests,
+and that is what the `lint` CI check executes. The pre-commit job is fast local
+feedback; the `lint` job is the backstop that `--no-verify` cannot skip.
 
 ## Characterization suite (apps/api)
 
