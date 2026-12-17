@@ -208,6 +208,9 @@ catalogs:
     '@commitlint/types':
       specifier: ^21.3.0
       version: 21.3.0
+    '@electric-sql/pglite':
+      specifier: ^0.5.11
+      version: 0.5.17
     '@google-cloud/storage':
       specifier: ^9.0.0
       version: 9.0.0
@@ -998,7 +1001,7 @@ importers:
         version: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4)(next@16.5.3)(pg@8.23.1)(react-dom@19.3.1)(react@19.3.1)(solid-js@1.9.20)(vitest@5.1.2)
       drizzle-orm:
         specifier: 'catalog:'
-        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       jose:
         specifier: 'catalog:'
         version: 6.3.1
@@ -1702,7 +1705,7 @@ importers:
         version: 1.11.23
       drizzle-orm:
         specifier: 'catalog:'
-        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       jose:
         specifier: 'catalog:'
         version: 6.3.1
@@ -1781,7 +1784,7 @@ importers:
         version: 1.11.23
       drizzle-orm:
         specifier: 'catalog:'
-        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       lodash:
         specifier: 'catalog:'
         version: 4.18.1
@@ -1842,7 +1845,7 @@ importers:
         version: 11.1.0
       drizzle-orm:
         specifier: 'catalog:'
-        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       esbuild-register:
         specifier: 'catalog:'
         version: 3.6.0(esbuild@0.28.2)(supports-color@7.2.0)
@@ -1871,6 +1874,9 @@ importers:
       '@acme/vitest-config':
         specifier: workspace:*
         version: link:../../tooling/vitest
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.5.17
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -2090,7 +2096,7 @@ importers:
         version: 5.1.2(vitest@5.1.2)
       drizzle-orm:
         specifier: 'catalog:'
-        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)(supports-color@7.2.0)
@@ -3066,6 +3072,9 @@ packages:
 
   '@dual-bundle/import-meta-resolve@4.2.1':
     resolution: {integrity: sha512-id+7YRUgoUX6CgV0DtuhirQWodeeA7Lf4i2x71JS/vtA5pRb/hIGWlw+G6MeXvsM+MXrz0VAydTGElX1rAfgPg==}
+
+  '@electric-sql/pglite@0.5.17':
+    resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
 
   '@emnapi/core@2.0.0-beta.3':
     resolution: {integrity: sha512-KA+gOBtbifRATmUa/Gpf5C2B2EJ0r4brHUT3XSgACeHREcuiObXH56xd+B3fFsEFbUT04VBEe6MuZiCtMp0tQg==}
@@ -9502,7 +9511,7 @@ snapshots:
       '@better-auth/core': 1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6)(jose@6.3.1)(kysely@0.29.5)(nanostores@1.5.2)
       '@better-auth/utils': 0.5.2
     optionalDependencies:
-      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+      drizzle-orm: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
 
   '@better-auth/kysely-adapter@1.7.30(@better-auth/core@1.7.30)(@better-auth/utils@0.5.2)(kysely@0.29.5)':
     dependencies:
@@ -9756,6 +9765,8 @@ snapshots:
   '@drizzle-team/brocli@0.10.2': {}
 
   '@dual-bundle/import-meta-resolve@4.2.1': {}
+
+  '@electric-sql/pglite@0.5.17': {}
 
   '@emnapi/core@2.0.0-beta.3':
     dependencies:
@@ -12518,7 +12529,7 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       drizzle-kit: 0.31.11
-      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+      drizzle-orm: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       next: 16.5.3(@babel/core@7.29.16)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.0)(@types/node@26.6.6)(react-dom@19.3.1)(react@19.3.1)
       pg: 8.23.1
       react: 19.3.1
@@ -12894,8 +12905,9 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.23.15
 
-  drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11):
+  drizzle-orm@0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11):
     optionalDependencies:
+      '@electric-sql/pglite': 0.5.17
       '@opentelemetry/api': 1.10.0
       '@types/pg': 8.23.1
       kysely: 0.29.5
@@ -12904,7 +12916,7 @@ snapshots:
 
   drizzle-zod@0.8.3(drizzle-orm@0.45.4)(zod@4.6.7):
     dependencies:
-      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
+      drizzle-orm: 0.45.4(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.1)(postgres@3.4.11)
       zod: 4.6.7
 
   dunder-proto@1.0.1:
