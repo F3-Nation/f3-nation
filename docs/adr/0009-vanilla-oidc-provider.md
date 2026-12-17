@@ -1,0 +1,288 @@
+# ADR 0009: One vanilla OpenID Connect provider at auth.f3nation.com
+
+- **Date:** 2026-12-17
+- **Author(s):** @taterhead247, @marquezluis
+
+## Amendments
+
+<!--
+Leave this table empty until something changes this ADR. Add a numbered
+row, strike through (~~like this~~) each sentence below that no longer
+holds, and follow it with "(see [Amendment N](#amendments))".
+-->
+
+| #   | Date | Amended by | What changed |
+| --- | ---- | ---------- | ------------ |
+
+## Context
+
+F3 web apps sign people in through three different systems today:
+
+- **auth2**, a hand-written OAuth2/OIDC server in `apps/auth` (`lib/oauth.ts`,
+  `/api/oauth/*`, NextAuth for its own session). Admin and Me use it. It is
+  deployed from `auth@` releases to the `f3-auth` Cloud Run service at
+  `auth2.f3nation.com` and `staging.auth2.f3nation.com`.
+- **The legacy server** at `auth.f3nation.com`, a separate Firebase app. Pax
+  Vault and the-codex use it.
+- **The Map's own sign-in**, through NextAuth in `packages/auth`.
+
+`apps/auth` also holds a second server: Better Auth behind the
+`AUTH_USE_BETTER_AUTH` flag, mounted at `/api/auth2/*` and deployed only by
+hand-made `auth3@` tags to `f3-auth3` (`auth3.f3nation.com`,
+`staging.auth3.f3nation.com`). No app signs in through it. Its configuration
+is about 920 lines and far from vanilla: a shadow `better_auth_user` table
+kept in sync with `users` by a trigger, adapters that keep the old
+`/api/oauth/*` URLs, a custom `token_use` claim, its own OTP send and guess
+budgets, registration, onboarding, phone and region pages, and an admin UI for
+OAuth clients.
+
+The client side is no more standard. `packages/sso` and `packages/sso-next`
+skip discovery and hard-code `/api/oauth/*` paths, never validate the
+id_token, send no nonce, use unsigned JSON `state`, store raw tokens in
+cookies, use a numeric `sub` and fall back to `client_id` for the audience
+check. Neither package is published, so Pax Vault uses `f3-nation-auth-sdk`, a
+stale npm package an individual maintains. `apps/api` verifies tokens with a
+custom check: the `token_use` claim, a client-id allowlist
+(`AUTH_TRUSTED_CLIENT_IDS`) and no audience check.
+
+Each system has its own code, bugs and custom behavior, and every custom piece
+is something F3's volunteers have to keep secure. The earlier plan to finish
+the Better Auth migration kept most of that customization.
+
+## Decision
+
+**F3 runs one standard OpenID Connect provider at `auth.f3nation.com`, built
+on Better Auth with its defaults, and every F3 app signs in through it with
+one client library, `@f3nation/sso` (plus `@f3nation/sso-next` for Next.js).**
+Sign-in is by emailed code only.
+
+### 1. Vanilla Better Auth, defaults unless listed here
+
+The provider runs Better Auth with three plugins: `emailOTP`, `jwt` and
+`oauthProvider` from `@better-auth/oauth-provider`. Everything uses Better
+Auth's defaults except these deviations, each with its reason:
+
+- `jwt` signs with **RS256**. OIDC requires providers to support RS256, and
+  the plugin defaults to EdDSA.
+- `rateLimit.storage: "database"`. Cloud Run runs more than one instance, so
+  the default in-memory limiter doesn't hold.
+- The `user` model is mapped onto the existing `users` table (decision 2).
+- A session `create` hook refuses users whose `users.status` is not `active`,
+  answering 403.
+- The OAuth provider plugin's `signup` option runs F3 onboarding (decision 3).
+- `allowInsecureRedirectUri` accepts `http://localhost` redirect URIs in local
+  development only. The plugin otherwise requires HTTPS for web clients.
+- Better Auth's logger is routed to `@acme/logger`.
+
+There are no custom claims, adapter routes or extra endpoints. Sign-in uses an
+emailed 6-digit code only, with no magic link.
+
+### 2. `users` is Better Auth's user table
+
+`user.modelName = "users"`, with these field mappings:
+
+| Better Auth field | `users` column                           |
+| ----------------- | ---------------------------------------- |
+| `name`            | `f3_name`                                |
+| `image`           | `avatar_url`                             |
+| `emailVerified`   | `is_email_verified` (new boolean column) |
+| `createdAt`       | `created`                                |
+| `updatedAt`       | `updated`                                |
+
+`advanced.database.generateId = "serial"` applies to every Better Auth table.
+The OIDC `sub` is therefore `users.id`, and there is no shadow table, no sync
+trigger and no registration hand-off.
+
+A test run of Better Auth 1.7.30 with these settings generated the mapped
+`users` table and integer `user_id` foreign keys from its CLI, signed in an
+existing user with `sub: "41"` and returned their F3 name from userinfo,
+created `users` row 501 for a new email, and refused an inactive user with 403.
+
+### 3. Onboarding stays in the provider, through the plugin's `signup` option
+
+On every authorization request, `signup.shouldRedirect` is true for a user
+whose `users.meta` has no `onboarding_completed` timestamp. That covers new
+emails and existing users who never finished, whatever their other columns
+hold, and clearing the timestamp sends someone through onboarding again.
+
+The plugin then sends the user to `/onboarding`. The page requires F3 name and
+home region, and offers first name, last name, phone, emergency contact,
+emergency phone and emergency notes as optional. It saves them to `users` with
+`meta.onboarding_completed` set to the current time, then calls
+`oauth2.continue({ created: true })`, and the plugin finishes the original
+request. Someone who starts at the Map signs in, onboards and lands back on the
+Map page they started from. Who may see emergency details stays a choice made
+in Me. The provider asks for no phone number at sign-in and has no separate
+registration form.
+
+### 4. Standard endpoints, found through discovery
+
+Better Auth is mounted at its default `/api/auth`, and its issuer is its
+default `<origin>/api/auth`, for example `https://auth.f3nation.com/api/auth`.
+Discovery is at `<issuer>/.well-known/openid-configuration` and is served by
+Better Auth itself. Clients read every endpoint from discovery, including
+`jwks_uri` and `end_session_endpoint`. Nothing hard-codes a path, and there
+are no root `/.well-known` routes.
+
+### 5. One API audience, linked per client
+
+The provider registers one resource, `F3_API_AUDIENCE`:
+
+| Environment | `F3_API_AUDIENCE`                  |
+| ----------- | ---------------------------------- |
+| Production  | `https://api.f3nation.com`         |
+| Staging     | `https://staging.api.f3nation.com` |
+| Local       | `http://localhost:3001`            |
+
+An app may request it only if its client registration is linked to that
+resource; Better Auth refuses unlinked clients with `invalid_target`. Links are
+managed on the OAuth Clients page (decision 6).
+
+An app that calls the API sends `resource=<F3_API_AUDIENCE>` and gets a JWT
+access token with that `aud`. The API accepts a token when its issuer,
+signature, expiry and `aud` are valid, then loads the user's roles from the
+database as it does today. This replaces the API's `AUTH_TRUSTED_CLIENT_IDS`
+list and the custom `token_use` claim.
+
+### 6. Clients are managed on an OAuth Clients page served by the provider
+
+- The page is served by the provider and linked from Admin's navigation.
+  Better Auth's client endpoints require a signed-in provider session, so a
+  page on the provider uses that session directly, with no cross-site
+  cookies, CORS or API in between.
+- Only nation admins may use it, enforced by the plugin's `clientPrivileges`
+  hook with roles read from the database.
+- It creates clients (name, redirect URIs, post-logout URIs, public or
+  confidential, API access, refresh tokens), shows a secret once, rotates
+  secrets, edits redirect URIs and disables clients.
+- Every client is first-party, with `skip_consent`, `enable_end_session` and
+  PKCE required (the plugin's default).
+- Web apps request `openid profile email`. Native apps also request
+  `offline_access`.
+- Dynamic client registration stays off (the default).
+- A minimal consent page still exists, so `prompt=consent` works as OIDC
+  requires.
+
+### 7. One sign-in for every app, and sign-out reaches every app
+
+- A person enters a code once. While their provider session lasts, every other
+  app signs them in with no prompt. The session is Better Auth's default: it
+  expires 7 days after it was last used, and any use renews it to 7 days from
+  then, at most once a day. Every page load in any F3 app counts, through the
+  hourly renewal below, so someone who opens any F3 app at least once a week
+  stays signed in indefinitely.
+- Web apps don't use refresh tokens. Better Auth issues them only for
+  `offline_access`, and OIDC defines them to survive sign-out, so another app
+  holding one would stay signed in after the user signed out. Refresh tokens
+  also sign people out when two tabs or requests refresh at once.
+- Instead, each app's access token lasts 1 hour. `@f3nation/sso-next` renews it
+  silently with a `prompt=none` redirect on a page load in its last 10
+  minutes; the user sees nothing. An API call made with an expired token gets
+  a 401, and the app reloads the page, which renews it.
+- Signing out of any app ends the provider session through RP-initiated
+  logout (`end_session_endpoint` with `id_token_hint`). Every other web app is
+  then signed out at its next renewal, at most an hour later.
+- Back-channel logout is not used: it needs a server-side session store in
+  every app.
+
+### 8. `@f3nation/sso` and `@f3nation/sso-next` are rewritten in place
+
+- The current packages move to `packages/sso-old` and `packages/sso-next-old`
+  while Admin and Me still use them, and are deleted once those apps move.
+- The new `@f3nation/sso` holds everything that works without a framework:
+  the OIDC client on `openid-client` and `jose`, the access-token verifier and
+  session encryption.
+- The new `@f3nation/sso-next` adds the Next.js route handlers, cookies and
+  proxy, so non-Next apps never install `next`.
+- Both are published to npm with provenance, so Pax Vault and the-codex
+  install them instead of copying code.
+
+### 9. Final address `auth.f3nation.com`, moved once
+
+- The new provider runs on the existing `f3-auth3` Cloud Run service, and
+  `auth@` releases deploy there from now on.
+- auth2 is frozen on its last release and is never redeployed from `main`.
+- The provider is tested at `auth3.f3nation.com` and
+  `staging.auth3.f3nation.com` until it is ready. Then, in one step,
+  `auth.f3nation.com` and `staging.auth.f3nation.com` move from the legacy
+  Firebase app to `f3-auth3`, the issuer changes to them, and Pax Vault and
+  the-codex release their switch.
+- Admin, Me, the Map, Digital Weinke and the API docs move straight to
+  `auth.f3nation.com`.
+- In the OpenTofu step (decision 11) the service is renamed `f3-auth`,
+  following the `f3-<app>` naming (`f3-me`). The old auth2 `f3-auth` service is
+  deleted before then. This takes a short planned outage while the domain
+  moves.
+
+### 10. No legacy carried over
+
+No refresh tokens, sessions, client secrets or client ids move from auth2 or
+the legacy server, and every app gets a new client. People sign in again once
+in each app when it moves over. The hand-written server, NextAuth (in
+`apps/auth` and `packages/auth`), the `AUTH_USE_BETTER_AUTH` flag and their
+tables are deleted.
+
+### 11. OpenTofu last
+
+Once auth2 and the legacy server are gone, `apps/auth/infra/{staging,production}`
+adopts the service the same way `apps/me/infra` does, and the hand-run
+`cloud-run-env*.sh` scripts are deleted.
+
+The provider and app contract that follows from these decisions is in
+[`docs/specs/sso.md`](../specs/sso.md).
+
+## Alternatives considered
+
+- **Finish the earlier migration plan.** Keep the shadow `better_auth_user` table and sync
+  trigger, the `/api/oauth/*` adapter routes, the `token_use` claim and the
+  custom OTP budgets, and move apps onto auth3 one at a time with
+  `AUTH_TRUSTED_ISSUERS`. Rejected: it keeps most of the custom code this
+  change exists to remove, and every adapter has to track Better Auth's
+  internals on each upgrade.
+- **Keep auth2 and fix it.** Rejected: a hand-written OAuth server is the
+  riskiest code F3 owns, and the legacy server and the Map's NextAuth would
+  still be separate.
+- **Keep a shadow user table.** Rejected: mapping Better Auth's `user` model
+  onto `users` with serial ids works (decision 2), and makes `sub` the F3 user
+  id with no trigger to drift.
+- **Refresh tokens for web apps.** Rejected: OIDC refresh tokens outlive
+  sign-out, and concurrent refreshes sign people out. Silent
+  `prompt=none` renewal gives the same experience and honours sign-out within
+  an hour.
+- **Back-channel logout.** Rejected: every app would need a server-side
+  session store to act on it.
+- **A client allowlist in the API (`AUTH_TRUSTED_CLIENT_IDS`).** Rejected in
+  favour of a standard `aud` check on one registered resource, with the list
+  of allowed clients kept on the provider's client links.
+- **The OAuth Clients screen in Admin, calling the provider through the API.**
+  Rejected: the provider's client endpoints need a provider session, which a
+  page on the provider already has, with no cross-site cookies or CORS.
+- **EdDSA signing (the `jwt` plugin's default).** Rejected: OIDC requires
+  RS256 support, and not every client library supports EdDSA.
+- **A separate `packages/sso` v2 alongside v1.** Rejected: renaming the old
+  code to `sso-old` keeps one name for the new library and makes the old one
+  easy to delete.
+
+## Consequences
+
+- One sign-in for every F3 web app, by emailed code, and one client library
+  that Pax Vault, the-codex, Digital Weinke and future apps install from npm.
+- `sub` is `users.id` as a string, so apps and the API use the F3 user id
+  directly.
+- Every person signs in again once in each app as it moves. People who never
+  finished onboarding, including Map users who never went through auth2, see
+  `/onboarding` once on their next sign-in.
+- Every app gets a new client id and secret; nothing is copied from auth2 or
+  the legacy server. Third-party apps need a new client and must switch to
+  discovery.
+- Sign-out reaches other web apps within an hour, not instantly. Native apps
+  that hold `offline_access` refresh tokens stay signed in after a web
+  sign-out, as OIDC defines.
+- Customization now has to justify itself against this ADR: any setting beyond
+  Better Auth's defaults and the deviations in decision 1 needs an amendment.
+- auth2 stays frozen until Admin and Me move. A security fix to it in that
+  window goes out by hand from its last release tag rather than from `main`.
+- Moving `auth.f3nation.com` from the legacy Firebase app takes a short planned
+  outage, and rolling back means pointing DNS back at it until it is retired.
+- The provider's signing keys are encrypted with `BETTER_AUTH_SECRET`, so that
+  secret is set once per environment and never regenerated.

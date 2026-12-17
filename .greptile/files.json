@@ -390,6 +390,18 @@
         "apps/slackbot/features/backblast.py",
         "apps/slackbot/tests/features/test_backblast.py"
       ]
+    },
+    {
+      "path": "docs/specs/sso.md",
+      "description": "Feature spec: single sign-on through the OpenID Connect provider (issuer, discovery, claims, lifetimes, onboarding), OAuth client rules, app renewal and sign-out with @f3nation/sso-next, and API token acceptance by issuer and audience. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "apps/auth/**",
+        "packages/sso/**",
+        "packages/sso-next/**",
+        "packages/api/src/shared.ts",
+        "packages/api/src/jwt-issuers*",
+        "packages/api/src/trusted-client-ids*"
+      ]
     }
   ]
 }
