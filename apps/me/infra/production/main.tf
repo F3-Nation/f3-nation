@@ -84,9 +84,11 @@ module "app" {
     NEXT_PUBLIC_GA_MEASUREMENT_ID = "G-PCQLJV65HV"
     F3_CHANNEL                    = "prod"
   }
+  # Earlier releases mount it as GCS_CREDENTIALS, so their revisions need it
+  # to start.
+  retained_secrets = ["gcs-credentials"]
   env_secrets = {
     OAUTH_CLIENT_SECRET = "oauth-client-secret"
-    GCS_CREDENTIALS     = "gcs-credentials"
   }
 }
 
