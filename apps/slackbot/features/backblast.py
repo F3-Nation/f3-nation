@@ -1164,9 +1164,18 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     weather = capture_backblast_weather(event_instance_id, location_id, logger) if event_instance_id else None
     pax_count = safe_convert(count, int) or 0
     show_weather = region_record.backblast_weather_enabled is not False
-    weather_text = "".join(f"\n{line}" for line in weather_lines(weather, pax_count)) if show_weather else ""
+    show_gloom_index = region_record.backblast_gloom_index_enabled is True
+    weather_text = (
+        "".join(f"\n{line}" for line in weather_lines(weather, pax_count, show_gloom_index=show_gloom_index))
+        if show_weather
+        else ""
+    )
     weather_plain = (
-        "".join(f"{line}\n" for line in weather_lines(weather, pax_count, bold=False)) if show_weather else ""
+        "".join(
+            f"{line}\n" for line in weather_lines(weather, pax_count, show_gloom_index=show_gloom_index, bold=False)
+        )
+        if show_weather
+        else ""
     )
 
     post_header = f"""*Backblast! {title}*

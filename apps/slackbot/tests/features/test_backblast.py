@@ -55,6 +55,7 @@ def region_record():
         backblast_destination_channel=None,
         strava_enabled=False,
         backblast_weather_enabled=None,
+        backblast_gloom_index_enabled=None,
     )
 
 
@@ -632,6 +633,8 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
 
 
 def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submission_body, posting_context, monkeypatch):
+    region_record.backblast_gloom_index_enabled = True
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
 
@@ -644,11 +647,14 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 6},
     )
 
+    # The home region's own post carries both lines, so the cross-posts below must drop them.
+    posted = _posted_text(posting_context)
+    assert "*WEATHER*" in posted and "*GLOOM MISERY INDEX*" in posted
     assert downrange_client.chat_postMessage.call_count == 2
     for call in downrange_client.chat_postMessage.call_args_list:
         text = json.dumps(call.kwargs["blocks"])
         assert "weather" not in text.lower()
-        assert "gloom_misery_index" not in text and "GMI" not in text
+        assert "gloom_misery_index" not in text and "GLOOM" not in text
 
 
 def test_downrange_posts_are_recorded_through_the_single_key_write(
@@ -907,22 +913,33 @@ def _posted_text(posting_context):
 
 def test_first_backblast_shows_the_weather_the_api_captured(submission_body, posting_context, region_record):
     logger = MagicMock()
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
 
     posting_context.capture_weather.assert_called_once_with(42, 7, logger)
     posted = _posted_text(posting_context)
-    assert (
-        '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GMI*: 🥶 5 (feels like 4° below freezing + 1 PAX)'
-        in posted
-    )
-    assert (
-        'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGMI: 🥶 5 (feels like 4° below freezing + 1 PAX)\n'
-        in fields["backblast"]
-    )
+    assert '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GLOOM MISERY INDEX*: 🥶 5' in posted
+    assert 'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGLOOM MISERY INDEX: 🥶 5\n' in fields["backblast"]
     # The API keeps the reading and works out the GMI itself.
     assert "weather" not in fields["meta"] and "gloom_misery_index" not in fields["meta"]
+
+
+@pytest.mark.parametrize("gloom_index_enabled", [None, False], ids=["unset", "off"])
+def test_weather_without_the_gloom_index_by_default(
+    submission_body, posting_context, region_record, gloom_index_enabled
+):
+    region_record.backblast_gloom_index_enabled = gloom_index_enabled
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    posted = _posted_text(posting_context)
+    assert '*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip' in posted
+    assert "GLOOM" not in posted
+    assert 'WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip' in fields["backblast"]
+    assert "GLOOM" not in fields["backblast"]
 
 
 def test_save_and_send_later_shows_weather(submission_body, posting_context, region_record):
@@ -938,12 +955,13 @@ def test_edit_shows_the_gmi_for_the_new_count(submission_body, posting_context, 
     submission_body["view"]["state"]["values"][actions.BACKBLAST_COUNT] = {
         actions.BACKBLAST_COUNT: {"type": "number_input", "value": "6"}
     }
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
 
     assert fields["paxCount"] == 6
-    assert "*GMI*: 🥶 10 (feels like 4° below freezing + 6 PAX)" in _posted_text(posting_context)
+    assert "*GLOOM MISERY INDEX*: 🥶 10" in _posted_text(posting_context)
 
 
 @pytest.mark.parametrize("reading", [None, {"status": "unavailable"}], ids=["none", "unavailable"])
@@ -958,14 +976,15 @@ def test_no_weather_lines_without_a_captured_reading(submission_body, posting_co
 
 def test_weather_setting_off_hides_lines(submission_body, posting_context, region_record):
     region_record.backblast_weather_enabled = False
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
     posting_context.capture_weather.assert_called_once()
-    assert "WEATHER" not in fields["backblast"] and "GMI" not in fields["backblast"]
+    assert "WEATHER" not in fields["backblast"] and "GLOOM" not in fields["backblast"]
     posted = _posted_text(posting_context)
-    assert "WEATHER" not in posted and "GMI" not in posted
+    assert "WEATHER" not in posted and "GLOOM" not in posted
 
 
 def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
@@ -973,22 +992,24 @@ def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
 ):
     # A limit the header alone fits under but the weather lines would push it past.
     monkeypatch.setattr("features.backblast.SLACK_SECTION_TEXT_LIMIT", 150)
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
     posted = _posted_text(posting_context)
-    assert "WEATHER" not in posted and "GMI" not in posted
+    assert "WEATHER" not in posted and "GLOOM" not in posted
     assert "*COUNT*: 1" in posted
     assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
 def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in fields["backblast"]
+    assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
 
 
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
