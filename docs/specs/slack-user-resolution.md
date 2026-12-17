@@ -46,9 +46,13 @@ can relate Slack activity to F3 records without its own copy of the mapping.
 Tier: `protectedProcedure`, with no per-org check. A Slack identity has no
 owning org, and the mapping is not personal information: it reveals only that
 a Slack member is linked to an F3 user ID, and the caller must already know the
-workspace and member IDs, which are visible to that workspace's members. The
-reverse lookup (an F3 user's Slack identities across workspaces) is out of
-scope because it would collect a person's accounts in one answer.
+workspace and member IDs, which are visible to that workspace's members.
+
+Integrations starting with an F3 user ID can request linked accounts across
+workspaces through [`user.byId`](user-profile-access.md). That lookup requires
+an editor or admin role on an org. The workspace and member IDs are non-PII,
+so the user's home region limits access to contact details independently of
+the Slack lookup.
 
 An API key qualifies when it holds an `editor` or `admin` grant on any org.
 A key with no role grants resolves to no session on every endpoint, so it is
@@ -61,7 +65,6 @@ rejected here like a caller with no credential.
 ## 6. Out of scope / non-goals
 
 - Resolving several identities in one request.
-- Resolving an F3 user ID to Slack identities.
 - Returning Slack profile data (name, avatar, email).
 
 ## 7. Critical-path test cases

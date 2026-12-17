@@ -16,41 +16,26 @@ locals {
   # declared as a google_service_account, so it is listed, not managed.
   compute_email = "${local.project_number}-compute@developer.gserviceaccount.com"
 
-  # The APIs enabled when this stack adopted the project, which imports.tf
-  # imports. Importing an API that isn't enabled fails the plan, so an API
-  # enabled later goes in services' second set, where the apply enables it.
+  # The APIs this stack keeps from those already enabled when it adopted the
+  # project, which imports.tf imports. Importing an API that isn't enabled
+  # fails the plan, so an API enabled later goes in services' second set, where
+  # the apply enables it.
   adopted_services = toset([
-    "analyticshub.googleapis.com",
     "artifactregistry.googleapis.com",
-    "bigquery.googleapis.com",
-    "bigqueryconnection.googleapis.com",
-    "bigquerydatapolicy.googleapis.com",
-    "bigquerydatatransfer.googleapis.com",
-    "bigquerymigration.googleapis.com",
-    "bigqueryreservation.googleapis.com",
-    "bigquerystorage.googleapis.com",
-    "cloudapis.googleapis.com",
     "cloudtrace.googleapis.com",
-    "containerregistry.googleapis.com",
-    "dataform.googleapis.com",
-    "dataplex.googleapis.com",
-    "datastore.googleapis.com",
     "logging.googleapis.com",
     "monitoring.googleapis.com",
-    "pubsub.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
-    "servicemanagement.googleapis.com",
     "serviceusage.googleapis.com",
-    "sql-component.googleapis.com",
-    "storage-api.googleapis.com",
-    "storage-component.googleapis.com",
-    "storage.googleapis.com",
+    # Cloud Logging depends on this one.
     "telemetry.googleapis.com",
   ])
   services = setunion(local.adopted_services, toset([
     # Lets the plan list the project's service accounts.
     "iam.googleapis.com",
+    # Enabling iam.googleapis.com enables this one too, as a dependency.
+    "iamcredentials.googleapis.com",
   ]))
 }
 

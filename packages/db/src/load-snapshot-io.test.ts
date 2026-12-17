@@ -10,6 +10,7 @@ import {
   fetchToFile,
   mkTmp,
   rmTmp,
+  readLines,
   readText,
   runProc,
 } from "./load-snapshot-io";
@@ -54,6 +55,35 @@ describe("runProc", () => {
       process.execPath,
       ["-e", "process.stdin.pipe(process.stdout)"],
       path.join(dir, "missing.dump"),
+    );
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/ENOENT/);
+    await rmTmp(dir);
+  });
+
+  it("writes stdout to a file when one is given, keeping stderr", async () => {
+    const dir = await mkTmp();
+    const input = path.join(dir, "in.txt");
+    const out = path.join(dir, "out.txt");
+    await writeFile(input, "a\nb\n");
+    const r = await runProc(
+      process.execPath,
+      ["-e", "process.stdin.pipe(process.stdout); console.error('note')"],
+      input,
+      out,
+    );
+    expect(r).toEqual({ code: 0, stdout: "", stderr: "note\n" });
+    expect(await readFile(out, "utf8")).toBe("a\nb\n");
+    await rmTmp(dir);
+  });
+
+  it("fails when stdout can't be written to its file", async () => {
+    const dir = await mkTmp();
+    const r = await runProc(
+      process.execPath,
+      ["-e", "console.log('x')"],
+      undefined,
+      path.join(dir, "missing", "out.txt"),
     );
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/ENOENT/);
@@ -176,6 +206,33 @@ describe("files and prompt", () => {
     expect(await readText(path.join(dir, "b"))).toBe("data");
     await rmTmp(dir);
     await expect(readText(path.join(dir, "a"))).rejects.toThrow();
+  });
+
+  it("readLines splits only at \\n, as psql does", async () => {
+    const dir = await mkTmp();
+    const file = path.join(dir, "script.sql");
+    await writeFile(file, "one\r\n\ntwo\rthree\nlast");
+    const lines: string[] = [];
+    for await (const line of readLines(file)) lines.push(line);
+    expect(lines).toEqual(["one\r", "", "two\rthree", "last"]);
+    await rmTmp(dir);
+  });
+
+  it("readLines joins a line split across chunks, and refuses one past the limit", async () => {
+    const dir = await mkTmp();
+    const file = path.join(dir, "script.sql");
+    const long = "x".repeat(200_000);
+    await writeFile(file, `a\n${long}\nb\n`);
+    const lines: string[] = [];
+    for await (const line of readLines(file)) lines.push(line);
+    expect(lines).toEqual(["a", long, "b"]);
+    const read = async () => {
+      for await (const _ of readLines(file, 100_000)) void _;
+    };
+    await expect(read()).rejects.toThrow(
+      "The snapshot's restore script has a line longer than 100000 characters; not loading it.",
+    );
+    await rmTmp(dir);
   });
 
   it("readText refuses a file over the cap", async () => {

@@ -150,3 +150,18 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_adjust_coqs_sends_only_explicit_delta():
+    client = MagicMock()
+    ApiAttendanceRepository(client).adjust_coqs(10, [30], [40])
+    client.patch.assert_called_once_with(
+        "/v1/attendance/co-qs",
+        json={
+            "eventInstanceId": 10,
+            "addUserIds": [30],
+            "removeUserIds": [40],
+        },
+    )
+    client.get.assert_not_called()
+    client.put.assert_not_called()

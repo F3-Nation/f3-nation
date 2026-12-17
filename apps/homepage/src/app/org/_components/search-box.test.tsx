@@ -259,6 +259,66 @@ describe("SearchBox", () => {
     expect(screen.queryByText("Charleston")).toBeNull();
   });
 
+  it("opens the next search after picking a name already typed in full", () => {
+    const boot: Org = {
+      id: 3,
+      parentId: null,
+      name: "Boot Hill",
+      orgType: "region",
+    };
+    const onSelect = vi.fn();
+    render(
+      <SearchBox
+        presentLayers={["region"]}
+        onSelect={onSelect}
+        getResults={(q) =>
+          "boot hill".startsWith(q.toLowerCase()) ? [boot] : []
+        }
+      />,
+    );
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "Boot Hill" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(boot);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.change(input, { target: { value: "Boot" } });
+    expect(screen.getByRole("listbox").textContent).toContain("Boot Hill");
+  });
+
+  it("lists AO hits under their own heading, after the orgs", () => {
+    const onSelectAo = vi.fn(() => true);
+    const bootRegion: Org = {
+      id: 3,
+      parentId: null,
+      name: "Boot Hill",
+      orgType: "region",
+    };
+    render(
+      <SearchBox
+        presentLayers={["region"]}
+        onSelect={vi.fn()}
+        getResults={(q) => (q.toLowerCase() === "boot" ? [bootRegion] : [])}
+        onSelectAo={onSelectAo}
+      />,
+    );
+    const input = screen.getByRole("searchbox");
+    expect((input as HTMLInputElement).placeholder).toBe("Regions, AOs…");
+    fireEvent.change(input, { target: { value: "Boot" } });
+    expect(screen.getByRole("listbox").textContent).toBe(
+      "OrgsBoot HillregionAOsBootcampCharlotteAO",
+    );
+
+    // Only AOs match: no "Orgs" heading, and Enter picks the first AO.
+    fireEvent.change(input, { target: { value: "Bootc" } });
+    expect(screen.getByRole("listbox").textContent).toBe(
+      "AOsBootcampCharlotteAO",
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelectAo).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 99 }),
+    );
+  });
+
   it("renders AO hits with their region and calls onSelectAo on choose", () => {
     const onSelectAo = vi.fn(() => true);
     render(
@@ -312,7 +372,7 @@ describe("SearchBox", () => {
       target: { value: "boot" },
     });
     fireEvent.click(screen.getByText("Bootcamp"));
-    expect(screen.getByText("Couldn't locate that AO on the map")).toBeTruthy();
+    expect(screen.getByText("Couldn't show that AO")).toBeTruthy();
   });
 
   it("shows a search-unavailable message when the AO search fails", () => {

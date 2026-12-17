@@ -11,7 +11,7 @@ export default function LoginPage() {
             alt="F3 Nation Logo"
             width={120}
             height={120}
-            priority
+            preload
           />
           <h1 className="text-3xl font-bold">F3 Nation Auth Provider</h1>
           <p className="text-center text-base text-muted-foreground">

@@ -74,19 +74,56 @@ echo "PASS: staging, preview, nonprod, sandbox, and f3-nation-dev are refused"
 
 # --- committed definitions ---
 
-python3 - "$script_dir" <<'PY'
+python3 - "$script_dir" "$project_list" <<'PY'
 import json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 errors = []
+# Alert policies refuse != and functions such as one_of() on project_id, so
+# "every production project but f3-slackbot" is an OR of equalities. It must
+# list every other project the script lists: the metrics scope plus f3data,
+# the scoping project.
+other_projects = sorted(p for p in sys.argv[2].split() if p != "f3-slackbot")
+PROJECT_EQ = r'resource\.label\.project_id="[^"]+"'
+PROJECT_GROUP = re.compile(r"\((%s(?:\s+OR\s+%s)*)\)" % (PROJECT_EQ, PROJECT_EQ))
+
+
+def pinned_projects(filt):
+    """The projects a filter matches, or None unless it pins them as one
+    equality or one parenthesized group of equalities joined only by OR."""
+    total = filt.count("project_id")
+    groups = PROJECT_GROUP.findall(filt)
+    if len(groups) == 1:
+        found = re.findall(r'project_id="([^"]+)"', groups[0])
+    elif not groups and total == 1:
+        found = re.findall(r'resource\.label\.project_id="([^"]+)"', filt)
+    else:
+        return None
+    return sorted(found) if len(found) == total else None
+
+
+group_terms = ['resource.label.project_id="%s"' % p for p in other_projects]
+or_group = 'metric.type="x" AND (%s)' % " OR ".join(group_terms)
+and_group = 'metric.type="x" AND (%s)' % " AND ".join(group_terms)
+if pinned_projects(or_group) != other_projects:
+    errors.append("an OR group of the other projects is not read as those projects")
+if pinned_projects(and_group) is not None:
+    errors.append("an AND group of the other projects is accepted as a project pin")
+if pinned_projects('metric.type="x" AND resource.label.project_id="f3-slackbot"') != ["f3-slackbot"]:
+    errors.append("a single project equality is not read as that project")
+
 repeated = json.loads((root / "policies" / "repeated-app-error.json").read_text())
 if repeated["notificationChannels"] != []:
     errors.append("repeated policy must not bake in a channel id")
 for condition in repeated["conditions"]:
     threshold = condition["conditionThreshold"]
-    if 'project_id="f3-slackbot"' in threshold["filter"]:
+    if "project_id!=" in threshold["filter"] or "project_id=one_of" in threshold["filter"]:
+        errors.append("%s uses a project filter alert policies refuse" % condition["displayName"])
+        continue
+    pinned = pinned_projects(threshold["filter"])
+    if pinned == ["f3-slackbot"]:
         want = 29
-    elif 'project_id!="f3-slackbot"' in threshold["filter"]:
+    elif pinned == other_projects:
         want = 4
     else:
         errors.append("condition %s has no project pin" % condition["displayName"])
@@ -104,9 +141,10 @@ if modes != {"EVALUATION_MISSING_DATA_INACTIVE"}:
 pairs = set()
 for condition in repeated["conditions"]:
     filt = condition["conditionThreshold"]["filter"]
-    if 'project_id="f3-slackbot"' in filt:
+    pinned = pinned_projects(filt)
+    if pinned == ["f3-slackbot"]:
         scope = "slackbot"
-    elif 'project_id!="f3-slackbot"' in filt:
+    elif pinned == other_projects:
         scope = "other"
     else:
         continue

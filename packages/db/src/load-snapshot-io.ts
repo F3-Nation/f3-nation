@@ -18,11 +18,16 @@ const MAX_BYTES = 2 * 1024 ** 3;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const MAX_TEXT_BYTES = 1024 * 1024;
 
-/** Run `cmd` with an argv array; stdin comes from `stdinFile` when given. */
+/**
+ * Run `cmd` with an argv array; stdin comes from `stdinFile` when given.
+ * With `stdoutFile`, stdout is written there instead of returned, for output
+ * too large to hold in memory.
+ */
 export function runProc(
   cmd: string,
   args: string[],
   stdinFile?: string,
+  stdoutFile?: string,
 ): Promise<ProcResult> {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, {
@@ -30,12 +35,30 @@ export function runProc(
     });
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", (d: Buffer) => (stdout += d.toString()));
+    const written =
+      stdoutFile && child.stdout
+        ? pipeline(child.stdout, createWriteStream(stdoutFile)).then(
+            () => null,
+            (err: unknown) =>
+              err instanceof Error ? err.message : String(err),
+          )
+        : Promise.resolve(null);
+    if (!stdoutFile) {
+      child.stdout?.on("data", (d: Buffer) => (stdout += d.toString()));
+    }
     child.stderr?.on("data", (d: Buffer) => (stderr += d.toString()));
     child.on("error", (err) =>
       resolve({ code: 127, stdout, stderr: `${stderr}${err.message}` }),
     );
-    child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    child.on("close", (code) => {
+      void written.then((writeError) => {
+        resolve(
+          writeError
+            ? { code: 1, stdout, stderr: `${stderr}${writeError}` }
+            : { code: code ?? 1, stdout, stderr },
+        );
+      });
+    });
     if (stdinFile && child.stdin) {
       // The child may exit before reading all of it (e.g. a bad archive).
       child.stdin.on("error", () => undefined);
@@ -136,6 +159,42 @@ export async function readText(
     throw new Error(`${path.basename(file)} is larger than ${maxBytes} bytes`);
   }
   return readFile(file, "utf8");
+}
+
+/** Longer than any row pg_restore writes for the snapshot's tables. */
+const MAX_LINE_LENGTH = 16 * 1024 * 1024;
+
+/**
+ * The file's lines, split only at "\n" as psql splits a script, read as
+ * they are needed. A "\r" stays in its line; a final line without "\n" is
+ * still yielded. A line longer than `maxLength` characters is refused, so a
+ * crafted script can't make the reader hold or rescan one huge line.
+ */
+export async function* readLines(
+  file: string,
+  maxLength = MAX_LINE_LENGTH,
+): AsyncIterable<string> {
+  let pieces: string[] = [];
+  let length = 0;
+  for await (const chunk of createReadStream(file, "utf8")) {
+    const parts = String(chunk).split("\n");
+    const tail = parts.pop() ?? "";
+    for (const part of parts) {
+      pieces.push(part);
+      yield pieces.join("");
+      pieces = [];
+      length = 0;
+    }
+    pieces.push(tail);
+    length += tail.length;
+    if (length > maxLength) {
+      throw new Error(
+        `The snapshot's restore script has a line longer than ${maxLength} characters; not loading it.`,
+      );
+    }
+  }
+  const last = pieces.join("");
+  if (last !== "") yield last;
 }
 
 export const rmTmp = (dir: string) => rm(dir, { recursive: true, force: true });

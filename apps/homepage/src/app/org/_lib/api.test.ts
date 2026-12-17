@@ -4,6 +4,7 @@ import {
   fetchOrgById,
   fetchLocationById,
   fetchLeadership,
+  fetchLeadershipAos,
   searchAos,
 } from "./api";
 
@@ -243,7 +244,51 @@ describe("request headers", () => {
   });
 });
 
+describe("fetchLeadershipAos", () => {
+  it("asks for the AOs of each region", async () => {
+    mockFetch(200, {
+      orgs: [{ id: 10, name: "Banyan", orgType: "ao", parentId: 7 }],
+      positions: [{ id: 5, name: "AO Q", orgType: "ao", orgId: null }],
+      leaders: [],
+    });
+    const result = await fetchLeadershipAos([7, 8]);
+    const url = vi.mocked(fetch).mock.calls[0]![0] as string;
+    expect(url).toMatch(
+      /\/org-chart\/leadership\/aos\?regionIds=7&regionIds=8$/,
+    );
+    expect(result).toEqual({
+      orgs: [{ id: 10, name: "Banyan", orgType: "ao", parentId: 7 }],
+      positions: [{ id: 5, name: "AO Q", orgType: "ao", orgId: null }],
+      leaders: [],
+    });
+  });
+});
+
 describe("fetchLeadership", () => {
+  it("returns the positions at known levels or no level", async () => {
+    mockFetch(200, {
+      orgs: [],
+      positions: [
+        { id: 1, name: "Nant'an", orgType: "Region", orgId: null },
+        { id: 2, name: "Chaplain", orgType: null, orgId: null },
+        { id: 3, name: "Star Q", orgType: "galaxy", orgId: null },
+        { id: 4, name: "Comz Q", orgType: "region", orgId: 7 },
+      ],
+      leaders: [],
+    });
+    const { positions } = await fetchLeadership();
+    expect(positions).toEqual([
+      { id: 1, name: "Nant'an", orgType: "region", orgId: null },
+      { id: 2, name: "Chaplain", orgType: null, orgId: null },
+      { id: 4, name: "Comz Q", orgType: "region", orgId: 7 },
+    ]);
+  });
+
+  it("treats a response without positions as none", async () => {
+    mockFetch(200, { orgs: [], leaders: [] });
+    expect((await fetchLeadership()).positions).toEqual([]);
+  });
+
   it("links orgs past an unknown tier to their nearest known ancestor", async () => {
     mockFetch(200, {
       orgs: [

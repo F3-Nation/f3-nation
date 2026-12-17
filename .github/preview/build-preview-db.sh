@@ -25,7 +25,7 @@ run_step() {
 start_postgres() {
   docker run -d --name seed-postgres \
     -e POSTGRES_USER=f3local -e POSTGRES_PASSWORD=f3local -e POSTGRES_DB=f3nation \
-    -p 5433:5432 postgres:18.0
+    -p 5433:5432 postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 }
 
 wait_postgres() {

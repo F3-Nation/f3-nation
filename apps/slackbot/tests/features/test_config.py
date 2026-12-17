@@ -108,7 +108,7 @@ def _submit_general_form(monkeypatch, weather_choice):
     }
     config.handle_config_general_post(body, MagicMock(), MagicMock(), {}, region_record)
     saved = update_db.call_args.kwargs["fields"][config.SlackSpace.settings]
-    return saved["backblast_weather_enabled"]
+    return saved.right.clause.value["backblast_weather_enabled"]
 
 
 def test_backblast_weather_setting_saves_off(monkeypatch):

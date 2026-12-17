@@ -5,7 +5,7 @@ import chunk from "lodash/chunk";
 import { and, eq, inArray, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ERRORS } from "@acme/shared/app/errors";
-import { isValidEmail } from "@acme/shared/app/functions";
+import { isValidEmail, queryBooleanSchema } from "@acme/shared/app/functions";
 import {
   ROLE_ORG_TYPES,
   roleAllowedOnOrgType,
@@ -38,6 +38,7 @@ import {
   isForeignKeyViolationError,
   isProfileEditorOf,
   shapeUserPii,
+  userByIdOutputSchema,
   userDetailOutputSchema,
   userListInputSchema,
   userListUserOutputSchema,
@@ -207,6 +208,11 @@ export const userRouter = {
           .describe(
             "Include personally identifiable information (email, phone, emergency contacts). Only available if requester is an editor or admin of the user's home region (the nation, for a user with none) or an org above it.",
           ),
+        includeSlackIds: queryBooleanSchema
+          .default(false)
+          .describe(
+            "Include linked Slack workspace and member IDs across regions, independently of PII access.",
+          ),
       }),
     )
     .route({
@@ -219,7 +225,9 @@ export const userRouter = {
     })
     .output(
       z.object({
-        user: userDetailOutputSchema.nullable(),
+        user: userByIdOutputSchema
+          .nullable()
+          .describe("The requested user, or null if the ID does not exist"),
         includePii: z.boolean().describe("Whether PII fields are included"),
       }),
     )
@@ -233,6 +241,7 @@ export const userRouter = {
         whereCondition: eq(schema.users.id, input.id),
         includePii,
         includeListFields: true,
+        includeSlackIds: input.includeSlackIds,
       });
     }),
   byEmail: editorProcedure

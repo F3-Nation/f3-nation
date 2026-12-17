@@ -41,7 +41,7 @@ export default async function HomePage({
             alt="F3 Nation Logo"
             width={100}
             height={100}
-            priority
+            preload
           />
           <h1 className="text-3xl font-bold">F3 Nation Auth</h1>
         </div>
