@@ -7,7 +7,7 @@
 #   docker build -f tooling/scripts/Dockerfile.staging-refresh .
 # Node 25+ images no longer bundle Corepack; install it so pnpm comes from
 # the root packageManager pin (version and hash).
-ARG COREPACK_VERSION=0.36.0
+ARG COREPACK_VERSION=0.37.0
 
 # glibc-based on purpose: the runner is Debian (postgres:18), and pnpm
 # installs platform-specific binaries (esbuild, under tsx).
