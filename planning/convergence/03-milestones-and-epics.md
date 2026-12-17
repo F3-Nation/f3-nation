@@ -1,6 +1,6 @@
 # Convergence — Milestones (`M0`–`M5`) & Epics Catalog
 
-> **Purpose:** Execution-ready hierarchy of **6 Milestones (`M0`–`M5`)** and **36 Epics** mapped to the **4 development stages**, structured for 1:1 translation into GitHub Milestones, Parent `Epic` Issues, and Bite-Sized Sub-Issues.
+> **Purpose:** Execution-ready hierarchy of **6 Milestones (`M0`–`M5`)** and **36 Epics** (`24` in V1 `M0`–`M4` + `12` in Post-GA `M5` Ideal Future State) mapped to the **4 development stages**, structured for 1:1 translation into GitHub Milestones, Parent `Epic` Issues, and Bite-Sized Sub-Issues.
 
 ---
 
@@ -8,13 +8,13 @@
 
 ```mermaid
 flowchart TD
-    M0["M0: Foundation, Spikes, Parity Charter, ADRs & Staging Skeleton (Stage 1)"] --> M1["M1: Core Identity, Home & Daily Workout Loop (Stage 1)"]
+    M0["M0: Foundation, Spikes, Parity Charter, 4 ADRs & Staging Skeleton (Stage 1)"] --> M1["M1: Core Identity, Home & Daily Workout Loop (Stage 1)"]
     M0 --> M2["M2: Core Commz, Unified Push & Alpha Store Gate (Stage 1)"]
     M1 --> M2
     M2 --> ALPHA["Alpha Gate: Sandbox Region TestFlight / Play Closed / Staging & Web Preview"]
-    ALPHA --> M3["M3: Regional Beta: Slack Cutover & Band Onboarding (Stage 2: 1-3 Pilots)"]
-    M3 --> M4["M4: Countrywide Launch / V1 GA (Stage 3)"]
-    M4 --> M5["M5: Ideal Future State (Stage 4: Post-GA Backlog incl. Optional Offline)"]
+    ALPHA --> M3["M3: Regional Beta: Slack Cutover, Band Onboarding & Personal Snapshot (Stage 2)"]
+    M3 --> M4["M4: Countrywide Launch / V1 GA: Cutover Wizard, Downrange & Org Channels (Stage 3)"]
+    M4 --> M5["M5: Ideal Future State (Stage 4 Post-GA Backlog: 5th Resources Tab, Q Planner, Full PAX Vault, Offline)"]
 
     subgraph PRE_GATES ["Pre-Convergence Monorepo Gates (Label: convergence-pre-dependency)"]
         P1["Pre-Gate: apps/auth Cleanup & Better Auth Consolidation"]
@@ -24,9 +24,9 @@ flowchart TD
 
     subgraph M0_CRIT ["M0 Critical-Path Foundation"]
         A1["EPIC-M0-1: Store Orgs, EAS & Full-Stack Staging"]
-        A2["EPIC-M0-2: Commz Parity Charter & Phase 0 ADRs (0008-0012)"]
+        A2["EPIC-M0-2: Commz Parity Charter & Phase 0 ADRs (0008-0011)"]
         A3["EPIC-M0-3: apps/convergence Expo Scaffold & Staging Wiring"]
-        A4["EPIC-M0-4: Gloom Mode Design System (UX/UI Lead)"]
+        A4["EPIC-M0-4: Gloom Mode Design System & 4-Tab Shell (UX/UI Lead)"]
         A5["EPIC-M0-5: F3 SSO PKCE Walking Skeleton"]
         A2 --> A3
         A1 --> A5
@@ -54,7 +54,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 
 ## 2. Stage 1 — Milestone `M0`: Foundation, Spikes, ADRs & Walking Skeleton
 
-**Goal:** Align on Commz scope vs. Slack/Band with the Regional Leader Advisory Group, settle undecided architectural forks (`ADR-0008`–`ADR-0012`), stand up full-stack **Staging** across all Convergence services, establish the "Gloom Mode" design system and AI constitution, and ship an authenticated "Walking Skeleton" to Staging / TestFlight / Google Play Internal / Web Preview.
+**Goal:** Align on Commz scope vs. Slack/Band with the Regional Leader Advisory Group, settle the 4 Phase 0 architectural decisions (`ADR-0008`–`ADR-0011`), stand up full-stack **Staging** across all Convergence services, establish the 4-tab "Gloom Mode" design system and AI constitution, and ship an authenticated "Walking Skeleton" to Staging / TestFlight / Google Play Internal / Web Preview.
 
 ### `EPIC-M0-1`: Apple, Google Play, Cloud Run & Full-Stack Staging Foundations
 
@@ -67,19 +67,18 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
   - Provision `convergence-staging` (`staging.convergence.f3nation.com`) and `convergence-production` web targets plus **isolated Staging backends** (`staging.api`, `staging.auth`, sanitized Staging Postgres, staging GCS bucket, and isolated Staging Commz/Push credentials).
 - **Exit Criteria:** Automated CI deploys Convergence Staging builds cleanly across iOS, Android, and Web against isolated Staging services; 2+ F3 stewards hold documented store/EAS admin access.
 
-### `EPIC-M0-2`: Commz Parity Charter, Architecture Spikes & Phase 0 ADRs (`ADR-0008`–`ADR-0012`)
+### `EPIC-M0-2`: Commz Parity Charter, Architecture Spikes & Phase 0 ADRs (`ADR-0008`–`ADR-0011`)
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Monorepo` | `Owner Seam: Code Q + PO + Advisory Group + Backend Lead`
 - **Blocked By:** None
 - **Monorepo Touchpoints:** `docs/adr/`, [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts), [`apps/api`](../../apps/api/)
 - **Starter Sub-Issues:**
   - **Commz Scope & Slack/Band Parity Charter (with Regional Leader Advisory Group):** Classify candidate features into **V1 In-Scope**, **Optional `M5`**, or **Out of Scope** relative to Slack and Band — specifically full-text search, rich-text formatting, polls/RSVPs/shared albums, pinned posts/attachments, third-party integrations/webhooks, and bot/MCP support.
-  - `ADR-0008`: Validate `apps/convergence` Expo Universal (iOS/Android/Web) + `pnpm` Metro symlinks + universal styling library via 2-day prototype spike.
+  - `ADR-0008`: Validate `apps/convergence` Expo Universal (iOS/Android/Web) + `pnpm` Metro symlinks + universal styling library via 2-day prototype spike (supporting a 4-tab V1 nav shell extensible to 5 tabs in `M5`).
   - `ADR-0009`: Evaluate and decide **Commz & Unified Notification Backend** (F3-native Postgres/oRPC + stateless realtime broker vs. self-hosted Matrix/Mattermost vs. managed Chat SDK) against the Commz Parity Charter, 6-tier org RBAC, `#event_mumblechatter` joins, FNG single-Preblast exception, Cloud Run statelessness, isolated Staging support, and nonprofit cost.
-  - `ADR-0010`: Complete **Ecosystem Data Consolidation Audit** for The Codex (`codex_*` models in [`packages/db-python`](../../packages/db-python/f3_data_models/models.py)) and PAX Vault stats/leaderboards ([`apps/analytics`](../../apps/analytics/)) — choose native Postgres/oRPC consolidation vs. external federation.
-  - `ADR-0011`: Specify **Event/Q/Site-Q & FNG Commz Verification RBAC Model** (closing [ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md) API gaps).
-  - `ADR-0012`: Define **Region Cutover & Non-Slack Onboarding State Machine** (`preblast_posted_at`/`backblast_posted_at` dual-read, `region_settings` + explicit IANA `timezone`, Slack one-way cutover, and Band/non-Slack region provisioning without `slack_spaces` assumptions).
-- **Exit Criteria:** Commz Parity Charter signed off by PO & Advisory Group; all 5 Phase 0 ADRs (`0008`–`0012`) reviewed and merged into `docs/adr/`.
+  - `ADR-0010`: Specify **Event/Q/Site-Q & FNG Commz Verification RBAC Model** (closing [ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md) API gaps, blocking `co_q` self-assignment, and defining audited emergency lookup + FNG verification boundaries).
+  - `ADR-0011`: Define **Region Cutover & Non-Slack Onboarding State Machine** (`preblast_posted_at`/`backblast_posted_at` dual-read, `region_settings` + explicit IANA `timezone`, Slack one-way cutover, and Band/non-Slack region provisioning without `slack_spaces` assumptions).
+- **Exit Criteria:** Commz Parity Charter signed off by PO & Advisory Group; all 4 Phase 0 ADRs (`0008`–`0011`) reviewed and merged into `docs/adr/`.
 
 ### `EPIC-M0-3`: `apps/convergence` Monorepo Scaffold, Standard Query Cache & AI Constitution
 
@@ -89,20 +88,20 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 - **Starter Sub-Issues:**
   - Scaffold `apps/convergence` with Expo Router (iOS, Android, Web), environment profiles (`local`, `staging`, `production`), strict TypeScript, ESLint, Prettier, Vitest, and Turborepo tasks (`pnpm ci:local` green).
   - Register `Client.F3_CONVERGENCE` in `packages/shared`, update `isOrpcClient` in `apps/api/src/handler.ts`, and add `"convergence"` to `commitlint.config.mjs`.
-  - Wire typed `@orpc/client` + `@orpc/tanstack-query` with standard online-first network caching (leaving local persistence/offline sync deferred to `EPIC-M5-9`).
+  - Wire typed `@orpc/client` + `@orpc/tanstack-query` with standard online-first network caching (leaving local persistence/offline sync deferred to `EPIC-M5-12`).
   - Author `apps/convergence/AGENTS.md` (AI Constitution) and register it in `.greptile/files.json`.
 - **Exit Criteria:** Blank `apps/convergence` compiles cleanly for iOS, Android, and Web inside `pnpm ci:local` and calls `/v1/ping` on both local and Staging `apps/api`.
 
-### `EPIC-M0-4`: "Gloom Mode" Visual Design System & Universal UI Primitives
+### `EPIC-M0-4`: "Gloom Mode" Visual Design System & Universal 4-Tab Shell
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence` | `Owner Seam: UX / UI Lead`
 - **Blocked By:** `EPIC-M0-2` (`ADR-0008`)
 - **Monorepo Touchpoints:** `apps/convergence/src/ui/` (or `packages/ui-native`), `apps/convergence/DESIGN_TOKENS.md`
 - **Starter Sub-Issues:**
   - Define color, contrast, spacing, and typography tokens including high-contrast **5:30 AM Gloom Mode** (dark) and daylight (light) themes tested outdoors before dawn.
-  - Build core primitives (Button, Card, Badge, Modal/Sheet, Form Field, Segmented Toggle, Chip, Toast) + persistent 5-tab navigation shell (`Home`, `Map/Cal`, `Commz`, `Resources`, `Profile`) with responsive Web layout rails.
+  - Build core primitives (Button, Card, Badge, Modal/Sheet, Form Field, Segmented Toggle, Chip, Toast) + persistent **4-tab V1 navigation shell (`Home`, `Map/Cal`, `Commz`, `Profile`)** with responsive Web layout rails and clean extensibility for a 5th `Resources` tab in `M5`.
   - Create 3–4 reference screens (e.g., Calendar Card, Preblast Sheet, Commz Row) with UX/UI Lead & Regional Advisory Group review so Volunteer Dev PRs stay visually uniform.
-- **Exit Criteria:** Token catalog and primitive gallery screen viewable on iOS, Android, and Web; signed off by UX/UI Lead, PO, and 5:30 AM QA volunteers.
+- **Exit Criteria:** Token catalog, primitive gallery, and 4-tab shell viewable on iOS, Android, and Web; signed off by UX/UI Lead, PO, and 5:30 AM QA volunteers.
 
 ### `EPIC-M0-5`: Native & Web F3 SSO Integration ("Walking Skeleton")
 
@@ -120,19 +119,18 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 
 ## 3. Stage 1 — Milestone `M1`: Core Identity, Home & Daily Workout Loop
 
-**Goal:** Build the entire non-chat daily F3 operating loop end-to-end against real `packages/db` + `packages/api` endpoints (Onboarding, Home Announcements/Special Events, Map/Cal Discovery, HC/Q Claiming, Private Q Plan, 30-Second Backblasts, and F3 Me Profile + Emergency Safety).
+**Goal:** Build the entire non-chat daily F3 operating loop end-to-end against real `packages/db` + `packages/api` endpoints (Onboarding, Home Announcements/Special Events, Map/Cal Discovery, HC/Q Claiming, public Preblasts, 30-Second Backblasts, and F3 Me Profile + Emergency Safety).
 
 ### `EPIC-M1-1`: Event/Q/Site-Q Authorization & Portable Preblast/Backblast API
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: API / Database` | `Owner Seam: Code Q`
-- **Blocked By:** `EPIC-M0-2` (`ADR-0011`, `ADR-0012`), **Pre-Gates (`packages/api` permission RBAC rollout & `apps/slackbot` shared-table API migration)**
+- **Blocked By:** `EPIC-M0-2` (`ADR-0010`, `ADR-0011`), **Pre-Gates (`packages/api` permission RBAC rollout & `apps/slackbot` shared-table API migration)**
 - **Monorepo Touchpoints:** [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts), [`packages/api/src/router/event-instance.ts`](../../packages/api/src/router/event-instance.ts), [`packages/api/src/router/attendance.ts`](../../packages/api/src/router/attendance.ts), [`packages/storage`](../../packages/storage/)
 - **Starter Sub-Issues:**
-  - Migration: Add `preblast_posted_at`, `backblast_posted_at`, `recommended_gear` JSONB, `q_plan` text, `event_instance_media` table, `region_settings` (with IANA `timezone`), `user_region_memberships` (with `commz_status`), `user_preferences`, and `announcements` / `announcement_reads` / `announcement_reactions`.
-  - Implement Q / Co-Q / Site-Q procedure guards in `packages/api` (per `ADR-0011` / closing [ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md) gaps, plus blocking self-assignment of `co_q`).
-  - Enforce field-level redaction so `q_plan` is returned **only** to the event's Q, Co-Q, AO Site Q, or Region Editor/Admin.
+  - Migration: Add `preblast_posted_at`, `backblast_posted_at`, `recommended_gear` JSONB, `event_instance_media` table, `region_settings` (with IANA `timezone`), `user_region_memberships` (with `commz_status`), `user_preferences`, and `announcements` / `announcement_reads` / `announcement_reactions`. _(Private `q_plan` column deferred to `M5` `EPIC-M5-3`.)_
+  - Implement Q / Co-Q / Site-Q procedure guards in `packages/api` (per `ADR-0010` / closing [ADR 0006](../../docs/adr/0006-first-party-app-acts-for-a-user.md) gaps, plus blocking self-assignment of `co_q`).
   - Implement single-transaction `preblast.submit` and `backblast.submit` procedures (bulk actual attendance, FNG auto-approval trigger, GCS photo upload URLs, dual-read/update `preblast_posted_at`/`backblast_posted_at`).
-- **Exit Criteria:** Integration tests prove regular PAX who claim Q can update their Preblast, private `q_plan`, and submit a Backblast, while non-Q PAX are strictly denied (`UNAUTHORIZED`) and cannot read `q_plan`.
+- **Exit Criteria:** Integration tests prove regular PAX who claim Q can publish/update their public Preblast and submit a Backblast, while non-Q PAX are strictly denied (`UNAUTHORIZED`).
 
 ### `EPIC-M1-2`: Onboarding, Unauthenticated Discovery & FNG Lifecycle
 
@@ -142,7 +140,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 - **Starter Sub-Issues:**
   - Build `FNG-01` / `PAX-01` Welcome Fork with `"Skip for now: Just show workouts near me"` unauthenticated Map/Cal access and locked `Commz` tap modal (`FNG-01`).
   - Build `FNG-02` Contact & Emergency Safety Intake (`hospitalName`, `email`, `phone`, `emergencyContact`) writing `is_fng: true` & `commz_status: "pending_approval"`.
-  - Build `FNG-03` placeholder/starter Intro & Lingo step (upgraded to full video + Codex in `M3`/`M4`), `FNG-04` local region detection + HC as FNG + membership request, and `FNG-05`/`PAX-04` 5-tab tour + notification preferences.
+  - Build `FNG-03` placeholder/starter Intro & Lingo step (upgraded with hosted video & outbound Codex link in `M3`), `FNG-04` local region detection + HC as FNG + membership request, and `FNG-05`/`PAX-04` **4-tab tour** + notification preferences.
   - Build `FNG-06` Claim F3 Name + Naming AO flow and `PAX-02`/`PAX-03` Existing PAX SSO link confirmation.
 - **Exit Criteria:** Unauthenticated visitor finds workouts on Mobile & Web; new FNG registers, HCs, and auto-unlocks `APPROVED` state when tagged in a test Backblast (or approved by admin).
 
@@ -170,16 +168,16 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
   - Wire one-tap `+ HC / ✓ HC'd` toggle (`createPlanned`/`removePlanned`) and `⚠️ OPEN Q — Tap to Take Q` (`takeQ`) with optimistic UI updates.
 - **Exit Criteria:** Anonymous and signed-in users switch seamlessly between Map and Calendar, filter Open Qs across future weeks, toggle HC, and claim an Open Q slot.
 
-### `EPIC-M1-5`: Workout Preblast, Private Q Plan & 30-Second Backblast Flow
+### `EPIC-M1-5`: Workout Preblast & 30-Second Backblast Flow
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Core Feature Dev`
-- **Wireframes:** `EVT-01`, `EVT-02`, `EVT-03`, `BB-01`
+- **Wireframes:** `EVT-01`, `EVT-02`, `BB-01`
 - **Blocked By:** `EPIC-M1-1`, `EPIC-M1-4`
 - **Starter Sub-Issues:**
-  - Build `EVT-01` Member Preblast View (recommended gear chips, Preblast notes, HC roster — strictly omitting Edit, Private Plan, and Log Backblast).
-  - Build `EVT-02` Q / Leader Preblast View (visible only to Q, Co-Q, Site Q, Region Admin) + `EVT-03` Edit Preblast & Plain-Text Private `The Plan` editor with `📖 Open` High-Contrast Gloom Field View modal (`WakeLock`).
+  - Build `EVT-01` Member Preblast View (recommended gear chips, public Preblast notes, HC roster — strictly omitting Edit and Log Backblast).
+  - Build `EVT-02` Q / Leader Preblast View (visible only to Q, Co-Q, Site Q, Region Admin) with public Preblast editing (`recommended_gear` + public notes) and `[📋 Log Backblast →]`. _(Private `The Plan` / Gloom Field View defer to `M5` `EPIC-M5-3`.)_
   - Build `BB-01` `<30s` Backblast Form: pre-checked HC roster, walk-up PAX search, FNG counter + FNG naming/matching, Title + Moleskin, GCS photo upload, and atomic Publish confirmation.
-- **Exit Criteria:** Non-Q cannot see private `The Plan` or `Log Backblast`; Q edits Preblast & Plan, previews in Gloom Field View, and submits a complete Backblast with photo in under 30 seconds.
+- **Exit Criteria:** Non-Q cannot edit Preblast or log Backblast; Q updates public Preblast gear/notes and submits a complete Backblast with photo in under 30 seconds.
 
 ### `EPIC-M1-6`: Core PAX Profile (`F3 Me` Parity), Preferences & Audited Safety Lookup
 
@@ -201,7 +199,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M2-1`: Commz Backend Engine & Unified Push Notification Pipeline
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: API / Convergence` | `Owner Seam: Backend / Realtime (Seeking/Assigning Lead)`
-- **Blocked By:** `EPIC-M0-2` (`ADR-0009` & Commz Parity Charter), `EPIC-M1-1`
+- **Blocked By:** `EPIC-M0-2` (`ADR-0009`, `ADR-0010` & Commz Parity Charter), `EPIC-M1-1`
 - **Starter Sub-Issues:**
   - Implement Commz service/schema per `ADR-0009` and the `M0` Slack/Band Parity Charter: region core/topic/AO rooms, `event_instance_id`-linked root posts, nested threads, reactions, global 1:1 & group DMs, unread cursor tracking, and `event_mumblechatter` exclusion from global unread counts.
   - Enforce server-side authorization: Region membership gate, FNG `PENDING_APPROVAL` single-HC'd-Preblast exception, and `@channel` policy (`slt_only` vs `all_pax`).
@@ -256,7 +254,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 
 ## 5. Stage 2 — Milestone `M3`: Regional Beta (Slack Cutover & Band Onboarding)
 
-**Goal:** Decouple critical region operational automations from [`apps/slackbot`](../../apps/slackbot/), equip 1–3 Pilot Regions (**mixing Slack cutover regions and Band/non-Slack regions**) with clean region/AO onboarding and PAX email-claim tooling, deliver starter Resources & basic personal PAX Vault snapshot/logs, and validate daily 05:30 AM operations end-to-end.
+**Goal:** Decouple critical region operational automations from [`apps/slackbot`](../../apps/slackbot/), equip 1–3 Pilot Regions (**mixing Slack cutover regions and Band/non-Slack regions**) with clean region/AO onboarding and PAX email-claim tooling, ship FNG Intro/Lingo + Profile App Help/outbound resource links + Personal PAX Vault Snapshot & Backblast History, and validate daily 05:30 AM operations end-to-end.
 
 ### `EPIC-M3-1`: Decouple Region Settings, Timezones, Core Reminders & Badge Auto-Awards from Slackbot
 
@@ -281,16 +279,16 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
   - Add `comm_mode === "convergence_native"` guard to [`apps/slackbot`](../../apps/slackbot/) handlers and crons so Slack-cutover regions cannot accept new Slack HCs/Qs/Backblasts, plus a one-time Slack channel redirect notice helper.
 - **Exit Criteria:** Staging dry-runs succeed for both a real Slack region cutover and a Band/non-Slack region setup; pilot PAX with mismatched emails successfully claim their historical profiles.
 
-### `EPIC-M3-3`: Starter Resources — Intro Video/Lingo, Q-Tips & App Help/Bug Reporter
+### `EPIC-M3-3`: FNG Intro Video/Lingo, App Help (`Profile`) & Outbound F3 Resource Links
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Low` | `App: Convergence` | `Owner Seam: Volunteer-Friendly Slice (GFI Candidates)`
-- **Wireframes:** `FNG-03` (video/lingo), `RES-01` (starter hub), `RES-03` (`Q Tips` & `Instructions` tabs), `RES-06`
-- **Blocked By:** `EPIC-M0-4`, `EPIC-M1-2`
+- **Wireframes:** `FNG-03` (video/lingo), `RES-06` (housed in `Profile` / `Home` within V1's 4-tab shell)
+- **Blocked By:** `EPIC-M0-4`, `EPIC-M1-2`, `EPIC-M1-6`
 - **Starter Sub-Issues:**
   - `[GFI]` Implement `FNG-03` captioned 90-second F3 Intro Video player + Starter Lingo & Packing Checklist cards.
-  - `[GFI]` Build `RES-03` static `💡 Q Tips` (First-Time Q Checklist) and `📐 Instructions` (45-Minute Beatdown Anatomy) tabs.
-  - `[GFI]` Build `RES-06` App Help screen (Interactive Walkthrough cards, FAQ accordion, `Replay App Tour` trigger, and `Report a Bug` form attaching app version/platform/build metadata).
-- **Exit Criteria:** FNGs view captioned intro video & starter lingo; Qs access Q Tips/Anatomy in-app; beta testers submit structured bug reports with build diagnostics.
+  - `[GFI]` Build `RES-06` App Help screen inside `Profile` (Interactive Walkthrough cards, FAQ accordion, `Replay 4-Tab Tour` trigger, and `Report a Bug` form attaching app version/platform/build metadata).
+  - `[GFI]` Add curated **Outbound F3 Links** inside `Profile` / `Home` (`The Codex` `codex.f3nation.com`, `QSource`, `Q-Tips`, and `PAX Vault` `pax-vault.f3nation.com`) with in-app browser / external link handling so V1 avoids a half-built 5th tab.
+- **Exit Criteria:** FNGs view captioned intro video & starter lingo; PAX open outbound Codex/QSource/Q-Tips/PAX Vault links cleanly and submit structured bug reports with build diagnostics.
 
 ### `EPIC-M3-4`: Personal PAX Vault Snapshot & Recent Backblast History
 
@@ -298,10 +296,10 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 - **Wireframes:** `PROF-01` (PAX Vault card), `PROF-02` (Backblast log + modal)
 - **Blocked By:** `EPIC-M1-1`, `EPIC-M1-6`
 - **Starter Sub-Issues:**
-  - Implement `paxStats.personalSummary` (`MTD`, `YTD`, `ALL-TIME`: posts, Qs, Q ratio, weekly streak, top AO, unique AOs) and `paxStats.recentBackblasts` in [`packages/api`](../../packages/api/).
-  - Build `PROF-01` PAX Vault Summary Card with `MTD / YTD / ALL-TIME` switcher.
+  - Implement `user_id`-scoped `paxStats.personalSummary` (`MTD`, `YTD`, `ALL-TIME`: posts, Qs, Q ratio, weekly streak, top AO, unique AOs) and `paxStats.recentBackblasts` in [`packages/api`](../../packages/api/) querying `attendance` + `event_instances`.
+  - Build `PROF-01` PAX Vault Summary Card with `MTD / YTD / ALL-TIME` switcher + outbound `Open PAX Vault Web` link (for full trend charts & leaderboards until `M5`).
   - Build `PROF-02` Recent Workout Activity list and Backblast Detail Modal (`Moleskin / Recap`, attendance count).
-- **Exit Criteria:** Pilot PAX stats match [`apps/analytics`](../../apps/analytics/) Parquet counts for `MTD`, `YTD`, and `All-Time`; tapping any workout shows its full Backblast modal.
+- **Exit Criteria:** Pilot PAX personal stats match [`apps/analytics`](../../apps/analytics/) Parquet counts for `MTD`, `YTD`, and `All-Time`; tapping any workout shows its full Backblast modal.
 
 ### `EPIC-M3-5`: Regional Beta Rollout & Soak (1–3 Slack + Band Pilot Regions)
 
@@ -317,7 +315,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 
 ## 6. Stage 3 — Milestone `M4`: Initial Countrywide Launch (V1 GA)
 
-**Goal:** Deliver the complete V1 GA feature set across iOS App Store, Google Play Store, and Web GA (online-first, backed by Staging parity) — including self-service Region Cutover & Band Onboarding, Cross-Region Downrange & Org-Hierarchy Commz (replacing SyncBot), Searchable Codex + QSource/LDP Reader, Structured Q Builder + Live Gloom Runner, and Full PAX Vault Charts/Badges/Leaderboards.
+**Goal:** Ship a focused, rock-solid **V1 GA** across iOS App Store, Google Play Store, and Web GA delivering the daily operational loop + Commz + Core Profile/Personal Stats nationwide, adding Self-Service Region Cutover & Band Onboarding and Multi-Region Downrange / Org-Hierarchy Commz (`Area`→`Nation`, replacing SyncBot) — while keeping native Resources (5th tab), Q Planner, and full PAX Vault Charts/Badges/Leaderboards cleanly in `M5`.
 
 ### `EPIC-M4-1`: Self-Service Region Cutover & Non-Slack Onboarding Wizard
 
@@ -338,47 +336,13 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 - **Starter Sub-Issues:**
   - Implement Multi-Region Subscriptions API + `COMMZ-01` Region Switcher pills and `+ Region` nearby discovery modal (also wired in `PROF-05`).
   - Auto-provision and expose **Org Hierarchy Channels** (`Area` enabled by default; `Territory`, `Sector`, `Nation` discoverable via `+ Levels / Browse`) using [`packages/api/src/org-tree.ts`](../../packages/api/src/org-tree.ts) ancestor walks.
-  - Enforce automatic `Name (HomeRegion)` display suffixes and hard-disable `@channel` broadcasts across all `AREA / TERRITORY / SECTOR / NATION` channels (`COMMZ-03`).
+  - Enforce automatic `Name (HomeRegion)` display suffixes and hard-disable `@channel` broadcasts across all `AREA` / `TERRITORY` / `SECTOR` / `NATION` channels (`COMMZ-03`).
 - **Exit Criteria:** Traveling PAX subscribe to downrange regions; Area/Territory/Sector/Nation channels replace SyncBot cross-workspace rooms with strict no-`@channel` protection.
 
-### `EPIC-M4-3`: Searchable Codex (Exicon/Lexicon) & QSource / LDP Reader
-
-- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `RES-01`, `RES-02` (`QSource` mode), `RES-05`
-- **Blocked By:** `EPIC-M0-2` (`ADR-0010`), `EPIC-M3-3`
-- **Starter Sub-Issues:**
-  - Implement Codex backend integration/tables per `ADR-0010` + searchable API endpoints for **The Exicon** (`1,240+` exercises, category chips: `Coupon`, `Partner`, `Core`, `Upper`, `Cardio`, media badges) and **The Lexicon** (`380+` lingo terms).
-  - Build `RES-01` full Resources Hub (Q Tools, Codex, E-Books, Individual LDP [`Whetstone`, `Shield Lock`, `8-Block`] & Regional LDP [`New Region/AO`, `Region Accelerate`] playbooks).
-  - Build `RES-02` `QSource` E-Book Reader (`Foundations F1–F5`, `Q1–Q4`, Socratic questions & spurs, Dark Reader mode, bookmark sync, and `Share Topic to Commz (#3rd-f) →`).
-- **Exit Criteria:** Exicon, Lexicon, QSource, and LDP guides search and render cleanly on Mobile & Web; QSource topics share directly to `#3rd-f`.
-
-### `EPIC-M4-4`: Structured Q Builder (Beatdown Generator) & Live Gloom Mode Workout Runner
-
-- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `EVT-03` (`⚡ Prepare` hook), `RES-03` (`⚡ Q Builder` tab), `RES-04`
-- **Blocked By:** `EPIC-M1-5`, `EPIC-M4-3`
-- **Starter Sub-Issues:**
-  - Build structured `RES-03` `Q Builder`: Workout Style (`Bootcamp`, `Running`, `Ruck/Coupon`), Thang Format (`Dora 1-2-3`, etc.), `🎲 Auto-Generate` template assembler, `+ Exicon` picker from `RES-05`, and bidirectional `⚡ Prepare` / `💾 Save to Preblast` sync with `EVT-02/03`.
-  - Build `RES-04` **Live Gloom Mode Workout Runner**: screen `KeepAwake` / `WakeLock`, client-side Workout Elapsed timer, interactive Tabata/Round timer, 4-phase stepper (`Warm`, `Thang`, `Mary`, `COT` checklist), and tap-to-check exercise rows.
-  - Wire `🏁 Finish Workout & Log Backblast →` to pre-populate `BB-01` Backblast Moleskin cleanly from completed exercises.
-- **Exit Criteria:** Q selects `⚡ Prepare` from an upcoming Preblast, builds a beatdown using Exicon exercises, runs it at 05:30 AM with screen awake and timers running, and finishes straight into a pre-filled Backblast.
-
-### `EPIC-M4-5`: Full PAX Vault Trend Charts, Activity Badges UI & Region Leaderboards
-
-- **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Medium` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `PROF-02` (charts & AO breakdown), `PROF-03`, `PROF-04`
-- **Blocked By:** `EPIC-M0-2` (`ADR-0010`), `EPIC-M3-4`
-- **Starter Sub-Issues:**
-  - Implement `packages/api` queries/views (per `ADR-0010`) for posting cadence time buckets (`MTD`/`YTD`/`ALL`), AO % breakdown, earned & in-progress badge progress (`achievements_x_users` + thresholds), and Region/AO leaderboards (`Most Posts`, `Most Qs`, `Top AOs`, `Active PAX`, `Unique Q Load %`).
-  - Build `PROF-02` Posting Cadence stacked Posts/Qs bar chart & AO breakdown strip.
-  - Build `PROF-03` Activity Badges & Milestones UI (`All / Earned / Progress` tabs with progress bars).
-  - Build `PROF-04` Region Leaderboards screen with Region Switcher and metric tabs (`Posts`, `Qs`, `Top AOs`).
-- **Exit Criteria:** PAX inspect multi-year charts, badge progress bars, and live region/AO leaderboards on mobile and web with verified accuracy against `apps/analytics`.
-
-### `EPIC-M4-6`: Nationwide Scale, Staging Soak & Public V1 GA Release
+### `EPIC-M4-3`: Nationwide Scale, Staging Soak & Public V1 GA Release
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Monorepo / Convergence / API` | `Owner Seam: Code Q + PO + QA`
-- **Blocked By:** `EPIC-M4-1` – `EPIC-M4-5`
+- **Blocked By:** `EPIC-M4-1`, `EPIC-M4-2`
 - **Starter Sub-Issues:**
   - Load-test multi-instance Cloud Run `apps/api` and Commz realtime fan-out at nationwide concurrent 05:30–06:30 AM peak load on Staging; add DB indexes / query caps per [`docs/AI_GUARDRAILS.md`](../../docs/AI_GUARDRAILS.md).
   - Run full end-to-end Staging soak across `staging.convergence.f3nation.com`, EAS Staging builds, `staging.api`, `staging.auth`, and Staging Commz/Push.
@@ -389,7 +353,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 
 ## 7. Stage 4 — Milestone `M5`: Ideal Future State (Post-GA Backlog)
 
-**Goal:** Capture high-value post-GA enhancements, automation migrations, full `apps/admin` absorption, legacy app sunsetting, **optional offline-first field support**, and longer-horizon ecosystem expansions — **with all items prioritized and sequenced closer to Countrywide Launch (`M4`)** rather than promised as an immediate post-GA commitment.
+**Goal:** Capture high-value post-1.0 capabilities — the **5th `Resources` tab (Codex & QSource/LDP)**, **Complete Q Planner Suite**, **Full PAX Vault Charts/Badges/Leaderboards**, audio/E-Book media, culture automations, full `apps/admin` absorption & legacy app sunsetting, **optional offline-first field support**, and ecosystem expansions — **with all items prioritized and sequenced closer to Countrywide Launch (`M4`)** rather than promised as V1 commitments.
 
 > **Scope Guardrail:** AI-assisted beatdown generators or AI-drafted Backblasts are **explicitly excluded** from `M5` to preserve peer-led F3 leadership culture.
 
@@ -402,21 +366,55 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
   - Surface Region Admin upload & import progress/report UI.
 - **Exit Criteria:** Cutover regions wanting historical Slack channel messages in Convergence can import a `.zip` export cleanly without duplicate messages or cross-region leaks.
 
-### `EPIC-M5-2`: `Freed to Lead` E-Book, `43Feet` Podcast Audio & Print Weinke
+### `EPIC-M5-2`: 5th `Resources` Tab — Searchable Codex (Exicon/Lexicon) & QSource / LDP Reader
+
+- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly Slice`
+- **Wireframes:** `RES-01` (5th bottom tab), `RES-02` (`QSource` mode), `RES-05`
+- **Blocked By:** `EPIC-M3-3`, `EPIC-M4-3`, plus `M5` **Ecosystem Data Consolidation ADR**
+- **Starter Sub-Issues:**
+  - Author the **`M5` Ecosystem Data Consolidation ADR** auditing `codex_*` SQLAlchemy models in [`packages/db-python`](../../packages/db-python/f3_data_models/models.py) vs. federating `codex.f3nation.com`, then promote/integrate **The Exicon** (`1,240+` exercises, category chips, media badges) and **The Lexicon** (`380+` lingo terms).
+  - Activate the **5th `Resources` bottom tab (`RES-01`)** in `apps/convergence` (expanding the 4-tab tour to 5 tabs) hosting Codex, QSource, Q Tools, and Individual & Regional LDP (`Whetstone`, `Shield Lock`, `8-Block`, `New Region/AO`, `Region Accelerate`) playbooks.
+  - Build `RES-02` `QSource` E-Book Reader (`Foundations F1–F5`, `Q1–Q4`, Socratic questions & spurs, Dark Reader mode, bookmark sync, and `Share Topic to Commz (#3rd-f) →`).
+- **Exit Criteria:** 5th `Resources` tab ships cleanly; Exicon, Lexicon, QSource, and LDP guides search and render on Mobile & Web; QSource topics share directly to `#3rd-f`.
+
+### `EPIC-M5-3`: Q Planner Suite — Private `q_plan`, Q Builder, Live Gloom Runner & Print Weinke
+
+- **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence / API / Database` | `Owner Seam: Volunteer-Friendly Slice`
+- **Wireframes:** `EVT-03` (Private Plan, `📖 Open`, `⚡ Prepare`, `🖨️ Print`), `RES-03`, `RES-04`
+- **Blocked By:** `EPIC-M1-5`, `EPIC-M5-2` (for Exicon exercise picker)
+- **Starter Sub-Issues:**
+  - Migration + RBAC: Add `q_plan` text + structured `q_plan_blocks` JSONB columns to `event_instances` with strict field-level redaction in `packages/api` (returned **only** to the event's Q, Co-Q, AO Site Q, or Region Editor/Admin), plus reusable Q Plan templates.
+  - Build `EVT-03` Private `The Plan` editor + `📖 Open` High-Contrast Gloom Field View (`WakeLock`) and `RES-03` `💡 Q Tips` / `📐 Instructions` (45-Minute Beatdown Anatomy) tabs.
+  - Build structured `RES-03` **`Q Builder`**: Workout Style (`Bootcamp`, `Running`, `Ruck/Coupon`), Thang Format (`Dora 1-2-3`, etc.), template assembler, `+ Exicon` picker from `RES-05`, and `⚡ Prepare` / `💾 Save to Preblast` sync with `EVT-03`.
+  - Build `RES-04` **Live Gloom Mode Workout Runner**: screen `KeepAwake`/`WakeLock`, client-side Elapsed & Tabata timers, 4-phase stepper (`Warm`, `Thang`, `Mary`, `COT`), and `🏁 Finish Workout & Log Backblast →` pre-populating `BB-01` Moleskin; plus `🖨️ Print / Export Weinke` (`3x5` index card / clipboard / PDF).
+- **Exit Criteria:** Non-Q never sees `q_plan`; Q prepares a beatdown from Exicon, runs it live at 05:30 AM with screen awake and timers running, prints/exports a `3x5` Weinke card if desired, and pre-fills their Backblast.
+
+### `EPIC-M5-4`: Full PAX Vault Trend Charts, Activity Badges Progress UI & Region Leaderboards
+
+- **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly Slice`
+- **Wireframes:** `PROF-02` (charts & AO breakdown), `PROF-03`, `PROF-04`
+- **Blocked By:** `EPIC-M3-4`, `EPIC-M4-3`, plus `M5` **Ecosystem Data Consolidation ADR**
+- **Starter Sub-Issues:**
+  - Implement `packages/api` queries/materialized views or [`apps/analytics`](../../apps/analytics/) federation (per the `M5` Ecosystem Data Consolidation ADR) for multi-year cadence buckets (`MTD`/`YTD`/`ALL`), AO % breakdown, earned/in-progress badge threshold percentages, and Region/AO leaderboards (`Most Posts`, `Most Qs`, `Top AOs`, `Active PAX`, `Unique Q Load %`).
+  - Build `PROF-02` Posting Cadence stacked Posts/Qs bar chart & AO breakdown strip.
+  - Build `PROF-03` Activity Badges & Milestones UI (`All / Earned / Progress` tabs with progress bars).
+  - Build `PROF-04` Region Leaderboards screen with Region Switcher and metric tabs (`Posts`, `Qs`, `Top AOs`).
+- **Exit Criteria:** PAX inspect multi-year charts, badge progress bars, and live region/AO leaderboards inside Convergence matching `apps/analytics` Parquet figures.
+
+### `EPIC-M5-5`: `Freed to Lead` E-Book & `43Feet` Podcast Audio Player
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `EVT-03` (`🖨️ Print`), `RES-02` (`Freed to Lead` + Audio player)
-- **Blocked By:** `EPIC-M4-3`, `EPIC-M4-4`
+- **Wireframes:** `RES-02` (`Freed to Lead` + Audio player)
+- **Blocked By:** `EPIC-M5-2`
 - **Starter Sub-Issues:**
-  - Add `Freed to Lead` E-Book chapter pagination & bookmarks to `RES-02`.
-  - Add embedded `43Feet` Podcast audio player (`RES-02`) with background playback.
-  - Implement `🖨️ Print / Export Weinke` (`EVT-03`) generating a clean `3x5` index card / clipboard-ready PDF/print sheet from Q Builder or plain `q_plan`.
-- **Exit Criteria:** PAX read `Freed to Lead`, listen to linked `43Feet` episodes in QSource, and print/export a `3x5` Weinke card on Web or Mobile share sheet.
+  - Add `Freed to Lead` E-Book chapter pagination, Dark Reader parity & bookmarks to `RES-02`.
+  - Add embedded `43Feet` Podcast audio player (`RES-02`) with background playback and chapter/episode links from QSource/LDP modules.
+- **Exit Criteria:** PAX read `Freed to Lead` and listen to linked `43Feet` episodes natively inside the `Resources` tab.
 
-### `EPIC-M5-3`: Culture & Leadership Automations + Strava Sync
+### `EPIC-M5-6`: Culture & Leadership Automations + Strava Sync
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Medium` | `App: API / Convergence / Slackbot` | `Owner Seam: Code Q / Volunteer Dev`
-- **Blocked By:** `EPIC-M3-1`, `EPIC-M4-5`
+- **Blocked By:** `EPIC-M3-1`, `EPIC-M4-3`
 - **Monorepo Touchpoints:** [`apps/slackbot/scripts/f3versary_announcements.py`](../../apps/slackbot/scripts/f3versary_announcements.py), `monthly_reporting.py`, `kotter_reports.py`, `features/downrange.py`, `features/strava.py`, `user_strava_credentials`
 - **Starter Sub-Issues:**
   - Port **F3versary Announcements** to Convergence `#announcements` / `#mumblechatter` + Push notifications.
@@ -424,50 +422,54 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
   - Port **Downrange Cross-Post Notifications** and **Strava OAuth / Backblast Activity Attach** (`user_strava_credentials`) into `PROF-05` & `BB-01`.
 - **Exit Criteria:** Remaining Slackbot culture/reporting scripts operate natively for Convergence regions; PAX can connect Strava and attach workout metrics to Backblasts.
 
-### `EPIC-M5-4`: Ecosystem Consolidation — Absorb `apps/admin` & Retire Standalone Apps
+### `EPIC-M5-7`: Ecosystem Consolidation — Absorb `apps/admin` & Retire Standalone Apps
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: High` | `App: Convergence / Monorepo` | `Owner Seam: Code Q + Core Devs`
-- **Blocked By:** `EPIC-M4-6`, `EPIC-M5-3`
+- **Blocked By:** `EPIC-M4-3`, `EPIC-M5-2`, `EPIC-M5-4`, `EPIC-M5-6`
 - **Starter Sub-Issues:**
   - Build responsive Web power-tables in Convergence Web for full Org Tree, Location, Series, Event Type/Tag, Position, Role/RBAC, API Key, OAuth Client, and Map Update Request review workflows (`apps/admin` parity).
   - Execute graceful HTTP redirects & sunsetting plans for `apps/map`, `apps/me`, `PAX Vault`, `The Codex`, `SyncBot`, and `apps/slackbot` (once remaining regions finish one-way migration).
 - **Exit Criteria:** Region & Nation Admins manage 100% of administrative workflows inside Convergence Web; legacy standalone apps can be decommissioned cleanly.
 
-### `EPIC-M5-5`: Custom Challenges & CSAUP Event Hubs
+### `EPIC-M5-8`: Custom Challenges & CSAUP Event Hubs
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Volunteer Devs`
+- **Blocked By:** `EPIC-M4-3`, `EPIC-M5-4`
 - **Starter Sub-Issues:**
   - Build configurable **Challenge Engine** (IronPAX / custom regional challenges) with rule templates, self-logged scores, and dedicated challenge scoreboards.
   - Build **CSAUP Event Hubs** supporting team signups, multi-stage schedules, participant checklists, and optional waiver acknowledgement.
 - **Exit Criteria:** Regions launch IronPAX or local CSAUPs natively inside Convergence without external spreadsheets or forms.
 
-### `EPIC-M5-6`: Desktop App Packaging (Tauri / Electron)
+### `EPIC-M5-9`: Desktop App Packaging (Tauri / Electron)
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Volunteer Dev`
+- **Blocked By:** `EPIC-M4-3`
 - **Starter Sub-Issues:**
   - Evaluate and package Convergence Web inside a lightweight desktop shell (Tauri or Electron) for macOS, Windows, and Linux with native OS notification badges, deep-links, and keyboard-first Commz navigation.
 - **Exit Criteria:** Signed desktop installers publish automatically for macOS and Windows with working F3 SSO deep-linking and native OS Commz notifications.
 
-### `EPIC-M5-7`: Wearable Companion Integrations (Apple Watch / Garmin)
+### `EPIC-M5-10`: Wearable Companion Integrations (Apple Watch / Garmin)
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: High` | `App: Convergence` | `Owner Seam: Specialized Volunteer Dev`
+- **Blocked By:** `EPIC-M5-3`
 - **Starter Sub-Issues:**
   - Build companion timer & next-exercise cue sync between `RES-04` Live Workout Runner and Apple Watch / Garmin watch faces so Qs can run beatdowns hands-free without pulling out their phone in rain or cold.
 - **Exit Criteria:** A Q starting a Live Runner beatdown controls phase progression and timers from an Apple Watch or Garmin wearable.
 
-### `EPIC-M5-8`: Community Exicon Videos, Custom Region Resource Pages & Q-School
+### `EPIC-M5-11`: Community Exicon Videos, Custom Region Resource Pages & Q-School
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: Medium` | `App: Convergence / API` | `Owner Seam: Volunteer Devs`
+- **Blocked By:** `EPIC-M5-2`
 - **Starter Sub-Issues:**
   - Add moderated **Community-Submitted Exicon Demo Videos** (building on `codex_user_submissions` + GCS/stream transcoding + moderator review).
   - Add **Custom Region Resource Pages** for local welcome guides, AO parking maps, and regional traditions.
   - Add **Interactive Q-School Modules** with progress tracking for new Qs and Site Qs.
 - **Exit Criteria:** Regions publish custom local resource pages; approved PAX video demos appear inside `RES-05` Exicon cards; new Qs complete interactive Q-School tracks.
 
-### `EPIC-M5-9`: Optional Offline-First Field Mode & Content Sync
+### `EPIC-M5-12`: Optional Offline-First Field Mode & Content Sync
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: High` | `App: Convergence` | `Owner Seam: Platform Engineering`
-- **Blocked By:** `EPIC-M4-6` (plus a dedicated future ADR defining local storage, conflict resolution, and cached PII encryption)
+- **Blocked By:** `EPIC-M4-3`, `EPIC-M5-2`, `EPIC-M5-3` (plus a dedicated `M5` Offline Field Mode ADR defining local storage, conflict resolution, and cached PII encryption)
 - **Starter Sub-Issues:**
   - Add persisted TanStack Query cache (MMKV / `expo-sqlite` on native, IndexedDB on Web) for Home, Map/Cal, HC rosters, and private Q Plans.
   - Add downloadable offline content packs for **The Codex**, **QSource / LDP**, **`Freed to Lead`**, and **`43Feet` podcast episodes**.
