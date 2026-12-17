@@ -1450,3 +1450,33 @@ def test_an_edit_updates_the_downrange_copy_already_posted():
     client.chat_postMessage.assert_not_called()
     assert client.chat_update.call_args.kwargs["ts"] == "555.000"
     record.assert_called_once_with(42, existing)
+
+
+def test_the_picker_lists_at_most_the_options_slack_allows(region_record):
+    region_record.migration_date = "2020-01-01"
+    events = [
+        SimpleNamespace(
+            id=i,
+            start_date=datetime.date(2026, 1, 1) + datetime.timedelta(days=i),
+            org=SimpleNamespace(name="AO"),
+            event_types=[SimpleNamespace(name="Bootcamp")],
+        )
+        for i in range(1, 131)
+    ]
+    client = MagicMock()
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.past_qs_awaiting_backblast", return_value=events),
+        patch("features.backblast.get_admin_users", return_value=[]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+    ):
+        backblast_middleware(
+            {"user": {"id": "U_TEST"}, actions.LOADING_ID: "V"}, client, MagicMock(), {}, region_record
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    select = next(b for b in view["blocks"] if b.get("block_id") == actions.BACKBLAST_FILL_SELECT)
+    values = [o["value"] for o in select["element"]["options"]]
+    # The most recent come first.
+    assert len(values) == 100
+    assert values[0] == "130" and values[-1] == "31"

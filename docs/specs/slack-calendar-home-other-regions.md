@@ -179,9 +179,11 @@ region decides whether PAX from other regions may take its Qs this way.
   posted.
 - **AC-13h** — GIVEN the form of AC-13g WHEN submitted THEN the backblast is
   saved with the event's planned Q as its Q (the member when there is none),
-  its other planned Qs as Co-Qs and the picked PAX, and the event's AO,
-  location, event type and stored `meta` other than the PAX Vault option stay
-  as they were. Mentions in the moleskine are converted as AC-13b describes.
+  its other planned Qs as Co-Qs and the picked PAX. The event's AO, location,
+  event type, stored weather reading and other stored `meta` stay as they
+  were, except the PAX Vault option, which follows the form, and the Gloom
+  Misery Index, which the API works out again from the new count. Mentions in
+  the moleskine are converted as AC-13b describes.
   An attendee whose F3 account is inactive is named, and nothing is saved or
   posted. When sent now, it is posted in the channel that region saved for
   backblasts, or else the AO's channel, through that workspace's bot, named

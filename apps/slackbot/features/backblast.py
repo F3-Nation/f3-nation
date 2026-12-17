@@ -79,6 +79,7 @@ WEATHER_TIMEOUT_SECONDS = 12.0
 SAVE_TIMEOUT_SECONDS = 20.0
 # Slack's maximum length for a section block's text.
 SLACK_SECTION_TEXT_LIMIT = 3000
+SLACK_STATIC_SELECT_MAX_OPTIONS = 100
 
 
 def add_custom_field_blocks(
@@ -215,6 +216,8 @@ def backblast_middleware(
                 ),
             ]
             if len(event_records) > 4:
+                # Slack rejects a static select with more options than this, which would stop the picker opening.
+                menu_records = event_records[:SLACK_STATIC_SELECT_MAX_OPTIONS]
                 select_blocks.append(
                     slack_orm.InputBlock(
                         label="All past Qs",
@@ -226,9 +229,9 @@ def backblast_middleware(
                             options=slack_orm.as_selector_options(
                                 names=[
                                     f"{r.start_date} {r.org.name} {' / '.join([t.name for t in r.event_types])}"[:50]
-                                    for r in event_records
+                                    for r in menu_records
                                 ],
-                                values=[str(r.id) for r in event_records],
+                                values=[str(r.id) for r in menu_records],
                             ),
                         ),
                         hint="If not listed above",

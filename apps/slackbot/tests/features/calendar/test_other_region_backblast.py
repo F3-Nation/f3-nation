@@ -592,3 +592,26 @@ def test_the_form_submission_is_routed_to_its_handler():
         False,
         True,
     )
+
+
+def test_the_post_links_a_photo_slack_cannot_fetch_and_notes_the_pax_vault(monkeypatch):
+    monkeypatch.setattr(orb.storage, "is_publicly_reachable", lambda url: url.startswith("https://"))
+    header = {"type": "section", "text": {"type": "mrkdwn", "text": "header"}}
+    moleskin = {"type": "rich_text", "elements": []}
+
+    blocks = orb.build_backblast_post_blocks(
+        header,
+        moleskin,
+        ["https://img/a.png", "http://localhost/b.png"],
+        "Hot & Heavy",
+        {"event_instance_id": 7},
+        exclude_from_pax_vault=True,
+    )
+
+    assert blocks[:2] == [header, moleskin]
+    assert blocks[2] == {"type": "image", "image_url": "https://img/a.png", "alt_text": "Hot & Heavy"}
+    assert blocks[3]["text"]["text"] == "<http://localhost/b.png|Hot &amp; Heavy>"
+    buttons = blocks[4]["elements"]
+    assert [b["action_id"] for b in buttons] == [actions.BACKBLAST_EDIT_BUTTON, actions.BACKBLAST_NEW_BUTTON]
+    assert json.loads(buttons[0]["value"]) == {"event_instance_id": 7}
+    assert "PAX Vault" in blocks[5]["elements"][0]["text"]

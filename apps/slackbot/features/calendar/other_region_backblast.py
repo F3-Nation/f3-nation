@@ -15,6 +15,8 @@ from typing import Any, List
 from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org, SlackUser, User, User_Status
 from f3_data_models.utils import DbManager
 from slack_sdk.errors import SlackApiError
+from slack_sdk.models.blocks import ActionsBlock, ButtonElement, ContextBlock, ImageBlock, SectionBlock
+from slack_sdk.models.blocks.basic_components import MarkdownTextObject
 from slack_sdk.web import WebClient
 
 from features.backblast import (
@@ -36,7 +38,7 @@ from features.calendar.event_preblast import (
 from features.calendar.nearby_events import get_target_settings
 from features.calendar.other_region_preblast import foreign_references_as_text, user_label_in_workspace
 from infrastructure.api_client.exceptions import F3ApiError
-from utilities import constants
+from utilities import constants, storage
 from utilities.bot_logger import post_bot_log
 from utilities.builders import update_submission_wait_view
 from utilities.constants import LEADER_ATTENDANCE_TYPES
@@ -402,7 +404,7 @@ def handle_other_region_backblast_post(
     )
     if len(post_header + weather_text + custom_text) > SLACK_SECTION_TEXT_LIMIT:
         weather_text = ""
-    msg_block = slack_orm.SectionBlock(label=post_header + weather_text + custom_text).as_form_field()
+    msg_block = SectionBlock(text=MarkdownTextObject(text=post_header + weather_text + custom_text)).to_dict()
     moleskin_text = parse_rich_block(moleskin)
     backblast_plain = (
         f"Backblast! {title}\nDate: {event.start_date}\nAO: {event.org.name}\nQ: {q_name}{co_qs_names}\n"
@@ -469,30 +471,14 @@ def handle_other_region_backblast_post(
         "file_ids": meta.get("file_ids") or [],
         "event_instance_id": event_instance_id,
     }
-    blocks = [msg_block, moleskin]
-    blocks += [slack_orm.image_or_link_block(alt_text=title, image_url=url).as_form_field() for url in images]
-    blocks.append(
-        slack_orm.ActionsBlock(
-            elements=[
-                slack_orm.ButtonElement(
-                    label=":pencil: Edit this backblast",
-                    action=actions.BACKBLAST_EDIT_BUTTON,
-                    value=json.dumps(edit_payload),
-                ),
-                slack_orm.ButtonElement(
-                    label=":heavy_plus_sign: New backblast", action=actions.BACKBLAST_NEW_BUTTON, value="new"
-                ),
-            ]
-        ).as_form_field()
+    blocks = build_backblast_post_blocks(
+        msg_block,
+        moleskin,
+        images,
+        title,
+        edit_payload,
+        exclude_from_pax_vault=META_EXCLUDE_FROM_PAX_VAULT in selected_options,
     )
-    if META_EXCLUDE_FROM_PAX_VAULT in selected_options:
-        blocks.append(
-            slack_orm.ContextBlock(
-                element=slack_orm.ContextElement(
-                    initial_value="*Note: stats from this event will not be reflected in the PAX Vault.*"
-                )
-            ).as_form_field()
-        )
     post = {
         "channel": _destination_channel(target_settings, event),
         "username": poster,
@@ -561,6 +547,48 @@ def handle_other_region_backblast_post(
         result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
     else:
         result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
+
+
+def build_backblast_post_blocks(
+    header: dict,
+    moleskin: dict,
+    image_urls: List[str],
+    title: str,
+    edit_payload: dict,
+    exclude_from_pax_vault: bool,
+) -> list[dict]:
+    """The posted backblast's blocks: its header, moleskine and photos, then the Edit and New backblast buttons that
+    work in the event region's Slack, and a note when its stats stay out of the PAX Vault."""
+    blocks: list[dict] = [header, moleskin]
+    for url in image_urls:
+        # Slack can't fetch an image its servers can't reach, such as a local emulator's, so that one is a link.
+        if storage.is_publicly_reachable(url):
+            blocks.append(ImageBlock(image_url=url, alt_text=title).to_dict())
+        else:
+            blocks.append(SectionBlock(text=MarkdownTextObject(text=f"<{url}|{escape_mrkdwn(title)}>")).to_dict())
+    blocks.append(
+        ActionsBlock(
+            elements=[
+                ButtonElement(
+                    text=":pencil: Edit this backblast",
+                    action_id=actions.BACKBLAST_EDIT_BUTTON,
+                    value=json.dumps(edit_payload),
+                ),
+                ButtonElement(
+                    text=":heavy_plus_sign: New backblast", action_id=actions.BACKBLAST_NEW_BUTTON, value="new"
+                ),
+            ]
+        ).to_dict()
+    )
+    if exclude_from_pax_vault:
+        blocks.append(
+            ContextBlock(
+                elements=[
+                    MarkdownTextObject(text="*Note: stats from this event will not be reflected in the PAX Vault.*")
+                ]
+            ).to_dict()
+        )
+    return blocks
 
 
 def _save(fields: dict, logger: Logger, result, post_client: WebClient | None, posted: dict | None) -> bool:
