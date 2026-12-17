@@ -17,6 +17,7 @@ from f3_data_models.models import (
     Series_Exception,
     User,
 )
+from slack_sdk.errors import SlackApiError
 
 from features import backblast
 from features.backblast import (
@@ -1383,8 +1384,9 @@ def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting
 
 def _downrange(user_ids, *, existing_posts=(), update_existing=False, record=None, clients=None):
     """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100."""
-    homes = {1: 10, 2: 100}
-    users = [SimpleNamespace(id=i, home_region_id=homes[i], f3_name=f"User {i}") for i in user_ids]
+    homes = {1: 10, 2: 100, 3: 100}
+    names = {1: "User 1", 2: "User 2", 3: None}
+    users = [SimpleNamespace(id=i, home_region_id=homes[i], f3_name=names[i]) for i in user_ids]
     space = SimpleNamespace(
         id=1,
         team_id="T_DR",
@@ -1480,3 +1482,29 @@ def test_the_picker_lists_at_most_the_options_slack_allows(region_record):
     # The most recent come first.
     assert len(values) == 100
     assert values[0] == "130" and values[-1] == "31"
+
+
+def test_an_attendee_without_an_f3_name_does_not_stop_the_downrange_copy():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    record = MagicMock()
+
+    _downrange([2, 3], record=record, clients={"T_DR": client})
+
+    assert "for PAX: User 2, Unnamed" in json.dumps(client.chat_postMessage.call_args.kwargs["blocks"][-1])
+    record.assert_called_once()
+
+
+def test_downrange_blocks_slack_rejects_are_sent_as_text():
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "msg_blocks_too_long"}),
+        {"channel": "C_DR", "ts": "999.000"},
+    ]
+    record = MagicMock()
+
+    _downrange([2], record=record, clients={"T_DR": client})
+
+    retry = client.chat_postMessage.call_args.kwargs
+    assert "blocks" not in retry and retry["text"].startswith(":airplane: *Downrange! Workout*")
+    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])

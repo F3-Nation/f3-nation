@@ -25,6 +25,7 @@ from f3_data_models.models import (
     User_Status,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import case, literal, or_
 from sqlalchemy.dialects.postgresql import JSONB
@@ -80,6 +81,8 @@ SAVE_TIMEOUT_SECONDS = 20.0
 # Slack's maximum length for a section block's text.
 SLACK_SECTION_TEXT_LIMIT = 3000
 SLACK_STATIC_SELECT_MAX_OPTIONS = 100
+# Slack's errors for a message whose blocks it won't accept; the message can still be sent as text.
+SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
 
 
 def add_custom_field_blocks(
@@ -1499,6 +1502,17 @@ COUNT: {count}
     )
 
 
+def _send_with_text_fallback(send, blocks: list, logger: Logger, **kwargs) -> dict:
+    """Send a message with its blocks, or as its plain ``text`` alone when Slack rejects the blocks."""
+    try:
+        return send(**kwargs, blocks=blocks)
+    except SlackApiError as error:
+        if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
+            raise
+        logger.warning(f"Slack rejected a downrange copy's blocks ({error.response.get('error')}); sending text")
+        return send(**kwargs)
+
+
 def cross_post_downrange(
     logger: Logger,
     *,
@@ -1542,7 +1556,7 @@ def cross_post_downrange(
     foreign_user_names: Dict[int, List[str]] = defaultdict(list)  # region_id -> list of f3_names
     for u in pax_user_records:
         if u.home_region_id and u.home_region_id != event_region_id:
-            foreign_user_names[u.home_region_id].append(u.f3_name)
+            foreign_user_names[u.home_region_id].append(u.f3_name or "Unnamed")
 
     existing_by_team = {p["team_id"]: p for p in existing_posts}
     new_dr_posts = list(existing_by_team.values())  # preserve existing; updated in-place below
@@ -1615,21 +1629,25 @@ def cross_post_downrange(
             existing_post = existing_by_team.get(dr_slack_space.team_id)
 
             if update_existing and existing_post:
-                dr_client.chat_update(
+                _send_with_text_fallback(
+                    dr_client.chat_update,
+                    cross_blocks,
+                    logger,
                     channel=existing_post["channel"],
                     ts=existing_post["ts"],
                     text=cross_post_msg[:1500],
                     username=f"{q_name} (via F3 Nation)",
                     icon_url=icon_url,
-                    blocks=cross_blocks,
                 )
             else:
-                dr_res = dr_client.chat_postMessage(
+                dr_res = _send_with_text_fallback(
+                    dr_client.chat_postMessage,
+                    cross_blocks,
+                    logger,
                     channel=dr_settings.downrange_channel,
                     text=cross_post_msg[:1500],
                     username=f"{q_name} (via F3 Nation)",
                     icon_url=icon_url,
-                    blocks=cross_blocks,
                 )
                 new_post_entry = {
                     "team_id": dr_slack_space.team_id,

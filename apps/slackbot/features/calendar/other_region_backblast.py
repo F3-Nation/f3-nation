@@ -74,6 +74,10 @@ NOT_POSTED_TEXT = "Backblast saved, but it couldn't be posted in that region's S
 # the email choice is the event region's.
 _LEFT_OUT = (actions.BACKBLAST_Q, actions.BACKBLAST_COQ, actions.BACKBLAST_PAX, actions.BACKBLAST_EMAIL_SEND)
 _PLACE = "the event region's Slack"
+SLACK_OPTION_LABEL_MAX_CHARS = 75
+META_FNGS = "backblast_fngs"
+META_UNTAGGABLE_PAX = "backblast_untaggable_pax"
+_NAMES_KEPT_IN_META = {META_FNGS: actions.BACKBLAST_FNGS, META_UNTAGGABLE_PAX: actions.BACKBLAST_NONSLACK_PAX}
 
 
 def _section(text: str) -> dict:
@@ -249,12 +253,19 @@ def open_other_region_backblast_form(
             initial[actions.BACKBLAST_MOLESKIN] = moleskin
         if already_saved:
             initial[actions.BACKBLAST_COUNT] = event.pax_count
+            for key, action in _NAMES_KEPT_IN_META.items():
+                if (event.meta or {}).get(key):
+                    initial[action] = event.meta[key]
         if safe_get(event.meta or {}, META_EXCLUDE_FROM_PAX_VAULT):
             initial[actions.BACKBLAST_OPTIONS] = [META_EXCLUDE_FROM_PAX_VAULT]
         form.set_initial_values(initial)
         if pax:
             form.set_initial_values(
-                {actions.USER_OPTION_LOAD: [{"text": u.f3_name or "a PAX", "value": str(u.id)} for u in pax]}
+                {
+                    actions.USER_OPTION_LOAD: [
+                        {"text": (u.f3_name or "a PAX")[:SLACK_OPTION_LABEL_MAX_CHARS], "value": str(u.id)} for u in pax
+                    ]
+                }
             )
         # update_modal logs and swallows Slack's errors, returning None, so a rejected form is caught here.
         if (
@@ -351,6 +362,12 @@ def handle_other_region_backblast_post(
     meta.pop(META_EXCLUDE_FROM_PAX_VAULT, None)
     for option in selected_options:
         meta[option] = True
+    # The form's free-text names are kept so a saved draft reopens with them.
+    for key, value in ((META_FNGS, fngs), (META_UNTAGGABLE_PAX, untaggable)):
+        if value:
+            meta[key] = value
+        else:
+            meta.pop(key, None)
     images = list(meta.get("files") or [])
     photo_failed = False
     files = form_data.get(actions.BACKBLAST_FILE) or []
@@ -361,7 +378,8 @@ def handle_other_region_backblast_post(
             logger=logger,
             client=client,
             bucket_name="event_instance_images",
-            file_name=str(event_instance_id),
+            # Each copy gets its own name (the Slack file's ID), so a saved photo is never overwritten by one whose
+            # copy or save then fails.
         )
         if file_list:
             meta["files"], meta["file_ids"] = file_list, file_ids
@@ -404,8 +422,14 @@ def handle_other_region_backblast_post(
     )
     if len(post_header + weather_text + custom_text) > SLACK_SECTION_TEXT_LIMIT:
         weather_text = ""
-    msg_block = SectionBlock(text=MarkdownTextObject(text=post_header + weather_text + custom_text)).to_dict()
+    header_text = post_header + weather_text + custom_text
+    if len(header_text) > SLACK_SECTION_TEXT_LIMIT:
+        # A title or names long enough to pass Slack's section limit on their own are cut; the saved text keeps them.
+        header_text = header_text[: SLACK_SECTION_TEXT_LIMIT - 1] + "…"
+    msg_block = SectionBlock(text=MarkdownTextObject(text=header_text)).to_dict()
     moleskin_text = parse_rich_block(moleskin)
+    # The message's own text is mrkdwn too, so what the Q typed is escaped there as well.
+    post_text = parse_rich_block(moleskin, escape_text=True)
     backblast_plain = (
         f"Backblast! {title}\nDate: {event.start_date}\nAO: {event.org.name}\nQ: {q_name}{co_qs_names}\n"
         f"PAX: {pax_names}\nFNGs: {fngs_formatted}\nCOUNT: {count}\n{weather_plain}{moleskin_text}\n"
@@ -487,12 +511,14 @@ def handle_other_region_backblast_post(
     }
     try:
         try:
-            posted = target_client.chat_postMessage(**post, text=moleskin_text[:1500], blocks=blocks)
+            posted = target_client.chat_postMessage(**post, text=post_text[:1500], blocks=blocks)
         except SlackApiError as error:
             if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
                 raise
             logger.warning(f"Slack rejected the backblast blocks of event instance {event_instance_id}; posting text")
-            posted = target_client.chat_postMessage(**post, text=backblast_plain[:SLACK_TEXT_FALLBACK_MAX_CHARS])
+            # The text alone, escaped, with the buttons kept so the post can still be edited in that region's Slack.
+            fallback_text = escape_mrkdwn(backblast_plain)[:SLACK_TEXT_FALLBACK_MAX_CHARS]
+            posted = target_client.chat_postMessage(**post, text=fallback_text, blocks=[blocks_actions(blocks)])
     except Exception as error:
         code = error.response.get("error") if isinstance(error, SlackApiError) else type(error).__name__
         logger.error(f"Error posting the backblast of event instance {event_instance_id} of another region: {code}")
@@ -547,6 +573,11 @@ def handle_other_region_backblast_post(
         result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
     else:
         result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
+
+
+def blocks_actions(blocks: list[dict]) -> dict:
+    """The Edit and New backblast buttons among a post's blocks."""
+    return next(b for b in blocks if b.get("type") == "actions")
 
 
 def build_backblast_post_blocks(

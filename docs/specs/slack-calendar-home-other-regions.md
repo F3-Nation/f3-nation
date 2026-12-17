@@ -172,7 +172,8 @@ region decides whether PAX from other regions may take its Qs this way.
   choice to send it now or save it to send later. It has no Q, Co-Q, Slack
   user, AO, location, event type, custom field or email inputs. The PAX picker
   starts with the event's planned HCs, or with the saved attendees once a
-  backblast is saved. The moleskine starts from the saved backblast, or else
+  backblast is saved, and a saved backblast's FNGs and untaggable PAX fill
+  their inputs again. The moleskine starts from the saved backblast, or else
   the event region's template, with mentions and channel links shown as F3
   names and plain text as AC-13a describes. When that region is not on Slack
   or has no channel for the backblast, the form says it will be saved but not

@@ -351,7 +351,8 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     assert fields["backblastTs"] == 1700000000.0001
     assert fields["locationId"] == 4
     # The stored meta is kept, all but the weather the API keeps itself.
-    assert fields["meta"] == {"Coupons": "yes", "preblast_image": "x"}
+    # The FNGs typed are kept too, so a saved draft reopens with them.
+    assert fields["meta"] == {"Coupons": "yes", "preblast_image": "x", "backblast_fngs": "Newbie"}
     assert "Q: Visitor, Co Visitor" in fields["backblast"]
 
     assert brook.bot_log.call_args.kwargs["client"] is brook.target_client
@@ -521,8 +522,9 @@ def test_blocks_slack_rejects_are_posted_as_text(brook):
     orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
 
     retry = brook.target_client.chat_postMessage.call_args.kwargs
-    assert "blocks" not in retry
-    assert retry["text"].startswith("Backblast! Hot & Heavy")
+    # Only the buttons stay, so the post can still be edited in that region's Slack.
+    assert [b["type"] for b in retry["blocks"]] == ["actions"]
+    assert retry["text"].startswith("Backblast! Hot &amp; Heavy")
     assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
     assert _result(client)[0] == "Complete!"
 
@@ -615,3 +617,69 @@ def test_the_post_links_a_photo_slack_cannot_fetch_and_notes_the_pax_vault(monke
     assert [b["action_id"] for b in buttons] == [actions.BACKBLAST_EDIT_BUTTON, actions.BACKBLAST_NEW_BUTTON]
     assert json.loads(buttons[0]["value"]) == {"event_instance_id": 7}
     assert "PAX Vault" in blocks[5]["elements"][0]["text"]
+
+
+def test_a_reopened_draft_keeps_its_fngs_and_untaggable_pax(brook):
+    brook.event.pax_count = 5
+    brook.event.meta = {"backblast_fngs": "Newbie", "backblast_untaggable_pax": "Guest"}
+    client = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V")
+
+    blocks = {b.get("block_id"): b for b in _opened_view(client)["blocks"]}
+    assert blocks[actions.BACKBLAST_FNGS]["element"]["initial_value"] == "Newbie"
+    assert blocks[actions.BACKBLAST_NONSLACK_PAX]["element"]["initial_value"] == "Guest"
+
+
+def test_clearing_the_fngs_removes_them_from_the_draft(brook):
+    brook.event.meta = {"backblast_fngs": "Newbie"}
+    body = _submit_body(send="Save and send later")
+    body["view"]["state"]["values"][actions.BACKBLAST_FNGS][actions.BACKBLAST_FNGS]["value"] = None
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert "backblast_fngs" not in fields["meta"]
+    assert fields["fngCount"] == 0
+
+
+def test_a_long_f3_name_is_cut_to_slacks_option_label_limit(brook):
+    brook.planned[2] = _attendance(50, Attendance_Type.pax, "x" * 120)
+    client = MagicMock()
+
+    orb.open_other_region_backblast_form(_open_body(), client, MagicMock(), HOME_REGION, 7, update_view_id="V")
+
+    pax = next(b for b in _opened_view(client)["blocks"] if b.get("block_id") == actions.USER_OPTION_LOAD)
+    assert pax["element"]["initial_options"][0]["text"]["text"] == "x" * 75
+
+
+def test_a_photo_is_copied_under_its_own_name(brook):
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert brook.upload.call_args.kwargs.get("file_name") is None
+
+
+def test_a_typed_channel_mention_stays_literal_in_the_messages_text(brook):
+    moleskin = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "<!channel> wake up"}]}],
+    }
+
+    orb.handle_other_region_backblast_post(_submit_body(moleskin=moleskin), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    text = brook.target_client.chat_postMessage.call_args.kwargs["text"]
+    assert "<!channel>" not in text and "&lt;!channel&gt;" in text
+
+
+def test_a_header_past_slacks_section_limit_is_cut_and_saved_whole(brook):
+    body = _submit_body()
+    title = "&" * 700
+    body["view"]["state"]["values"][actions.BACKBLAST_TITLE][actions.BACKBLAST_TITLE]["value"] = title
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    header = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+    assert len(header) == 3000 and header.endswith("…")
+    assert title in brook.save.call_args.args[0]["backblast"]

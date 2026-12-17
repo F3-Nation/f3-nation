@@ -840,7 +840,7 @@ def _insert_preblast_image(blocks: list[dict[str, Any]], meta: dict[str, Any] | 
         blocks.insert(-1, image_block)
 
 
-SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
+SLACK_BLOCK_REJECTION_ERRORS = backblast.SLACK_BLOCK_REJECTION_ERRORS
 SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
 
 
