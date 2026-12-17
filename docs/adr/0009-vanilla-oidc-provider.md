@@ -182,6 +182,8 @@ list and the custom `token_use` claim.
 - Signing out of any app ends the provider session through RP-initiated
   logout (`end_session_endpoint` with `id_token_hint`). Every other web app is
   then signed out at its next renewal, at most an hour later.
+- When a silent renewal answers `login_required` or `interaction_required`,
+  the app clears its own session and starts an interactive sign-in.
 - Back-channel logout is not used: it needs a server-side session store in
   every app.
 
@@ -227,9 +229,6 @@ tables are deleted.
 Once auth2 and the legacy server are gone, `apps/auth/infra/{staging,production}`
 adopts the service the same way `apps/me/infra` does, and the hand-run
 `cloud-run-env*.sh` scripts are deleted.
-
-The provider and app contract that follows from these decisions is in
-[`docs/specs/sso.md`](../specs/sso.md).
 
 ## Alternatives considered
 
