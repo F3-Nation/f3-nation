@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org, User
+from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org, SlackUser, User
+from slack_sdk.errors import SlackApiError
 
 from features.calendar import other_region_backblast as orb
 from features.calendar import other_region_preblast as orp
@@ -119,6 +120,8 @@ def brook(monkeypatch):
         return None
 
     def find_records(model, filters, **_kwargs):
+        if model is SlackUser:
+            return [SimpleNamespace(user_id=i, slack_id=f"U_BROOK_{i}") for i in (42, 43)]
         if model is Attendance:
             planned = "is_planned IS true" in str(filters[1].compile(compile_kwargs={"literal_binds": True}))
             return state.planned if planned else state.actual
@@ -131,7 +134,6 @@ def brook(monkeypatch):
 
     state.database = MagicMock()
     state.database.get.side_effect = get
-    state.database.find_first_record.return_value = SimpleNamespace(slack_id="U_BROOK_42")
     state.database.find_records.side_effect = find_records
     monkeypatch.setattr(orb, "DbManager", state.database)
     # Mentions written in either workspace resolve to no F3 name here, so they read "a PAX".
@@ -334,7 +336,10 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     assert '"broadcast"' not in posted_text and "@channel" in posted_text
     edit = json.loads(post["blocks"][-1]["elements"][0]["value"])
     assert edit["event_instance_id"] == 7
+    # When the region locks editing, the Edit button lets the Q, Co-Qs and poster with an account there edit it.
     assert edit[actions.BACKBLAST_Q] == "U_BROOK_42"
+    assert edit[actions.BACKBLAST_COQ] == ["U_BROOK_43"]
+    assert edit[actions.BACKBLAST_OP] == "U_BROOK_42"
 
     fields = brook.save.call_args.args[0]
     assert fields["eventInstanceId"] == 7
@@ -454,3 +459,136 @@ def test_a_submission_that_is_no_longer_allowed_saves_and_posts_nothing(brook, c
     brook.save.assert_not_called()
     brook.target_client.chat_postMessage.assert_not_called()
     assert _result(client)[0] == "Backblast not saved"
+
+
+def test_the_edit_button_keeps_the_posted_photo(brook):
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    post = brook.target_client.chat_postMessage.call_args.kwargs
+    payload = post["metadata"]["event_payload"]
+    assert payload[actions.BACKBLAST_FILE] == ["https://img/full.png"]
+    assert payload[actions.BACKBLAST_FILE + "_low_rez"] == ["https://img/low.png"]
+
+
+def test_a_failed_photo_copy_keeps_the_saved_photo_and_says_so(brook):
+    brook.event.meta = {"files": ["https://img/old.png"], "file_ids": ["F_OLD"]}
+    brook.upload.return_value = ([], [], [], [])
+    client = MagicMock()
+    body = _submit_body(**{actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_UP"}]}})
+
+    orb.handle_other_region_backblast_post(body, client, MagicMock(), {}, HOME_REGION)
+
+    meta = brook.save.call_args.args[0]["meta"]
+    assert meta["files"] == ["https://img/old.png"] and meta["file_ids"] == ["F_OLD"]
+    assert _result(client)[0] == "Photo not saved"
+
+
+def test_an_unknown_save_outcome_leaves_the_post_up(brook):
+    brook.save.side_effect = F3ApiError(503, "")
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.target_client.chat_delete.assert_not_called()
+    title, text = _result(client)
+    assert title == "Backblast not saved"
+    assert "couldn't confirm" in text
+    brook.bot_log.assert_not_called()
+    brook.cross_post.assert_not_called()
+
+
+def test_a_post_slack_refuses_is_saved_to_post_later(brook):
+    brook.target_client.chat_postMessage.side_effect = SlackApiError("refused", {"error": "channel_not_found"})
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    assert brook.target_client.chat_postMessage.call_count == 1
+    assert brook.save.call_args.args[0]["backblastTs"] is None
+    assert _result(client) == ("Not posted", orb.NOT_POSTED_TEXT)
+    brook.cross_post.assert_not_called()
+
+
+def test_blocks_slack_rejects_are_posted_as_text(brook):
+    brook.target_client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+    ]
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    retry = brook.target_client.chat_postMessage.call_args.kwargs
+    assert "blocks" not in retry
+    assert retry["text"].startswith("Backblast! Hot & Heavy")
+    assert brook.save.call_args.args[0]["backblastTs"] == 1700000000.0001
+    assert _result(client)[0] == "Complete!"
+
+
+def test_a_failure_after_the_save_is_logged_not_reported(brook):
+    brook.cross_post.side_effect = RuntimeError("downrange lookup failed")
+    client = MagicMock()
+    logger = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, logger, {}, HOME_REGION)
+
+    brook.save.assert_called_once()
+    assert _result(client)[0] == "Complete!"
+    logger.exception.assert_called_once()
+
+
+def test_a_region_without_a_backblast_channel_posts_in_the_ao_channel(brook):
+    brook.settings = _brook_settings(default_backblast_destination="ao_channel")
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert brook.target_client.chat_postMessage.call_args.kwargs["channel"] == "C_BROOK_AO"
+
+
+def test_without_a_planned_q_the_co_q_who_writes_it_is_its_q(brook):
+    brook.planned = [_attendance(42, Attendance_Type.co_q, "Visitor")]
+
+    orb.handle_other_region_backblast_post(_submit_body(pax=("50",)), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert fields["qUserId"] == 42
+    assert fields["coQUserIds"] == []
+    assert fields["paxUserIds"] == [50]
+
+
+@pytest.mark.parametrize(("ticked", "expected"), [([], None), (["exclude_from_pax_vault"], True)])
+def test_the_pax_vault_option_is_saved_as_ticked(brook, ticked, expected):
+    brook.event.meta = {"exclude_from_pax_vault": True}
+    body = _submit_body(
+        **{
+            actions.BACKBLAST_OPTIONS: {
+                "type": "checkboxes",
+                "selected_options": [{"value": v} for v in ticked],
+            }
+        }
+    )
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert brook.save.call_args.args[0]["meta"].get("exclude_from_pax_vault") is expected
+
+
+def test_downrange_copies_neutralize_mentions_typed_in_the_form(brook):
+    body = _submit_body()
+    body["view"]["state"]["values"][actions.BACKBLAST_TITLE][actions.BACKBLAST_TITLE]["value"] = "<!channel> run"
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert "<!channel>" not in brook.cross_post.call_args.kwargs["title"]
+
+
+def test_the_form_submission_is_routed_to_its_handler():
+    from utilities.routing import MAIN_MAPPER
+
+    assert MAIN_MAPPER["view_submission"][actions.OTHER_REGION_BACKBLAST_CALLBACK_ID] == (
+        orb.handle_other_region_backblast_post,
+        False,
+        True,
+    )

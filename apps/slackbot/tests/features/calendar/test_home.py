@@ -192,6 +192,7 @@ def _calendar_event(
         series_exception=Series_Exception.closed if closed else None,
         highlight=highlight,
         preblast_rich={"blocks": []} if preblast else None,
+        backblast_ts=None,
     )
     return SimpleNamespace(
         event=event,
@@ -1315,6 +1316,16 @@ def test_another_regions_q_gets_edit_backblast_from_the_events_date_on(monkeypat
     view, _ = _render([event], admin=True, regions=[BROOK])
 
     assert _menu(_event_blocks(view)[1]) == expected
+
+
+def test_another_regions_posted_backblast_is_not_offered_for_editing(monkeypatch):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, datetime.date(2026, 6, 30), planned_qs="Chip", user_q=True, region_id=200)
+    event.event.backblast_ts = 1700000000.0001
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
 
 
 def test_region_level_events_belong_to_the_region_they_are_on():

@@ -425,14 +425,14 @@ def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
     region's event never offers admin actions, offers Take Q only when that region allows it, and offers its Q Edit
-    Backblast from the event's date on."""
+    Backblast from the event's date on until it is posted."""
     option_names: list[str] = []
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
         option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
-        if event.user_q and event.event.start_date <= current_date_cst():
+        if event.user_q and event.event.start_date <= current_date_cst() and event.event.backblast_ts is None:
             option_names.append("Edit Backblast")
         return option_names
     if not event.planned_qs:

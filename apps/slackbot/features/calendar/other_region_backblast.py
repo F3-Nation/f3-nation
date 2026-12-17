@@ -14,6 +14,7 @@ from typing import Any, List
 
 from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Org, SlackUser, User, User_Status
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features.backblast import (
@@ -27,7 +28,11 @@ from features.backblast import (
     cross_post_downrange,
     save_backblast,
 )
-from features.calendar.event_preblast import _user_is_q
+from features.calendar.event_preblast import (
+    SLACK_BLOCK_REJECTION_ERRORS,
+    SLACK_TEXT_FALLBACK_MAX_CHARS,
+    _user_is_q,
+)
 from features.calendar.nearby_events import get_target_settings
 from features.calendar.other_region_preblast import foreign_references_as_text, user_label_in_workspace
 from infrastructure.api_client.exceptions import F3ApiError
@@ -58,8 +63,10 @@ NOT_OPEN_TEXT = "This event is no longer open to other regions, so its backblast
 NOT_Q_TEXT = "Only the event's Q or a Co-Q can write its backblast from another region."
 NOT_YET_TEXT = "This event hasn't happened yet, so it has no backblast to write."
 ALREADY_POSTED_TEXT = (
-    "This backblast is already posted. To change it, use the Edit button on the post in that region's Slack."
+    "This backblast is already posted. To change it, use the Edit button on the post in that region's Slack, or ask "
+    "one of its admins."
 )
+NOT_POSTED_TEXT = "Backblast saved, but it couldn't be posted in that region's Slack. Post it later from /backblast."
 
 # The inputs the other region's backblast form leaves out: Slack user pickers list only the member's workspace, and
 # the email choice is the event region's.
@@ -266,6 +273,14 @@ def open_other_region_backblast_form(
         )
 
 
+def _slack_ids_in_workspace(user_ids: list[int], team_id: str | None) -> dict[int, str]:
+    """Each user's Slack ID in ``team_id``'s workspace, for those who have an account there."""
+    if not team_id:
+        return {}
+    records = DbManager.find_records(SlackUser, [SlackUser.user_id.in_(user_ids), SlackUser.slack_team_id == team_id])
+    return {r.user_id: r.slack_id for r in records}
+
+
 def _inactive_names(user_ids: list[int]) -> list[str]:
     inactive = DbManager.find_records(User, [User.id.in_(user_ids), User.status != User_Status.active])
     return sorted(u.f3_name or "a PAX" for u in inactive)
@@ -335,6 +350,7 @@ def handle_other_region_backblast_post(
     for option in selected_options:
         meta[option] = True
     images = list(meta.get("files") or [])
+    photo_failed = False
     files = form_data.get(actions.BACKBLAST_FILE) or []
     if files:
         # The file is in the submitter's workspace, so their bot copies it; storage serves it to the other workspace.
@@ -345,8 +361,12 @@ def handle_other_region_backblast_post(
             bucket_name="event_instance_images",
             file_name=str(event_instance_id),
         )
-        meta["files"], meta["file_ids"] = file_list, file_ids
-        images = low_rez or file_list
+        if file_list:
+            meta["files"], meta["file_ids"] = file_list, file_ids
+            images = low_rez or file_list
+        else:
+            # The saved photo, if any, stays: a failed copy must not wipe it.
+            photo_failed = True
 
     target_settings = get_target_settings(event_region_id, stored=True)
     team_id = getattr(target_settings, "team_id", None)
@@ -414,6 +434,10 @@ def handle_other_region_backblast_post(
                     "Backblast saved, but that region has no Slack channel for it.",
                     constants.AlertLevel.ERROR,
                 )
+            elif photo_failed:
+                result(
+                    "Photo not saved", "Backblast saved, but its photo couldn't be saved.", constants.AlertLevel.ERROR
+                )
             else:
                 result("Complete!", "Backblast saved. Use /backblast to post it later.", constants.AlertLevel.SUCCESS)
         return
@@ -422,27 +446,26 @@ def handle_other_region_backblast_post(
     if target_client is None:
         logger.error(f"No Slack client for the workspace of region {event_region_id}; its backblast was not posted")
         if _save(save_fields, logger, result, None, None):
-            result(
-                "Not posted",
-                "Backblast saved, but it couldn't be posted in that region's Slack.",
-                constants.AlertLevel.ERROR,
-            )
+            result("Not posted", NOT_POSTED_TEXT, constants.AlertLevel.ERROR)
         return
 
     submitter = DbManager.get(User, user_id)
     poster = (submitter.f3_name if submitter and submitter.f3_name else "A PAX") + " (via F3 Nation)"
     poster_icon = getattr(submitter, "avatar_url", None)
-    # The post's Edit button lets the Q edit it in that region's Slack when they have an account there.
-    q_slack = DbManager.find_first_record(SlackUser, [SlackUser.user_id == q_id, SlackUser.slack_team_id == team_id])
+    # The post's Edit button checks these Slack IDs when that region locks editing, so the Q, Co-Qs and poster who
+    # have an account there can still edit it.
+    slack_ids = _slack_ids_in_workspace([q_id, *co_q_ids, user_id], team_id)
     edit_payload = {
         actions.BACKBLAST_TITLE: title,
-        actions.BACKBLAST_Q: q_slack.slack_id if q_slack else "",
-        actions.BACKBLAST_COQ: [],
-        actions.BACKBLAST_OP: "",
+        actions.BACKBLAST_Q: slack_ids.get(q_id, ""),
+        actions.BACKBLAST_COQ: [slack_ids[i] for i in co_q_ids if i in slack_ids],
+        actions.BACKBLAST_OP: slack_ids.get(user_id, ""),
         actions.BACKBLAST_FNGS: fngs,
         actions.BACKBLAST_NONSLACK_PAX: untaggable,
         actions.BACKBLAST_COUNT: count,
         actions.BACKBLAST_FILE: meta.get("files") or [],
+        # The edit form reposts these when no new photo is chosen; without them the photo drops from the post.
+        actions.BACKBLAST_FILE + "_low_rez": images,
         "file_ids": meta.get("file_ids") or [],
         "event_instance_id": event_instance_id,
     }
@@ -470,56 +493,74 @@ def handle_other_region_backblast_post(
                 )
             ).as_form_field()
         )
-    channel = _destination_channel(target_settings, event)
+    post = {
+        "channel": _destination_channel(target_settings, event),
+        "username": poster,
+        "icon_url": poster_icon,
+        "metadata": {"event_type": "backblast", "event_payload": edit_payload},
+    }
     try:
-        posted = target_client.chat_postMessage(
-            channel=channel,
-            text=f"{moleskin_text}"[:1500],
-            username=poster,
-            icon_url=poster_icon,
-            blocks=blocks,
-            metadata={"event_type": "backblast", "event_payload": edit_payload},
-        )
-    except Exception:
-        logger.exception(f"Error posting the backblast of event instance {event_instance_id} of another region")
-        result("Backblast not posted", "We couldn't post this backblast. Please try again.", constants.AlertLevel.ERROR)
+        try:
+            posted = target_client.chat_postMessage(**post, text=moleskin_text[:1500], blocks=blocks)
+        except SlackApiError as error:
+            if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
+                raise
+            logger.warning(f"Slack rejected the backblast blocks of event instance {event_instance_id}; posting text")
+            posted = target_client.chat_postMessage(**post, text=backblast_plain[:SLACK_TEXT_FALLBACK_MAX_CHARS])
+    except Exception as error:
+        code = error.response.get("error") if isinstance(error, SlackApiError) else type(error).__name__
+        logger.error(f"Error posting the backblast of event instance {event_instance_id} of another region: {code}")
+        # What the Q wrote is kept, so it can be posted later from /backblast.
+        if _save(save_fields, logger, result, None, None):
+            result("Not posted", NOT_POSTED_TEXT, constants.AlertLevel.ERROR)
         return
 
     save_fields["backblastTs"] = safe_convert(posted["ts"], float)
     if not _save(save_fields, logger, result, target_client, posted):
         return
 
-    post_bot_log(
-        client=target_client,
-        region_record=target_settings,
-        text=f":page_facing_up: Backblast posted for *{escape_mrkdwn(title)}* on *{event.start_date}* by "
-        f"{user_label_in_workspace(user_id, team_id)} "
-        f"<slack://channel?team={team_id}&id={posted['channel']}&ts={posted['ts']}|Link>",
-        logger=logger,
-    )
-    region = DbManager.get(Org, event_region_id)
-    cross_post_downrange(
-        logger,
-        event_instance_id=event_instance_id,
-        event_region_id=event_region_id,
-        region_name=getattr(region, "name", None),
-        user_ids=attendee_ids,
-        existing_posts=safe_get(event.meta or {}, "downrange_posts") or [],
-        update_existing=False,
-        title=title,
-        the_date=event.start_date,
-        ao_name=event.org.name,
-        q_name=q_name,
-        coqs_names=co_qs_names,
-        pax_names=pax_names,
-        fngs_formatted=fngs_formatted,
-        count=count,
-        custom_fields=custom_fields,
-        moleskin=moleskin,
-        image_urls=images,
-        icon_url=poster_icon,
-    )
-    result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
+    # The backblast is posted and saved, so a failure from here on is logged, never reported as a failed backblast.
+    try:
+        post_bot_log(
+            client=target_client,
+            region_record=target_settings,
+            text=f":page_facing_up: Backblast posted for *{escape_mrkdwn(title)}* on *{event.start_date}* by "
+            f"{user_label_in_workspace(user_id, team_id)} "
+            f"<slack://channel?team={team_id}&id={posted['channel']}&ts={posted['ts']}|Link>",
+            logger=logger,
+        )
+        region = DbManager.get(Org, event_region_id)
+        # Typed in the form, so escaped: the copies are mrkdwn in other regions' channels.
+        cross_post_downrange(
+            logger,
+            event_instance_id=event_instance_id,
+            event_region_id=event_region_id,
+            region_name=escape_mrkdwn(getattr(region, "name", None) or "Another region"),
+            user_ids=attendee_ids,
+            existing_posts=safe_get(event.meta or {}, "downrange_posts") or [],
+            update_existing=False,
+            title=escape_mrkdwn(title),
+            the_date=event.start_date,
+            ao_name=escape_mrkdwn(event.org.name),
+            q_name=escape_mrkdwn(q_name),
+            coqs_names=escape_mrkdwn(co_qs_names),
+            pax_names=escape_mrkdwn(pax_names),
+            fngs_formatted=escape_mrkdwn(fngs_formatted),
+            count=count,
+            custom_fields={k: escape_mrkdwn(str(v)) for k, v in custom_fields.items()},
+            moleskin=moleskin,
+            image_urls=images,
+            icon_url=poster_icon,
+        )
+    except Exception:
+        logger.exception(
+            "slack.backblast.other_region_after_post_failed",
+            extra={"json_fields": {"event_instance_id": event_instance_id}},
+        )
+    if photo_failed:
+        result("Photo not saved", "Backblast posted, but its photo couldn't be saved.", constants.AlertLevel.ERROR)
+    else:
+        result("Complete!", "Backblast posted in that region's Slack.", constants.AlertLevel.SUCCESS)
 
 
 def _save(fields: dict, logger: Logger, result, post_client: WebClient | None, posted: dict | None) -> bool:

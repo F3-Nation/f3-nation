@@ -1523,8 +1523,9 @@ def cross_post_downrange(
     the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
 
     `moleskin` must already name people and channels in plain text, since it is posted in other workspaces. With
-    `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region is best
-    effort: a failure there is logged and the rest still get theirs.
+    `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region's post or
+    update is best effort: a failed one is logged and the rest still get theirs; a region whose settings or bot client
+    can't be loaded is skipped.
     """
     if not user_ids:
         return

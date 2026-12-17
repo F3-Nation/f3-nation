@@ -103,7 +103,8 @@ region decides whether PAX from other regions may take its Qs this way.
   or Un-HC (neither when the member is its Q or a Co-Q, see AC-11 of
   [`slack-calendar-modal-capacity.md`](slack-calendar-modal-capacity.md)),
   and Edit Preblast when the member is its Q or View Preblast otherwise, then
-  Edit Backblast when the member is its Q and the event's date has come. A
+  Edit Backblast when the member is its Q, the event's date has come and its
+  backblast isn't posted. A
   closed event in another region offers only Event Closed.
 - **AC-11** — GIVEN the member HCs, Un-HCs or takes the Q of another region's
   event WHEN the action completes THEN the attendance is recorded, the
@@ -195,7 +196,9 @@ region decides whether PAX from other regions may take its Qs this way.
   event's Q or Co-Q, the event is private, closed, inactive or deleted, its
   date hasn't come, or its backblast is already posted, when it opens or at
   submit THEN nothing is saved or posted and the member is told why. An
-  already-posted backblast is edited with the Edit button on its post.
+  already-posted backblast is edited with the Edit button on its post, which
+  lets its Q, Co-Qs and poster edit it when they have an account in that
+  region's Slack, or by that region's admins.
 - **AC-13j** — GIVEN the member opens `/backblast` WHEN they are the Q or
   Co-Q of past events with no backblast posted THEN those of other regions
   are listed alongside their own region's, leaving out other regions'
@@ -225,19 +228,19 @@ The calendar shows other regions' public events only; writes are the member's
 own attendance. Admin and AO-Q rights come from the workspace's region and
 apply only to that region's events.
 
-| Action                                        | Allowed                                                                                | Explicitly denied                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| See another region's events                   | Members of any configured workspace                                                    | —                                                   |
-| HC / Un-HC another region's event             | Members with a linked F3 identity                                                      | Unlinked members                                    |
-| Take the Q of another region's event          | Linked members, when the event's region allows it                                      | Everyone, when the event's region does not allow it |
-| Edit Preblast (full form)                     | The event's Q, and admins and AO-Qs of the workspace's region, on that region's events | Everyone, on another region's events                |
-| Edit Preblast (another region's form)         | The event's Q and Co-Qs, on another region's public, open event                        | Everyone else                                       |
-| Take myself off Q (another region's event)    | The event's Q and Co-Qs, from the form of AC-13a                                       | Everyone else                                       |
-| View Preblast (read-only copy)                | Members of any configured workspace, on another region's event                         | —                                                   |
-| See another region's private events           | —                                                                                      | Everyone outside that region                        |
-| Edit Backblast (another region's form)        | The event's Q and Co-Qs, on another region's public, open, past event not yet posted   | Everyone else                                       |
-| Assign Q, Close, Reopen, Edit Backblast       | Admins and AO-Qs of the workspace's region, on that region's events                    | Everyone, on another region's events                |
-| Change "Take Q from other regions' calendars" | Admins of the region, in its Downrange settings                                        | Non-admins                                          |
+| Action                                        | Allowed                                                                                | Explicitly denied                                                    |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| See another region's events                   | Members of any configured workspace                                                    | —                                                                    |
+| HC / Un-HC another region's event             | Members with a linked F3 identity                                                      | Unlinked members                                                     |
+| Take the Q of another region's event          | Linked members, when the event's region allows it                                      | Everyone, when the event's region does not allow it                  |
+| Edit Preblast (full form)                     | The event's Q, and admins and AO-Qs of the workspace's region, on that region's events | Everyone, on another region's events                                 |
+| Edit Preblast (another region's form)         | The event's Q and Co-Qs, on another region's public, open event                        | Everyone else                                                        |
+| Take myself off Q (another region's event)    | The event's Q and Co-Qs, from the form of AC-13a                                       | Everyone else                                                        |
+| View Preblast (read-only copy)                | Members of any configured workspace, on another region's event                         | —                                                                    |
+| See another region's private events           | —                                                                                      | Everyone outside that region                                         |
+| Edit Backblast (another region's form)        | The event's Q and Co-Qs, on another region's public, open, past event not yet posted   | Everyone else                                                        |
+| Assign Q, Close, Reopen, Edit Backblast       | Admins and AO-Qs of the workspace's region, on that region's events                    | Everyone, on another region's events, except Edit Backblast as above |
+| Change "Take Q from other regions' calendars" | Admins of the region, in its Downrange settings                                        | Non-admins                                                           |
 
 ## 6. Out of scope / non-goals
 

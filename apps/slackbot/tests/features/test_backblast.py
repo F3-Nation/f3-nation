@@ -185,12 +185,15 @@ def test_backblast_selector_emits_unscheduled_event_confirmation(region_record):
 
     with (
         patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
-        patch("features.backblast.past_qs_awaiting_backblast", return_value=[event]),
+        patch("features.backblast.past_qs_awaiting_backblast", return_value=[event]) as query,
+        patch("features.backblast.current_date_cst", return_value=datetime.date(2026, 10, 6)),
         patch("features.backblast.get_admin_users", return_value=[]),
         patch("features.backblast.get_aoq_users", return_value=[]),
     ):
         backblast_middleware(body, client, MagicMock(), {}, region_record)
 
+    # The member's past Qs up to today, in this region and other regions' open events.
+    query.assert_called_once_with(1, region_record.org_id, datetime.date(2026, 10, 6))
     client.views_update.assert_called_once()
     client.views_open.assert_not_called()
     assert client.views_update.call_args.kwargs["view_id"] == "V_BACKBLAST"
@@ -1376,3 +1379,74 @@ def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting
     assert fields["qUserId"] == 1
     assert fields["coQUserIds"] == [2]
     assert sorted(fields["paxUserIds"]) == [1, 2, 3]
+
+
+def _downrange(user_ids, *, existing_posts=(), update_existing=False, record=None, clients=None):
+    """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100."""
+    homes = {1: 10, 2: 100}
+    users = [SimpleNamespace(id=i, home_region_id=homes[i], f3_name=f"User {i}") for i in user_ids]
+    space = SimpleNamespace(
+        id=1,
+        team_id="T_DR",
+        settings={"team_id": "T_DR", "downrange_channel_posting": "enabled", "downrange_channel": "C_DR"},
+    )
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.slack_client_for_team", side_effect=lambda team_id: clients[team_id]),
+        patch("features.backblast.record_downrange_posts", record),
+    ):
+        db_manager.find_records.return_value = users
+        db_manager.find_first_record.side_effect = lambda _model, filters: (
+            SimpleNamespace(slack_space_id=1)
+            if "100" in str(filters[0].compile(compile_kwargs={"literal_binds": True}))
+            else None
+        )
+        db_manager.get.return_value = space
+        backblast.cross_post_downrange(
+            MagicMock(),
+            event_instance_id=42,
+            event_region_id=10,
+            region_name="Home Region",
+            user_ids=user_ids,
+            existing_posts=list(existing_posts),
+            update_existing=update_existing,
+            title="Workout",
+            the_date=datetime.date(2026, 10, 5),
+            ao_name="The AO",
+            q_name="Q",
+            coqs_names="",
+            pax_names="User 1, User 2",
+            fngs_formatted="",
+            count=2,
+            custom_fields={},
+            moleskin={"type": "rich_text", "elements": []},
+            image_urls=[],
+            icon_url=None,
+        )
+
+
+def test_downrange_copies_go_only_to_attendees_home_regions_other_than_the_events():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    record = MagicMock()
+
+    _downrange([1, 2], record=record, clients={"T_DR": client})
+
+    client.chat_postMessage.assert_called_once()
+    post = client.chat_postMessage.call_args.kwargs
+    assert post["channel"] == "C_DR"
+    assert "*REGION*: Home Region" in post["blocks"][0]["text"]["text"]
+    assert "for PAX: User 2" in json.dumps(post["blocks"][-1])
+    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+
+
+def test_an_edit_updates_the_downrange_copy_already_posted():
+    client = MagicMock()
+    record = MagicMock()
+    existing = [{"team_id": "T_DR", "channel": "C_DR", "ts": "555.000"}]
+
+    _downrange([2], existing_posts=existing, update_existing=True, record=record, clients={"T_DR": client})
+
+    client.chat_postMessage.assert_not_called()
+    assert client.chat_update.call_args.kwargs["ts"] == "555.000"
+    record.assert_called_once_with(42, existing)
