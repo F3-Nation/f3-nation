@@ -214,8 +214,8 @@ stay `protectedProcedure`/cookie-forwarded; see
 
 Public read endpoints: `map.location.eventsAndLocations`, `getAOsInRegion`,
 `locationIdToRegionNameLookup`, `locationWorkout`, `regionsWithLocation`,
-`upcomingInstances`, `workoutCount`, `map.submitFeedback`, `event.all`,
-`event.byId`, `event.eventIdToRegionNameLookup`, `eventType.all`,
+`upcomingInstances`, `workoutCount`, `regionCount`, `map.submitFeedback`,
+`event.all`, `event.byId`, `event.eventIdToRegionNameLookup`, `eventType.all`,
 `location.all`, `org.all`, `org.byId`, plus `ping`.
 
 | Action                                                     | Allowed                      | Explicitly denied |
