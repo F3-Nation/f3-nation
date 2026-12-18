@@ -625,10 +625,8 @@ catalogs:
 
 overrides:
   esbuild@<=0.24.2: 0.28.2
-  eslint-plugin-jsx-a11y>eslint:peer: ^10
-  eslint-plugin-react>eslint:peer: ^10
 
-packageExtensionsChecksum: sha256-MiHZ3mgtOUb60KfpkAkui5ad/9eLmcQda0MiZKaTRqA=
+packageExtensionsChecksum: sha256-bMjSD+T+DqEfVkQdRa0rjGr12xlnPdCEvxa09hZ1bAE=
 
 importers:
 
