@@ -96,6 +96,16 @@ exception type and message, so they can't select an environment. Noise that
 is accepted anyway is recorded in
 [`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md).
 
+### Map network errors
+
+The map sends "Could not reach the F3 Nation API" at most once a minute per
+cause from each open page, and not while the page is hidden or offline
+(`apps/map/src/lib/api-unavailable-reports.ts`). Before that, one phone losing
+its connection could post a spike on its own. The cost: an outage only
+browsers see (requests never reach the API) now trips the spiking alert only
+when about four or more people have the map open. Failures the API itself
+sees are still caught by Cloud Monitoring.
+
 ### Why not every new issue
 
 The new-issue alert is off: map's browser errors create new issues often
