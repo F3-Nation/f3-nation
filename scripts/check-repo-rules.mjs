@@ -196,10 +196,10 @@ for (const f of files.filter(isDockerfile)) {
     const as = tokens.findIndex((t) => t.toUpperCase() === "AS");
     if (as !== -1 && tokens[as + 1]) stages.add(tokens[as + 1]);
     if (!image || image === "scratch" || stages.has(image)) continue;
-    if (!image.includes("@sha256:")) {
+    if (!/@sha256:[0-9a-f]{64}$/.test(image)) {
       fail(
         `${f}:${n}`,
-        `base images use name:version@sha256:, not ${image}`,
+        `base images use name:version@sha256:<64 hex digits>, not ${image}`,
         "AGENTS.md",
       );
     }

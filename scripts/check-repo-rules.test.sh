@@ -28,7 +28,7 @@ make_baseline() {
   printf '{"engines":{"node":"^26.13.1"},"devDependencies":{"turbo":"catalog:"}}\n' >"$dir/package.json"
   mkdir -p "$dir/scripts" "$dir/apps/web/src/app" "$dir/packages/db/drizzle"
   printf '#!/usr/bin/env bash\nout=$(mktemp "${TMPDIR:-/tmp}/x.XXXXXX")\n' >"$dir/scripts/ok.sh"
-  printf 'FROM node:26.13.1-alpine@sha256:abc AS base\nFROM base AS runner\n' >"$dir/apps/web/Dockerfile"
+  printf 'FROM node:26.13.1-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa AS base\nFROM base AS runner\n' >"$dir/apps/web/Dockerfile"
   printf 'export default function E({ error }) { return error.digest; }\n' >"$dir/apps/web/src/app/error.tsx"
   printf -- '-- concurrently committed rows\nCREATE INDEX "i" ON "t" ("c");\n' >"$dir/packages/db/drizzle/0001_x.sql"
   printf '.env\n' >"$dir/.gitignore"
@@ -73,9 +73,10 @@ expect "fixed /tmp path fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ncurl -o /
 expect "commented /tmp path passes" 0 "scripts/a.sh" $'#!/usr/bin/env bash\n# writes /tmp/out'
 expect "hard-coded :5433 fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\npsql -p :5433' "local-ports.sh"
 expect "local-ports.sh may name f3-postgres" 0 "scripts/lib/local-ports.sh" $'#!/usr/bin/env bash\nc=f3-postgres'
-expect "FROM --platform fails" 1 "apps/x/Dockerfile" "FROM --platform=linux/amd64 node:26.13.1@sha256:abc" "--platform"
+expect "FROM --platform fails" 1 "apps/x/Dockerfile" "FROM --platform=linux/amd64 node:26.13.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "--platform"
 expect "unpinned image fails" 1 "apps/x/Dockerfile" "FROM python:3.13-slim" "@sha256"
-expect "node image off .nvmrc fails" 1 "apps/x/Dockerfile" "FROM node:24.1.0-alpine@sha256:abc" "differs from .nvmrc"
+expect "abbreviated digest fails" 1 "apps/x/Dockerfile" "FROM python:3.13-slim@sha256:abc" "64 hex"
+expect "node image off .nvmrc fails" 1 "apps/x/Dockerfile" "FROM node:24.1.0-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "differs from .nvmrc"
 expect "BUILDPLATFORM fails" 1 "apps/x/Dockerfile" $'FROM scratch\nARG X=${BUILDPLATFORM}' "BUILDPLATFORM"
 expect "non-catalog dependency fails" 1 "packages/p/package.json" '{"dependencies":{"zod":"^4.0.0"}}' "catalog"
 expect "workflow node-version fails" 1 ".github/workflows/ci.yml" "        node-version: 26" "node-version-file"
