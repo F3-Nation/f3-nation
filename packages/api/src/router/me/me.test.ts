@@ -267,7 +267,7 @@ describe("Me Router", () => {
     let aoId: number;
 
     const createOrg = async (
-      orgType: "nation" | "region" | "ao",
+      orgType: "area" | "region" | "ao",
       isActive: boolean,
       parentId: number | null = null,
     ) => {
@@ -301,7 +301,7 @@ describe("Me Router", () => {
       regionUnderInactiveId = await createOrg(
         "region",
         true,
-        await createOrg("nation", false),
+        await createOrg("area", false),
       );
       aoId = await createOrg("ao", true, activeRegionId);
     });

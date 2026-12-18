@@ -63,6 +63,16 @@ describe("ROLE_PERMISSIONS", () => {
     }
   });
 
+  it("gives strava_credentials only the Strava permission, which no other role has", () => {
+    expect(names("strava_credentials")).toEqual(["strava.credentials"]);
+    const others = (Object.keys(ROLE_PERMISSIONS) as UserRole[]).filter(
+      (role) => role !== "strava_credentials",
+    );
+    for (const role of others) {
+      expect(names(role)).not.toContain("strava.credentials");
+    }
+  });
+
   it("only uses permissions defined in Permission", () => {
     const defined = new Set(Object.values(Permission));
     for (const permissions of Object.values(ROLE_PERMISSIONS)) {
@@ -297,6 +307,14 @@ describe("checkHasPermissionsOnOrg", () => {
 });
 
 describe("roleAllowedOnOrgType", () => {
+  it("allows the Strava role on the nation only", () => {
+    expect(
+      OrgType.filter((type) =>
+        roleAllowedOnOrgType("strava_credentials", type),
+      ),
+    ).toEqual(["nation"]);
+  });
+
   it("allows the password roles on regions only", () => {
     for (const role of ["password_manager", "password_reader"] as const) {
       expect(

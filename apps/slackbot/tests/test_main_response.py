@@ -1,3 +1,6 @@
+import io
+import json
+import logging
 import os
 import sys
 from unittest.mock import MagicMock, patch
@@ -6,6 +9,8 @@ import pytest
 from slack_sdk.errors import SlackApiError
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from google.cloud.logging_v2.handlers import StructuredLogHandler
 
 from features import backblast, positions
 from features.calendar import ao, event_instance, home, series
@@ -173,32 +178,60 @@ def test_request_logging_does_not_record_slack_payload():
 
 
 def test_slack_handler_failure_logs_only_sanitized_error_code():
+    marker = "SECRET_EVENT_NAME"
     slack_error = SlackApiError(
         "Slack rejected modal",
         {
             "error": "invalid_arguments",
-            "response_metadata": {"messages": ["payload contained SECRET_EVENT_NAME"]},
+            "response_metadata": {"messages": [f"payload contained {marker}"]},
             "url": "https://slack.com/api/views.update",
         },
     )
-    handler = MagicMock(side_effect=slack_error)
-    logger = MagicMock()
+
+    def failing_handler(**kwargs):
+        raise slack_error
+
+    stream = io.StringIO()
+    structured = StructuredLogHandler(stream=stream)
+    records: list[logging.LogRecord] = []
+
+    class Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logger = logging.getLogger("tests.main_response.slack_privacy")
+    previous_handlers, previous_level, previous_propagate = logger.handlers[:], logger.level, logger.propagate
+    logger.setLevel(logging.ERROR)
+    logger.propagate = False
+    logger.handlers = [structured, Capture()]
     body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T123"}}
+    try:
+        with (
+            patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (failing_handler, False, False)}}),
+            patch("main.get_region_record", return_value=MagicMock()),
+            patch("main.send_error_response"),
+        ):
+            main_response(body, logger, MagicMock(), MagicMock(), {})
+    finally:
+        logger.handlers = previous_handlers
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
+        structured.close()
 
-    with (
-        patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (handler, True, False)}}),
-        patch("main.add_loading_form", return_value="V_LOADING"),
-        patch("main.get_region_record", return_value=MagicMock()),
-        patch("main.send_error_response"),
-    ):
-        main_response(body, logger, MagicMock(), MagicMock(), {})
-
-    logger.error.assert_called_once_with(
-        "slack.api.handler_failed type=%s handler=%s error=%s",
-        "shortcut",
-        "MagicMock",
-        "invalid_arguments",
+    output = stream.getvalue()
+    assert marker not in output
+    assert "slack.com/api" not in output
+    assert "Slack rejected modal" not in output
+    payload = next(entry for entry in map(json.loads, output.splitlines()) if entry.get("severity") == "ERROR")
+    assert payload["message"] == (
+        "slack.api.handler_failed type=shortcut handler=failing_handler error=invalid_arguments"
     )
-    logged_values = " ".join(str(value) for call in logger.error.call_args_list for value in call.args)
-    assert "SECRET_EVENT_NAME" not in logged_values
-    assert "slack.com/api" not in logged_values
+    assert payload["error"] == "invalid_arguments"
+    assert payload["handler"] == "failing_handler"
+    assert len(records) == 1
+    record = records[0]
+    assert record.exc_info is None
+    safe = record.posthog_exception
+    assert type(safe).__name__ == "SlackApiError"
+    assert safe.__traceback__ is slack_error.__traceback__
+    assert marker not in str(safe)

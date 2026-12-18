@@ -93,3 +93,11 @@ Needs apps/api running, with `F3_API_BASE_URL` pointing at it (default
 `http://localhost:3001/v1`). Port: `F3_REGION_PAGES_PORT`, default 3006. Slotted
 checkouts assign it alongside the other app ports. The curated
 events in `src/data/region-events.json` are edited by hand.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

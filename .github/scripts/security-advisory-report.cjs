@@ -189,6 +189,8 @@ function authorWait(pr, facts) {
         return "merge conflict";
       case "threads":
         return `${r.count} ${r.count === 1 ? "thread" : "threads"} to answer`;
+      case "resolve":
+        return `${r.count} answered ${r.count === 1 ? "thread" : "threads"} to resolve`;
       case "changes":
         return "changes requested";
       default:

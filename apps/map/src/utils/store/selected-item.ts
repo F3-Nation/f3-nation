@@ -4,7 +4,9 @@ import { isDevelopment } from "@acme/shared/common/constants";
 import type { RouterOutputs } from "~/orpc/types";
 import { getQueryData, orpc } from "~/orpc/react";
 import { appStore } from "./app";
-import { ModalType, openModal } from "./modal";
+import { filterStore } from "./filter";
+import type { DataType } from "./modal";
+import { closeModal, modalStore, ModalType, openModal } from "./modal";
 
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export type SelectedItemStore = {
@@ -118,6 +120,12 @@ export const setSelectedItem = (item: {
     newSelectedItemStore.hideSelectedItem = true;
     newSelectedItemStore.panelLocationId = newSelectedItemStore.locationId;
     newSelectedItemStore.panelEventId = newSelectedItemStore.eventId;
+    // The panel shows Filters in place of the details, so a row or pin
+    // clicked while Filters is open would seem to do nothing. Filters apply
+    // as they're picked, so closing them loses nothing.
+    if (filterStore.get("allFilters")) {
+      filterStore.setState({ allFilters: false });
+    }
   }
 
   selectedItemStore.setState(newSelectedItemStore);
@@ -131,10 +139,42 @@ export const setSelectedItem = (item: {
 };
 
 export const closePanel = () => {
-  console.log("closePanel");
   selectedItemStore.setState({
     panelLocationId: null,
     panelEventId: null,
+  });
+  // setSelectedItem also opens the details modal for the mobile layout, where
+  // the panel doesn't exist. Drop it with the panel so resizing below the
+  // panel breakpoint can't bring back a workout the visitor already closed.
+  if (
+    modalStore
+      .get("modals")
+      .some((modal) => modal.type === ModalType.WORKOUT_DETAILS)
+  ) {
+    closeModal(undefined, ModalType.WORKOUT_DETAILS);
+  }
+};
+
+/**
+ * Records whether the window is on the phone layout. The phone layout shows a
+ * workout in the details modal, which `ModalSwitcher` doesn't draw on the
+ * panel layout, so on widening (a phone turned sideways) the open workout
+ * moves into the panel instead of disappearing.
+ */
+export const setPanelLayout = (isMobileDeviceWidth: boolean) => {
+  appStore.setState({ isMobileDeviceWidth });
+  if (isMobileDeviceWidth || selectedItemStore.get("panelLocationId") != null) {
+    return;
+  }
+  const details = modalStore
+    .get("modals")
+    .find((modal) => modal.type === ModalType.WORKOUT_DETAILS)?.data as
+    DataType[ModalType.WORKOUT_DETAILS] | undefined;
+  if (details?.locationId == null) return;
+  selectedItemStore.setState({
+    hideSelectedItem: true,
+    panelLocationId: details.locationId,
+    panelEventId: details.eventId ?? null,
   });
 };
 

@@ -45,7 +45,15 @@ import { ERRORS } from "@acme/shared/app/errors";
 import { Client, Header } from "@acme/shared/common/enums";
 import { CrupdateUserSchema } from "@acme/validators";
 import { createRouterClient } from "@orpc/server";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import {
   cleanup,
   createAdminSession,
@@ -58,10 +66,29 @@ import {
 import { router } from "../index";
 
 describe("User Router", () => {
+  // Nation orgs created by the tests in this file, deleted afterwards so none is
+  // left behind. getOrCreateF3NationOrg's doc comment says why that matters.
+  const createdF3NationIds: number[] = [];
+
   beforeAll(async () => {
     // Note: Database should be reset and seeded before running tests
     // Run: pnpm -C packages/db reset-test-db
     // Or set up test database manually
+  });
+
+  afterAll(async () => {
+    for (const orgId of createdF3NationIds) {
+      // orgs.parent_id has no ON DELETE action, so detach any child a failed
+      // test left behind; otherwise the nation delete throws and it stays.
+      await db
+        .update(schema.orgs)
+        .set({ parentId: null })
+        .where(eq(schema.orgs.parentId, orgId));
+      await db
+        .delete(schema.rolesXUsersXOrg)
+        .where(eq(schema.rolesXUsersXOrg.orgId, orgId));
+      await db.delete(schema.orgs).where(eq(schema.orgs.id, orgId));
+    }
   });
 
   beforeEach(() => {
@@ -997,6 +1024,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -1077,6 +1105,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -1135,6 +1164,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -1194,6 +1224,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -1279,6 +1310,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -1529,6 +1561,7 @@ describe("User Router", () => {
           .values({ name: "F3 Nation", orgType: "nation", isActive: true })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) throw new Error("F3 Nation org not found");
@@ -1627,6 +1660,7 @@ describe("User Router", () => {
           .values({ name: "F3 Nation", orgType: "nation", isActive: true })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) throw new Error("F3 Nation org not found");
@@ -1956,6 +1990,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -2028,6 +2063,7 @@ describe("User Router", () => {
           })
           .returning();
         f3Nation = created;
+        if (created) createdF3NationIds.push(created.id);
       }
 
       if (!f3Nation) {
@@ -2138,12 +2174,13 @@ describe("User Router", () => {
           ),
         )
         .limit(1);
-      f3Nation ??= (
-        await db
+      if (!f3Nation) {
+        [f3Nation] = await db
           .insert(schema.orgs)
           .values({ name: "F3 Nation", orgType: "nation", isActive: true })
-          .returning({ id: schema.orgs.id })
-      )[0];
+          .returning({ id: schema.orgs.id });
+        if (f3Nation) createdF3NationIds.push(f3Nation.id);
+      }
       if (!f3Nation) throw new Error("F3 Nation org not found");
 
       const adminRoles = [
@@ -2263,12 +2300,13 @@ describe("User Router", () => {
           ),
         )
         .limit(1);
-      f3Nation ??= (
-        await db
+      if (!f3Nation) {
+        [f3Nation] = await db
           .insert(schema.orgs)
           .values({ name: "F3 Nation", orgType: "nation", isActive: true })
-          .returning({ id: schema.orgs.id })
-      )[0];
+          .returning({ id: schema.orgs.id });
+        if (f3Nation) createdF3NationIds.push(f3Nation.id);
+      }
       if (!f3Nation) throw new Error("F3 Nation org not found");
 
       const adminRoles = [

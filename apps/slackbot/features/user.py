@@ -1,7 +1,5 @@
 import copy
-import json
 import os
-import re
 from logging import Logger
 
 from f3_data_models.models import SlackUser, User
@@ -10,6 +8,7 @@ from slack_sdk import WebClient
 
 from infrastructure.api_client.client import get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import describe_refusal
 from utilities import storage
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
@@ -164,50 +163,9 @@ PROFILE_FIELD_LABELS = {
 }
 
 
-def _field_issue_messages(issues: list) -> list[str]:
-    messages = []
-    for issue in issues:
-        path = issue.get("path") if isinstance(issue, dict) else None
-        label = PROFILE_FIELD_LABELS.get(path[0]) if isinstance(path, list) and path else None
-        if label is None:
-            return []
-        if issue.get("code") == "too_big" and isinstance(issue.get("maximum"), int):
-            messages.append(f"{label} can be at most {issue['maximum']} characters.")
-        else:
-            messages.append(f"{label} isn't valid.")
-    return messages
-
-
-def _safe_token(value) -> str:
-    """``value`` when it is an API error or issue code (letters and underscores only), else ``?``."""
-    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z_]{1,40}", value) else "?"
-
-
 def _save_refusal(error: F3ApiError) -> tuple[str, str]:
-    """For a refused save (400, 409): the API's own reason for the member, or a generic message when it gives
-    none, and a log summary that names fields and error codes but never an input value."""
-    try:
-        payload = json.loads(error.detail)
-    except ValueError:
-        payload = None
-    if not isinstance(payload, dict):
-        return PROFILE_SAVE_FAILED, "code=? fallback=true"
-    summary = f"code={_safe_token(payload.get('code'))}"
-    issues = safe_get(payload, "data", "issues")
-    if isinstance(issues, list) and issues:
-        fields = [
-            f"{_safe_token(safe_get(issue, 'path', 0))}:{_safe_token(issue.get('code'))}"
-            for issue in issues
-            if isinstance(issue, dict)
-        ]
-        summary += f" issues={','.join(fields)}"
-        message = " ".join(_field_issue_messages(issues))
-    else:
-        message = payload.get("message")
-        message = message if isinstance(message, str) else ""
-    if not message:
-        return PROFILE_SAVE_FAILED, f"{summary} fallback=true"
-    return message, f"{summary} fallback=false"
+    message, summary, _ = describe_refusal(error, PROFILE_FIELD_LABELS, PROFILE_SAVE_FAILED)
+    return message, summary
 
 
 def _save_or_explain(body: dict, client: WebClient, logger: Logger, user_id: int, fields: dict) -> dict | None:

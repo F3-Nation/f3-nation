@@ -79,6 +79,9 @@ jq -n '
   # A thread someone opened whose last comment is the PR author'"'"'s reply.
   def replied($by; $author; $at): thread(false; $by)
     | .lastComment.nodes = [{author: {login: $author}, createdAt: $at}];
+  # The same, with the reply'"'"'s text.
+  def said_in($by; $author; $body): replied($by; $author; "2026-10-22T05:00:00Z")
+    | .lastComment.nodes[0].body = $body;
   def add_label_by($name; $at; $by): .labels.nodes += [{name: $name}]
     | .labelEvents.nodes += [{createdAt: $at, actor: {login: $by}, label: {name: $name}}];
   def add_label($name; $at): add_label_by($name; $at; "andy");
@@ -89,6 +92,16 @@ jq -n '
     "✅ **Recommend approving as-is.**\n| Check | Result |\n**Description mismatch:** the body is stale.\n"
     + "<!-- pr-local-test -->\n_written by Model_"; []);
   def edited($by; $type; $at): {editedAt: $at, editor: {login: $by, __typename: $type}};
+  # A failing report whose only blocking problem is the description, or with a failed check too.
+  def failed_mismatch_verdict($verdict; $table): review("andy"; "2026-10-22T02:00:00Z";
+    $verdict + "\n**Description mismatch:** the body is stale.\n"
+    + $table + "\n✅ Passed · ❌ Failed · ⚠️ Passed with warnings\n"
+    + "<!-- pr-local-test -->\n_written by Model_"; []);
+  def failed_mismatch_body($table): failed_mismatch_verdict(
+    "❌ **Needs changes before approval:** only the description, listed below."; $table);
+  def failed_mismatch_review($row): failed_mismatch_body(
+    "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | \($row) | |\n");
+  def edited_after_report: .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")];
   # GitHub dates the push by the check suites it creates when the push arrives.
   def suites_at($at): .commits.nodes[0].commit.checkSuites = {nodes: [{createdAt: $at}]};
 
@@ -171,6 +184,22 @@ jq -n '
       | .assignees = {nodes: [{login: "pax"}, {login: "ANDY"}, {login: "drive-by"}]}
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z"),
           replied("coderabbitai"; "pax"; "2026-10-22T04:00:00Z")]),
+    (pr(99; "author closed every thread with a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Accepted as is. Fixed in abc1234.\n\n_written by Model_"),
+          said_in("coderabbitai"; "pax"; "**Not changed:** out of scope.")]),
+    (pr(100; "author closed one thread and asked in another"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Moved the check. Fixed in `abc1234`."),
+          said_in("andy"; "pax"; "Fixed in abc1234. Should AOs get it too?")]),
+    (pr(103; "one codeowner thread settled, another awaits a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Fixed in abc1234."),
+          said_in("luis"; "pax"; "Should AOs get it too?")]),
+    (pr(104; "the viewer thread settled, another awaits a reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("viewer"; "pax"; "Fixed in abc1234."),
+          said_in("luis"; "pax"; "Should AOs get it too?")]),
+    (pr(102; "a closing reply that mentions the reviewer"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("andy"; "pax"; "Accepted in part: @andy, this may miss AOs. Fixed in abc1234.")]),
+    (pr(101; "a reviewer'"'"'s closing-shaped reply"; "pax") | .reviews.nodes = [inline_review]
+      | .reviewThreads.nodes = [said_in("pax"; "andy"; "Fixed in abc1234.")]),
     (pr(45; "author replied in only one thread"; "pax") | .reviews.nodes = [inline_review]
       | .reviewThreads.nodes = [replied("andy"; "pax"; "2026-10-22T05:00:00Z"), thread(false; "luis")]),
     (pr(46; "a codeowner'"'"'s own PR"; "Luis") | .reviews.nodes = [inline_review]
@@ -338,7 +367,107 @@ jq -n '
     (pr(96; "passing local test without a mismatch, then a description edit"; "someone")
       | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
           "✅ **Recommend approving as-is.**\n| Check | Result |\n<!-- pr-local-test -->\n_written by Model_"; [])]
-      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")])
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(199; "local test failed only on the description"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]),
+    (pr(200; "failed only on the description, then the author edited it"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(201; "failed a check and the description, then the author edited it"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("❌ Failed")]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T04:00:00Z")]),
+    (pr(202; "failed with a warning row and the description, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("⚠️ Passed with warnings")] | edited_after_report),
+    (pr(203; "failed on the description with no results table, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body("")] | edited_after_report),
+    (pr(204; "failed only on the description, a passing row mentions ❌, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Bad input | ✅ Passed | The ❌ icon shows. |\n")]
+      | edited_after_report),
+    (pr(205; "failed on the description and a named problem, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n\n🟠 Sign-out leaks the session.\n")]
+      | edited_after_report),
+    (pr(207; "failed only on the description, a check names an escaped pipe, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Accepts `a \\| b` | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(208; "failed only on the description, a passing row'"'"'s notes show 🔴, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Overdue | ✅ Passed | The 🔴 dot appears. |\n")]
+      | edited_after_report),
+    (pr(209; "failed on a code problem in plain words and the description, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "❌ **Needs changes before approval:** sign-out leaks the session; correct the description.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(210; "description-only verdict followed by a named code problem, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "❌ **Needs changes before approval:** only the description, listed below. Sign-out leaks the session.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(206; "failed only on the description, bot edits since, older edits cut off"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits = {pageInfo: {hasNextPage: true},
+          nodes: [edited("coderabbitai"; "Bot"; "2026-10-22T05:00:00Z"),
+            edited("coderabbitai"; "Bot"; "2026-10-22T04:00:00Z")]}),
+    (pr(211; "failed only on the description, then an edit with no editor"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits.nodes = [{editedAt: "2026-10-22T04:00:00Z", editor: null}]),
+    (pr(212; "failed on the description and an indented failed row, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n   | 2 | Sign-out | ❌ Failed | |\n")]
+      | edited_after_report),
+    (pr(213; "failed on the description and a failed row without outer pipes, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "# | Check | Result | Notes\n--- | --- | --- | ---\n1 | Sign-in | ✅ Passed |\n2 | Sign-out | ❌ Failed |\n")]
+      | edited_after_report),
+    (pr(214; "failed only on the description, indented passing rows, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "  | # | Check | Result | Notes |\n  | --- | --- | --- | --- |\n  | 1 | Sign-in | ✅ Passed | |\n  | 2 | Sign-out | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(215; "failed only on the description, rows without outer pipes pass, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "# | Check | Result | Notes\n--- | --- | --- | ---\n1 | Sign-in | ✅ Passed |\n2 | Sign-out | ➖ Covered by automated tests |\n")]
+      | edited_after_report),
+    (pr(216; "failed with a skipped row and the description, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("⏭️ Skipped")] | edited_after_report),
+    (pr(219; "failed on the description, a pipe-less line, then a failed row, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\nSee below.\n| 2 | Sign-out | ❌ Failed | |\n")]
+      | edited_after_report),
+    (pr(221; "a code-blocking verdict, then the description-only wording, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "❌ **Needs changes before approval:** sign-out leaks the session.\n❌ **Needs changes before approval:** only the description, listed below.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(222; "failed only on the description, a sentence quotes the problem heading, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n\nThe description incorrectly says Problems caused by this PR.\n")]
+      | edited_after_report),
+    (pr(223; "failed on the description and a problem heading without a marker, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n\n### Problems caused by this PR\n\n1. Sign-out leaks the session.\n")]
+      | edited_after_report),
+    (pr(224; "failed only on the description, edited only before the report"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_review("➖ Covered by automated tests")]
+      | .descriptionEdits.nodes = [edited("someone"; "User"; "2026-10-22T01:00:00Z")]),
+    (pr(220; "failed only on the description, a pipe-less row in the table is unreadable, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_body(
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\nSee below.\n")]
+      | edited_after_report),
+    (pr(218; "held on unknown conflict status with a description mismatch, then edited"; "someone")
+      | .reviews.nodes = [inline_review, failed_mismatch_verdict(
+          "⏸️ **Can'"'"'t recommend yet:** couldn'"'"'t check for conflicts.";
+          "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n| 1 | Sign-in | ✅ Passed | |\n")]
+      | edited_after_report),
+    (pr(217; "description-only verdict, the mismatch only in a Notes cell, then edited"; "someone")
+      | .reviews.nodes = [inline_review, review("andy"; "2026-10-22T02:00:00Z";
+          "❌ **Needs changes before approval:** only the description, listed below.\n"
+          + "| # | Check | Result | Notes |\n| --- | --- | --- | --- |\n"
+          + "| 1 | Sign-in | ✅ Passed | **Description mismatch:** the body is stale. |\n"
+          + "\n✅ Passed · ❌ Failed · ⚠️ Passed with warnings\n<!-- pr-local-test -->\n_written by Model_"; [])]
+      | edited_after_report)
   ]}}}}' >"$tmp_dir/fixture.json"
 
 now=$(jq -n '"2026-10-22T12:00:00Z" | fromdateiso8601')
@@ -426,12 +555,23 @@ assert_eq "the label added after a failed local test clears it" "MANUAL" "$(buck
 assert_eq "the label added after a blocked local test clears it" "MANUAL" "$(bucket_of 41)"
 assert_eq "the label added before a failed local test doesn't clear it" "LOCAL" "$(bucket_of 42)"
 assert_eq "the label stands in for a local test that never ran" "MANUAL" "$(bucket_of 43)"
-assert_eq "every thread ending with the author's reply waits on a reviewer" "REPLY" "$(bucket_of 44)"
+assert_eq "every thread ending with an author reply that doesn't close it waits on a reviewer" "REPLY" "$(bucket_of 44)"
 assert_eq "threads awaiting the author count only those not ending with their reply" "1 0 0" \
   "$(field_of 7 threadsAwaitingAuthor) $(field_of 44 threadsAwaitingAuthor) $(field_of 9 threadsAwaitingAuthor)"
 assert_eq "a reviewer-reply note names who opened the threads" \
   "2 unresolved, author replied (andy 1, coderabbitai 1)" "$(note_of 44)"
 assert_eq "a thread still waiting on the author keeps the PR in THREADS" "THREADS" "$(bucket_of 45)"
+assert_eq "threads the author closed with a reply are still theirs to resolve" "THREADS" "$(bucket_of 99)"
+assert_eq "...noted as answered, not resolved" "2 unresolved (andy 1, coderabbitai 1); 2 answered, not resolved" \
+  "$(note_of 99)"
+assert_eq "...and counted as awaiting the author" "2 2" "$(field_of 99 threadsAwaitingAuthor) $(field_of 99 answeredThreads)"
+assert_eq "one author reply that asks something still waits on a reviewer" "REPLY" "$(bucket_of 100)"
+assert_eq "...while its closed thread counts as the author's" "1" "$(field_of 100 threadsAwaitingAuthor)"
+assert_eq "a closing reply that @-mentions someone waits on a reviewer" "REPLY" "$(bucket_of 102)"
+assert_eq "a REPLY note counts only the threads awaiting a reply" \
+  "REPLY|1 unresolved, author replied (luis 1); 1 answered, not resolved" "$(bucket_of 103)|$(note_of 103)"
+assert_eq "only the author's closing replies count as answered" "THREADS 0" \
+  "$(bucket_of 101) $(field_of 101 answeredThreads)"
 assert_eq "another codeowner's run counts on a codeowner's own PR" "LOCAL" "$(bucket_of 46)"
 assert_eq "the author's own pr-review-inline doesn't count" "INLINE" "$(bucket_of 60)"
 assert_eq "the author's own clean-review comment doesn't count" "INLINE" "$(bucket_of 61)"
@@ -467,6 +607,8 @@ assert_eq "open threads assigned to the viewer wait on the author, not them" "fa
 assert_eq "an author's reply in the viewer's thread, in any case, is theirs to answer" "true" "$(turn_of 68)"
 assert_eq "an author's reply to a bot falls to the assigned viewer" "true" "$(turn_of 69)"
 assert_eq "an author's reply to another codeowner isn't the assigned viewer's" "false" "$(turn_of 70)"
+assert_eq "the viewer's settled thread doesn't make another reviewer's reply theirs" "REPLY false" \
+  "$(bucket_of 104) $(turn_of 104)"
 assert_eq "an author's reply in the viewer's thread is theirs even when someone else is assigned" "true" \
   "$(turn_of 72)"
 assert_eq "a codeowner's comment after the last push, in any case, waits on the author" "THREADS" "$(bucket_of 73)"
@@ -504,6 +646,55 @@ assert_eq "repeated codeowner comments are owed from the first unanswered one" "
   "$(field_of 90 owedSince)"
 assert_eq "a comment the author already answered doesn't date what's owed" "2026-10-22T07:00:00Z" \
   "$(field_of 91 owedSince)"
+assert_eq "a failure only on the description waits on a description edit, not a push" \
+  "local test asked for description fixes" "$(note_of 199)"
+assert_eq "a person's description edit answers a failure only on the description" "MANUAL" "$(bucket_of 200)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 200 authorOwes)"
+assert_eq "a failed check still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 201)"
+assert_eq "a warning row still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 202)"
+assert_eq "a failure with no results table still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 203)"
+assert_eq "a ❌ in a passing row's notes doesn't count as a failed check" "MANUAL" "$(bucket_of 204)"
+assert_eq "a named 🟠 problem still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 205)"
+assert_eq "an escaped pipe in a check name doesn't shift the Result column" "MANUAL" "$(bucket_of 207)"
+assert_eq "a 🔴 in a passing row's notes isn't a named problem" "MANUAL" "$(bucket_of 208)"
+assert_eq "a ❌ without the description-only verdict still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 209)"
+assert_eq "text after the description-only verdict still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 210)"
+assert_eq "cut-off edit history doesn't answer a description-only failure" "LOCAL" "$(bucket_of 206)"
+assert_eq "...and owes the author nothing" "false" "$(field_of 206 authorOwes)"
+assert_eq "an edit with no editor doesn't answer a description-only failure" \
+  "local test asked for description fixes" "$(note_of 211)"
+assert_eq "an indented failed row still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 212)"
+assert_eq "a failed row without outer pipes still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 213)"
+assert_eq "indented passing rows let a description edit answer the failure" "MANUAL" "$(bucket_of 214)"
+assert_eq "passing rows without outer pipes let a description edit answer the failure" "MANUAL" \
+  "$(bucket_of 215)"
+assert_eq "a skipped row still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 216)"
+assert_eq "a mismatch named only in a Notes cell still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 217)"
+assert_eq "a ⏸️ hold with a description mismatch still waits on the local test after an edit" \
+  "LOCAL" "$(bucket_of 218)"
+assert_eq "a failed row after a pipe-less line in the same table still waits on a push" \
+  "local test asked for changes; waiting on a push" "$(note_of 219)"
+assert_eq "an unreadable row in the table still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 220)"
+assert_eq "only the first verdict counts: a later description-only line doesn't clear a code problem" \
+  "local test asked for changes; waiting on a push" "$(note_of 221)"
+assert_eq "a sentence quoting the problem heading isn't a named problem" "MANUAL" "$(bucket_of 222)"
+assert_eq "a problem heading without a marker still waits on a push after a description edit" \
+  "local test asked for changes; waiting on a push" "$(note_of 223)"
+assert_eq "an edit made before a description-only failure doesn't answer it" \
+  "local test asked for description fixes" "$(note_of 224)"
+assert_eq "...so the author still owes it" "true" "$(field_of 224 authorOwes)"
+assert_eq "...and it isn't ready for approval" "THREADS" "$(bucket_of 224)"
 assert_eq "the mismatch marker inside a table cell doesn't hold the PR" "MANUAL" "$(bucket_of 89)"
 assert_eq "a codeowner's pr-review-inline note doesn't wait on the author" "LOCAL" "$(bucket_of 92)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
@@ -555,6 +746,9 @@ assert_eq "a missing authorAssociation reads as NONE" '"NONE"' "$(json_field 5 .
 assert_eq "threadOpeners lists who opened the unresolved threads" '["andy","coderabbitai"]' \
   "$(json_field 44 .threadOpeners)"
 assert_eq "unresolvedThreads counts every open thread" "2" "$(json_field 44 .unresolvedThreads)"
+assert_eq "replyThreads and replyOpeners cover only the threads awaiting a reply" \
+  '2 ["andy","luis"] 1 ["luis"]' \
+  "$(json_field 103 .unresolvedThreads) $(json_field 103 .threadOpeners) $(json_field 103 .replyThreads) $(json_field 103 .replyOpeners)"
 assert_eq "turnSince is the author's latest thread reply" '"2026-10-22T05:00:00Z"' "$(json_field 44 .turnSince)"
 assert_eq "turnSince is the newest skill report" '"2026-10-22T01:00:00Z"' "$(json_field 8 .turnSince)"
 assert_eq "turnSince falls back to when the PR opened" '"2026-10-01T00:00:00Z"' "$(json_field 5 .turnSince)"

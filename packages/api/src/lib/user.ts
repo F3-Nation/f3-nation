@@ -10,6 +10,7 @@ import {
   ilike,
   inArray,
   isNull,
+  ne,
   or,
   schema,
   sql,
@@ -292,6 +293,20 @@ export const userDetailOutputSchema = UserSelectSchema.partial()
       .describe("Positions held by the user"),
   });
 
+export const userByIdOutputSchema = userDetailOutputSchema.extend({
+  slackUsers: z
+    .array(
+      z.object({
+        slackTeamId: z.string().describe("Slack workspace ID"),
+        slackUserId: z.string().describe("Slack member ID in this workspace"),
+      }),
+    )
+    .optional()
+    .describe(
+      "Linked Slack accounts excluding bots and USLACKBOT, ordered by workspace ID then member ID. Omitted unless includeSlackIds is true. Empty if none qualify.",
+    ),
+});
+
 /**
  * Shared query logic for list queries. With `includePii`, PII is returned for
  * every row, or only for users homed in `piiHomeRegionIds` when that is given.
@@ -455,6 +470,7 @@ interface BuildSingleUserQueryParams {
   includePii: boolean;
   includeEmail?: boolean;
   includeListFields?: boolean;
+  includeSlackIds?: boolean;
 }
 export const buildSingleUserQuery = async (
   params: BuildSingleUserQueryParams,
@@ -469,6 +485,7 @@ export const buildSingleUserQuery = async (
           orgId: number;
           orgName: string | null;
         }[];
+        slackUsers?: { slackTeamId: string; slackUserId: string }[];
       } & Partial<UserSelectType>)
     | null;
   includePii: boolean;
@@ -479,6 +496,7 @@ export const buildSingleUserQuery = async (
     includePii,
     includeEmail = false,
     includeListFields = false,
+    includeSlackIds = false,
   } = params;
   const homeRegion = aliasedTable(schema.orgs, "homeRegion");
   const select = buildUserSelect({
@@ -524,12 +542,33 @@ export const buildSingleUserQuery = async (
     )
     .where(eq(schema.positionsXOrgsXUsers.userId, user.id));
 
+  const slackUsers = includeSlackIds
+    ? await ctx.db
+        .select({
+          slackTeamId: schema.slackUsers.slackTeamId,
+          slackUserId: schema.slackUsers.slackId,
+        })
+        .from(schema.slackUsers)
+        .where(
+          and(
+            eq(schema.slackUsers.userId, user.id),
+            eq(schema.slackUsers.isBot, false),
+            ne(schema.slackUsers.slackId, "USLACKBOT"),
+          ),
+        )
+        .orderBy(
+          asc(schema.slackUsers.slackTeamId),
+          asc(schema.slackUsers.slackId),
+        )
+    : undefined;
+
   return {
     user: {
       ...user,
       meta: stripStravaMetadata(user.meta),
       homeRegion: user.homeRegion ?? null,
       positions,
+      ...(slackUsers ? { slackUsers } : {}),
     },
     includePii,
   };

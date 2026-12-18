@@ -59,10 +59,47 @@ describe("leadershipCsv", () => {
     );
   });
 
-  it("writes placeholders for an org with nobody listed", () => {
-    const csv = leadershipCsv([{ key: "e", org: boone, empty: true }]);
+  it("writes an open position or role with its name and type", () => {
+    const csv = leadershipCsv([
+      {
+        key: "o",
+        org: boone,
+        open: true,
+        kind: "position",
+        title: "Site Q",
+      },
+      { key: "r", org: boone, open: true, kind: "role", title: "admin" },
+    ]);
+    expect(csv.split("\r\n").slice(1, 3)).toEqual([
+      '"Boone, NC",Region,NO PAX LISTED,,Site Q,Position',
+      '"Boone, NC",Region,NO PAX LISTED,,admin,Role',
+    ]);
+  });
+
+  it("marks a nearest admin with where the admin comes from", () => {
+    const nation = {
+      id: 1,
+      name: "F3 Nation",
+      orgType: "nation",
+      parentId: null,
+    } as const;
+    const csv = leadershipCsv([
+      {
+        key: "v",
+        org: boone,
+        orgId: boone.id,
+        kind: "role",
+        id: 2,
+        title: "admin",
+        userId: 5,
+        f3Name: "Mainframe",
+        avatarUrl: null,
+        homeRegionName: null,
+        via: nation,
+      },
+    ]);
     expect(csv.split("\r\n")[1]).toBe(
-      '"Boone, NC",Region,NO PAX LISTED,,NO POSITIONS FILLED,',
+      '"Boone, NC",Region,Mainframe,,admin (via F3 Nation),Role',
     );
   });
 

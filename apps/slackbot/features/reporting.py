@@ -7,6 +7,7 @@ from slack_sdk.models import blocks
 from slack_sdk.web import WebClient
 
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.helper_functions import safe_get
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
@@ -62,7 +63,16 @@ def handle_reporting_edit(body: dict, client: WebClient, logger: Logger, context
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "reporting_ao_monthly_summary_enabled",
+                    "reporting_region_channel",
+                    "reporting_region_monthly_summary_enabled",
+                ],
+            )
+        },
     )
 
 

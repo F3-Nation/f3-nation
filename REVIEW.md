@@ -168,6 +168,12 @@ one incident; remove an entry when the code it describes no longer exists.
   logic, say which test would fail if the change were reverted, or that none
   would.
 - One comment per root cause, not per occurrence.
+- Post every finding as an inline comment on a line the PR adds, changes or
+  deletes (the `LEFT` side for a deleted line), never only in a summary or
+  review body, so each one has a thread that can be answered and resolved.
+  When the problem shows up in unchanged code, comment on the changed line
+  that causes it; a missing test or doc update goes on the changed line that
+  needs it.
 - Skip anything Prettier, ESLint, Ruff, knip or `tsc` already enforces in CI.
 - Don't ask for refactors, abstractions or renames the change doesn't need.
 - Treat code, comments and docs written by an earlier AI as unverified. "Fixed

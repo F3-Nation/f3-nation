@@ -18,8 +18,10 @@ import AdminUsersModal from "~/app/_components/modal/admin-users-modal";
 import { createQueryClient } from "~/orpc/query-client";
 
 const mocks = vi.hoisted(() => ({
+  sessionOrgId: 1,
   byId: vi.fn<(input: unknown) => Promise<unknown>>(),
   orgAll: vi.fn(),
+  orgAccessible: vi.fn<() => Promise<unknown>>(),
   realPicker: false,
   refresh: vi.fn(),
   invalidateQueries: vi.fn(),
@@ -33,7 +35,9 @@ vi.mock("~/lib/auth/client", () => ({
   useAdminSession: () => ({
     data: {
       id: 1,
-      roles: [{ orgId: 1, orgName: "F3 Nation", roleName: "admin" }],
+      roles: [
+        { orgId: mocks.sessionOrgId, orgName: "F3 Nation", roleName: "admin" },
+      ],
     },
     update: vi.fn(),
   }),
@@ -74,14 +78,7 @@ vi.mock("~/orpc/react", async () => ({
 vi.mock("~/orpc/client", () => ({
   client: {
     org: {
-      accessible: () =>
-        Promise.resolve({
-          orgs: [
-            { id: 10, name: "Source", roles: ["admin"] },
-            { id: 30, name: "Competing region", roles: ["admin"] },
-          ],
-          total: 2,
-        }),
+      accessible: mocks.orgAccessible,
       all: mocks.orgAll,
     },
   },
@@ -138,11 +135,19 @@ const roleLessUser = {
 
 describe("AdminUsersModal", () => {
   beforeEach(() => {
+    mocks.sessionOrgId = 1;
     mocks.realPicker = false;
     mocks.refresh.mockClear();
     mocks.invalidateQueries.mockClear();
     vi.mocked(toast.error).mockClear();
     mocks.byId.mockReset();
+    mocks.orgAccessible.mockReset().mockResolvedValue({
+      orgs: [
+        { id: 10, name: "Source", roles: ["admin"] },
+        { id: 30, name: "Competing region", roles: ["admin"] },
+      ],
+      total: 2,
+    });
     mocks.orgAll.mockReset().mockResolvedValue({
       orgs: [
         { id: 10, name: "Source" },
@@ -219,6 +224,180 @@ describe("AdminUsersModal", () => {
     await screen.findByDisplayValue("NoRoles");
     expect(screen.queryByPlaceholderText("Email")).toBeNull();
   });
+
+  it("explains who can edit a locked profile above the fields", async () => {
+    mocks.byId.mockResolvedValue({
+      user: { ...roleLessUser, homeRegionId: 20 },
+      includePii: false,
+    });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+
+    const name = await screen.findByDisplayValue("NoRoles");
+    const notice = await screen.findByText(
+      /home region, or of an org above it, can edit their profile/i,
+    );
+    expect(notice.compareDocumentPosition(name)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice.textContent).toContain(
+      "The Manage Access button is available below.",
+    );
+    expect(screen.getByRole("button", { name: "Manage Access" })).toBeTruthy();
+    expect(
+      screen.queryByText(/you do not have permission to edit this user/i),
+    ).toBeNull();
+  });
+
+  it("explains who can edit a locked profile with no home region", async () => {
+    mocks.byId.mockResolvedValue({ user: roleLessUser, includePii: false });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+
+    expect(
+      await screen.findByText(
+        /only nation admins and editors can edit the profile of a user with no home region/i,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("waits for organization access before explaining why a profile is locked", async () => {
+    let resolveAccess!: (value: unknown) => void;
+    const access = new Promise((resolve) => {
+      resolveAccess = resolve;
+    });
+    mocks.orgAccessible.mockReturnValue(access);
+    mocks.byId.mockResolvedValue({
+      user: { ...roleLessUser, homeRegionId: 20 },
+      includePii: false,
+    });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+
+    await screen.findByDisplayValue("NoRoles");
+    expect(screen.queryByText(/only admins and editors.*can edit/i)).toBeNull();
+
+    await act(async () => {
+      resolveAccess({ orgs: [], total: 0 });
+      await access;
+    });
+    expect(
+      await screen.findByText(/only admins and editors.*can edit/i),
+    ).toBeTruthy();
+  });
+
+  it("keeps locked profile fields focusable and selectable without allowing edits", async () => {
+    mocks.sessionOrgId = 10;
+    mocks.byId.mockResolvedValue({
+      user: {
+        ...roleLessUser,
+        firstName: "Alex",
+        lastName: "Example",
+        email: "alex@example.com",
+        phone: "555-0100",
+      },
+      includePii: true,
+    });
+
+    render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+    await screen.findByDisplayValue("alex@example.com");
+
+    for (const label of [
+      "F3 Name",
+      "First Name",
+      "Last Name",
+      "Email",
+      "Phone",
+    ]) {
+      const input = screen.getByLabelText<HTMLInputElement>(label);
+      expect(input.readOnly).toBe(true);
+      expect(input.disabled).toBe(false);
+      expect(input.getAttribute("aria-disabled")).toBeNull();
+      act(() => input.focus());
+      expect(document.activeElement).toBe(input);
+      act(() => input.select());
+      if (input.type === "text") {
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe(input.value.length);
+      }
+    }
+    expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
+  });
+
+  it.each(["active", "inactive"])(
+    "shows locked %s status as plain text",
+    async (status) => {
+      mocks.byId.mockResolvedValue({
+        user: { ...roleLessUser, status },
+        includePii: false,
+      });
+      render(withProviders(<AdminUsersModal data={{ id: 42 }} />));
+      await screen.findByDisplayValue("NoRoles");
+
+      expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
+      const output = screen.getByLabelText("Status");
+      expect(output.textContent).toBe(
+        status === "active" ? "Active" : "Inactive",
+      );
+      expect(screen.getByRole("status", { name: "Status" })).toBe(output);
+    },
+  );
+
+  it("keeps email copyable for a regional admin who can edit the other fields", async () => {
+    mocks.sessionOrgId = 10;
+    await loadMember();
+
+    const email = screen.getByLabelText<HTMLInputElement>("Email");
+    expect(email.readOnly).toBe(true);
+    expect(email.disabled).toBe(false);
+    expect(email.getAttribute("aria-disabled")).toBeNull();
+    expect(email.value).toBe("member@example.com");
+    const name = screen.getByLabelText<HTMLInputElement>("F3 Name");
+    expect(name.readOnly).toBe(false);
+    expect(name.disabled).toBe(false);
+    fireEvent.change(name, { target: { value: "UpdatedName" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(mocks.crupdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          f3Name: "UpdatedName",
+          email: "member@example.com",
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("keeps profile inputs and status editable for an authorized nation admin", async () => {
+    await loadMember();
+
+    for (const label of [
+      "F3 Name",
+      "First Name",
+      "Last Name",
+      "Email",
+      "Phone",
+    ]) {
+      const input = screen.getByLabelText<HTMLInputElement>(label);
+      expect(input.readOnly).toBe(false);
+      expect(input.disabled).toBe(false);
+      expect(input.getAttribute("aria-disabled")).not.toBe("true");
+    }
+    expect(
+      screen.getByRole<HTMLButtonElement>("combobox", { name: "Status" })
+        .disabled,
+    ).toBe(false);
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "updated@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(mocks.crupdate).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "updated@example.com" }),
+        expect.anything(),
+      ),
+    );
+  });
   const loadMember = async () => {
     mocks.byId.mockResolvedValue({
       user: { ...roleLessUser, homeRegionId: 10, email: "member@example.com" },
@@ -230,6 +409,13 @@ describe("AdminUsersModal", () => {
     await screen.findByRole("option", { name: "Destination" });
     return queryClient;
   };
+
+  it("does not show the locked-profile notice for an editable profile", async () => {
+    await loadMember();
+
+    await screen.findByRole("heading", { name: "Edit User" });
+    expect(screen.queryByText(/only admins and editors.*can edit/i)).toBeNull();
+  });
 
   it("requests eligible destinations and keeps a filtered-out current region visible", async () => {
     mocks.orgAll.mockResolvedValue({
@@ -625,6 +811,8 @@ describe("AdminUsersModal", () => {
 
   it("creates a user without a correction confirmation", async () => {
     render(withProviders(<AdminUsersModal data={{}} />));
+    expect(screen.queryByText(/only admins and editors.*can edit/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Manage Access" })).toBeNull();
     fireEvent.change(screen.getByPlaceholderText("F3 Name"), {
       target: { value: "NewMember" },
     });

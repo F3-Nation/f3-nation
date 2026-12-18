@@ -7,6 +7,7 @@ interface RoleIds {
   adminId: number;
   editorId: number;
   actForUsersId: number;
+  stravaCredentialsId: number;
 }
 
 interface SeedUsersResult {
@@ -32,6 +33,7 @@ export async function seedDevUsers(
     "password_manager",
     "password_reader",
     "act_for_users",
+    "strava_credentials",
   ] as const;
   const existingRoles = await db.select().from(schema.roles);
   const rolesToInsert = SEED_ROLES.filter(
@@ -48,7 +50,10 @@ export async function seedDevUsers(
   const adminRole = allRoles.find((r) => r.name === "admin");
   const editorRole = allRoles.find((r) => r.name === "editor");
   const actForUsersRole = allRoles.find((r) => r.name === "act_for_users");
-  if (!adminRole || !editorRole || !actForUsersRole) {
+  const stravaCredentialsRole = allRoles.find(
+    (r) => r.name === "strava_credentials",
+  );
+  if (!adminRole || !editorRole || !actForUsersRole || !stravaCredentialsRole) {
     throw new Error("Roles missing after insert");
   }
 
@@ -95,6 +100,7 @@ export async function seedDevUsers(
       adminId: adminRole.id,
       editorId: editorRole.id,
       actForUsersId: actForUsersRole.id,
+      stravaCredentialsId: stravaCredentialsRole.id,
     },
   };
 }
@@ -169,6 +175,16 @@ export async function seedApiKeys(
         await db
           .insert(schema.rolesXApiKeysXOrg)
           .values({ apiKeyId: keyId, roleId: roleIds.actForUsersId, orgId })
+          .onConflictDoNothing();
+      }
+      if (apiKey.managesStrava) {
+        await db
+          .insert(schema.rolesXApiKeysXOrg)
+          .values({
+            apiKeyId: keyId,
+            roleId: roleIds.stravaCredentialsId,
+            orgId: nationId,
+          })
           .onConflictDoNothing();
       }
     }

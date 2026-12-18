@@ -230,6 +230,9 @@ describe("Map Location Router", () => {
     dayOfWeek: (typeof schema.events.$inferInsert)["dayOfWeek"];
     startDate: string;
     endDate?: string | null;
+    recurrencePattern?: "weekly" | "monthly" | null;
+    recurrenceInterval?: number | null;
+    indexWithinInterval?: number | null;
   }) => {
     const [event] = await db
       .insert(schema.events)
@@ -243,6 +246,15 @@ describe("Map Location Router", () => {
         highlight: false,
         startDate: opts.startDate,
         endDate: opts.endDate ?? null,
+        ...(opts.recurrencePattern !== undefined
+          ? { recurrencePattern: opts.recurrencePattern }
+          : {}),
+        ...(opts.recurrenceInterval !== undefined
+          ? { recurrenceInterval: opts.recurrenceInterval }
+          : {}),
+        ...(opts.indexWithinInterval !== undefined
+          ? { indexWithinInterval: opts.indexWithinInterval }
+          : {}),
         isPrivate: false,
       })
       .returning();
@@ -916,6 +928,96 @@ describe("Map Location Router", () => {
     });
   });
 
+  /**
+   * Counts active regions from the org rows, walking each parent chain here
+   * rather than through the router's SQL, so a wrong count can't hide in the
+   * expected value. The walk stops at ORG_TREE_MAX_DEPTH because public reads
+   * ignore inactive ancestors beyond it; the bound also ends a parent cycle.
+   */
+  const countActiveRegionRows = async ({
+    requireActiveAncestors,
+  }: {
+    requireActiveAncestors: boolean;
+  }) => {
+    const rows = await db
+      .select({
+        id: schema.orgs.id,
+        parentId: schema.orgs.parentId,
+        orgType: schema.orgs.orgType,
+        isActive: schema.orgs.isActive,
+      })
+      .from(schema.orgs);
+    const orgsById = new Map(rows.map((row) => [row.id, row]));
+    const parentOf = (row: (typeof rows)[number]) =>
+      row.parentId === null ? undefined : orgsById.get(row.parentId);
+    const hasActiveAncestors = (row: (typeof rows)[number]) => {
+      let ancestor = parentOf(row);
+      for (let depth = 1; ancestor && depth <= ORG_TREE_MAX_DEPTH; depth++) {
+        if (!ancestor.isActive) return false;
+        ancestor = parentOf(ancestor);
+      }
+      return true;
+    };
+    return rows.filter(
+      (row) =>
+        row.orgType === "region" &&
+        row.isActive &&
+        (!requireActiveAncestors || hasActiveAncestors(row)),
+    ).length;
+  };
+
+  describe("regions and regionCount", () => {
+    it("lists a region with its logo and counts only active regions", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const client = createTestClient();
+      const before = await countActiveRegionRows({
+        requireActiveAncestors: false,
+      });
+      const region = await createTestRegion({
+        logoUrl: "https://example.com/region.png",
+      });
+      if (!region) throw new Error("Failed to create test region");
+
+      const { regions } = await client.map.location.regions();
+      expect(regions).toEqual(
+        expect.arrayContaining([
+          {
+            id: region.id,
+            name: region.name,
+            logo: "https://example.com/region.png",
+            website: region.website,
+          },
+        ]),
+      );
+      expect((await client.map.location.regionCount()).count).toBe(before + 1);
+
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, region.id));
+      expect((await client.map.location.regionCount()).count).toBe(before);
+      expect(
+        (await client.map.location.regions()).regions.some(
+          (row) => row.id === region.id,
+        ),
+      ).toBe(true);
+    });
+
+    it("accepts a numeric region id sent as text", async () => {
+      await mockAuthWithSession(null);
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+
+      const { aos } = await createTestClient().map.location.getAOsInRegion({
+        regionId: ` ${region.id} `,
+      });
+
+      expect(aos).toEqual([{ id: ao.id, name: ao.name, workouts: [] }]);
+    });
+  });
+
   describe("public companion organization visibility", () => {
     const branches: {
       state: "active" | "retired region" | "retired area" | "retired AO";
@@ -928,14 +1030,21 @@ describe("Map Location Router", () => {
       event: Awaited<ReturnType<typeof createDatedEvent>>;
     }[] = [];
     const baselineCounts = { anonymous: 0, signedIn: 0 };
+    const baselineRegionCounts = { anonymous: 0, signedIn: 0 };
 
     beforeAll(async () => {
       await mockAuthWithSession(null);
       baselineCounts.anonymous =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
+      baselineRegionCounts.anonymous = await countActiveRegionRows({
+        requireActiveAncestors: true,
+      });
       await mockAuthWithSession(await createAdminSession());
       baselineCounts.signedIn =
         (await createTestClient().map.location.workoutCount()).count ?? 0;
+      baselineRegionCounts.signedIn = await countActiveRegionRows({
+        requireActiveAncestors: false,
+      });
 
       for (const state of [
         "active",
@@ -1016,6 +1125,22 @@ describe("Map Location Router", () => {
           signedIn
             ? baselineCounts.signedIn + branches.length
             : baselineCounts.anonymous + 1,
+        );
+      },
+    );
+
+    it.each([false, true])(
+      "counts active regions, leaving out retired branches when signed out (signedIn=%s)",
+      async (signedIn) => {
+        await mockAuthWithSession(signedIn ? await createAdminSession() : null);
+        const { count } = await createTestClient().map.location.regionCount();
+
+        // Signed in: every region but the retired one. Signed out: also not
+        // the region under the retired area.
+        expect(count).toBe(
+          signedIn
+            ? baselineRegionCounts.signedIn + branches.length - 1
+            : baselineRegionCounts.anonymous + branches.length - 2,
         );
       },
     );
@@ -1182,6 +1307,42 @@ describe("Map Location Router", () => {
       expect(descriptionOf(blank.id)).toBeNull();
       expect(descriptionOf(reformatted.id)).toBeNull();
       expect(descriptionOf(oneOff.id)).toBe("Annual Turkey Bowl");
+    });
+
+    it("should use the region's logo when a one-off's AO logo is empty", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const regionLogo = `https://example.com/region-${uniqueId()}.png`;
+      const region = await createTestRegion({ logoUrl: regionLogo });
+      if (!region) throw new Error("Failed to create test region");
+      const ao = await createTestAO(region.id, { logoUrl: "" });
+      if (!ao) throw new Error("Failed to create test AO");
+      const location = await createTestLocation(region.id);
+      if (!location) throw new Error("Failed to create test location");
+
+      const [oneOff] = await db
+        .insert(schema.eventInstances)
+        .values({
+          name: `Logo One-off ${uniqueId()}`,
+          orgId: ao.id,
+          seriesId: null,
+          locationId: location.id,
+          startDate: await getDbTomorrow(),
+          startTime: "0700",
+          isActive: true,
+          highlight: false,
+          isPrivate: false,
+        })
+        .returning({ id: schema.eventInstances.id });
+      if (!oneOff) throw new Error("Failed to create one-off instance");
+      createdEventInstanceIds.push(oneOff.id);
+
+      const client = createTestClient();
+      const result = await client.map.location.upcomingInstances();
+      expect(result.find((row) => row.id === oneOff.id)?.aoLogo).toBe(
+        regionLogo,
+      );
     });
 
     it("should include a series-linked instance when the parent event has no location", async () => {
@@ -2308,6 +2469,56 @@ describe("Map Location Router", () => {
       expect(events.find((e) => e.id === openEnded.id)?.endDate).toBeNull();
     });
 
+    it("should return a series' cadence so the calendar file can repeat it", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const today = await getDbCurrentDate();
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const location = await createTestLocation(region.id);
+      if (!location) throw new Error("Failed to create test location");
+
+      const monthly = await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Monthly Event",
+        dayOfWeek: "saturday",
+        startDate: shiftDays(today, -30),
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 1,
+      });
+      const biweekly = await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Biweekly Event",
+        dayOfWeek: "tuesday",
+        startDate: shiftDays(today, -30),
+        recurrencePattern: "weekly",
+        recurrenceInterval: 2,
+        indexWithinInterval: null,
+      });
+
+      const client = createTestClient();
+      const result = await client.map.location.locationWorkout({
+        locationId: location.id,
+      });
+      const events = result.location?.events ?? [];
+      expect(events.find((e) => e.id === monthly.id)).toMatchObject({
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 1,
+      });
+      expect(events.find((e) => e.id === biweekly.id)).toMatchObject({
+        recurrencePattern: "weekly",
+        recurrenceInterval: 2,
+        indexWithinInterval: null,
+      });
+    });
+
     it("should drop a location whose only event has already ended", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
@@ -3061,6 +3272,51 @@ describe("Map Location Router", () => {
       });
       expect(workout.location).toBeNull();
       expect(workout.message).toBe("This workout is no longer scheduled.");
+    });
+
+    it("says a missing location is no longer scheduled", async () => {
+      await mockAuthWithSession(null);
+      const workout = await createTestClient().map.location.locationWorkout({
+        locationId: 2_000_000_000,
+      });
+      expect(workout.location).toBeNull();
+      expect(workout.message).toBe("This workout is no longer scheduled.");
+    });
+
+    it("says coordinates are missing when the location has no lat or lon", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const [location] = await db
+        .insert(schema.locations)
+        .values({
+          name: `Unlocated ${uniqueId()}`,
+          orgId: region.id,
+          isActive: true,
+          latitude: null,
+          longitude: null,
+        })
+        .returning();
+      if (!location) throw new Error("Failed to create test location");
+      createdLocationIds.push(location.id);
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const today = await getDbCurrentDate();
+      await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Unlocated",
+        dayOfWeek: "monday",
+        startDate: shiftDays(today, -7),
+      });
+
+      const workout = await createTestClient().map.location.locationWorkout({
+        locationId: location.id,
+      });
+      expect(workout.location).toBeNull();
+      expect(workout.message).toBe(
+        `Lat/lng not found for location id: ${location.id}`,
+      );
     });
   });
 });

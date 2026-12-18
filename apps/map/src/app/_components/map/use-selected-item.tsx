@@ -104,6 +104,9 @@ export const useSelectedItem = () => {
           aoName: instance.aoName,
           aoLogo: instance.aoLogo,
           aoWebsite: null,
+          recurrencePattern: null,
+          recurrenceInterval: null,
+          indexWithinInterval: null,
         };
       }
     }

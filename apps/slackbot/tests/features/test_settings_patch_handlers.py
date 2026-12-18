@@ -1,0 +1,108 @@
+"""Settings handlers preserve delivery state owned by the calendar worker."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from f3_data_models.models import SlackSpace
+
+from features import achievements, custom_fields, db_admin, reporting, special_events
+from utilities.database.orm import SlackSettings
+from utilities.slack import actions
+
+
+def _body(values):
+    return {"view": {"blocks": [], "state": {"values": {key: {key: value} for key, value in values.items()}}}}
+
+
+def _radio(value):
+    return {"type": "radio_buttons", "selected_option": {"value": value}}
+
+
+@pytest.mark.parametrize(
+    "handler", ["reporting", "special_events", "custom_add", "custom_delete", "custom_menu", "achievements", "make_org"]
+)
+def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
+    record = SlackSettings(
+        team_id="T1", custom_fields={"Distance": {"name": "Distance", "type": "Text", "enabled": True}}
+    )
+    writes = MagicMock()
+    monkeypatch.setattr(reporting.DbManager, "update_records", writes)
+    for module in (special_events, custom_fields, achievements):
+        monkeypatch.setattr(module, "update_local_region_records", MagicMock())
+    monkeypatch.setattr(custom_fields, "build_custom_field_menu", MagicMock())
+    if handler == "reporting":
+        body = _body(
+            {
+                reporting.MONTHLY_REPORTS_ENABLED: {
+                    "type": "checkboxes",
+                    "selected_options": [{"value": "monthly_summary"}],
+                },
+                reporting.REGION_REPORTING_CHANNEL: {"type": "channels_select", "selected_channel": "C_REPORTS"},
+            }
+        )
+        reporting.handle_reporting_edit(body, MagicMock(), MagicMock(), {}, record)
+        expected = {
+            "reporting_ao_monthly_summary_enabled": False,
+            "reporting_region_monthly_summary_enabled": True,
+            "reporting_region_channel": "C_REPORTS",
+        }
+    elif handler == "special_events":
+        body = _body(
+            {
+                actions.SPECIAL_EVENTS_ENABLED: {"type": "checkboxes", "selected_options": [{"value": "enable"}]},
+                actions.SPECIAL_EVENTS_POST_DAYS: {"type": "plain_text_input", "value": "12"},
+                actions.SPECIAL_EVENTS_INFO_CANVAS_CHANNEL: {
+                    "type": "conversations_select",
+                    "selected_conversation": "C_EVENTS",
+                },
+            }
+        )
+        special_events.handle_special_settings_edit(body, MagicMock(), MagicMock(), {}, record)
+        expected = {"special_events_enabled": True, "special_events_post_days": 12, "canvas_channel": "C_EVENTS"}
+    elif handler == "custom_add":
+        body = _body(
+            {
+                actions.CUSTOM_FIELD_ADD_NAME: {"type": "plain_text_input", "value": "Pace"},
+                actions.CUSTOM_FIELD_ADD_TYPE: _radio("Text"),
+                actions.CUSTOM_FIELD_ADD_OPTIONS: {"type": "plain_text_input", "value": ""},
+            }
+        )
+        custom_fields.handle_custom_field_add(body, MagicMock(), MagicMock(), {}, record)
+        assert record.custom_fields["Pace"] == {"name": "Pace", "type": "Text", "options": [], "enabled": True}
+        expected = {"custom_fields": record.custom_fields}
+    elif handler == "custom_delete":
+        custom_fields.delete_custom_field(
+            {"actions": [{"value": "Distance"}], "container": {"view_id": "V1"}}, MagicMock(), MagicMock(), {}, record
+        )
+        expected = {"custom_fields": {}}
+    elif handler == "custom_menu":
+        custom_fields.handle_custom_field_menu(
+            _body({actions.CUSTOM_FIELD_ENABLE + "_Distance": _radio("disable")}), MagicMock(), MagicMock(), {}, record
+        )
+        assert record.custom_fields["Distance"]["enabled"] is False
+        expected = {"custom_fields": record.custom_fields}
+    elif handler == "achievements":
+        body = _body(
+            {
+                achievements.ACHIEVEMENT_CONFIG_ENABLE: _radio("enabled"),
+                achievements.ACHIEVEMENT_CONFIG_CHANNEL: {"type": "channels_select", "selected_channel": "C_BADGES"},
+                achievements.ACHIEVEMENT_CONFIG_SEND_OPTION: _radio("post_summary"),
+            }
+        )
+        achievements.handle_config_form(body, MagicMock(), MagicMock(), {}, record)
+        expected = {
+            "send_achievements": 1,
+            "achievement_channel": "C_BADGES",
+            "achievement_send_option": "post_summary",
+        }
+    else:
+        monkeypatch.setattr(db_admin, "get_region_record", MagicMock(return_value=record))
+        monkeypatch.setattr(db_admin, "get_user", MagicMock(return_value=SimpleNamespace(user_id=3)))
+        monkeypatch.setattr(db_admin.DbManager, "create_record", MagicMock(return_value=SimpleNamespace(id=7)))
+        monkeypatch.setattr(db_admin.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace(id=9)))
+        db_admin.handle_make_org({"team": {"id": "T1"}, "user": {"id": "U1"}}, MagicMock(), MagicMock(), {}, record)
+        expected = {"org_id": 7}
+    writes.assert_called_once()
+    patch = writes.call_args.kwargs["fields"][SlackSpace.settings]
+    assert patch.right.clause.value == expected

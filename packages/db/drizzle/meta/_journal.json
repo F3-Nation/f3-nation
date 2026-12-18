@@ -316,6 +316,20 @@
       "when": 1796664397106,
       "tag": "0044_add_last_annual_review_to_locations_and_events",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796844495026,
+      "tag": "0045_add_strava_credentials_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797032246336,
+      "tag": "0046_codex_schema",
+      "breakpoints": true
     }
   ]
 }

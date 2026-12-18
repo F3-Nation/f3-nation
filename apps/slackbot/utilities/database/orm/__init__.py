@@ -70,6 +70,18 @@ class SlackSettings:
     q_image_posting_enabled: Optional[bool] = None
     q_image_posting_channel: Optional[str] = None
     q_image_posting_ts: Optional[str] = None
+    calendar_visible_current: Optional[str] = None
+    calendar_visible_next: Optional[str] = None
+    calendar_visible_third: Optional[str] = None
+    q_image_posted_images: Optional[list[str]] = None
+    q_image_delivery_attempt: Optional[dict] = None
+    q_image_posted_channel: Optional[str] = None
+    q_image_repost_on_changes: bool = False
+    q_image_last_repost_at: Optional[str] = None
+    q_image_repost_pending: bool = False
+    q_image_posted_content_hash: Optional[str] = None
+    q_image_pending_message_deletions: Optional[list[dict[str, Any]]] = None
+    q_image_deferred_file_deletions: Optional[list[str]] = None
     reporting_ao_monthly_summary_enabled: Optional[bool] = None
     automated_preblast_option: Optional[str] = None
     automated_preblast_hour_cst: Optional[int] = None
@@ -87,6 +99,7 @@ class SlackSettings:
     calendar_config_special_days_out: Optional[int] = None
     kotter_reports_enabled: Optional[bool] = None
     backblast_weather_enabled: Optional[bool] = None  # None counts as on
+    backblast_gloom_index_enabled: Optional[bool] = None  # None counts as off; needs weather on
     kotter_report_recipient_users: Optional[list[str]] = None
     kotter_report_include_admins: Optional[bool] = None
     kotter_report_include_site_qs: Optional[bool] = None

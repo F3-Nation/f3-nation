@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.12.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.11.0...homepage@1.12.0) (2026-12-17)
+
+
+### Features
+
+* **homepage,api:** filter the /org Table by position and role, with AOs per region ([#2054](https://github.com/F3-Nation/f3-nation/issues/2054)) ([3272e04](https://github.com/F3-Nation/f3-nation/commit/3272e04c1b26eb7b6daf4763d52f1d221d20d28d))
+
+
+### Bug Fixes
+
+* **auth,homepage,region-pages:** rename next/image priority to preload ([#2134](https://github.com/F3-Nation/f3-nation/issues/2134)) ([63a32ca](https://github.com/F3-Nation/f3-nation/commit/63a32ca1c2c3911b391544ec0acc0011e684ddc9))
+
+## [1.11.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.10.1...homepage@1.11.0) (2026-12-12)
+
+
+### Features
+
+* **homepage:** list rows due for annual review at /last-reviewed ([#2070](https://github.com/F3-Nation/f3-nation/issues/2070)) ([f9aea12](https://github.com/F3-Nation/f3-nation/commit/f9aea1236f82bcec03409a7c20d5f722b218991e))
+
+
+### Bug Fixes
+
+* **homepage:** keep region leadership visible when AO pins appear ([#1989](https://github.com/F3-Nation/f3-nation/issues/1989)) ([5219890](https://github.com/F3-Nation/f3-nation/commit/5219890dd2c9a4a82ad68a8111c81112473dfa7c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.10.0
+    * @acme/ui bumped to 0.3.4
+
 ## [1.10.1](https://github.com/F3-Nation/f3-nation/compare/homepage@1.10.0...homepage@1.10.1) (2026-11-29)
 
 

@@ -491,7 +491,7 @@ describe("Org Chart Router", () => {
       expect(result.orgs.map((org) => org.id)).toContain(region!.id);
     });
 
-    it("lists position and role holders at active non-AO orgs only", async () => {
+    it("lists position and role holders at active non-AO orgs; AOs come per region", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
 
@@ -507,7 +507,11 @@ describe("Org Chart Router", () => {
         orgType: "region",
         parentId: nation.id,
       });
-      if (!region || !ao || !inactive) {
+      // Active itself, but under the inactive region.
+      const strandedAo = inactive
+        ? await createOrg({ orgType: "ao", parentId: inactive.id })
+        : null;
+      if (!region || !ao || !inactive || !strandedAo) {
         throw new Error("Failed to create org fixtures");
       }
       await db
@@ -572,7 +576,42 @@ describe("Org Chart Router", () => {
             },
           ]),
         );
+        // Not the inactive region's position, nor the AO's.
         expect(mine).toHaveLength(2);
+        expect(result.orgs.some((o) => o.id === ao.id)).toBe(false);
+
+        const aos = await client.orgChart.leadershipAos({
+          regionIds: [region.id],
+        });
+        expect(aos.orgs).toEqual([
+          {
+            id: ao.id,
+            name: ao.name,
+            orgType: "ao",
+            parentId: region.id,
+          },
+        ]);
+        expect(aos.leaders.filter((l) => l.userId === user.id)).toEqual([
+          {
+            orgId: ao.id,
+            kind: "position",
+            id: position.id,
+            title: position.name,
+            userId: user.id,
+            f3Name: "Table Leader",
+            avatarUrl: null,
+            homeRegionName: region.name,
+          },
+        ]);
+        // An inactive region's AOs aren't listed, even active ones, alone or
+        // next to an active region.
+        expect(
+          await client.orgChart.leadershipAos({ regionIds: [inactive.id] }),
+        ).toEqual({ orgs: [], positions: [], leaders: [] });
+        const both = await client.orgChart.leadershipAos({
+          regionIds: [region.id, inactive.id],
+        });
+        expect(both.orgs.map((o) => o.id)).toEqual([ao.id]);
       } finally {
         await db
           .delete(schema.positionsXOrgsXUsers)
@@ -584,6 +623,195 @@ describe("Org Chart Router", () => {
           .delete(schema.positions)
           .where(eq(schema.positions.id, position.id));
         await cleanup.user(user.id);
+      }
+    });
+
+    it("lists every active position an active org can hold, AO-level ones per region", async () => {
+      await mockAuthWithSession(null);
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      const closed = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      if (!region || !closed) throw new Error("Failed to create org fixtures");
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, closed.id));
+      const tag = uniqueId();
+      const created = await db
+        .insert(schema.positions)
+        .values([
+          { name: `Shared ${tag}`, orgType: "region", isActive: true },
+          {
+            name: `Own ${tag}`,
+            orgType: "region",
+            orgId: region.id,
+            isActive: true,
+          },
+          {
+            name: `Closed org ${tag}`,
+            orgType: "region",
+            orgId: closed.id,
+            isActive: true,
+          },
+          { name: `Retired ${tag}`, orgType: "region", isActive: false },
+          { name: `AO shared ${tag}`, orgType: "ao", isActive: true },
+          {
+            name: `AO own ${tag}`,
+            orgType: "ao",
+            orgId: region.id,
+            isActive: true,
+          },
+          {
+            name: `AO other ${tag}`,
+            orgType: "ao",
+            orgId: closed.id,
+            isActive: true,
+          },
+        ])
+        .returning();
+      try {
+        const ao = await createOrg({ orgType: "ao", parentId: region.id });
+        const closedAo = await createOrg({
+          orgType: "ao",
+          parentId: closed.id,
+        });
+        // Inactive itself, under the active region.
+        const sleepyAo = await createOrg({
+          orgType: "ao",
+          parentId: region.id,
+        });
+        if (!ao || !closedAo || !sleepyAo) {
+          throw new Error("Failed to create AO fixtures");
+        }
+        await db
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, sleepyAo.id));
+        created.push(
+          ...(await db
+            .insert(schema.positions)
+            .values([
+              // 7, 8: any level, owned by an AO (or by the closed region's AO).
+              { name: `AO any-level ${tag}`, orgId: ao.id, isActive: true },
+              {
+                name: `Closed AO any-level ${tag}`,
+                orgId: closedAo.id,
+                isActive: true,
+              },
+              // 9: a retired AO-level position.
+              { name: `AO retired ${tag}`, orgType: "ao", isActive: false },
+              // 10: AO-level, owned by the AO itself.
+              {
+                name: `AO self-owned ${tag}`,
+                orgType: "ao",
+                orgId: ao.id,
+                isActive: true,
+              },
+              // 11, 12: any level, shared or owned by the region: /leadership's.
+              { name: `Any ${tag}`, isActive: true },
+              { name: `Region any ${tag}`, orgId: region.id, isActive: true },
+            ])
+            .returning()),
+        );
+
+        // AO-level positions come with the AOs, per region.
+        const aos = await createTestClient().orgChart.leadershipAos({
+          regionIds: [region.id],
+        });
+        expect(aos.positions.filter((p) => p.name.endsWith(tag))).toEqual(
+          expect.arrayContaining([
+            {
+              id: created[4]!.id,
+              name: `AO shared ${tag}`,
+              orgType: "ao",
+              orgId: null,
+            },
+            {
+              id: created[5]!.id,
+              name: `AO own ${tag}`,
+              orgType: "ao",
+              orgId: region.id,
+            },
+            {
+              id: created[7]!.id,
+              name: `AO any-level ${tag}`,
+              orgType: null,
+              orgId: ao.id,
+            },
+            {
+              id: created[10]!.id,
+              name: `AO self-owned ${tag}`,
+              orgType: "ao",
+              orgId: ao.id,
+            },
+          ]),
+        );
+        // Not the retired one, nor /leadership's no-level ones.
+        expect(aos.positions.filter((p) => p.name.endsWith(tag))).toHaveLength(
+          4,
+        );
+        // Not the inactive AO.
+        expect(aos.orgs.map((o) => o.id)).toEqual([ao.id]);
+
+        // An inactive region named next to an active one adds nothing: not
+        // even the AO-level positions it owns.
+        const withClosed = await createTestClient().orgChart.leadershipAos({
+          regionIds: [region.id, closed.id],
+        });
+        expect(
+          withClosed.positions.filter((p) => p.name.endsWith(tag)),
+        ).toEqual(aos.positions.filter((p) => p.name.endsWith(tag)));
+        expect(withClosed.orgs.map((o) => o.id)).toEqual([ao.id]);
+        expect(
+          withClosed.positions.some(
+            (p) => p.id === created[6]!.id || p.id === created[8]!.id,
+          ),
+        ).toBe(false);
+
+        const result = await createTestClient().orgChart.leadership();
+        const mine = result.positions.filter((p) => p.name.endsWith(tag));
+        expect(mine).toEqual(
+          expect.arrayContaining([
+            {
+              id: created[0]!.id,
+              name: `Shared ${tag}`,
+              orgType: "region",
+              orgId: null,
+            },
+            {
+              id: created[1]!.id,
+              name: `Own ${tag}`,
+              orgType: "region",
+              orgId: region.id,
+            },
+            {
+              id: created[11]!.id,
+              name: `Any ${tag}`,
+              orgType: null,
+              orgId: null,
+            },
+            {
+              id: created[12]!.id,
+              name: `Region any ${tag}`,
+              orgType: null,
+              orgId: region.id,
+            },
+          ]),
+        );
+        expect(mine).toHaveLength(4);
+      } finally {
+        await db.delete(schema.positions).where(
+          inArray(
+            schema.positions.id,
+            created.map((p) => p.id),
+          ),
+        );
       }
     });
 
@@ -695,6 +923,7 @@ describe("Org Chart Router", () => {
           parentId: nation.id,
         });
         const orgIds = new Set(result.orgs.map((o) => o.id));
+        expect(orgIds.has(nation.id)).toBe(true);
         expect(orgIds.has(ao.id)).toBe(false);
         expect(orgIds.has(inactive.id)).toBe(false);
         expect(orgIds.has(deadSector.id)).toBe(false);
@@ -744,6 +973,35 @@ describe("Org Chart Router", () => {
         await cleanup.user(gone.id);
         await cleanup.user(orphanHome.id);
       }
+    });
+  });
+
+  describe("leadershipAos", () => {
+    it("needs between 1 and 1000 region ids, each a valid id", async () => {
+      await mockAuthWithSession(null);
+      const client = createTestClient();
+      // Ids no org has, to pad a request to its size.
+      const unused = (n: number) =>
+        Array.from({ length: n }, (_, i) => 2_000_000_000 + i);
+      for (const regionIds of [[], unused(1001), [0], [2_147_483_648]]) {
+        await expect(
+          client.orgChart.leadershipAos({ regionIds }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrg({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      const ao = region
+        ? await createOrg({ orgType: "ao", parentId: region.id })
+        : null;
+      if (!region || !ao) throw new Error("Failed to create org fixtures");
+      const result = await client.orgChart.leadershipAos({
+        regionIds: [region.id, ...unused(999)],
+      });
+      expect(result.orgs.map((o) => o.id)).toEqual([ao.id]);
     });
   });
 
