@@ -26,15 +26,18 @@ describe("useRegionDescription", () => {
     },
   );
 
-  it.each(["<p></p>", "<img src=x onerror=alert(1)>", "<div><br></div>"])(
-    "uses the default, not the raw markup, for %j",
-    (description) => {
-      const container = renderedText(description);
+  it.each([
+    "<p></p>",
+    "<img src=x onerror=alert(1)>",
+    "<div><br></div>",
+    '<a href="/x"> </a>',
+    '<a href="/x"><br></a>',
+  ])("uses the default, not the raw markup, for %j", (description) => {
+    const container = renderedText(description);
 
-      expect(container.textContent).toBe(defaultRegionDescription);
-      expect(container.querySelector("img")).toBeNull();
-    },
-  );
+    expect(container.textContent).toBe(defaultRegionDescription);
+    expect(container.querySelector("img")).toBeNull();
+  });
 
   it("keeps a link with no text, shown as its URL", () => {
     const container = renderedText('<a href="https://f3boone.com"></a>');

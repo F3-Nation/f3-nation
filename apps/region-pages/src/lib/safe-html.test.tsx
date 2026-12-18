@@ -51,6 +51,23 @@ describe("sanitizeHtmlToReactNodes", () => {
     expect(container.querySelector("br")).not.toBeNull();
   });
 
+  it("renders one internal break when paragraphs and explicit breaks meet", () => {
+    const { container } = renderHtml("<br><p>A<br></p><br><p>B</p><br>");
+
+    expect(container.innerHTML).toBe("A<br>B");
+  });
+
+  it("keeps internal breaks in a link and moves its edge breaks outside", () => {
+    const { container } = renderHtml(
+      '<p>before</p><a href="/join"><br>A<br>B<br></a><p>after</p>',
+    );
+    const link = container.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("/join");
+    expect(link?.innerHTML).toBe("A<br>B");
+    expect(link?.previousSibling?.nodeName).toBe("BR");
+    expect(link?.nextSibling?.nodeName).toBe("BR");
+  });
+
   it("drops elements that are not on the allowlist, such as images with handlers", () => {
     const { container } = renderHtml('<img src="x" onerror="alert(1)">Text');
 
@@ -147,9 +164,72 @@ describe("useSanitizedHtml", () => {
 });
 
 describe("server text decoding", () => {
+  function visibleText(container: HTMLElement) {
+    const copy = container.cloneNode(true) as HTMLElement;
+    for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
+    return copy.textContent;
+  }
+
   function Text({ html }: { html: string }) {
     return <p>{useSanitizedHtml(html)}</p>;
   }
+
+  it.each([
+    ["<p>A</p><p>B</p>", "A\nB"],
+    ["A\n\nB", "A\n\nB"],
+    ["A<br><br>B", "A\n\nB"],
+    ["<p>A</p><p>&nbsp;</p><p>B</p>", "A\nB"],
+    ["<p>A</p><p>&#160;</p><p>B</p>", "A\nB"],
+    ["A&nbsp;B", "A\u00a0B"],
+    ["<p>A<br><br></p><p>B</p>", "A\n\nB"],
+    ["<p>A</p><p><br></p><p><br></p><p>B</p>", "A\n\nB"],
+    ["<p>A<p><br><p><br><p>B", "A\n\nB"],
+    ["<p>A<p>\n<p>\n<p>B", "A\n\nB"],
+    ["<ul><li>A<li><br><li><br><li>B</ul>", "A\n\nB"],
+    ["<dl><dt>A<dd><br><dt><br><dd>B</dl>", "A\n\nB"],
+    ["<table><tr><td>A<tr><td><br><tr><td><br><tr><td>B</table>", "A\n\nB"],
+    ["<p>A<br></p><p><br>B</p>", "A\nB"],
+    ['<p>A</p><a href="/join"><br></a><p>B</p>', "A\nB"],
+    ['<p>A</p><a href="/join"> </a><p>B</p>', "A\nB"],
+    ["<p>A<hr>B", "A\nB"],
+    ["<table><tr><td>A</table>B", "A\nB"],
+    ['<p><a href="/join">A<br></a></p><p>B</p>', "A\nB"],
+    ['<p>A</p><a href="/join"><br>B</a>', "A\nB"],
+    ['before<a href="/x"><p>A</p></a>after', "before\nA\nafter"],
+    ["<div><h2>A</h2>\n  <ul><li>B</li><li>C</li></ul></div>", "A\nB\nC"],
+    ["A<div>\n  <br>\n  <div><br></div></div>B", "A\n\nB"],
+    ["A<div><br><div><br>B</div></div>", "A\n\nB"],
+    [
+      "<p>A</p>\n<ul>\n  <li>\n    <ul>\n      <li>B</li>\n    </ul>\n  </li>\n</ul>",
+      "A\nB",
+    ],
+    ["before<blockquote>quote</blockquote>after", "before\nquote\nafter"],
+    ['<div><a href="/join"><p>A</p></a></div><p>B</p>', "A\nB"],
+    ["<table><tr><td>A</td></tr><tr><td>B</td></tr></table>", "A\nB"],
+    ['<p>A <a href="/join">link</a></p><p>B</p>', "A link\nB"],
+  ])(
+    "preserves block boundaries before and after hydration in %s",
+    async (html, expected) => {
+      const content = <Text html={html} />;
+      const container = document.createElement("div");
+      container.innerHTML = renderToString(content);
+      expect(visibleText(container)).toBe(expected);
+
+      const errors: unknown[] = [];
+      let root: Root | undefined;
+      await act(async () => {
+        root = hydrateRoot(container, content, {
+          onRecoverableError: (error) => errors.push(error),
+        });
+      });
+      try {
+        expect(errors).toEqual([]);
+        expect(visibleText(container)).toBe(expected);
+      } finally {
+        act(() => root?.unmount());
+      }
+    },
+  );
 
   it("decodes numeric and common named entities, leaving unknown ones", () => {
     expect(
@@ -278,6 +358,7 @@ describe("hasVisibleContent", () => {
   it.each([
     "<a href=https://f3boone.com></a>",
     "<A HREF = 'https://f3boone.com'></A>",
+    '<a href="&#x2f;join"><!--></a>',
   ])("counts a kept link with no text: %j", (html) => {
     expect(hasVisibleContent(html)).toBe(true);
   });
