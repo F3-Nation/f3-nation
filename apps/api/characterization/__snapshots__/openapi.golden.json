@@ -5423,6 +5423,11 @@
                   "regionId": {
                     "type": "number"
                   },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
+                    "type": "integer"
+                  },
                   "seriesId": {
                     "anyOf": [
                       {
@@ -10443,6 +10448,11 @@
                   "orgId": {
                     "maximum": 2147483647,
                     "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
                     "type": "integer"
                   },
                   "updated": {
@@ -15588,6 +15598,7 @@
                   "lastAnnualReview": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -15679,6 +15690,11 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
+                    "type": "integer"
                   },
                   "twitter": {
                     "anyOf": [

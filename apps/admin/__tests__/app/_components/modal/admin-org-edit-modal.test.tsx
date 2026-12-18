@@ -511,6 +511,23 @@ describe.each([
       ).toBeTruthy();
 
       expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(input, {
+        target: { value: "2025-06-01" },
+      });
+
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Last annual review can't be in the future."),
+        ).toBeNull(),
+      );
+
+      fireEvent.submit(input.closest("form")!);
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+        lastAnnualReview: "2025-06-01",
+      });
     },
   );
 

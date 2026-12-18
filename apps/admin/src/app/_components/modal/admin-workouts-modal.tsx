@@ -770,9 +770,16 @@ export default function AdminWorkoutsModal({
                             }}
                             {...field}
                             value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(e.target.value || undefined)
-                            }
+                            onChange={(event) => {
+                              field.onChange(event.target.value || undefined);
+
+                              if (
+                                form.getFieldState("lastAnnualReview").error
+                                  ?.message === FUTURE_REVIEW_MESSAGE
+                              ) {
+                                void form.trigger("lastAnnualReview");
+                              }
+                            }}
                           />
                         </FormControl>
                         <FormMessage />

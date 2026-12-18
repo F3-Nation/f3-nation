@@ -853,6 +853,16 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           }}
                           {...field}
                           value={field.value ?? ""}
+                          onChange={(event) => {
+                            field.onChange(event);
+
+                            if (
+                              form.getFieldState("lastAnnualReview").error
+                                ?.message === FUTURE_REVIEW_MESSAGE
+                            ) {
+                              void form.trigger("lastAnnualReview");
+                            }
+                          }}
                         />
                       </FormControl>
                       <FormMessage />
