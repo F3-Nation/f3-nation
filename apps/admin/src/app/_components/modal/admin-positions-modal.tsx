@@ -92,21 +92,39 @@ export default function AdminPositionsModal({
   } | null>(null);
 
   useEffect(() => {
-    clearedSelectionRef.current = null;
+    // A different position starts a clean draft; a reload of the same one keeps edits.
+    const isSameRecord = !!position && form.getValues("id") === position.id;
+    if (!isSameRecord) clearedSelectionRef.current = null;
+    // Org Level and Organization are one choice: a reload keeps both or neither.
+    const keepOrgPair =
+      isSameRecord &&
+      (form.getFieldState("orgType").isDirty ||
+        form.getFieldState("orgId").isDirty);
+    const draftOrgType = form.getValues("orgType");
+    const draftOrgId = form.getValues("orgId");
+    // A loaded position's unset org fields are null: the update skips undefined
+    // columns, so an "All" level saved as undefined would keep the server's level.
     const defaultOrgId = position
-      ? (position.orgId ?? undefined)
+      ? (position.orgId ?? null)
       : data.defaultOrgId === null
         ? undefined
         : data.defaultOrgId;
 
-    form.reset({
-      id: position?.id,
-      name: position?.name ?? "",
-      description: position?.description ?? "",
-      orgId: defaultOrgId,
-      orgType: position?.orgType ?? undefined,
-      isActive: position?.isActive ?? true,
-    });
+    form.reset(
+      {
+        id: position?.id,
+        name: position?.name ?? "",
+        description: position?.description ?? "",
+        orgId: defaultOrgId,
+        orgType: position ? (position.orgType ?? null) : undefined,
+        isActive: position?.isActive ?? true,
+      },
+      { keepDirtyValues: isSameRecord },
+    );
+    if (keepOrgPair) {
+      form.setValue("orgType", draftOrgType, { shouldDirty: true });
+      form.setValue("orgId", draftOrgId, { shouldDirty: true });
+    }
   }, [form, position, data.defaultOrgId]);
 
   const isEditing = !!position?.id;
@@ -212,9 +230,19 @@ export default function AdminPositionsModal({
       return;
     }
 
+    // An untouched scope is left out, so a save can't undo another admin's move.
+    const scopeEdited =
+      !isEditing ||
+      form.getFieldState("orgType").isDirty ||
+      form.getFieldState("orgId").isDirty;
+
     setIsSubmitting(true);
     try {
-      await crupdatePosition.mutateAsync(values);
+      await crupdatePosition.mutateAsync(
+        scopeEdited
+          ? values
+          : { ...values, orgType: undefined, orgId: undefined },
+      );
     } catch (error) {
       console.error("crupdatePosition", { error });
     } finally {
@@ -340,6 +368,11 @@ export default function AdminPositionsModal({
                       orgType: selectedOrgType,
                       orgId: selectedOrgId,
                     };
+                    setSelectedOrgOption(
+                      orgOptions.find(
+                        (option) => option.value === selectedOrgId?.toString(),
+                      ) ?? null,
+                    );
                     form.setValue("orgType", null, { shouldDirty: true });
                   }}
                 >
