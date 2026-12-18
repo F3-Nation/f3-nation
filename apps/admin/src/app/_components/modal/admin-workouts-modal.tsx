@@ -675,7 +675,9 @@ export default function AdminWorkoutsModal({
                     name="startDate"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Start Date</FormLabel>
+                        <FormLabel className="mb-0 flex h-6 items-center">
+                          Start Date
+                        </FormLabel>
                         <FormControl>
                           <Input
                             placeholder="Start Date"
@@ -698,7 +700,7 @@ export default function AdminWorkoutsModal({
                       <FormItem>
                         <label
                           htmlFor={endDateToggleId}
-                          className="flex items-center gap-2 text-sm font-medium"
+                          className="mb-0 flex h-6 items-center gap-2 text-sm font-medium"
                         >
                           <Checkbox
                             id={endDateToggleId}
@@ -710,16 +712,14 @@ export default function AdminWorkoutsModal({
                           Set an end date
                         </label>
                         {field.value != null && (
-                          <>
-                            <FormLabel>End Date</FormLabel>
-                            <FormControl>
-                              <Input
-                                type="date"
-                                {...field}
-                                value={field.value}
-                              />
-                            </FormControl>
-                          </>
+                          <FormControl>
+                            <Input
+                              aria-label="End Date"
+                              type="date"
+                              {...field}
+                              value={field.value}
+                            />
+                          </FormControl>
                         )}
                         <FormMessage />
                       </FormItem>

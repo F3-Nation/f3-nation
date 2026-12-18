@@ -384,6 +384,7 @@ describe("AdminWorkoutsModal", () => {
     it("requires a date after opting in but allows opting back out", async () => {
       await loadEvent(null);
       fireEvent.click(toggleEnd());
+      expect(screen.queryByText("End Date")).toBeNull();
       expect(screen.getByLabelText<HTMLInputElement>("End Date").value).toBe(
         "",
       );
