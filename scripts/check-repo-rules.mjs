@@ -31,8 +31,10 @@ function read(path) {
     let text = null;
     try {
       text = readFileSync(join(root, path), "utf8");
-    } catch {
-      // Deleted from the working tree but still in the index.
+    } catch (err) {
+      // Deleted from the working tree but still in the index; any other
+      // read error fails the run instead of skipping the file's rules.
+      if (err.code !== "ENOENT") throw err;
     }
     cache.set(path, text);
   }
