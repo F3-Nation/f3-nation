@@ -1731,6 +1731,37 @@ describe("Event Router", () => {
         ).toEqual(before);
 
         expect(await storedReview(input.id)).toBe("2025-01-01");
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(Date.parse("2026-01-01T10:00:00Z"));
+
+        try {
+          const boundaryInput = {
+            ...input,
+            lastAnnualReview: "2026-01-02",
+          };
+
+          await expect(
+            client.event.crupdate({
+              ...boundaryInput,
+              reviewUtcOffsetMinutes: 0,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: "Last annual review can't be in the future.",
+          });
+
+          expect(await storedReview(input.id)).toBe("2025-01-01");
+
+          await client.event.crupdate({
+            ...boundaryInput,
+            reviewUtcOffsetMinutes: 840,
+          });
+
+          expect(await storedReview(input.id)).toBe("2026-01-02");
+        } finally {
+          clock.mockRestore();
+        }
       });
 
       it.each([

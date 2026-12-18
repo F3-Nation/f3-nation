@@ -621,29 +621,36 @@ describe("AdminLocationsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
-    it("blocks future review dates", async () => {
-      mockLocationReview("2025-01-01");
-      await loadLocation();
+    it.each(["submit", "invalid"] as const)(
+      "blocks future review dates through %s",
+      async (trigger) => {
+        mockLocationReview("2025-01-01");
+        await loadLocation();
 
-      const input = reviewInput();
-      const futureDate = new Date(Date.now() + 7 * 86_400_000)
-        .toISOString()
-        .slice(0, 10);
+        const input = reviewInput();
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
 
-      fireEvent.change(input, {
-        target: { value: futureDate },
-      });
+        fireEvent.change(input, {
+          target: { value: futureDate },
+        });
 
-      expect(input.validity.rangeOverflow).toBe(true);
+        expect(input.validity.rangeOverflow).toBe(true);
 
-      fireEvent.submit(input.closest("form")!);
+        if (trigger === "invalid") {
+          fireEvent.invalid(input);
+        } else {
+          fireEvent.submit(input.closest("form")!);
+        }
 
-      expect(
-        await screen.findByText("Last annual review can't be in the future."),
-      ).toBeTruthy();
+        expect(
+          await screen.findByText("Last annual review can't be in the future."),
+        ).toBeTruthy();
 
-      expect(mocks.save).not.toHaveBeenCalled();
-    });
+        expect(mocks.save).not.toHaveBeenCalled();
+      },
+    );
 
     it("shows the stored date and saves a new one", async () => {
       mockLocationReview("2025-01-01");
@@ -655,7 +662,11 @@ describe("AdminLocationsModal", () => {
 
       await waitFor(() =>
         expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 9, lastAnnualReview: "2026-06-01" }),
+          expect.objectContaining({
+            id: 9,
+            lastAnnualReview: "2026-06-01",
+            reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
+          }),
           expect.anything(),
         ),
       );

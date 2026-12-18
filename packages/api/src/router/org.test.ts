@@ -778,6 +778,58 @@ describe("Org Router", () => {
         .where(eq(schema.orgs.id, org.id));
 
       expect(storedOrg?.lastAnnualReview).toBe("2025-01-01");
+      for (const [lastAnnualReview, message] of [
+        ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
+        ["0000-01-01", "Last annual review year must be 0001 or later"],
+      ] as const) {
+        await expect(
+          client.org.crupdate({
+            ...input,
+            id: org.id,
+            lastAnnualReview,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [expect.objectContaining({ message })],
+          },
+        });
+      }
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.parse("2026-01-01T10:00:00Z"));
+
+      try {
+        const boundaryInput = {
+          ...input,
+          id: org.id,
+          lastAnnualReview: "2026-01-02",
+        };
+
+        await expect(
+          client.org.crupdate({
+            ...boundaryInput,
+            reviewUtcOffsetMinutes: 0,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        await client.org.crupdate({
+          ...boundaryInput,
+          reviewUtcOffsetMinutes: 840,
+        });
+
+        const [updatedOrg] = await db
+          .select()
+          .from(schema.orgs)
+          .where(eq(schema.orgs.id, org.id));
+
+        expect(updatedOrg?.lastAnnualReview).toBe("2026-01-02");
+      } finally {
+        clock.mockRestore();
+      }
     });
     it.each([
       ["wrong organization type", "BAD_REQUEST"],

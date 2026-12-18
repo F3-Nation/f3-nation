@@ -480,32 +480,39 @@ describe.each([
     },
   );
 
-  it("blocks future review dates", async () => {
-    mount(type, record.id);
+  it.each(["submit", "invalid"] as const)(
+    "blocks future review dates through %s",
+    async (trigger) => {
+      mount(type, record.id);
 
-    await waitFor(() => expect(field("Name").value).toBe(record.name));
+      await waitFor(() => expect(field("Name").value).toBe(record.name));
 
-    const input =
-      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+      const input =
+        screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
 
-    const futureDate = new Date(Date.now() + 7 * 86_400_000)
-      .toISOString()
-      .slice(0, 10);
+      const futureDate = new Date(Date.now() + 7 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
 
-    fireEvent.change(input, {
-      target: { value: futureDate },
-    });
+      fireEvent.change(input, {
+        target: { value: futureDate },
+      });
 
-    expect(input.validity.rangeOverflow).toBe(true);
+      expect(input.validity.rangeOverflow).toBe(true);
 
-    fireEvent.submit(input.closest("form")!);
+      if (trigger === "invalid") {
+        fireEvent.invalid(input);
+      } else {
+        fireEvent.submit(input.closest("form")!);
+      }
 
-    expect(
-      await screen.findByText("Last annual review can't be in the future."),
-    ).toBeTruthy();
+      expect(
+        await screen.findByText("Last annual review can't be in the future."),
+      ).toBeTruthy();
 
-    expect(mocks.save).not.toHaveBeenCalled();
-  });
+      expect(mocks.save).not.toHaveBeenCalled();
+    },
+  );
 
   it("cancels unsaved edits without a mutation", async () => {
     mount(type, 40);

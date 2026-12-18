@@ -399,6 +399,8 @@ export const OrgInsertSchema = createInsertSchema(orgs, {
   twitter: twitterUrlSchema.nullable(),
   facebook: facebookUrlSchema.nullable(),
   instagram: instagramUrlSchema.nullable(),
+}).extend({
+  lastAnnualReview: lastAnnualReview().nullable(),
 });
 export const OrgSelectSchema = createSelectSchema(orgs);
 
