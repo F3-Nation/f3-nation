@@ -75,18 +75,8 @@ If there are errors, offer to dig deeper into specific log entries by their `ins
 
 **Supported time units:** `s` (seconds), `m` (minutes), `h` (hours), `d` (days), `w` (weeks)
 
-## Tested Configurations
-
-The following app + environment combinations have been verified working:
-
-| App    | Staging | Prod | Notes                                                                   |
-| ------ | ------- | ---- | ----------------------------------------------------------------------- |
-| `auth` | ✅      | ✅   | Primary use case — originally built for this app                        |
-| `api`  | ✅      | ✅   | GCP projects `f3-api-app-staging` / `f3-api-app`, region `us-central1`  |
-| `map`  | ✅      | ✅   | GCP project `pin-mastery`, Cloud Run service is `f3-2` / `f3-2-staging` |
-
 ## Adding a New App
 
 1. Add two lines to `apps.conf` (staging + prod) with the format: `APP:ENV:GCP_PROJECT:SERVICE_NAME:REGION`
-2. Update the registered apps table and tested configurations table above
+2. Update the registered apps table above
 3. Test with `/logs <app>` and `/logs <app> prod` to verify both environments work
