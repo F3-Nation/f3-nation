@@ -1,0 +1,54 @@
+# Recurring workout end dates
+
+> Human designer: Chubbs (@michaeldpotter)
+
+## 1. Summary
+
+A recurring workout stops appearing on the national map after its end date.
+Native date pickers can supply a date on dismissal, so the Admin Portal
+requires confirmation before saving a new or changed end date.
+
+## 2. Context & links
+
+- Admin: [Events form](../../apps/admin/src/app/_components/modal/admin-workouts-modal.tsx)
+- API: [event router](../../packages/api/src/router/event.ts)
+
+## 3. User stories
+
+- As an editor, I can change workout details without accidentally ending the series.
+- As an editor, I can verify the last day before committing a schedule change.
+
+## 4. Acceptance criteria
+
+- **AC-1** — New and open-ended workouts show an unchecked **Set an end date**
+  checkbox and no end date input. Checking it reveals a blank native date input.
+- **AC-2** — With the checkbox checked, saving requires a valid calendar date
+  on or after the start date.
+- **AC-3** — Saving a new or changed end date shows the exact date and its
+  effect on map visibility. Only **Confirm end date** saves the form.
+  **Keep editing** preserves the draft without saving.
+- **AC-4** — A stored end date appears checked and populated. Unrelated edits
+  preserve it without confirmation.
+- **AC-5** — Unchecking hides the input. Saving clears the date without
+  confirmation. Cancelling the form leaves the stored date unchanged.
+
+## 5. Roles & authorization (RBAC)
+
+The event editor procedure requires editor or admin access to the workout's
+AO, including both AOs for a move. Anonymous users and users without that
+access cannot save. Confirmation grants no additional permissions.
+
+## 6. Out of scope
+
+Single occurrences, start date controls and automatic corrections to stored dates.
+
+## 7. Critical-path test cases
+
+On iPhone Safari, Android and desktop, dismiss the picker without selecting
+a day. Save must either require a date or ask for confirmation if the browser
+supplied one. Cancel and verify nothing was saved. Reopen after setting,
+changing and clearing a date to verify each saved value.
+
+## 8. Observability
+
+The confirmation is local to the form. Cancelling it sends no event mutation.
