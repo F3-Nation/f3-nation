@@ -19,6 +19,7 @@ import {
   parseFlags,
   plan,
   planAlerts,
+  postedSpikes,
   run,
   simulateSpikes,
   validateConfig,
@@ -54,11 +55,11 @@ test("config validation rejects bad values", () => {
     /spikeDetection\.threshold/,
   );
 
-  const spikingFilter = clone();
-  spikingFilter.alerts.spiking.where = { environment: ["prod"] };
+  const spikingLibFilter = clone();
+  spikingLibFilter.alerts.spiking.where = { $lib: ["posthog-node"] };
   assert.match(
-    validateConfig(spikingFilter).join(),
-    /spiking can't have a where/,
+    validateConfig(spikingLibFilter).join(),
+    /alerts\.spiking\.where can only filter environment/,
   );
 
   const injected = clone();
@@ -195,7 +196,9 @@ test("alerts post to the configured channel and filter only where allowed", () =
   );
   assert.equal(alerts.spiking.inputs.slack_workspace.value, 42);
   assert.equal(alerts.spiking.inputs.channel.value, committed.slackChannel.id);
-  assert.equal(alerts.spiking.filters.properties, undefined);
+  assert.deepEqual(alerts.spiking.filters.properties, [
+    { key: "environment", value: ["prod"], operator: "exact", type: "event" },
+  ]);
   assert.deepEqual(alerts.reopened.filters.properties, [
     { key: "environment", value: ["prod"], operator: "exact", type: "event" },
   ]);
@@ -208,6 +211,39 @@ test("alerts post to the configured channel and filter only where allowed", () =
     alerts.spiking.description,
     /^Managed by scripts\/posthog\/alerts\.mjs/,
   );
+});
+
+test("limiting spiking to prod updates only the spiking alert", () => {
+  const before = clone();
+  delete before.alerts.spiking.where;
+  const live = desiredAlerts(before, 42).map((d, i) => ({
+    id: `id${i}`,
+    ...structuredClone(d.body),
+  }));
+  const actions = Object.fromEntries(
+    planAlerts(desiredAlerts(committed, 42), live).map((a) => [
+      a.trigger,
+      a.action,
+    ]),
+  );
+  assert.deepEqual(actions, {
+    spiking: "update",
+    reopened: "none",
+    created: "none",
+  });
+});
+
+test("a backtest posts only the spikes the spiking filter lets through", () => {
+  const fired = [
+    { issue: "a", env: "prod" },
+    { issue: "b", env: "staging" },
+    { issue: "c", env: "branch" },
+  ];
+  assert.deepEqual(
+    postedSpikes(fired, { environment: ["prod"] }).map((f) => f.issue),
+    ["a"],
+  );
+  assert.equal(postedSpikes(fired, undefined).length, 3);
 });
 
 test("the plan creates, updates or leaves each alert", () => {
@@ -375,7 +411,7 @@ test("every field the script owns counts as drift", () => {
   const desired = desiredAlerts(committed, 42);
   const fresh = () =>
     desired.map((d, i) => ({ id: `id${i}`, ...structuredClone(d.body) }));
-  // Index 1 is the reopened alert, the only enabled one with a where filter.
+  // Index 1 is the reopened alert, enabled and with a where filter.
   const edits = [
     (l) => (l[1].name = "renamed"),
     (l) => (l[1].description = l[1].description + " edited"),

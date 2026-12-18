@@ -87,11 +87,16 @@ export function validateConfig(config) {
         errors.push(`alerts.${key}.where.${prop} must be a non-empty list`);
     }
   }
-  // PostHog documents spike events as not filterable on exception properties
-  // (at most they carry one sample exception's), so a `where` on them could
-  // silently drop real spikes.
-  if (config.alerts?.spiking?.where)
-    errors.push("alerts.spiking can't have a where filter");
+  // A spike event carries the properties of one sample exception from the
+  // batch that crossed the threshold (docs/ALERTING.md, "Environments").
+  // `environment` is the only filter the backtest can check against that, so
+  // it's the only one allowed.
+  for (const prop of Object.keys(config.alerts?.spiking?.where ?? {})) {
+    if (prop !== "environment")
+      errors.push(
+        `alerts.spiking.where can only filter environment, not ${prop}`,
+      );
+  }
   return errors;
 }
 
@@ -423,6 +428,16 @@ export function simulateSpikes(
   return fired.sort((a, b) => a.bucket - b.bucket);
 }
 
+// The simulated spikes the spiking alert's `where` lets through to Slack. Each
+// spike's `env` is the environment with the most events in its bucket, which
+// stands in for PostHog's sample exception.
+export function postedSpikes(fired, where) {
+  const environments = where?.environment;
+  return environments
+    ? fired.filter((f) => environments.includes(f.env))
+    : fired;
+}
+
 // Roughly how many events a per-issue limit of `events` per `windowMinutes`
 // would have dropped, using fixed clock-aligned windows. It can only count
 // stored events: anything PostHog already dropped under an earlier limit is
@@ -666,6 +681,12 @@ async function backtest(config, flags) {
     `\nSpiking (threshold ${spike.threshold}, ${spike.multiplier}x baseline, snooze ${spike.snoozeMinutes} min): ` +
       `${fired.length} alerts on ${daysWithAlerts.size} days. By environment: ${JSON.stringify(byEnv)}`,
   );
+  const spikingWhere = config.alerts.spiking.where;
+  if (spikingWhere) {
+    console.log(
+      `  Posted to Slack (where ${JSON.stringify(spikingWhere)}): ${postedSpikes(fired, spikingWhere).length}.`,
+    );
+  }
   for (const f of fired) {
     console.log(
       `  ${new Date(f.bucket * 1000).toISOString().slice(0, 16)}Z  ${f.env.padEnd(8)} ${String(f.count).padStart(5)} in 5 min (baseline ${f.baseline.toFixed(1)})  issue ${f.issue}`,
