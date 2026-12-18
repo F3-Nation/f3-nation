@@ -70,6 +70,12 @@
       "enabled": false
     },
     {
+      "description": "Skip pnpm `:peer` overrides: Renovate reads `eslint:peer` as a package name and its lookup fails. They widen a plugin's peer range and are edited by hand when the peer's major changes",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["/:peer$/"],
+      "enabled": false
+    },
+    {
       "description": "Do not automatically upgrade the Python runtime requirement",
       "matchManagers": ["pep621"],
       "matchDepTypes": ["requires-python"],
