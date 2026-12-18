@@ -500,3 +500,44 @@ def test_a_regions_own_event_is_open_to_other_regions_while_the_region_is_active
 
     assert special_queries.is_event_open_to_other_regions(40) is False
     assert special_queries.upcoming_qs_awaiting_preblast(1, 100, START) == []
+
+
+def test_qs_awaiting_a_backblast_cover_other_regions_open_events(three_regions):
+    with Session(three_regions) as session:
+        session.add(Event(id=1, org_id=20, name="Private series", start_date=START, is_private=True))
+        session.flush()
+        session.get(EventInstance, 4).is_private = True  # the home region's own private event stays listed
+        session.get(EventInstance, 22).series_id = 1
+        session.get(EventInstance, 31).series_exception = Series_Exception.closed
+        session.get(EventInstance, 2).backblast_ts = 1700000000.0001
+        session.get(EventInstance, 3).meta = {"backblast_reminder_dismissed": True}
+        session.get(Attendance, 31).attendance_type = Attendance_Type.q
+        session.get(Attendance, 2).attendance_type = Attendance_Type.co_q  # the viewer's HC on 3 becomes a Co-Q
+        for attendance_id, event_id, user_id, attendance_type in [
+            (51, 4, 1, Attendance_Type.q),
+            (52, 21, 1, Attendance_Type.co_q),
+            (53, 22, 1, Attendance_Type.q),
+            (55, 2, 1, Attendance_Type.q),
+            (56, 1, 2, Attendance_Type.q),
+            (57, 5, 1, Attendance_Type.pax),
+        ]:
+            session.add(
+                Attendance(
+                    id=attendance_id,
+                    event_instance_id=event_id,
+                    user_id=user_id,
+                    is_planned=True,
+                    attendance_type=attendance_type,
+                )
+            )
+            session.flush()
+        session.commit()
+
+    events = special_queries.past_qs_awaiting_backblast(1, 100, START + datetime.timedelta(days=3))
+
+    # 22 is in a private series, 31 is closed, 3's reminder was dismissed, 2 already has its backblast posted, 1's Q
+    # is someone else and the viewer only HC'd 5.
+    assert sorted(e.id for e in events) == [4, 21]
+    assert next(e for e in events if e.id == 21).org.name == "Brook AO"
+    # Events after the given date haven't happened yet.
+    assert [e.id for e in special_queries.past_qs_awaiting_backblast(1, 100, START)] == [21]
