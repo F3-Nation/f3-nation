@@ -130,8 +130,8 @@ these counts are a lower bound on the failures it saw: a page sends its pending
 count only with its next report of the same cause, so repeats just before the
 page closes are never sent, a report can carry repeats from an earlier outage,
 and hidden or offline drops aren't counted. Only captured exceptions count: a
-map query that fails without calling `reportQueryError` logs to the console and
-sends nothing. Cloud Monitoring also alerts on the API's labeled application
+query failure that is only logged to the console, and not captured by an error
+boundary or another reporter, sends nothing to PostHog. Cloud Monitoring also alerts on the API's labeled application
 errors and Cloud Run platform failures ([below](#google-cloud-monitoring)), but
 not on every failure the API sees: HTTP 5xx request logs with no event id
 don't page.

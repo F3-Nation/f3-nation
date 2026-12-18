@@ -193,6 +193,27 @@ describe("createApiUnavailableReportFilter", () => {
     expect(filter(null)).toBeNull();
   });
 
+  it("times the minute on the page's monotonic clock, not the wall clock", () => {
+    // Moving the system clock back an hour must not hold a report back for an
+    // hour; only time that really passed counts.
+    let elapsed = 0;
+    let wall = 1_000_000_000;
+    const monotonic = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => elapsed);
+    const dateNow = vi.spyOn(Date, "now").mockImplementation(() => wall);
+    try {
+      const realClock = createApiUnavailableReportFilter();
+      expect(realClock(loadFailed())).not.toBeNull();
+      elapsed += 60_000;
+      wall -= 3_600_000;
+      expect(realClock(loadFailed())).not.toBeNull();
+    } finally {
+      monotonic.mockRestore();
+      dateNow.mockRestore();
+    }
+  });
+
   it("passes through an exception event without an exception list", () => {
     const bare = {
       uuid: "0195",

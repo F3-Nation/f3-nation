@@ -32,7 +32,8 @@ interface ExceptionEntry {
  * and nothing here changes what the user sees or how queries retry.
  */
 export function createApiUnavailableReportFilter({
-  now = Date.now,
+  // Monotonic, so a system-clock change can't stretch or shorten the minute.
+  now = () => performance.now(),
 }: { now?: () => number } = {}) {
   const lastSent = new Map<string, number>();
   // Repeats dropped by the rate limit, per cause, since the last report sent.
