@@ -42,13 +42,18 @@ function read(path) {
 }
 
 // Yields [lineNumber, line] for each line matching `pattern`, skipping lines
-// that are only a comment (`#`, `//` or SQL's `--`).
+// that are only a comment (`#`, `//` or SQL's `--`, and in JS/TS a line that
+// opens or continues a block comment). Text inside string literals is still
+// matched.
 function* matchingLines(path, pattern) {
   const text = read(path);
   if (text === null) return;
+  const comment = /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path)
+    ? /^\s*(\/\/|\/\*|\*)/
+    : /^\s*(#|\/\/|--)/;
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    if (/^\s*(#|\/\/|--)/.test(lines[i])) continue;
+    if (comment.test(lines[i])) continue;
     if (pattern.test(lines[i])) yield [i + 1, lines[i].trim()];
   }
 }
@@ -115,7 +120,9 @@ for (const f of files) {
 // ── Shell scripts ───────────────────────────────────────────────────────────
 
 for (const f of files.filter(isShell)) {
-  const first = (read(f) ?? "").split("\n", 1)[0];
+  const text = read(f);
+  if (text === null) continue;
+  const first = text.split("\n", 1)[0];
   if (first !== "#!/usr/bin/env bash") {
     fail(
       f,
@@ -133,7 +140,8 @@ checkGrep(
 );
 checkGrep(
   isLocalDevScript,
-  /(^|[\s"'=(<>])\/tmp\//,
+  // A mktemp template under /tmp is randomized, so it is not a fixed path.
+  /^(?!.*\bmktemp\b).*(?:^|[\s"'=(<>])\/tmp\//,
   "use mktemp, never a fixed /tmp path",
   "AGENTS.md",
 );
@@ -150,7 +158,7 @@ const nvmrc = (read(".nvmrc") ?? "").trim();
 
 for (const f of files.filter(isDockerfile)) {
   const stages = new Set();
-  for (const [n, line] of matchingLines(f, /^FROM\s/i)) {
+  for (const [n, line] of matchingLines(f, /^\s*FROM\s/i)) {
     const tokens = line.split(/\s+/).slice(1);
     if (tokens.some((t) => t.startsWith("--platform"))) {
       fail(
@@ -247,7 +255,7 @@ for (const f of files.filter((f) => isSource(f) && !isTest(f))) {
   const text = read(f);
   if (text === null) continue;
   if (
-    /^\s*["']use client["']/.test(text) &&
+    /^(\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*["']use client["']/.test(text) &&
     /from\s+["'](@acme\/logger|[^"']*\/lib\/logging)["']/.test(text)
   ) {
     fail(

@@ -22,6 +22,8 @@ tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/check-repo-rules-test.XXXXXX")" || exit 1
 make_baseline() {
   local dir="$1"
   git -C "$dir" init -q
+  # A developer's global excludes file must not hide the fixtures' files.
+  git -C "$dir" config core.excludesFile /dev/null
   printf '26.13.1\n' >"$dir/.nvmrc"
   printf '{"engines":{"node":"^26.13.1"},"devDependencies":{"turbo":"catalog:"}}\n' >"$dir/package.json"
   mkdir -p "$dir/scripts" "$dir/apps/web/src/app" "$dir/packages/db/drizzle"
@@ -88,6 +90,26 @@ expect "region-pages dangerouslySetInnerHTML fails" 1 "apps/region-pages/src/a.t
 expect "Math.random in auth fails" 1 "apps/auth/src/code.ts" "const c = Math.random();" "randomInt"
 expect "Math.random in auth tests passes" 0 "apps/auth/src/code.test.ts" "const c = Math.random();"
 expect "z.coerce.boolean in packages/api fails" 1 "packages/api/src/r.ts" "z.coerce.boolean()" "queryBooleanSchema"
+
+expect "mktemp template under /tmp passes" 0 "scripts/a.sh" $'#!/usr/bin/env bash\nout=$(mktemp /tmp/x.XXXXXX)'
+expect "indented FROM still needs a digest" 1 "apps/x/Dockerfile" "  FROM python:3.13-slim" "@sha256"
+expect "comment before use client still checked" 1 "apps/web/src/a.tsx" $'// Client panel.\n"use client";\nimport { logError } from "~/lib/logging";' "use client"
+expect "JSDoc line naming a banned API passes" 0 "apps/region-pages/src/a.tsx" $'/**\n * Never use dangerouslySetInnerHTML here.\n */\nexport {};'
+
+# A script still in the index but deleted from the working tree is skipped.
+deleted_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+make_baseline "$deleted_dir"
+printf '#!/usr/bin/env bash\n' >"$deleted_dir/scripts/gone.sh"
+git -C "$deleted_dir" add scripts/gone.sh
+rm "$deleted_dir/scripts/gone.sh"
+if output="$(node "$checker" "$deleted_dir" 2>&1)"; then
+  echo "ok: deleted indexed script is skipped"
+else
+  echo "FAIL: deleted indexed script is skipped"
+  echo "$output"
+  failures=$((failures + 1))
+fi
+expect "empty shell script still fails" 1 "scripts/empty.sh" "" "(none)"
 
 if [[ "$failures" -gt 0 ]]; then
   echo "check-repo-rules.test.sh: $failures failure(s)"
