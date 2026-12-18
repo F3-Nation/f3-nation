@@ -13,20 +13,28 @@ interface ExceptionEntry {
 /**
  * A PostHog `before_send` hook that limits repeated "Could not reach the F3
  * Nation API" exceptions from one page, so one visitor's failing connection
- * doesn't look like an API outage in error tracking. Every failed request
- * throws one of these.
+ * doesn't look like an API outage in error tracking. Every request that can't
+ * reach the API at all (failed connection, timeout, dropped download) throws
+ * one of these.
  *
- * It drops them while the page is hidden (browsers cancel requests from a
- * backgrounded tab) or the browser reports being offline, since those
- * failures say nothing about the API, and otherwise sends at most one per
- * cause (`TypeError: Load failed`, `TimeoutError`, ...) per minute. A real outage still reaches PostHog from
- * every affected visitor. Other events pass through unchanged, and nothing
- * here changes what the user sees or how queries retry.
+ * It drops them while the page is hidden (a backgrounded tab, especially on
+ * mobile, can be suspended and its requests fail) or the browser reports
+ * being offline, since those failures say nothing about the API, and
+ * otherwise sends at most one per cause (`TypeError: Load failed`,
+ * `TimeoutError`, ...) per minute. Each report it sends carries
+ * `api_unavailable_suppressed`: how many repeats of that cause it dropped
+ * since the last one, so the outage's size isn't lost. A real outage still
+ * reaches PostHog from every affected visitor. Other events pass through
+ * unchanged, and nothing here changes what the user sees or how queries
+ * retry.
  */
 export function createApiUnavailableReportFilter({
   now = Date.now,
 }: { now?: () => number } = {}) {
   const lastSent = new Map<string, number>();
+  // Repeats dropped by the rate limit, per cause, since the last report sent.
+  // Hidden or offline drops aren't counted: they say nothing about the API.
+  const suppressed = new Map<string, number>();
 
   return (event: CaptureResult | null): CaptureResult | null => {
     if (event?.event !== "$exception") return event;
@@ -41,8 +49,13 @@ export function createApiUnavailableReportFilter({
     const kind = cause ? `${String(cause.type)}: ${String(cause.value)}` : "";
     const at = now();
     const last = lastSent.get(kind);
-    if (last !== undefined && at - last < REPORT_INTERVAL_MS) return null;
+    if (last !== undefined && at - last < REPORT_INTERVAL_MS) {
+      suppressed.set(kind, (suppressed.get(kind) ?? 0) + 1);
+      return null;
+    }
     lastSent.set(kind, at);
+    event.properties.api_unavailable_suppressed = suppressed.get(kind) ?? 0;
+    suppressed.delete(kind);
     return event;
   };
 }

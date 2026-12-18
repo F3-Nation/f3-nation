@@ -112,6 +112,38 @@ describe("createApiUnavailableReportFilter", () => {
     expect(filter(loadFailed())).not.toBeNull();
   });
 
+  it("tells the next report how many repeats of its cause were dropped", () => {
+    filter(loadFailed());
+    clock += 10_000;
+    filter(loadFailed()); // dropped
+    clock += 10_000;
+    filter(loadFailed()); // dropped
+    clock += 60_000;
+    expect(filter(loadFailed())?.properties.api_unavailable_suppressed).toBe(2);
+    clock += 60_000;
+    expect(filter(loadFailed())?.properties.api_unavailable_suppressed).toBe(0);
+  });
+
+  it("counts dropped repeats per cause and leaves hidden or offline drops out", () => {
+    const timeout = () =>
+      exceptionEvent(API_UNAVAILABLE_MESSAGE, {
+        type: "TimeoutError",
+        value: "API did not respond",
+      });
+    filter(loadFailed());
+    filter(timeout());
+    filter(loadFailed()); // dropped: rate limit
+    setVisibility("hidden");
+    filter(loadFailed()); // dropped: hidden, not counted
+    setVisibility("visible");
+    setOnline(false);
+    filter(timeout()); // dropped: offline, not counted
+    setOnline(true);
+    clock += 60_000;
+    expect(filter(loadFailed())?.properties.api_unavailable_suppressed).toBe(1);
+    expect(filter(timeout())?.properties.api_unavailable_suppressed).toBe(0);
+  });
+
   it("throttles each cause separately", () => {
     filter(loadFailed());
     const timeout = exceptionEvent(API_UNAVAILABLE_MESSAGE, {
