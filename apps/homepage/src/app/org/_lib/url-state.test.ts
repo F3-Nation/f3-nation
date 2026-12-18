@@ -215,8 +215,9 @@ describe("view and table filters", () => {
 
   it("reads checked org ids, dropping invalid and duplicate ones", () => {
     expect(readTableOrgIdsFromUrl()).toEqual([]);
-    setSearch("?view=table&orgs=2,3,x,-1,3,0,4.5,5");
-    expect(readTableOrgIdsFromUrl()).toEqual([2, 3, 5]);
+    setSearch("?view=table&orgs=2,3,x,-1,3,0,4.5,5,2147483647,2147483648");
+    // Ids past the 32-bit database range can't name a record.
+    expect(readTableOrgIdsFromUrl()).toEqual([2, 3, 5, 2147483647]);
   });
 
   it("writes the table view with readable commas", () => {
