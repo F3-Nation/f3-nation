@@ -3,6 +3,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any, Optional
 
+# Readers call from_stored once per event row; warn once per workspace and key set.
+_warned_unknown_keys: set[tuple[Any, tuple[str, ...]]] = set()
+
 
 @dataclass
 class SlackSettings:
@@ -127,7 +130,9 @@ class SlackSettings:
             raise TypeError("Slack settings must be a mapping")
         known_field_names = {field.name for field in fields(cls)}
         unknown_keys = sorted(str(key) for key in settings if key not in known_field_names)
-        if unknown_keys:
+        warn_key = (settings.get("team_id"), tuple(unknown_keys))
+        if unknown_keys and warn_key not in _warned_unknown_keys:
+            _warned_unknown_keys.add(warn_key)
             event = "slack.settings.unknown_keys"
             logging.getLogger(__name__).warning(
                 event,

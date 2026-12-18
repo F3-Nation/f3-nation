@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 from copy import copy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,14 @@ from sqlalchemy.exc import OperationalError
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from tests.log_privacy import SENSITIVE_MARKERS, SENSITIVE_TEXT, database_error
 from utilities import helper_functions
+from utilities.database import orm
+from utilities.database.orm import SlackSettings
 from utilities.helper_functions import is_deactivated_slack_user, safe_get, usable_invite_link
+
+
+@pytest.fixture(autouse=True)
+def _reset_unknown_settings_key_warnings():
+    orm._warned_unknown_keys.clear()
 
 
 def test_safe_get():
@@ -112,6 +120,27 @@ def test_parse_stored_settings_ignores_unknown_settings_keys(caplog):
     assert parsed.editing_locked == 1
     assert "slack.settings.invalid" not in caplog.text
     assert "slack.settings.unknown_keys" in caplog.text
+
+
+def test_from_stored_warns_once_per_workspace_and_unknown_keys(caplog):
+    settings = {"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": False}
+
+    with caplog.at_level(logging.WARNING):
+        SlackSettings.from_stored(settings)
+        SlackSettings.from_stored(settings)
+
+    assert [r.getMessage() for r in caplog.records].count("slack.settings.unknown_keys") == 1
+
+
+def test_settings_readers_use_from_stored():
+    slackbot_root = Path(__file__).resolve().parents[2]
+    offenders = []
+    for directory in ("features", "scripts", "utilities"):
+        for path in sorted((slackbot_root / directory).rglob("*.py")):
+            for line_number, line in enumerate(path.read_text().splitlines(), start=1):
+                if "SlackSettings(**" in line.replace("SlackSettings(**settings_starters)", ""):
+                    offenders.append(f"{path.relative_to(slackbot_root)}:{line_number}")
+    assert offenders == [], "Build stored settings with SlackSettings.from_stored: " + ", ".join(offenders)
 
 
 def test_get_region_record_creates_workspace_when_unrelated_settings_are_malformed(monkeypatch):
