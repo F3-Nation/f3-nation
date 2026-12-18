@@ -1,8 +1,10 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# Next.js: ALWAYS read docs before coding
+## This is NOT the Next.js you know
 
-Before any Next.js work, find and read the relevant doc in `node_modules/next/dist/docs/`. Your training data is outdated — the docs are the source of truth.
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
 
@@ -12,14 +14,14 @@ Before any Next.js work, find and read the relevant doc in `node_modules/next/di
 
 ## Architecture Overview
 
-F3 Me is a Next.js 15 App Router application that provides self-service profile editing for F3 Nation users. It uses F3 SSO for authentication and proxies all data operations through the F3 Nation API.
+F3 Me is a Next.js App Router application that provides self-service profile editing for F3 Nation users. It uses F3 SSO for authentication and proxies all data operations through the F3 Nation API.
 
 ### Key Architectural Decisions
 
 1. **User-scoped OAuth tokens**: The app stores `access_token` and `refresh_token` in `httpOnly` cookies and calls the F3 API as the authenticated user.
 2. **No direct database access**: All data operations go through the F3 Nation API (`api.f3nation.com`). There is no database in this app.
 3. **Meta field merging**: The `meta` field in the user profile is a JSON string. When updating, parse existing meta, merge editable keys, preserve all unknown keys, and re-serialize.
-4. **Position removal safety**: When removing a user from a position, fetch the full org position list, remove only the user's ID, and PUT back the complete list to preserve other users.
+4. **Position and role removal**: The app calls `client.me.deletePosition` / `client.me.deleteRole` with the org and the ID to remove; it never reads or writes an org's full position list.
 
 ## File Structure
 
@@ -45,8 +47,7 @@ src/
     ├── auth/
     │   ├── constants.ts    — Cookie names, TTLs
     │   ├── oauth.ts        — AuthClient wrapper (@f3nation/sso)
-    │   ├── tokens.ts       — Access token parsing/expiry helpers
-    │   ├── server.ts       — getSessionUser(), requireAuth(), requireAccessToken()
+    │   ├── server.ts       — getSessionUser(), requireAuth() (re-verify the access token)
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
     ├── gcs.ts              — Google Cloud Storage upload helper
@@ -64,8 +65,8 @@ src/
 - `client.me.profile()` — Load authenticated user's profile (user fields + roles + positions)
 - `client.me.regions()` — List active regions for the region picker
 - `client.me.updateProfile(payload)` — Update user profile fields
-- `client.me.removeRole({ roleId })` — Remove a role from the user
-- `client.me.removePosition({ orgId, positionId })` — Remove a position from the user
+- `client.me.deleteRole({ orgId, roleId })` — Remove a role from the user
+- `client.me.deletePosition({ orgId, positionId })` — Remove a position from the user
 
 ## Authentication Flow
 
@@ -74,8 +75,8 @@ OAuth 2.0 Authorization Code + PKCE via `https://auth.f3nation.com`:
 1. `/api/auth/login` → Set CSRF + code_verifier cookies → Redirect to auth provider
 2. Auth provider authenticates user (email → 6-digit code)
 3. Redirect to `/api/auth/callback` → Validate CSRF → Exchange code for tokens → Fetch userinfo (to confirm email) → Store `access_token` + `refresh_token` cookies
-4. Middleware performs full RS256 + JWKS verification and refreshes the access token when needed using the refresh token.
-5. Server components decode claims locally from the already-verified JWT — no additional userinfo network call per render (`parseAccessTokenPayload` in `tokens.ts`, `getSessionUser()` / `requireAuth()` in `server.ts`).
+4. The proxy (`src/proxy.ts`) performs full RS256 + JWKS verification and refreshes the access token when needed using the refresh token.
+5. Server components verify the access token again with `verifyAccessToken` from `@f3nation/sso-next` (`getSessionUser()` / `requireAuth()` in `server.ts`, cached per request), so a request that bypasses the proxy still can't use a forged or expired token.
 
 ## Editable Fields
 

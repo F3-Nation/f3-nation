@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 echo "Searching for files to delete..."
 echo "--------------------------------"

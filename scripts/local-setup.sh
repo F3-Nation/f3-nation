@@ -128,9 +128,12 @@ for i in $(seq 1 30); do
 done
 
 # ── Step 4: Create GCS buckets ───────────────────────────────────────────────
+BUCKET_RESPONSE=""
+trap 'rm -f "$BUCKET_RESPONSE"' EXIT
+BUCKET_RESPONSE=$(mktemp "${TMPDIR:-/tmp}/gcs-bucket-create.XXXXXX")
 for BUCKET_NAME in "${BUCKETS[@]}"; do
   echo "  → Creating GCS bucket '${BUCKET_NAME}'..."
-  status=$(curl -s -o /tmp/gcs-bucket-create.out -w "%{http_code}" -X POST "http://localhost:${GCS_PORT}/storage/v1/b" \
+  status=$(curl -s -o "$BUCKET_RESPONSE" -w "%{http_code}" -X POST "http://localhost:${GCS_PORT}/storage/v1/b" \
     -H "Content-Type: application/json" \
     -d "{\"name\": \"${BUCKET_NAME}\"}")
   if [ "$status" = "200" ] || [ "$status" = "201" ]; then
@@ -139,7 +142,7 @@ for BUCKET_NAME in "${BUCKETS[@]}"; do
     echo "     Bucket '${BUCKET_NAME}' already exists — continuing."
   else
     echo "     ERROR: failed to create bucket '${BUCKET_NAME}' (HTTP ${status})."
-    cat /tmp/gcs-bucket-create.out
+    cat "$BUCKET_RESPONSE"
     exit 1
   fi
 done

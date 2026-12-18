@@ -225,7 +225,7 @@ Form/magic-link modes are slower and only needed if you specifically want to QA 
 
 Because the transport is just `EMAIL_SERVER`, local safety comes from configuration rather than a code branch: `apps/auth/.env.example` ships `smtp://localhost:1025`, so a default local checkout can only ever deliver into Mailpit. Nothing is logged on send, so no message content or recipient reaches stdout in any environment.
 
-The one thing to be careful about is the inverse of the old risk: a local `.env` that carries real SendGrid credentials **will** send real email to real addresses, because nothing gates it on `NODE_ENV`. Keep `EMAIL_SERVER` pointed at Mailpit locally.
+The one thing to be careful about: a local `.env` that carries real SendGrid credentials **will** send real email to real addresses, because nothing gates it on `NODE_ENV`. Keep `EMAIL_SERVER` pointed at Mailpit locally.
 
 `/api/verify-email` enforces its 10-requests-per-minute-per-IP cap only when `NODE_ENV === "production"`; production traffic remains capped.
 

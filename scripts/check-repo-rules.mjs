@@ -1,0 +1,351 @@
+#!/usr/bin/env node
+// Fails when a file breaks one of the AGENTS.md rules that can be checked from
+// file paths and contents alone. Every rule here is also stated in the
+// AGENTS.md file each message names: agents read that sentence before they
+// write the code, and this check catches what gets past them, whichever
+// assistant or person wrote it.
+//
+// Scans every file git tracks or would track (untracked but not ignored), so
+// ignored checkouts such as `.claude/worktrees/` and local `.env` files are
+// skipped. Run from the repo root, or pass a root directory as the first
+// argument.
+
+import { execFileSync } from "node:child_process";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, join, sep } from "node:path";
+import process from "node:process";
+
+const root = process.argv[2] ?? process.cwd();
+const realRoot = realpathSync(root);
+
+const files = execFileSync(
+  "git",
+  ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+  { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+)
+  .split("\0")
+  .filter(Boolean);
+
+const cache = new Map();
+function read(path) {
+  if (!cache.has(path)) {
+    let text = null;
+    try {
+      // A tracked symlink, or a directory on its path, can point outside the
+      // checkout, and some messages quote the line they flag, so a file whose
+      // real path leaves the checkout is never read.
+      const real = realpathSync(join(root, path));
+      if (real.startsWith(realRoot + sep) && statSync(real).isFile()) {
+        text = readFileSync(real, "utf8");
+      }
+    } catch (err) {
+      // Deleted from the working tree but still in the index; any other
+      // read error fails the run instead of skipping the file's rules.
+      if (err.code !== "ENOENT") throw err;
+    }
+    cache.set(path, text);
+  }
+  return cache.get(path);
+}
+
+// Returns the part of a line to check: empty for a line that is only a
+// comment (`#`, `//` or SQL's `--`; in JS/TS `//` or a block-comment line),
+// and in JS/TS the code after a leading `/* ... */`. Text inside string
+// literals is still checked.
+function codeOf(line, isJs) {
+  if (!isJs) return /^\s*(#|\/\/|--)/.test(line) ? "" : line;
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("//")) return "";
+  if (trimmed.startsWith("/*") || trimmed.startsWith("*")) {
+    const end = trimmed.indexOf("*/");
+    return end === -1 ? "" : trimmed.slice(end + 2);
+  }
+  return line;
+}
+
+// Yields [lineNumber, line] for each line whose code matches `pattern`.
+function* matchingLines(path, pattern) {
+  const text = read(path);
+  if (text === null) return;
+  const isJs = /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (pattern.test(codeOf(lines[i], isJs))) yield [i + 1, lines[i].trim()];
+  }
+}
+
+const isShell = (f) => f.endsWith(".sh");
+// This check's own test writes the hazards into its fixtures on purpose.
+const isLocalDevScript = (f) =>
+  f.startsWith("scripts/") &&
+  isShell(f) &&
+  !/cloud-run-env/.test(f) &&
+  f !== "scripts/check-repo-rules.test.sh";
+const isDockerfile = (f) => {
+  const name = basename(f);
+  return (
+    name === "Dockerfile" ||
+    name.startsWith("Dockerfile.") ||
+    name.endsWith(".Dockerfile")
+  );
+};
+const isSource = (f) =>
+  /^(apps|packages)\/[^/]+\/src\//.test(f) && /\.(ts|tsx|js|jsx)$/.test(f);
+const isTest = (f) => /(\.test\.|\.spec\.|__tests__\/|__mocks__\/)/.test(f);
+
+const errors = [];
+function fail(where, message, source) {
+  errors.push(`${where}: ${message} (${source})`);
+}
+
+function checkGrep(filter, pattern, message, source) {
+  for (const f of files.filter(filter)) {
+    for (const [n, line] of matchingLines(f, pattern)) {
+      fail(`${f}:${n}`, `${message}: ${line}`, source);
+    }
+  }
+}
+
+// ── Repository layout ───────────────────────────────────────────────────────
+
+for (const f of files) {
+  const name = basename(f);
+  if (name === "CLAUDE.md" || name === "CLAUDE.local.md") {
+    fail(
+      f,
+      "a CLAUDE.md or CLAUDE.local.md makes Claude Code skip AGENTS.md; put the guidance in AGENTS.md",
+      "AGENTS.md",
+    );
+  }
+  if (/^\.env(\..+)?$/.test(name) && !name.endsWith(".example")) {
+    fail(
+      f,
+      "never commit .env files; only .env.example templates",
+      "AGENTS.md",
+    );
+  }
+  if (/^apps\/[^/]+\/(src\/)?middleware\.(ts|js)$/.test(f)) {
+    fail(
+      f,
+      "Next.js apps use proxy.ts, not middleware.ts",
+      "apps/auth/AGENTS.md",
+    );
+  }
+}
+
+// ── Shell scripts ───────────────────────────────────────────────────────────
+
+for (const f of files.filter(isShell)) {
+  const text = read(f);
+  if (text === null) continue;
+  const first = text.split("\n", 1)[0];
+  if (first !== "#!/usr/bin/env bash") {
+    fail(
+      f,
+      `shell scripts start with #!/usr/bin/env bash, not ${first || "(none)"}`,
+      "AGENTS.md",
+    );
+  }
+}
+
+checkGrep(
+  isLocalDevScript,
+  /declare -A|readlink -f|\bmapfile\b|\breadarray\b/,
+  "local-dev scripts run on macOS bash 3.2",
+  "AGENTS.md",
+);
+checkGrep(
+  isLocalDevScript,
+  // A mktemp template under /tmp is randomized, so it is not a fixed path;
+  // any other /tmp path on the same line is still checked.
+  {
+    test: (line) =>
+      /(^|[\s"'=(<>])\/tmp\//.test(
+        line.replace(
+          /\bmktemp((\s+-\S+)*)\s+["']?\/tmp\/[^\s;|&<>()"'`]*/g,
+          "mktemp$1",
+        ),
+      ),
+  },
+  "use mktemp, never a fixed /tmp path",
+  "AGENTS.md",
+);
+checkGrep(
+  (f) => isLocalDevScript(f) && f !== "scripts/lib/local-ports.sh",
+  /f3-postgres|:5433\b/,
+  "derive container names and ports from scripts/lib/local-ports.sh",
+  "AGENTS.md",
+);
+
+// ── Docker and runtime pins ─────────────────────────────────────────────────
+
+const nvmrc = (read(".nvmrc") ?? "").trim();
+
+for (const f of files.filter(isDockerfile)) {
+  const stages = new Set();
+  for (const [n, line] of matchingLines(f, /^\s*FROM\s/i)) {
+    const tokens = line.split(/\s+/).slice(1);
+    if (tokens.some((t) => t.startsWith("--platform"))) {
+      fail(
+        `${f}:${n}`,
+        "never pin --platform in FROM; pass it at build time",
+        "AGENTS.md",
+      );
+    }
+    const image = tokens.find((t) => !t.startsWith("--"));
+    const as = tokens.findIndex((t) => t.toUpperCase() === "AS");
+    if (as !== -1 && tokens[as + 1]) stages.add(tokens[as + 1]);
+    if (!image || image === "scratch" || stages.has(image)) continue;
+    if (!/@sha256:[0-9a-f]{64}$/.test(image)) {
+      fail(
+        `${f}:${n}`,
+        `base images use name:version@sha256:<64 hex digits>, not ${image}`,
+        "AGENTS.md",
+      );
+    }
+    const node = /^node:(\d+\.\d+\.\d+)/.exec(image);
+    if (node && nvmrc && node[1] !== nvmrc) {
+      fail(
+        `${f}:${n}`,
+        `node image ${node[1]} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
+        "AGENTS.md",
+      );
+    }
+  }
+  for (const [n] of matchingLines(f, /\$\{?BUILDPLATFORM\b/)) {
+    fail(
+      `${f}:${n}`,
+      "don't cross-build with $BUILDPLATFORM: sharp's native binaries are platform-specific",
+      "AGENTS.md",
+    );
+  }
+}
+
+const rootPackage = read("package.json");
+if (rootPackage !== null && nvmrc) {
+  const engine = JSON.parse(rootPackage).engines?.node ?? "";
+  if (engine.replace(/^[\^~>=]+/, "") !== nvmrc) {
+    fail(
+      "package.json",
+      `engines.node ${engine} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
+      "AGENTS.md",
+    );
+  }
+}
+
+// ── Dependencies ────────────────────────────────────────────────────────────
+
+for (const f of files.filter((f) => basename(f) === "package.json")) {
+  const text = read(f);
+  if (text === null) continue;
+  const pkg = JSON.parse(text);
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+  ]) {
+    for (const [name, range] of Object.entries(pkg[field] ?? {})) {
+      if (!/^(catalog:|workspace:)/.test(range)) {
+        fail(
+          f,
+          `${field}.${name} is "${range}"; versions live in the pnpm-workspace.yaml catalog (catalog: or workspace:*)`,
+          "AGENTS.md",
+        );
+      }
+    }
+  }
+}
+
+// ── GitHub workflows ────────────────────────────────────────────────────────
+
+checkGrep(
+  (f) => /^\.github\/(workflows|actions)\//.test(f) && /\.ya?ml$/.test(f),
+  /^\s*node-version:/,
+  "drive Node from .nvmrc with node-version-file",
+  ".github/AGENTS.md",
+);
+
+// ── Database migrations ─────────────────────────────────────────────────────
+
+checkGrep(
+  (f) => /^packages\/db\/drizzle\/[^/]+\.sql$/.test(f),
+  /\bINDEX\s+CONCURRENTLY\b/i,
+  "migrations run in a transaction, so CREATE INDEX CONCURRENTLY fails",
+  "packages/db/AGENTS.md",
+);
+
+// ── App and package source ──────────────────────────────────────────────────
+
+// True when the file's first statement is the "use client" directive. Skips
+// leading whitespace and comments with a loop: a single regex for this can
+// backtrack exponentially on a long run of comment markers.
+function isClientModule(text) {
+  let i = 0;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text.startsWith("//", i)) {
+      const end = text.indexOf("\n", i);
+      if (end === -1) return false;
+      i = end + 1;
+    } else if (text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) return false;
+      i = end + 2;
+    } else {
+      return /^["']use client["']/.test(text.slice(i, i + 12));
+    }
+  }
+}
+
+for (const f of files.filter((f) => isSource(f) && !isTest(f))) {
+  const text = read(f);
+  if (text === null) continue;
+  if (
+    isClientModule(text) &&
+    /from\s+["'](@acme\/logger|[^"']*\/lib\/logging)["']/.test(text)
+  ) {
+    fail(
+      f,
+      'never import @acme/logger (Node-only) into a "use client" module',
+      "apps/AGENTS.md",
+    );
+  }
+}
+
+checkGrep(
+  (f) => isSource(f),
+  /from\s+["']lodash["']|require\(["']lodash["']\)/,
+  "use per-function lodash imports (lodash/omit)",
+  "apps/AGENTS.md",
+);
+checkGrep(
+  (f) => /^apps\/[^/]+\/src\/.*\/(global-)?error\.tsx$/.test(f),
+  /error\.message/,
+  "error boundaries render digest, never error.message",
+  "apps/AGENTS.md",
+);
+checkGrep(
+  (f) => f.startsWith("apps/region-pages/src/") && !isTest(f),
+  /dangerouslySetInnerHTML/,
+  "never use dangerouslySetInnerHTML; render through useSanitizedHtml",
+  "apps/region-pages/AGENTS.md",
+);
+checkGrep(
+  (f) =>
+    /^(apps\/auth|packages\/(auth|sso|sso-next))\/src\//.test(f) && !isTest(f),
+  /Math\.random/,
+  "never Math.random for codes or secrets; use crypto.randomInt",
+  "apps/auth/AGENTS.md",
+);
+checkGrep(
+  (f) => f.startsWith("packages/api/src/") && !isTest(f),
+  /z\.coerce\.boolean\(/,
+  'z.coerce.boolean() turns "false" into true; use queryBooleanSchema',
+  "packages/api/AGENTS.md",
+);
+
+if (errors.length > 0) {
+  console.error("check-repo-rules: these files break an AGENTS.md rule:");
+  for (const e of errors) console.error(`  ${e}`);
+  process.exit(1);
+}

@@ -210,7 +210,7 @@ Mitigation: keep provider identity data and F3 records aligned.
 
 ### Adding a New Protected Route
 
-1. Use `requireAuth()` or `requireAccessToken()` in server-side handlers.
+1. Use `requireAuth()` from `apps/me/src/lib/auth/server.ts` in server-side handlers.
 2. If the route calls the API, use `apps/me/src/lib/api/client.ts` so the access token is forwarded consistently.
 3. Add tests for missing auth, expired auth, and successful auth.
 
