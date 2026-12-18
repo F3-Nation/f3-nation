@@ -116,11 +116,14 @@ is accepted anyway is recorded in
 The map sends "Could not reach the F3 Nation API" at most once a minute per
 cause from each open page, and not while the page is hidden or offline
 (`apps/map/src/lib/api-unavailable-reports.ts`), so one page with a failing
-connection can't make a spike on its own. The cost: an outage only browsers
-see (requests never reach the API) alerts only once enough visible, online
-pages report for the whole 5-minute window to reach `spikeDetection.threshold`;
-each page sends at most five per cause in that window. That counts pages, not
-people: each tab and each reload gets its own allowance. Each report sent
+connection sends at most five per cause in a 5-minute window, under
+`spikeDetection.threshold`. Each cause (`TypeError: Load failed`,
+`TimeoutError`, ...) has its own allowance, so a page that hits several
+causes sends more, and if PostHog groups them into one issue, enough causes
+from one page could still reach the threshold. The cost: an outage only
+browsers see (requests never reach the API) alerts only once enough visible,
+online pages report in the window. That counts pages, not people: each tab
+and each reload gets its own allowance. Each report sent
 carries `api_unavailable_suppressed`, the number of repeats of its cause that
 page dropped since its last report. Over a page's lifetime, its reports plus
 these counts are a lower bound on the failures it saw: a page sends its pending
