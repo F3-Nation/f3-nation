@@ -330,7 +330,7 @@ def test_upload_files_to_storage_without_emulator_writes_mount_and_returns_gcs_u
     }
     (mount_root / "event_instance_images").mkdir()
 
-    file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
+    file_list, send_list, file_ids, low_res, failed = helper_functions.upload_files_to_storage(
         [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
     )
 
@@ -338,6 +338,7 @@ def test_upload_files_to_storage_without_emulator_writes_mount_and_returns_gcs_u
     assert file_list == [f"{base}/F1.jpg"]
     assert low_res == [f"{base}/F1_low_res.png"]
     assert file_ids == ["F1"]
+    assert failed == []
     assert send_list == [{"content": b"full", "meta": {"filename": "F1.jpg", "maintype": "image", "subtype": "jpeg"}}]
     assert (mount_root / "event_instance_images" / "F1.jpg").read_bytes() == b"full"
     assert (mount_root / "event_instance_images" / "F1_low_res.png").read_bytes() == b"thumb"
@@ -356,12 +357,13 @@ def test_upload_files_to_storage_stores_full_size_file_when_thumbnail_download_f
     }
     (mount_root / "event_instance_images").mkdir()
 
-    file_list, send_list, _, low_res = helper_functions.upload_files_to_storage(
+    file_list, send_list, _, low_res, failed = helper_functions.upload_files_to_storage(
         [file], SimpleNamespace(token="xoxb"), logger, bucket_name="event_instance_images"
     )
 
     assert file_list == ["https://storage.googleapis.com/f3-public-images/event_instance_images/F7.jpg"]
     assert low_res == []
+    assert failed == []
     assert send_list[0]["content"] == b"full"
     assert [p.name for p in (mount_root / "event_instance_images").iterdir()] == ["F7.jpg"]
     logger.error.assert_called_once()
@@ -376,7 +378,7 @@ def test_upload_files_to_storage_with_emulator_converts_logo_and_returns_emulato
         "url_private_download": "https://files.slack.com/F2",
     }
 
-    file_list, send_list, _, low_res = helper_functions.upload_files_to_storage(
+    file_list, send_list, _, low_res, failed = helper_functions.upload_files_to_storage(
         [file],
         SimpleNamespace(token="xoxb"),
         MagicMock(),
@@ -389,6 +391,7 @@ def test_upload_files_to_storage_with_emulator_converts_logo_and_returns_emulato
 
     assert file_list == [f"{EMULATOR}/f3-public-images-staging/org-logos/7.png"]
     assert low_res == []
+    assert failed == []
     [(_, _, kwargs)] = emulator.calls
     assert kwargs["params"]["name"] == "org-logos/7.png"
     assert kwargs["headers"] == {"Content-Type": "image/png"}
@@ -407,9 +410,10 @@ def test_upload_files_to_storage_keeps_source_format_after_squaring(emulator, sl
         "url_private_download": "https://files.slack.com/F3",
     }
 
-    file_list, _, _, _ = helper_functions.upload_files_to_storage(
+    file_list, _, _, _, failed = helper_functions.upload_files_to_storage(
         [file], SimpleNamespace(token="xoxb"), MagicMock(), enforce_square=True, bucket_name="user-avatars"
     )
+    assert failed == []
 
     assert file_list == [f"{EMULATOR}/f3-public-images-staging/user-avatars/F3.png"]
     stored = Image.open(io.BytesIO(emulator.calls[0][2]["data"]))
@@ -427,13 +431,62 @@ def test_upload_files_to_storage_leaves_failed_upload_out_of_results(emulator, s
         "url_private_download": "https://files.slack.com/F4",
     }
 
-    file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
+    file_list, send_list, file_ids, low_res, failed = helper_functions.upload_files_to_storage(
         [file], SimpleNamespace(token="xoxb"), logger, bucket_name="event_instance_images"
     )
 
     assert (file_list, send_list, low_res) == ([], [], [])
     assert file_ids == ["F4"]
+    assert failed == [file]
     logger.error.assert_called_once()
+
+
+def test_upload_files_to_storage_reports_only_the_file_that_failed(monkeypatch, slack_downloads):
+    slack_downloads["https://files.slack.com/F8"] = b"full"
+    slack_downloads["https://files.slack.com/F9"] = b"full"
+
+    def write_bytes(directory, name, data, content_type):
+        if name.startswith("F9"):
+            raise requests.HTTPError("503")
+        return f"https://storage.googleapis.com/f3-public-images/{directory}/{name}"
+
+    monkeypatch.setattr(storage, "write_bytes", write_bytes)
+    monkeypatch.setattr(storage, "delete", lambda directory, name: None)
+    ok = {
+        "id": "F8",
+        "filetype": "jpg",
+        "mimetype": "image/jpeg",
+        "url_private_download": "https://files.slack.com/F8",
+    }
+    bad = {
+        "id": "F9",
+        "filetype": "jpg",
+        "mimetype": "image/jpeg",
+        "url_private_download": "https://files.slack.com/F9",
+    }
+
+    file_list, send_list, file_ids, low_res, failed = helper_functions.upload_files_to_storage(
+        [ok, bad], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
+    )
+
+    assert file_list == ["https://storage.googleapis.com/f3-public-images/event_instance_images/F8.jpg"]
+    assert [item["meta"]["filename"] for item in send_list] == ["F8.jpg"]
+    assert file_ids == ["F8", "F9"]
+    assert low_res == []
+    assert failed == [bad]
+
+
+@pytest.mark.parametrize("mimetype", ["", "image", "/jpeg", "image/", "image/jpeg/png"])
+def test_invalid_mime_is_rejected_before_any_upload(emulator, slack_downloads, mimetype):
+    slack_downloads["https://files.slack.com/F5"] = b"photo"
+    file = {"id": "F5", "filetype": "jpg", "mimetype": mimetype, "url_private_download": "https://files.slack.com/F5"}
+
+    result = helper_functions.upload_files_to_storage(
+        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
+    )
+
+    assert result == ([], [], ["F5"], [], [file])
+    assert emulator.calls == []
 
 
 def test_upload_files_to_storage_deletes_stored_copy_when_a_later_write_fails(monkeypatch, slack_downloads):
@@ -457,17 +510,21 @@ def test_upload_files_to_storage_deletes_stored_copy_when_a_later_write_fails(mo
         "thumb_480": "https://files.slack.com/F5/thumb_480",
     }
 
-    file_list, send_list, file_ids, low_res = helper_functions.upload_files_to_storage(
+    file_list, send_list, file_ids, low_res, failed = helper_functions.upload_files_to_storage(
         [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="event_instance_images"
     )
 
     assert (file_list, send_list, low_res) == ([], [], [])
     assert file_ids == ["F5"]
+    assert failed == [file]
     assert written == [("event_instance_images", "F5.jpg")]
     assert deleted == [("event_instance_images", "F5.jpg")]
 
 
-def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(monkeypatch, slack_downloads):
+@pytest.mark.parametrize("accept_full_size", [False, True])
+def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(
+    monkeypatch, slack_downloads, accept_full_size
+):
     slack_downloads["https://files.slack.com/F6"] = b"full"
     slack_downloads["https://files.slack.com/F6/thumb_480"] = b"thumb"
     written, deleted = [], []
@@ -488,10 +545,27 @@ def test_upload_files_to_storage_keeps_stable_name_when_a_later_write_fails(monk
         "thumb_480": "https://files.slack.com/F6/thumb_480",
     }
 
-    file_list, send_list, _, low_res = helper_functions.upload_files_to_storage(
-        [file], SimpleNamespace(token="xoxb"), MagicMock(), bucket_name="user-avatars", file_name="42"
+    failed_previews = []
+    file_list, send_list, file_ids, low_res, failed = helper_functions.upload_files_to_storage(
+        [file],
+        SimpleNamespace(token="xoxb"),
+        MagicMock(),
+        bucket_name="user-avatars",
+        file_name="42",
+        on_thumbnail_write_failure=failed_previews.append if accept_full_size else None,
     )
 
-    assert (file_list, send_list, low_res) == ([], [], [])
+    assert file_ids == ["F6"]
+    assert low_res == []
+    if accept_full_size:
+        assert failed_previews == [file]
+        assert failed == []
+        assert file_list == ["https://storage.googleapis.com/f3-public-images/user-avatars/42.jpg"]
+        assert send_list == [
+            {"content": b"full", "meta": {"filename": "42.jpg", "maintype": "image", "subtype": "jpeg"}}
+        ]
+    else:
+        assert (file_list, send_list) == ([], [])
+        assert failed == [file]
     assert written == [("user-avatars", "42.jpg")]
     assert deleted == []

@@ -23,7 +23,7 @@ def _region_form_body():
 
 
 def _submit_region_form(monkeypatch, uploaded_urls):
-    upload = MagicMock(return_value=(uploaded_urls, [], ["SYNTHETIC_LOGO"], []))
+    upload = MagicMock(return_value=(uploaded_urls, [], ["SYNTHETIC_LOGO"], [], []))
     monkeypatch.setattr(region, "upload_files_to_storage", upload)
     send_error = MagicMock()
     monkeypatch.setattr(region, "send_error_response", send_error)
