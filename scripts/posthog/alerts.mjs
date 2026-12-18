@@ -428,12 +428,14 @@ export function simulateSpikes(
   return fired.sort((a, b) => a.bucket - b.bucket);
 }
 
-// An estimate of the simulated spikes the spiking alert's `where` lets through
-// to Slack. Each spike's `env` is the environment with the most events in its
+// An estimate of the simulated spikes the spiking alert (`{ enabled, where }`)
+// posts to Slack: none while it's disabled, otherwise those its `where` lets
+// through. Each spike's `env` is the environment with the most events in its
 // bucket, which stands in for PostHog's one sample exception, so a bucket that
 // mixes environments can go either way.
-export function postedSpikes(fired, where) {
-  const environments = where?.environment;
+export function postedSpikes(fired, spiking) {
+  if (!spiking.enabled) return [];
+  const environments = spiking.where?.environment;
   return environments
     ? fired.filter((f) => environments.includes(f.env))
     : fired;
@@ -682,10 +684,10 @@ async function backtest(config, flags) {
     `\nSpiking (threshold ${spike.threshold}, ${spike.multiplier}x baseline, snooze ${spike.snoozeMinutes} min): ` +
       `${fired.length} alerts on ${daysWithAlerts.size} days. By environment: ${JSON.stringify(byEnv)}`,
   );
-  const spikingWhere = config.alerts.spiking.where;
-  if (spikingWhere) {
+  const spiking = config.alerts.spiking;
+  if (spiking.where || !spiking.enabled) {
     console.log(
-      `  Posted to Slack, estimated (where ${JSON.stringify(spikingWhere)}): ${postedSpikes(fired, spikingWhere).length}. ` +
+      `  Posted to Slack, estimated (${spiking.enabled ? `where ${JSON.stringify(spiking.where)}` : "alert off"}): ${postedSpikes(fired, spiking).length}. ` +
         "Each spike counts as its bucket's most common environment; PostHog checks one sample exception, so mixed buckets can differ.",
     );
   }

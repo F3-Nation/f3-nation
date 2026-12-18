@@ -23,12 +23,13 @@ interface ExceptionEntry {
  * otherwise sends at most one per cause (`TypeError: Load failed`,
  * `TimeoutError`, ...) per minute. Each report it sends carries
  * `api_unavailable_suppressed`: how many repeats of that cause it dropped
- * since the last one. That makes the event count plus this property a lower
- * bound on the outage's size: repeats after a page's last report are never
- * sent. A real outage still
- * reaches PostHog from every affected visitor. Other events pass through
- * unchanged, and nothing here changes what the user sees or how queries
- * retry.
+ * since the last one. Over a page's lifetime, its reports plus this property
+ * are a lower bound on the failures it counted: repeats after its last report
+ * are never sent, and a report can carry repeats from an earlier outage. It
+ * only sees exceptions something captures (autocapture, `reportClientError`,
+ * `reportQueryError`); a query that only logs to the console never reaches
+ * PostHog, with or without this filter. Other events pass through unchanged,
+ * and nothing here changes what the user sees or how queries retry.
  */
 export function createApiUnavailableReportFilter({
   now = Date.now,

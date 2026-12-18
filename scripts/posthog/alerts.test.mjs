@@ -240,11 +240,21 @@ test("a backtest posts only the spikes the spiking filter lets through", () => {
     { issue: "b", env: "staging" },
     { issue: "c", env: "branch" },
   ];
+  const prodOnly = { enabled: true, where: { environment: ["prod"] } };
   assert.deepEqual(
-    postedSpikes(fired, { environment: ["prod"] }).map((f) => f.issue),
+    postedSpikes(fired, prodOnly).map((f) => f.issue),
     ["a"],
   );
-  assert.equal(postedSpikes(fired, undefined).length, 3);
+  assert.equal(postedSpikes(fired, { enabled: true }).length, 3);
+});
+
+test("a disabled spiking alert posts nothing in a backtest", () => {
+  const fired = [{ issue: "a", env: "prod" }];
+  assert.deepEqual(
+    postedSpikes(fired, { enabled: false, where: { environment: ["prod"] } }),
+    [],
+  );
+  assert.deepEqual(postedSpikes(fired, { enabled: false }), []);
 });
 
 test("a staging spike snoozes the issue for production too", () => {
@@ -257,7 +267,10 @@ test("a staging spike snoozes the issue for production too", () => {
   assert.deepEqual(envs(0), ["staging", "prod"]);
   assert.deepEqual(envs(60), ["staging"]);
   const fired = simulateSpikes(rows, spike);
-  assert.deepEqual(postedSpikes(fired, { environment: ["prod"] }), []);
+  assert.deepEqual(
+    postedSpikes(fired, { enabled: true, where: { environment: ["prod"] } }),
+    [],
+  );
 });
 
 test("the test message matches the spiking alert's environment filter", () => {

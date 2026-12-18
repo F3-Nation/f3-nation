@@ -100,7 +100,8 @@ PostHog checks one sample exception, so a mixed bucket can go either way. A
 spike that reaches `#prod-alerts` therefore isn't proof that production
 traffic alone crossed the threshold. Separate
 PostHog projects for production and the rest would remove it; until then,
-failures the API itself sees still alert through Cloud Monitoring.
+Cloud Monitoring still alerts on the API's labeled errors and Cloud Run
+platform failures ([below](#google-cloud-monitoring)).
 
 The filter keeps staging and preview spikes out of `#prod-alerts`, which is
 for production. `alerts.mjs` allows only `environment` in the spiking filter,
@@ -121,11 +122,16 @@ pages report for the whole 5-minute window to reach `spikeDetection.threshold`;
 each page sends at most five per cause in that window. That counts pages, not
 people: each tab and each reload gets its own allowance. Each report sent
 carries `api_unavailable_suppressed`, the number of repeats of its cause that
-page dropped since its last report. Add it to the event count for a lower
-bound on an outage's size: a page sends its pending count only with its next
-report of the same cause, so repeats just before the connection recovers or the
-page closes are never sent, and hidden or offline drops aren't counted.
-Failures the API itself sees are still caught by Cloud Monitoring.
+page dropped since its last report. Over a page's lifetime, its reports plus
+these counts are a lower bound on the failures it saw: a page sends its pending
+count only with its next report of the same cause, so repeats just before the
+page closes are never sent, a report can carry repeats from an earlier outage,
+and hidden or offline drops aren't counted. Only captured exceptions count: a
+map query that fails without calling `reportQueryError` logs to the console and
+sends nothing. Cloud Monitoring also alerts on the API's labeled application
+errors and Cloud Run platform failures ([below](#google-cloud-monitoring)), but
+not on every failure the API sees: HTTP 5xx request logs with no event id
+don't page.
 
 ### Why not every new issue
 
