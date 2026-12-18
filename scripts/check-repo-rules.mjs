@@ -11,11 +11,12 @@
 // argument.
 
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, join, sep } from "node:path";
 import process from "node:process";
 
 const root = process.argv[2] ?? process.cwd();
+const realRoot = realpathSync(root);
 
 const files = execFileSync(
   "git",
@@ -30,10 +31,12 @@ function read(path) {
   if (!cache.has(path)) {
     let text = null;
     try {
-      // A tracked symlink can point outside the checkout, and some messages
-      // quote the line they flag, so links are never followed.
-      if (!lstatSync(join(root, path)).isSymbolicLink()) {
-        text = readFileSync(join(root, path), "utf8");
+      // A tracked symlink, or a directory on its path, can point outside the
+      // checkout, and some messages quote the line they flag, so a file whose
+      // real path leaves the checkout is never read.
+      const real = realpathSync(join(root, path));
+      if (real.startsWith(realRoot + sep) && statSync(real).isFile()) {
+        text = readFileSync(real, "utf8");
       }
     } catch (err) {
       // Deleted from the working tree but still in the index; any other
@@ -158,7 +161,10 @@ checkGrep(
   {
     test: (line) =>
       /(^|[\s"'=(<>])\/tmp\//.test(
-        line.replace(/\bmktemp((\s+-\S+)*)\s+["']?\/tmp\/\S*/g, "mktemp$1"),
+        line.replace(
+          /\bmktemp((\s+-\S+)*)\s+["']?\/tmp\/[^\s;|&<>()"'`]*/g,
+          "mktemp$1",
+        ),
       ),
   },
   "use mktemp, never a fixed /tmp path",

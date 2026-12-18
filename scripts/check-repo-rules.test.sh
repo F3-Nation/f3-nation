@@ -93,6 +93,7 @@ expect "z.coerce.boolean in packages/api fails" 1 "packages/api/src/r.ts" "z.coe
 
 expect "mktemp template under /tmp passes" 0 "scripts/a.sh" $'#!/usr/bin/env bash\nout=$(mktemp /tmp/x.XXXXXX)'
 expect "mktemp in a comment doesn't excuse a fixed /tmp path" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ncurl -o /tmp/out x # TODO use mktemp' "mktemp"
+expect "fixed /tmp path after a mktemp template fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\nout=$(mktemp /tmp/x.XXXXXX);cat</tmp/out' "mktemp"
 expect "code after a block comment is still checked" 1 "packages/api/src/r.ts" '/* query flag */ const flag = z.coerce.boolean();' "queryBooleanSchema"
 expect "indented FROM still needs a digest" 1 "apps/x/Dockerfile" "  FROM python:3.13-slim" "@sha256"
 expect "comment before use client still checked" 1 "apps/web/src/a.tsx" $'// Client panel.\n"use client";\nimport { logError } from "~/lib/logging";' "use client"
@@ -108,6 +109,23 @@ if output="$(node "$checker" "$link_dir" 2>&1)"; then
   echo "ok: symlinked file is not followed"
 else
   echo "FAIL: symlinked file is not followed"
+  echo "$output"
+  failures=$((failures + 1))
+fi
+
+# Nor is a tracked file under a symlinked directory that leads outside.
+dirlink_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+make_baseline "$dirlink_dir"
+mkdir -p "$dirlink_dir/packages/api/src" "$tmp_dir/outside-dir"
+printf 'export {};\n' >"$dirlink_dir/packages/api/src/r.ts"
+git -C "$dirlink_dir" add packages/api/src/r.ts
+printf 'z.coerce.boolean()\n' >"$tmp_dir/outside-dir/r.ts"
+rm -rf "$dirlink_dir/packages/api/src"
+ln -s "$tmp_dir/outside-dir" "$dirlink_dir/packages/api/src"
+if output="$(node "$checker" "$dirlink_dir" 2>&1)"; then
+  echo "ok: file under a symlinked directory is not read"
+else
+  echo "FAIL: file under a symlinked directory is not read"
   echo "$output"
   failures=$((failures + 1))
 fi
