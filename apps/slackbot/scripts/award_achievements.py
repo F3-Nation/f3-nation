@@ -508,7 +508,11 @@ def post_achievements(session: Session, candidates: Sequence[CandidateAward], dr
 
         # Initialize group if needed
         if team_id not in region_groups:
-            settings = SlackSettings(**slack_space.settings) if slack_space.settings else SlackSettings(team_id=team_id)
+            settings = (
+                SlackSettings.from_stored(slack_space.settings)
+                if slack_space.settings
+                else SlackSettings(team_id=team_id)
+            )
             region_groups[team_id] = RegionAchievementGroup(
                 team_id=team_id,
                 slack_settings=settings,
