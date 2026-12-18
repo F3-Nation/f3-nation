@@ -250,12 +250,13 @@ test("a backtest posts only the spikes the spiking filter lets through", () => {
 test("a staging spike snoozes the issue for production too", () => {
   // PostHog snoozes per issue, not per environment (docs/ALERTING.md,
   // "Environments"), so the production burst inside the snooze posts nothing.
-  const rows = [row("shared", 0, 40, "staging"), row("shared", 4, 40)];
+  // 400 is well over 5 x the staging bucket, so it spikes without the snooze.
+  const rows = [row("shared", 0, 40, "staging"), row("shared", 4, 400)];
+  const envs = (snoozeMinutes) =>
+    simulateSpikes(rows, { ...spike, snoozeMinutes }).map((f) => f.env);
+  assert.deepEqual(envs(0), ["staging", "prod"]);
+  assert.deepEqual(envs(60), ["staging"]);
   const fired = simulateSpikes(rows, spike);
-  assert.deepEqual(
-    fired.map((f) => f.env),
-    ["staging"],
-  );
   assert.deepEqual(postedSpikes(fired, { environment: ["prod"] }), []);
 });
 
