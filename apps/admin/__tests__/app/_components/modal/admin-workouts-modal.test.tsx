@@ -362,6 +362,29 @@ describe("AdminWorkoutsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
+    it("blocks future review dates", async () => {
+      await loadEvent("2025-01-01");
+
+      const input = reviewInput();
+      const futureDate = new Date(Date.now() + 7 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+
+      fireEvent.change(input, {
+        target: { value: futureDate },
+      });
+
+      expect(input.validity.rangeOverflow).toBe(true);
+
+      fireEvent.submit(input.closest("form")!);
+
+      expect(
+        await screen.findByText("Last annual review can't be in the future."),
+      ).toBeTruthy();
+
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
     it("leaves stored metadata out of a workout rename", async () => {
       await loadEvent(null, { mapSeed: true, note: "keep" });
 

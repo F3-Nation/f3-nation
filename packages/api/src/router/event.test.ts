@@ -1680,6 +1680,59 @@ describe("Event Router", () => {
         expect(await storedReview(input.id)).toBe("2026-06-01");
       });
 
+      it("rejects future review dates on create and update", async () => {
+        const input = await createEditableSeries();
+        const client = createTestClient();
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        const name = `Future review event ${uniqueId()}`;
+
+        const reviewInput = {
+          ...input,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        };
+
+        const before = await db
+          .select()
+          .from(schema.events)
+          .where(eq(schema.events.id, input.id));
+
+        await expect(
+          client.event.crupdate({
+            ...reviewInput,
+            id: undefined,
+            name,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.events)
+            .where(eq(schema.events.name, name)),
+        ).toHaveLength(0);
+
+        await expect(client.event.crupdate(reviewInput)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.events)
+            .where(eq(schema.events.id, input.id)),
+        ).toEqual(before);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+      });
+
       it.each([
         ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
         ["0000-01-01", "Last annual review year must be 0001 or later"],

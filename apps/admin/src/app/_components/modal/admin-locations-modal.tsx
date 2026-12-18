@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
+import {
+  FUTURE_REVIEW_MESSAGE,
+  localReviewToday,
+  validLocalReviewDate,
+} from "@acme/validators/review-date";
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 import { cn } from "@acme/ui";
@@ -99,6 +104,10 @@ export default function AdminLocationsModal({
 
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
+      lastAnnualReview: LocationInsertSchema.shape.lastAnnualReview.refine(
+        validLocalReviewDate,
+        { error: FUTURE_REVIEW_MESSAGE },
+      ),
       regionId: z.number(),
       longitude: z.string(),
       latitude: z.string(),
@@ -254,6 +263,7 @@ export default function AdminLocationsModal({
                     // writes back a review date someone else has since moved.
                     ...(lastAnnualReview !== location?.lastAnnualReview && {
                       lastAnnualReview,
+                      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
                     }),
                     orgId: data.regionId,
                     latitude: safeParseFloat(data.latitude),
@@ -599,6 +609,17 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Last Annual Review"
                               type="date"
+                              max={localReviewToday()}
+                              onInvalid={(event) => {
+                                if (
+                                  event.currentTarget.validity.rangeOverflow
+                                ) {
+                                  form.setError("lastAnnualReview", {
+                                    type: "validate",
+                                    message: FUTURE_REVIEW_MESSAGE,
+                                  });
+                                }
+                              }}
                               {...field}
                               value={field.value ?? ""}
                               onChange={(e) =>

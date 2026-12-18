@@ -14,6 +14,10 @@ import {
   DialogTitle,
 } from "@acme/ui/dialog";
 import {
+  FUTURE_REVIEW_MESSAGE,
+  localReviewToday,
+} from "@acme/validators/review-date";
+import {
   Form,
   FormControl,
   FormField,
@@ -479,6 +483,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   try {
                     const payload = {
                       ...data,
+                      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
                       // Empty metadata is sent as null without saved Region metadata,
                       // including on create.
                       ...(isRegionEditor &&
@@ -837,6 +842,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                         <Input
                           placeholder="Last Annual Review"
                           type="date"
+                          max={localReviewToday()}
+                          onInvalid={(event) => {
+                            if (event.currentTarget.validity.rangeOverflow) {
+                              form.setError("lastAnnualReview", {
+                                type: "validate",
+                                message: FUTURE_REVIEW_MESSAGE,
+                              });
+                            }
+                          }}
                           {...field}
                           value={field.value ?? ""}
                         />

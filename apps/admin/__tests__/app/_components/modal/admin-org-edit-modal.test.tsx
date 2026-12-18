@@ -414,6 +414,7 @@ describe.each([
     const { logoUrl, ...common } = record;
     expect(payload).toEqual({
       ...common,
+      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       name: "Renamed Org",
       orgType: type,
       ...(type === "area" ? { logoUrl } : {}),
@@ -478,6 +479,33 @@ describe.each([
       expect(mocks.error).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("blocks future review dates", async () => {
+    mount(type, record.id);
+
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+
+    const input =
+      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+
+    const futureDate = new Date(Date.now() + 7 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+    fireEvent.change(input, {
+      target: { value: futureDate },
+    });
+
+    expect(input.validity.rangeOverflow).toBe(true);
+
+    fireEvent.submit(input.closest("form")!);
+
+    expect(
+      await screen.findByText("Last annual review can't be in the future."),
+    ).toBeTruthy();
+
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
 
   it("cancels unsaved edits without a mutation", async () => {
     mount(type, 40);
@@ -1508,6 +1536,7 @@ describe("Nation exceptions", () => {
     const { parentId: _parent, logoUrl: _logo, ...common } = record;
     expect(mocks.save.mock.calls[0]![0]).toEqual({
       ...common,
+      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       parentId: undefined,
       orgType: "nation",
     });
@@ -2303,6 +2332,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     );
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...record,
+      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       name: "New name",
       badImage: false,
       orgType: type,
@@ -2366,6 +2396,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     });
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...record,
+      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       name: "Unsaved name",
       isActive: false,
       logoUrl: "https://example.com/new-logo.png",
@@ -2468,6 +2499,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
         ...other,
+        reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
         orgType: type,
         badImage: false,
       }),
@@ -2937,6 +2969,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...stored,
+      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       name: "Renamed during upload",
       logoUrl: "https://example.com/new-logo.png",
       badImage: false,

@@ -702,6 +702,83 @@ describe("Org Router", () => {
   });
 
   describe("crupdate", () => {
+    it("rejects future review dates on create and update", async () => {
+      const tree = createOrgTree();
+      const nation = await getOrCreateF3NationOrg();
+
+      const region = await tree.create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+
+      createdOrgIds.push(region.id);
+
+      await mockAuthWithSession(await createAdminSession());
+
+      const client = createTestClient();
+
+      const input = {
+        name: `Review AO ${uniqueId()}`,
+        orgType: "ao" as const,
+        parentId: region.id,
+        isActive: true,
+        description: null,
+        email: null,
+        website: "",
+        phone: "",
+        twitter: "",
+        facebook: "",
+        instagram: "",
+        lastAnnualReview: "2025-01-01",
+      };
+
+      const { org } = await client.org.crupdate(input);
+
+      if (!org) throw new Error("Failed to create AO");
+
+      createdOrgIds.push(org.id);
+
+      const futureDate = new Date(Date.now() + 7 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+
+      const name = `Future review AO ${uniqueId()}`;
+
+      await expect(
+        client.org.crupdate({
+          ...input,
+          name,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Last annual review can't be in the future.",
+      });
+
+      expect(
+        await db.select().from(schema.orgs).where(eq(schema.orgs.name, name)),
+      ).toHaveLength(0);
+
+      await expect(
+        client.org.crupdate({
+          ...input,
+          id: org.id,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Last annual review can't be in the future.",
+      });
+
+      const [storedOrg] = await db
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, org.id));
+
+      expect(storedOrg?.lastAnnualReview).toBe("2025-01-01");
+    });
     it.each([
       ["wrong organization type", "BAD_REQUEST"],
       ["missing parent", "BAD_REQUEST"],

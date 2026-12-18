@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 
+import {
+  FUTURE_REVIEW_MESSAGE,
+  localReviewToday,
+  validLocalReviewDate,
+} from "@acme/validators/review-date";
 import { EVENT_CATEGORY_LABEL_MAP, Z_INDEX } from "@acme/shared/app/constants";
 import { DayOfWeek } from "@acme/shared/app/enums";
 import {
@@ -72,6 +77,10 @@ import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 const NO_LOCATION = "__no_location__";
 
 const EventInsertForm = EventInsertSchema.omit({ meta: true }).extend({
+  lastAnnualReview: EventInsertSchema.shape.lastAnnualReview.refine(
+    validLocalReviewDate,
+    { error: FUTURE_REVIEW_MESSAGE },
+  ),
   startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
     error: "Start time must be in 24hr format (HH:mm)",
   }),
@@ -290,6 +299,7 @@ export default function AdminWorkoutsModal({
       // review date someone else has since moved.
       ...(lastAnnualReview !== event?.lastAnnualReview && {
         lastAnnualReview,
+        reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       }),
       startTime: convertHH_mmToHHmm(startTime),
       endTime: convertHH_mmToHHmm(endTime),
@@ -749,6 +759,15 @@ export default function AdminWorkoutsModal({
                           <Input
                             placeholder="Last Annual Review"
                             type="date"
+                            max={localReviewToday()}
+                            onInvalid={(event) => {
+                              if (event.currentTarget.validity.rangeOverflow) {
+                                form.setError("lastAnnualReview", {
+                                  type: "validate",
+                                  message: FUTURE_REVIEW_MESSAGE,
+                                });
+                              }
+                            }}
                             {...field}
                             value={field.value ?? ""}
                             onChange={(e) =>
