@@ -5,12 +5,13 @@
 ## 1. Summary
 
 A recurring workout stops appearing on the national map after its end date.
-Native date pickers can supply a date on dismissal, so the Admin Portal
-requires confirmation before saving a new or changed end date.
+Native date pickers can supply a date on dismissal, so Admin and Slackbot
+require confirmation before saving a new or changed end date.
 
 ## 2. Context & links
 
 - Admin: [Events form](../../apps/admin/src/app/_components/modal/admin-workouts-modal.tsx)
+- Slackbot: [Add and Edit Series](../../apps/slackbot/features/calendar/series.py)
 - API: [event router](../../packages/api/src/router/event.ts)
 
 ## 3. User stories
@@ -24,13 +25,17 @@ requires confirmation before saving a new or changed end date.
   checkbox and no end date input. Checking it reveals a blank native date input.
 - **AC-2** — With the checkbox checked, saving requires a valid calendar date
   on or after the start date.
-- **AC-3** — Saving a new or changed end date shows the exact date and its
+- **AC-3** — In Admin, saving a new or changed end date shows the exact date and its
   effect on map visibility. Only **Confirm end date** saves the form.
   **Keep editing** preserves the draft without saving.
 - **AC-4** — A stored end date appears checked and populated. Unrelated edits
   preserve it without confirmation.
 - **AC-5** — Unchecking hides the input. Saving clears the date without
   confirmation. Cancelling the form leaves the stored date unchanged.
+- **AC-6** — In Slack, Add and Edit Series show a confirmation checkbox for
+  the selected end date and explain when the workout leaves the map. Changing
+  the date requires fresh confirmation. An unchecked duration option ignores
+  any stale picker value.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -48,6 +53,10 @@ On iPhone Safari, Android and desktop, dismiss the picker without selecting
 a day. Save must either require a date or ask for confirmation if the browser
 supplied one. Cancel and verify nothing was saved. Reopen after setting,
 changing and clearing a date to verify each saved value.
+
+In Slack, create an open-ended series. Edit it to set a date, then change
+the date after confirming. Verify the new date needs its own confirmation.
+Save, reopen, clear the date and verify the series is open-ended in Admin.
 
 ## 8. Observability
 

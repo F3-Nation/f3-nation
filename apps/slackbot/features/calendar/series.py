@@ -1,6 +1,6 @@
 import copy
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from logging import Logger
 
 from f3_data_models.models import Day_Of_Week, Event_Cadence
@@ -76,6 +76,55 @@ def manage_series(body: dict, client: WebClient, logger: Logger, context: dict, 
         build_series_list_form(body, client, logger, context, region_record, loading_form=True)
 
 
+def _confirmation_id(day: str) -> str:
+    return f"{actions.SERIES_CONFIRM_END_DATE}:{day}"
+
+
+def _date_blocks(enabled: bool, day: str | None, original: str | None) -> list[orm.InputBlock]:
+    if not enabled:
+        return []
+    blocks = [
+        orm.InputBlock(
+            label="End Date",
+            action=actions.CALENDAR_ADD_SERIES_END_DATE,
+            element=orm.DatepickerElement(placeholder="Enter the end date", initial_value=day),
+            optional=False,
+            dispatch_action=True,
+        )
+    ]
+    if day and day != original:
+        blocks.append(
+            orm.InputBlock(
+                label="Confirm end date",
+                action=_confirmation_id(day),
+                element=orm.CheckboxInputElement(options=orm.as_selector_options([f"End this series on {day}"], [day])),
+                hint="The workout will no longer appear on the map after this date.",
+                optional=False,
+            )
+        )
+    return blocks
+
+
+def update_series_dates(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
+    view = body["view"]
+    data = SERIES_FORM.get_selected_values(body)
+    enabled = "set" in data[actions.SERIES_SET_END_DATE]
+    day = data[actions.CALENDAR_ADD_SERIES_END_DATE]
+    original = _parse_view_private_metadata(body).get("original_end")
+    updated = {
+        key: view[key] for key in ("type", "title", "callback_id", "submit", "close", "private_metadata") if key in view
+    }
+    blocks = []
+    for block in view["blocks"]:
+        key = block["block_id"]
+        if key == actions.CALENDAR_ADD_SERIES_END_DATE or key.startswith(actions.SERIES_CONFIRM_END_DATE):
+            continue
+        blocks.append(block)
+        if key == actions.SERIES_SET_END_DATE:
+            blocks.extend(b.as_form_field() for b in _date_blocks(enabled, day, original))
+    client.views_update(view_id=view["id"], hash=view["hash"], view={**updated, "blocks": blocks})
+
+
 def build_series_add_form(
     body: dict,
     client: WebClient,
@@ -145,7 +194,8 @@ def build_series_add_form(
         form.delete_block(actions.CALENDAR_ADD_SERIES_INTERVAL)
         form.delete_block(actions.CALENDAR_ADD_SERIES_INDEX)
         form.delete_block(actions.CALENDAR_ADD_SERIES_START_DATE)
-        form.delete_block(actions.CALENDAR_ADD_SERIES_END_DATE)
+        parent_metadata.setdefault("original_end", edit_event.end_date)
+        parent_metadata["series_start"] = edit_event.start_date
         initial_values = {
             actions.CALENDAR_ADD_SERIES_NAME: edit_event.name,
             actions.CALENDAR_ADD_SERIES_DESCRIPTION: edit_event.description,
@@ -182,6 +232,18 @@ def build_series_add_form(
             actions.CALENDAR_ADD_SERIES_INTERVAL: "1",
             actions.CALENDAR_ADD_SERIES_INDEX: "1",
         }
+
+    original = parent_metadata.get("original_end")
+    enabled, day = bool(original), original
+    if actions.SERIES_SET_END_DATE in (safe_get(body, "view", "state", "values") or {}):
+        draft = SERIES_FORM.get_selected_values(body)
+        enabled = "set" in draft[actions.SERIES_SET_END_DATE]
+        day = draft[actions.CALENDAR_ADD_SERIES_END_DATE]
+    if enabled:
+        initial_values[actions.SERIES_SET_END_DATE] = ["set"]
+    index = next(i for i, block in enumerate(form.blocks) if block.action == actions.CALENDAR_ADD_SERIES_END_DATE)
+    form.blocks[index : index + 1] = _date_blocks(enabled, day, original)
+    initial_values = {key: value for key, value in initial_values.items() if value is not None}
 
     # Triggered when the AO is selected - defaults are loaded for the location
     action_id = safe_get(body, "actions", 0, "action_id")
@@ -220,12 +282,38 @@ def build_series_add_form(
         )
 
 
+def series_date_errors(body: dict) -> dict[str, str]:
+    data = SERIES_FORM.get_selected_values(body)
+    if "set" not in data[actions.SERIES_SET_END_DATE]:
+        return {}
+    metadata = _parse_view_private_metadata(body)
+    picker = actions.CALENDAR_ADD_SERIES_END_DATE
+    day = data[picker]
+    if not day:
+        target = picker if picker in body["view"]["state"]["values"] else actions.SERIES_SET_END_DATE
+        return {target: "Choose an end date."}
+    try:
+        if date.fromisoformat(day).isoformat() != day:
+            raise ValueError
+    except ValueError:
+        return {picker: "Choose a valid end date."}
+    start = metadata.get("series_start") or data[actions.CALENDAR_ADD_SERIES_START_DATE]
+    if start and day < start:
+        return {picker: "End date cannot be before the start date."}
+    key = _confirmation_id(day)
+    confirmed = safe_get(body, "view", "state", "values", key, key, "selected_options", 0, "value")
+    if day != metadata.get("original_end") and confirmed != day:
+        return {picker: "Confirm the selected end date before saving."}
+    return {}
+
+
 def handle_series_add(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     metadata = _parse_view_private_metadata(body)
     form_data = SERIES_FORM.get_selected_values(body)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
-    end_date = safe_get(form_data, actions.CALENDAR_ADD_SERIES_END_DATE)  # "YYYY-MM-DD" string or None
+    enabled = "set" in form_data[actions.SERIES_SET_END_DATE]
+    end_date = form_data[actions.CALENDAR_ADD_SERIES_END_DATE] if enabled else None
 
     start_time_str = safe_get(form_data, actions.CALENDAR_ADD_SERIES_START_TIME)
     start_time = datetime.strptime(start_time_str, "%H:%M").strftime("%H%M") if start_time_str else None
@@ -277,6 +365,20 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
     if safe_get(metadata, "series_id"):
         series_id = int(metadata["series_id"])
         existing_series = series_service.get_by_id(series_id)
+        if (
+            not existing_series
+            or existing_series.id != series_id
+            or not existing_series.is_active
+            or existing_series.region_id != region_record.org_id
+        ):
+            raise ValueError("Series unavailable in this region.")
+        toggle = actions.SERIES_SET_END_DATE
+        selections = safe_get(body, "view", "state", "values", toggle, toggle, "selected_options")
+        clear_end_date = selections == [] and bool(metadata.get("original_end"))
+        if not enabled and not clear_end_date:
+            end_date = existing_series.end_date
+        elif "original_end" in metadata and metadata["original_end"] != existing_series.end_date:
+            raise ValueError("The series end date changed. Reopen the series and try again.")
         merged_meta = dict(safe_get(existing_series, "meta") or {})
         if exclude_from_pax_vault:
             merged_meta[META_EXCLUDE_FROM_PAX_VAULT] = True
@@ -298,8 +400,8 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             end_time=end_time,
             description=safe_get(form_data, actions.CALENDAR_ADD_SERIES_DESCRIPTION),
             location_id=location_id,
-            # end_date is not shown in the edit form; preserve from existing record
-            end_date=existing_series.end_date,
+            end_date=end_date,
+            clear_end_date=clear_end_date,
             event_type_ids=[event_type_id] if event_type_id else [],
             event_tag_ids=[event_tag_id] if event_tag_id else [],
             is_active=True,
@@ -510,11 +612,12 @@ SERIES_FORM = orm.BlockView(
             optional=False,
         ),
         orm.InputBlock(
-            label="End Date",
-            action=actions.CALENDAR_ADD_SERIES_END_DATE,
-            element=orm.DatepickerElement(placeholder="Enter the end date"),
-            hint="If no end date is provided, the series will continue indefinitely.",
+            label="Series duration",
+            action=actions.SERIES_SET_END_DATE,
+            element=orm.CheckboxInputElement(options=orm.as_selector_options(["Set an end date"], ["set"])),
+            dispatch_action=True,
         ),
+        *_date_blocks(True, None, None),
         orm.InputBlock(
             label="Start Time",
             action=actions.CALENDAR_ADD_SERIES_START_TIME,

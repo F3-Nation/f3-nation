@@ -57,6 +57,7 @@ class SeriesRepository(Protocol):
         is_private: bool,
         highlight: bool,
         meta: dict | None,
+        clear_end_date: bool = False,
     ) -> SeriesData:
         """Update an existing series.  Future instances are updated by the API cascade."""
         ...
