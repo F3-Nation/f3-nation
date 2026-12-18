@@ -624,6 +624,7 @@ source = { editable = "apps/analytics" }
 dependencies = [
     { name = "duckdb" },
     { name = "google-cloud-storage" },
+    { name = "posthog" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pytz" },
 ]
@@ -639,6 +640,7 @@ dev = [
 requires-dist = [
     { name = "duckdb", specifier = "==2.0.1" },
     { name = "google-cloud-storage", specifier = "==3.17.2" },
+    { name = "posthog", specifier = "==8.2.1" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.9" },
     { name = "pytz", specifier = "==2026.6" },
 ]
