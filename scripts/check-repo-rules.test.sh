@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Regression tests for scripts/check-repo-rules.mjs: each case builds a
+# throwaway git repository holding a clean baseline plus one file, and asserts
+# the checker's exit status and message.
+# Run directly: bash scripts/check-repo-rules.test.sh
+set -uo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+checker="${script_dir}/check-repo-rules.mjs"
+failures=0
+
+if ! command -v git >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+  echo "FAIL: check-repo-rules.test.sh needs git and node"
+  exit 1
+fi
+
+tmp_dir=""
+trap 'if [[ -n "$tmp_dir" ]]; then rm -rf "$tmp_dir"; fi' EXIT
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/check-repo-rules-test.XXXXXX")" || exit 1
+
+# Writes a repository that passes every rule.
+make_baseline() {
+  local dir="$1"
+  git -C "$dir" init -q
+  printf '26.13.1\n' >"$dir/.nvmrc"
+  printf '{"engines":{"node":"^26.13.1"},"devDependencies":{"turbo":"catalog:"}}\n' >"$dir/package.json"
+  mkdir -p "$dir/scripts" "$dir/apps/web/src/app" "$dir/packages/db/drizzle"
+  printf '#!/usr/bin/env bash\nout=$(mktemp "${TMPDIR:-/tmp}/x.XXXXXX")\n' >"$dir/scripts/ok.sh"
+  printf 'FROM node:26.13.1-alpine@sha256:abc AS base\nFROM base AS runner\n' >"$dir/apps/web/Dockerfile"
+  printf 'export default function E({ error }) { return error.digest; }\n' >"$dir/apps/web/src/app/error.tsx"
+  printf -- '-- concurrently committed rows\nCREATE INDEX "i" ON "t" ("c");\n' >"$dir/packages/db/drizzle/0001_x.sql"
+  printf '.env\n' >"$dir/.gitignore"
+  printf 'SECRET=1\n' >"$dir/.env"
+}
+
+# Usage: expect <description> <status> <path> <content> [text the output must contain]
+# An empty path adds no file to the baseline.
+expect() {
+  local description="$1" expected_status="$2" path="$3" content="$4" pattern="${5:-}"
+  local dir output status
+  dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+  make_baseline "$dir"
+  if [[ -n "$path" ]]; then
+    mkdir -p "$dir/$(dirname "$path")"
+    printf '%s\n' "$content" >"$dir/$path"
+  fi
+  output="$(node "$checker" "$dir" 2>&1)"
+  status=$?
+  if [[ "$status" -ne "$expected_status" ]]; then
+    echo "FAIL: $description (exit $status, expected $expected_status)"
+    echo "$output"
+    failures=$((failures + 1))
+  elif [[ -n "$pattern" && "$output" != *"$pattern"* ]]; then
+    echo "FAIL: $description (output lacks \"$pattern\")"
+    echo "$output"
+    failures=$((failures + 1))
+  else
+    echo "ok: $description"
+  fi
+}
+
+expect "baseline passes, ignored .env skipped" 0 "" ""
+expect "CLAUDE.md fails" 1 "apps/web/CLAUDE.md" "# notes" "skip AGENTS.md"
+expect "committed .env.local fails" 1 "apps/web/.env.local" "X=1" "never commit .env"
+expect ".env.example passes" 0 "apps/web/.env.example" "X="
+expect "middleware.ts fails" 1 "apps/web/src/middleware.ts" "export {}" "proxy.ts"
+expect "#!/bin/bash fails" 1 "scripts/a.sh" $'#!/bin/bash\necho hi' "#!/usr/bin/env bash"
+expect "declare -A fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ndeclare -A m' "bash 3.2"
+expect "cloud-run-env may use bash 4" 0 "scripts/cloud-run-env.sh" $'#!/usr/bin/env bash\ndeclare -A m'
+expect "fixed /tmp path fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ncurl -o /tmp/out x' "mktemp"
+expect "commented /tmp path passes" 0 "scripts/a.sh" $'#!/usr/bin/env bash\n# writes /tmp/out'
+expect "hard-coded :5433 fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\npsql -p :5433' "local-ports.sh"
+expect "local-ports.sh may name f3-postgres" 0 "scripts/lib/local-ports.sh" $'#!/usr/bin/env bash\nc=f3-postgres'
+expect "FROM --platform fails" 1 "apps/x/Dockerfile" "FROM --platform=linux/amd64 node:26.13.1@sha256:abc" "--platform"
+expect "unpinned image fails" 1 "apps/x/Dockerfile" "FROM python:3.13-slim" "@sha256"
+expect "node image off .nvmrc fails" 1 "apps/x/Dockerfile" "FROM node:24.1.0-alpine@sha256:abc" "differs from .nvmrc"
+expect "BUILDPLATFORM fails" 1 "apps/x/Dockerfile" $'FROM scratch\nARG X=${BUILDPLATFORM}' "BUILDPLATFORM"
+expect "non-catalog dependency fails" 1 "packages/p/package.json" '{"dependencies":{"zod":"^4.0.0"}}' "catalog"
+expect "workflow node-version fails" 1 ".github/workflows/ci.yml" "        node-version: 26" "node-version-file"
+expect "node-version-file passes" 0 ".github/workflows/ci.yml" "        node-version-file: .nvmrc"
+expect "CREATE INDEX CONCURRENTLY fails" 1 "packages/db/drizzle/0002_y.sql" 'CREATE INDEX CONCURRENTLY "i" ON "t" ("c");' "CONCURRENTLY"
+expect "client module importing logger fails" 1 "apps/web/src/a.tsx" $'"use client";\nimport { logError } from "~/lib/logging";' "use client"
+expect "server module importing logger passes" 0 "apps/web/src/a.ts" 'import { logError } from "~/lib/logging";'
+expect "root lodash import fails" 1 "apps/web/src/a.ts" 'import { omit } from "lodash";' "lodash/omit"
+expect "per-function lodash import passes" 0 "apps/web/src/a.ts" 'import omit from "lodash/omit";'
+expect "error boundary error.message fails" 1 "apps/web/src/app/x/error.tsx" "return error.message;" "digest"
+expect "region-pages dangerouslySetInnerHTML fails" 1 "apps/region-pages/src/a.tsx" "<div dangerouslySetInnerHTML={x} />" "useSanitizedHtml"
+expect "Math.random in auth fails" 1 "apps/auth/src/code.ts" "const c = Math.random();" "randomInt"
+expect "Math.random in auth tests passes" 0 "apps/auth/src/code.test.ts" "const c = Math.random();"
+expect "z.coerce.boolean in packages/api fails" 1 "packages/api/src/r.ts" "z.coerce.boolean()" "queryBooleanSchema"
+
+if [[ "$failures" -gt 0 ]]; then
+  echo "check-repo-rules.test.sh: $failures failure(s)"
+  exit 1
+fi
