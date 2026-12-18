@@ -335,13 +335,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     queryStates.set("locationWorkout", { isError: true, error });
 
     const { rerender } = renderPanel(999);
-    rerender(
-      <WorkoutDetailsContent
-        locationId={10}
-        providedEventId={999}
-        chipSize="small"
-      />,
-    );
+    rerender(<WorkoutDetailsContent locationId={10} providedEventId={999} />);
 
     expect(screen.getByText("Location not found or unavailable.")).toBeTruthy();
     expect(captureException).toHaveBeenCalledTimes(1);
