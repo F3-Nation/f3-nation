@@ -428,9 +428,10 @@ export function simulateSpikes(
   return fired.sort((a, b) => a.bucket - b.bucket);
 }
 
-// The simulated spikes the spiking alert's `where` lets through to Slack. Each
-// spike's `env` is the environment with the most events in its bucket, which
-// stands in for PostHog's sample exception.
+// An estimate of the simulated spikes the spiking alert's `where` lets through
+// to Slack. Each spike's `env` is the environment with the most events in its
+// bucket, which stands in for PostHog's one sample exception, so a bucket that
+// mixes environments can go either way.
 export function postedSpikes(fired, where) {
   const environments = where?.environment;
   return environments
@@ -684,7 +685,8 @@ async function backtest(config, flags) {
   const spikingWhere = config.alerts.spiking.where;
   if (spikingWhere) {
     console.log(
-      `  Posted to Slack (where ${JSON.stringify(spikingWhere)}): ${postedSpikes(fired, spikingWhere).length}.`,
+      `  Posted to Slack, estimated (where ${JSON.stringify(spikingWhere)}): ${postedSpikes(fired, spikingWhere).length}. ` +
+        "Each spike counts as its bucket's most common environment; PostHog checks one sample exception, so mixed buckets can differ.",
     );
   }
   for (const f of fired) {

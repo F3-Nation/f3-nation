@@ -91,9 +91,14 @@ A third case is less rare. Spike detection and its snooze are per issue, not
 per environment, and PostHog has no setting to change that. When staging
 spikes on an issue production shares, the filter drops that notice and the
 issue is then snoozed for every environment, so a production spike on it in
-the next 60 minutes (`spikeDetection.snoozeMinutes`) posts nothing. Without the filter, the staging notice
-would post instead; the production spike is snoozed either way. The backtest
-models this (its "Posted to Slack" count already leaves those out). Separate
+the snooze period (`spikeDetection.snoozeMinutes`) posts nothing. Without the
+filter, the staging notice would post instead; the production spike is snoozed
+either way. The backtest models this: its estimated "Posted to Slack" count
+leaves those out. That count is an estimate because it labels each spike with
+the environment that logged the most events in its 5-minute bucket, while
+PostHog checks one sample exception, so a mixed bucket can go either way. A
+spike that reaches `#prod-alerts` therefore isn't proof that production
+traffic alone crossed the threshold. Separate
 PostHog projects for production and the rest would remove it; until then,
 failures the API itself sees still alert through Cloud Monitoring.
 
@@ -116,8 +121,11 @@ pages report for the whole 5-minute window to reach `spikeDetection.threshold`;
 each page sends at most five per cause in that window. That counts pages, not
 people: each tab and each reload gets its own allowance. Each report sent
 carries `api_unavailable_suppressed`, the number of repeats of its cause that
-page dropped since its last report, so sum it with the event count to size an
-outage. Failures the API itself sees are still caught by Cloud Monitoring.
+page dropped since its last report. Add it to the event count for a lower
+bound on an outage's size: a page sends its pending count only with its next
+report of the same cause, so repeats just before the connection recovers or the
+page closes are never sent, and hidden or offline drops aren't counted.
+Failures the API itself sees are still caught by Cloud Monitoring.
 
 ### Why not every new issue
 

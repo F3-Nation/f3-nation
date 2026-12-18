@@ -23,7 +23,9 @@ interface ExceptionEntry {
  * otherwise sends at most one per cause (`TypeError: Load failed`,
  * `TimeoutError`, ...) per minute. Each report it sends carries
  * `api_unavailable_suppressed`: how many repeats of that cause it dropped
- * since the last one, so the outage's size isn't lost. A real outage still
+ * since the last one. That makes the event count plus this property a lower
+ * bound on the outage's size: repeats after a page's last report are never
+ * sent. A real outage still
  * reaches PostHog from every affected visitor. Other events pass through
  * unchanged, and nothing here changes what the user sees or how queries
  * retry.
