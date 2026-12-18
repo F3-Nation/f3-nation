@@ -106,3 +106,21 @@ def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
     writes.assert_called_once()
     patch = writes.call_args.kwargs["fields"][SlackSpace.settings]
     assert patch.right.clause.value == expected
+
+
+def test_bot_log_channel_setup_patches_only_bot_log_channel(monkeypatch):
+    from utilities import bot_logger, helper_functions
+
+    record = SlackSettings(team_id="T1", editing_locked=0)
+    writes = MagicMock()
+    monkeypatch.setattr(bot_logger.DbManager, "update_records", writes)
+    monkeypatch.setattr(helper_functions, "update_local_region_records", MagicMock())
+    client = MagicMock()
+    client.conversations_create.return_value = {"channel": {"id": "C_LOGS"}}
+
+    bot_logger.post_bot_log(client, record, "Event edited", MagicMock())
+
+    writes.assert_called_once()
+    patch = writes.call_args.kwargs["fields"][SlackSpace.settings]
+    assert patch.right.clause.value == {"bot_log_channel": "C_LOGS"}
+    client.chat_postMessage.assert_called_once_with(channel="C_LOGS", text="Event edited")
