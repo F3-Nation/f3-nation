@@ -11,7 +11,7 @@
 // argument.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import process from "node:process";
 
@@ -30,7 +30,11 @@ function read(path) {
   if (!cache.has(path)) {
     let text = null;
     try {
-      text = readFileSync(join(root, path), "utf8");
+      // A tracked symlink can point outside the checkout, and some messages
+      // quote the line they flag, so links are never followed.
+      if (!lstatSync(join(root, path)).isSymbolicLink()) {
+        text = readFileSync(join(root, path), "utf8");
+      }
     } catch (err) {
       // Deleted from the working tree but still in the index; any other
       // read error fails the run instead of skipping the file's rules.
@@ -41,20 +45,29 @@ function read(path) {
   return cache.get(path);
 }
 
-// Yields [lineNumber, line] for each line matching `pattern`, skipping lines
-// that are only a comment (`#`, `//` or SQL's `--`, and in JS/TS a line that
-// opens or continues a block comment). Text inside string literals is still
-// matched.
+// Returns the part of a line to check: empty for a line that is only a
+// comment (`#`, `//` or SQL's `--`; in JS/TS `//` or a block-comment line),
+// and in JS/TS the code after a leading `/* ... */`. Text inside string
+// literals is still checked.
+function codeOf(line, isJs) {
+  if (!isJs) return /^\s*(#|\/\/|--)/.test(line) ? "" : line;
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("//")) return "";
+  if (trimmed.startsWith("/*") || trimmed.startsWith("*")) {
+    const end = trimmed.indexOf("*/");
+    return end === -1 ? "" : trimmed.slice(end + 2);
+  }
+  return line;
+}
+
+// Yields [lineNumber, line] for each line whose code matches `pattern`.
 function* matchingLines(path, pattern) {
   const text = read(path);
   if (text === null) return;
-  const comment = /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path)
-    ? /^\s*(\/\/|\/\*|\*)/
-    : /^\s*(#|\/\/|--)/;
+  const isJs = /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    if (comment.test(lines[i])) continue;
-    if (pattern.test(lines[i])) yield [i + 1, lines[i].trim()];
+    if (pattern.test(codeOf(lines[i], isJs))) yield [i + 1, lines[i].trim()];
   }
 }
 
@@ -140,8 +153,14 @@ checkGrep(
 );
 checkGrep(
   isLocalDevScript,
-  // A mktemp template under /tmp is randomized, so it is not a fixed path.
-  /^(?!.*\bmktemp\b).*(?:^|[\s"'=(<>])\/tmp\//,
+  // A mktemp template under /tmp is randomized, so it is not a fixed path;
+  // any other /tmp path on the same line is still checked.
+  {
+    test: (line) =>
+      /(^|[\s"'=(<>])\/tmp\//.test(
+        line.replace(/\bmktemp((\s+-\S+)*)\s+["']?\/tmp\/\S*/g, "mktemp$1"),
+      ),
+  },
   "use mktemp, never a fixed /tmp path",
   "AGENTS.md",
 );

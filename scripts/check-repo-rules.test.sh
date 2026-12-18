@@ -92,9 +92,25 @@ expect "Math.random in auth tests passes" 0 "apps/auth/src/code.test.ts" "const 
 expect "z.coerce.boolean in packages/api fails" 1 "packages/api/src/r.ts" "z.coerce.boolean()" "queryBooleanSchema"
 
 expect "mktemp template under /tmp passes" 0 "scripts/a.sh" $'#!/usr/bin/env bash\nout=$(mktemp /tmp/x.XXXXXX)'
+expect "mktemp in a comment doesn't excuse a fixed /tmp path" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ncurl -o /tmp/out x # TODO use mktemp' "mktemp"
+expect "code after a block comment is still checked" 1 "packages/api/src/r.ts" '/* query flag */ const flag = z.coerce.boolean();' "queryBooleanSchema"
 expect "indented FROM still needs a digest" 1 "apps/x/Dockerfile" "  FROM python:3.13-slim" "@sha256"
 expect "comment before use client still checked" 1 "apps/web/src/a.tsx" $'// Client panel.\n"use client";\nimport { logError } from "~/lib/logging";' "use client"
 expect "JSDoc line naming a banned API passes" 0 "apps/region-pages/src/a.tsx" $'/**\n * Never use dangerouslySetInnerHTML here.\n */\nexport {};'
+
+# A tracked symlink is not followed, so a file outside the checkout is never read.
+link_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+make_baseline "$link_dir"
+printf 'z.coerce.boolean()\n' >"$tmp_dir/outside.ts"
+mkdir -p "$link_dir/packages/api/src"
+ln -s "$tmp_dir/outside.ts" "$link_dir/packages/api/src/link.ts"
+if output="$(node "$checker" "$link_dir" 2>&1)"; then
+  echo "ok: symlinked file is not followed"
+else
+  echo "FAIL: symlinked file is not followed"
+  echo "$output"
+  failures=$((failures + 1))
+fi
 
 # A script still in the index but deleted from the working tree is skipped.
 deleted_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
