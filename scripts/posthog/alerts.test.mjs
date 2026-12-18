@@ -20,6 +20,7 @@ import {
   plan,
   planAlerts,
   postedSpikes,
+  sampleSpikeEvent,
   run,
   simulateSpikes,
   validateConfig,
@@ -244,6 +245,29 @@ test("a backtest posts only the spikes the spiking filter lets through", () => {
     ["a"],
   );
   assert.equal(postedSpikes(fired, undefined).length, 3);
+});
+
+test("a staging spike snoozes the issue for production too", () => {
+  // PostHog snoozes per issue, not per environment (docs/ALERTING.md,
+  // "Environments"), so the production burst inside the snooze posts nothing.
+  const rows = [row("shared", 0, 40, "staging"), row("shared", 4, 40)];
+  const fired = simulateSpikes(rows, spike);
+  assert.deepEqual(
+    fired.map((f) => f.env),
+    ["staging"],
+  );
+  assert.deepEqual(postedSpikes(fired, { environment: ["prod"] }), []);
+});
+
+test("the test message matches the spiking alert's environment filter", () => {
+  const event = sampleSpikeEvent(clone(), new Date("2026-12-18T19:00:00Z"));
+  assert.equal(event.properties.environment, "prod");
+  const unfiltered = clone();
+  delete unfiltered.alerts.spiking.where;
+  assert.equal(
+    "environment" in sampleSpikeEvent(unfiltered, new Date()).properties,
+    false,
+  );
 });
 
 test("the plan creates, updates or leaves each alert", () => {

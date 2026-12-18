@@ -812,6 +812,27 @@ export async function plan(
   return false;
 }
 
+// The spike event `test` sends. It carries the first environment the spiking
+// alert filters on, so the alert's own filter lets it through to Slack.
+export function sampleSpikeEvent(config, now) {
+  const environment = config.alerts.spiking.where?.environment?.[0];
+  return {
+    uuid: "00000000-0000-0000-0000-000000000000",
+    event: TRIGGERS.spiking.event,
+    distinct_id: "alerts-test",
+    timestamp: now.toISOString(),
+    properties: {
+      name: "Test alert",
+      description: "Sent by scripts/posthog/alerts.mjs test. No action needed.",
+      fingerprint: "alerts-test",
+      exception_timestamp: now.toISOString(),
+      current_bucket_value: 42,
+      computed_baseline: 2,
+      ...(environment === undefined ? {} : { environment }),
+    },
+  };
+}
+
 async function sendTest(config) {
   if (!config.alerts.spiking.enabled)
     throw new Error(
@@ -833,23 +854,7 @@ async function sendTest(config) {
     );
   const res = await api("POST", `/hog_functions/${spiking.id}/invocations/`, {
     mock_async_functions: false,
-    globals: {
-      event: {
-        uuid: "00000000-0000-0000-0000-000000000000",
-        event: TRIGGERS.spiking.event,
-        distinct_id: "alerts-test",
-        timestamp: new Date().toISOString(),
-        properties: {
-          name: "Test alert",
-          description:
-            "Sent by scripts/posthog/alerts.mjs test. No action needed.",
-          fingerprint: "alerts-test",
-          exception_timestamp: new Date().toISOString(),
-          current_bucket_value: 42,
-          computed_baseline: 2,
-        },
-      },
-    },
+    globals: { event: sampleSpikeEvent(config, new Date()) },
   });
   const failed = res.status !== "success";
   for (const log of res.logs ?? [])

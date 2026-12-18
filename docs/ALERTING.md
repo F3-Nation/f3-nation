@@ -87,10 +87,19 @@ Two cases can still drop a production spike, both rare:
 - An exception too large for PostHog to attach (it then sends the event
   without `exception_props`). The reopened alert has the same limit.
 
-The filter exists because staging did cross the threshold: on 2026-12-18 at
-2:50 AM ET, region-pages on staging hit the API's rate limit and posted four
-spiking alerts to `#prod-alerts`. `alerts.mjs` allows only `environment` in the
-spiking filter, because the backtest can check nothing else. Don't add a
+A third case is less rare. Spike detection and its snooze are per issue, not
+per environment, and PostHog has no setting to change that. When staging
+spikes on an issue production shares, the filter drops that notice and the
+issue is then snoozed for every environment, so a production spike on it in
+the next 60 minutes (`spikeDetection.snoozeMinutes`) posts nothing. Before the filter, the staging notice
+was posted and the production spike was snoozed the same way. The backtest
+models this (its "Posted to Slack" count already leaves those out). Separate
+PostHog projects for production and the rest would remove it; until then,
+failures the API itself sees still alert through Cloud Monitoring.
+
+The filter keeps staging and preview spikes out of `#prod-alerts`, which is
+for production. `alerts.mjs` allows only `environment` in the spiking filter,
+because the backtest can check nothing else. Don't add a
 suppression rule for `environment = branch` instead: those rules match only
 exception type and message, so they can't select an environment. Noise that
 is accepted anyway is recorded in
@@ -100,11 +109,12 @@ is accepted anyway is recorded in
 
 The map sends "Could not reach the F3 Nation API" at most once a minute per
 cause from each open page, and not while the page is hidden or offline
-(`apps/map/src/lib/api-unavailable-reports.ts`). Before that, one phone losing
-its connection could post a spike on its own. The cost: an outage only
-browsers see (requests never reach the API) now trips the spiking alert only
-when about four or more people have the map open. Failures the API itself
-sees are still caught by Cloud Monitoring.
+(`apps/map/src/lib/api-unavailable-reports.ts`), so one page with a failing
+connection can't make a spike on its own. The cost: an outage only browsers
+see (requests never reach the API) needs at least four visible, online pages
+reporting for the whole 5-minute window to reach the spike threshold of 20.
+That counts pages, not people: each tab and each reload gets its own
+allowance. Failures the API itself sees are still caught by Cloud Monitoring.
 
 ### Why not every new issue
 

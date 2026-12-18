@@ -1,10 +1,7 @@
 /**
- * One phone that loses its connection can send hundreds of "Could not reach
- * the F3 Nation API" exceptions in a minute (one per failed request), and each
- * burst posted a PostHog "Issue spiking" alert to #prod-alerts. The filter
- * keeps one report per cause per minute from each browser, and none while the
- * page is hidden or the browser says it is offline. Every other event passes
- * through untouched.
+ * The filter keeps one "Could not reach the F3 Nation API" report per cause
+ * per minute from each page, and none while the page is hidden or the browser
+ * says it is offline. Every other event passes through untouched.
  */
 
 import type { CaptureResult } from "posthog-js";
@@ -19,7 +16,7 @@ import { API_UNAVAILABLE_MESSAGE } from "~/orpc/api-unavailable";
  * The `$exception_list` posthog-js builds for an error with a `cause`: the
  * thrown error first, then its cause as a chained entry
  * (@posthog/core error-properties-builder, convertToExceptionList). The
- * "real SDK" test below pins this shape against posthog-js itself.
+ * "with the real posthog-js SDK" test checks this shape against posthog-js.
  */
 function exceptionEvent(
   value: string,

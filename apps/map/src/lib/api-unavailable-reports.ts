@@ -11,15 +11,15 @@ interface ExceptionEntry {
 }
 
 /**
- * A PostHog `before_send` hook that thins out "Could not reach the F3 Nation
- * API" exceptions. Every failed request throws one, so a single phone losing
- * its connection sent hundreds in a minute, and each burst posted an "Issue
- * spiking" alert to #prod-alerts although the API was up.
+ * A PostHog `before_send` hook that limits repeated "Could not reach the F3
+ * Nation API" exceptions from one page, so one visitor's failing connection
+ * doesn't look like an API outage in error tracking. Every failed request
+ * throws one of these.
  *
- * It drops these reports while the page is hidden (iOS cancels requests from
- * a backgrounded tab, issue #1480) or the browser reports being offline, and
- * otherwise sends at most one per cause (`TypeError: Load failed`,
- * `TimeoutError`, ...) per minute. A real outage still reaches PostHog from
+ * It drops them while the page is hidden (browsers cancel requests from a
+ * backgrounded tab) or the browser reports being offline, since those
+ * failures say nothing about the API, and otherwise sends at most one per
+ * cause (`TypeError: Load failed`, `TimeoutError`, ...) per minute. A real outage still reaches PostHog from
  * every affected visitor. Other events pass through unchanged, and nothing
  * here changes what the user sees or how queries retry.
  */
