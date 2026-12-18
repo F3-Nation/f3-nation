@@ -251,11 +251,32 @@ checkGrep(
 
 // ── App and package source ──────────────────────────────────────────────────
 
+// True when the file's first statement is the "use client" directive. Skips
+// leading whitespace and comments with a loop: a single regex for this can
+// backtrack exponentially on a long run of comment markers.
+function isClientModule(text) {
+  let i = 0;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text.startsWith("//", i)) {
+      const end = text.indexOf("\n", i);
+      if (end === -1) return false;
+      i = end + 1;
+    } else if (text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) return false;
+      i = end + 2;
+    } else {
+      return /^["']use client["']/.test(text.slice(i, i + 12));
+    }
+  }
+}
+
 for (const f of files.filter((f) => isSource(f) && !isTest(f))) {
   const text = read(f);
   if (text === null) continue;
   if (
-    /^(\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*["']use client["']/.test(text) &&
+    isClientModule(text) &&
     /from\s+["'](@acme\/logger|[^"']*\/lib\/logging)["']/.test(text)
   ) {
     fail(
