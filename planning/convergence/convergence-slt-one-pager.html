@@ -1,0 +1,1351 @@
+<!doctype html>
+<html lang="en" data-f3-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Convergence — F3 Nation SLT One-Pager</title>
+    <style>
+      [data-f3-theme="dark"] {
+        --bg: #09090b;
+        --bg-elevated: rgba(17, 17, 20, 0.92);
+        --card: #111114;
+        --card-muted: #18181b;
+        --fg: #fafafa;
+        --muted-fg: #a1a1aa;
+        --border: #27272a;
+        --border-strong: #3f3f46;
+        --primary: #ef4444;
+        --primary-soft: rgba(239, 68, 68, 0.14);
+        --primary-border: rgba(239, 68, 68, 0.42);
+        --amber: #fb923c;
+        --amber-soft: rgba(251, 146, 60, 0.14);
+        --amber-border: rgba(251, 146, 60, 0.4);
+        --emerald: #22c55e;
+        --emerald-soft: rgba(34, 197, 94, 0.13);
+        --emerald-border: rgba(34, 197, 94, 0.38);
+        --violet: #a855f7;
+        --violet-soft: rgba(168, 85, 247, 0.14);
+        --violet-border: rgba(168, 85, 247, 0.4);
+        --grid-stroke: rgba(250, 250, 250, 0.04);
+        --road-stroke: rgba(250, 250, 250, 0.07);
+        --shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+        --logo-fill: #fafafa;
+        --logo-bg: #18181b;
+      }
+
+      [data-f3-theme="light"] {
+        --bg: #f8fafc;
+        --bg-elevated: rgba(255, 255, 255, 0.94);
+        --card: #ffffff;
+        --card-muted: #f4f4f5;
+        --fg: #09090b;
+        --muted-fg: #52525b;
+        --border: #e4e4e7;
+        --border-strong: #d4d4d8;
+        --primary: #ef4444;
+        --primary-soft: rgba(239, 68, 68, 0.1);
+        --primary-border: rgba(239, 68, 68, 0.35);
+        --amber: #ea580c;
+        --amber-soft: rgba(234, 88, 12, 0.1);
+        --amber-border: rgba(234, 88, 12, 0.35);
+        --emerald: #16a34a;
+        --emerald-soft: rgba(22, 163, 74, 0.1);
+        --emerald-border: rgba(22, 163, 74, 0.35);
+        --violet: #9333ea;
+        --violet-soft: rgba(147, 51, 234, 0.1);
+        --violet-border: rgba(147, 51, 234, 0.35);
+        --grid-stroke: rgba(9, 9, 11, 0.045);
+        --road-stroke: rgba(9, 9, 11, 0.075);
+        --shadow: 0 8px 20px rgba(9, 9, 11, 0.07);
+        --logo-fill: #18181b;
+        --logo-bg: #ffffff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font-family:
+          ui-sans-serif,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Inter,
+          Roboto,
+          sans-serif;
+        font-size: 13px;
+        line-height: 1.4;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Map-Inspired Vector Backdrop */
+      .map-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+
+      .map-backdrop svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      /* Floating Screen-Only Controls */
+      .float-controls {
+        position: fixed;
+        top: 14px;
+        right: 18px;
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .ctrl-btn {
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
+        color: var(--fg);
+        border-radius: 6px;
+        padding: 6px 11px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        backdrop-filter: blur(8px);
+        transition:
+          border-color 0.15s ease,
+          background 0.15s ease;
+      }
+
+      .ctrl-btn:hover {
+        border-color: var(--border-strong);
+        background: var(--card-muted);
+      }
+
+      .ctrl-btn.primary {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #ffffff;
+      }
+
+      /* One-Pager Canvas */
+      .page {
+        position: relative;
+        z-index: 1;
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 20px 24px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      /* Header Banner */
+      .hero {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-top: 3px solid var(--primary);
+        border-radius: 12px;
+        padding: 14px 18px;
+        box-shadow: var(--shadow);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        padding-right: 190px;
+      }
+
+      .hero-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-width: 260px;
+        flex: 1;
+      }
+
+      .hero-text {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .hero-kicker {
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--primary);
+      }
+
+      .hero-text h1 {
+        margin: 0;
+        font-size: clamp(22px, 2.4vw, 28px);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+      }
+
+      .hero-text p {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--muted-fg);
+      }
+
+      .hero-pills {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        border: 1px solid var(--border);
+        background: var(--card-muted);
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .pill.red {
+        background: var(--primary-soft);
+        border-color: var(--primary-border);
+        color: var(--primary);
+      }
+
+      .pill.amber {
+        background: var(--amber-soft);
+        border-color: var(--amber-border);
+        color: var(--amber);
+      }
+
+      .pill.emerald {
+        background: var(--emerald-soft);
+        border-color: var(--emerald-border);
+        color: var(--emerald);
+      }
+
+      .pill.violet {
+        background: var(--violet-soft);
+        border-color: var(--violet-border);
+        color: var(--violet);
+      }
+
+      /* Section Labels */
+      .section-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: -6px;
+      }
+
+      .section-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted-fg);
+      }
+
+      .section-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--primary);
+      }
+
+      /* 4-Tab Row */
+      .tabs-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .tab-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 11px 13px;
+        box-shadow: var(--shadow);
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+      }
+
+      .icon-box {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        border: 1px solid var(--border);
+        background: var(--card-muted);
+      }
+
+      .icon-box.red {
+        background: var(--primary-soft);
+        border-color: var(--primary-border);
+        color: var(--primary);
+      }
+
+      .icon-box.amber {
+        background: var(--amber-soft);
+        border-color: var(--amber-border);
+        color: var(--amber);
+      }
+
+      .icon-box.emerald {
+        background: var(--emerald-soft);
+        border-color: var(--emerald-border);
+        color: var(--emerald);
+      }
+
+      .icon-box.violet {
+        background: var(--violet-soft);
+        border-color: var(--violet-border);
+        color: var(--violet);
+      }
+
+      .tab-card h3 {
+        margin: 0 0 2px;
+        font-size: 14px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+
+      .tab-card p {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted-fg);
+        line-height: 1.35;
+      }
+
+      /* Horizontal Journey Arrow Bar */
+      .journey-bar {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: -4px;
+      }
+
+      .journey-step {
+        position: relative;
+        padding: 7px 12px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.03em;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border: 1px solid var(--border);
+        background: var(--card-muted);
+      }
+
+      .journey-step.s1 {
+        background: var(--amber-soft);
+        border-color: var(--amber-border);
+        color: var(--amber);
+      }
+
+      .journey-step.s2 {
+        background: var(--primary-soft);
+        border-color: var(--primary-border);
+        color: var(--primary);
+      }
+
+      .journey-step.s3 {
+        background: var(--emerald-soft);
+        border-color: var(--emerald-border);
+        color: var(--emerald);
+      }
+
+      .journey-step.s4 {
+        background: var(--violet-soft);
+        border-color: var(--violet-border);
+        color: var(--violet);
+      }
+
+      /* 4-Stage Roadmap Columns */
+      .stages-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        align-items: stretch;
+      }
+
+      .stage-col {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 13px 14px;
+        box-shadow: var(--shadow);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        break-inside: avoid;
+      }
+
+      .stage-col.s1 {
+        border-top: 4px solid var(--amber);
+      }
+
+      .stage-col.s2 {
+        border-top: 4px solid var(--primary);
+      }
+
+      .stage-col.s3 {
+        border-top: 4px solid var(--emerald);
+      }
+
+      .stage-col.s4 {
+        border-top: 4px solid var(--violet);
+      }
+
+      .stage-head {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .stage-head-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .stage-head h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+
+      .who-box {
+        font-size: 12px;
+        color: var(--muted-fg);
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .who-box strong {
+        color: var(--fg);
+      }
+
+      .scope-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        flex: 1;
+      }
+
+      .scope-list li {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        font-size: 12.5px;
+        line-height: 1.35;
+      }
+
+      .check {
+        width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        margin-top: 1px;
+        font-size: 12px;
+        font-weight: 900;
+      }
+
+      .s1 .check {
+        background: var(--amber-soft);
+        color: var(--amber);
+      }
+
+      .s2 .check {
+        background: var(--primary-soft);
+        color: var(--primary);
+      }
+
+      .s3 .check {
+        background: var(--emerald-soft);
+        color: var(--emerald);
+      }
+
+      .s4 .check {
+        background: var(--violet-soft);
+        color: var(--violet);
+      }
+
+      .gate-box {
+        margin-top: auto;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--card-muted);
+        border: 1px solid var(--border);
+        font-size: 12px;
+        line-height: 1.32;
+      }
+
+      .gate-box strong {
+        display: block;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-bottom: 2px;
+      }
+
+      .s1 .gate-box strong {
+        color: var(--amber);
+      }
+
+      .s2 .gate-box strong {
+        color: var(--primary);
+      }
+
+      .s3 .gate-box strong {
+        color: var(--emerald);
+      }
+
+      .s4 .gate-box strong {
+        color: var(--violet);
+      }
+
+      /* Guardrails Row */
+      .guardrails-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .guard-card {
+        background: var(--card-muted);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px 12px;
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+      }
+
+      .guard-card h3 {
+        margin: 0 0 2px;
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+
+      .guard-card p {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted-fg);
+        line-height: 1.32;
+      }
+
+      /* Footer Note */
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        font-size: 12px;
+        color: var(--muted-fg);
+        flex-wrap: wrap;
+      }
+
+      .footer strong {
+        color: var(--fg);
+      }
+
+      /* Responsive */
+      @media (max-width: 1024px) {
+        .hero {
+          padding-right: 18px;
+          padding-top: 50px;
+        }
+        .tabs-grid,
+        .stages-grid,
+        .guardrails-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .journey-bar {
+          display: none;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .page {
+          padding: 12px;
+        }
+        .tabs-grid,
+        .stages-grid,
+        .guardrails-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* Guaranteed 1-Page Landscape Print / PDF Layout */
+      @media print {
+        @page {
+          size: landscape;
+          margin: 0.24in;
+        }
+        html,
+        body {
+          background: #ffffff !important;
+          color: #09090b !important;
+          font-size: 10px;
+        }
+        .map-backdrop,
+        .float-controls {
+          display: none !important;
+        }
+        .page {
+          max-width: 100%;
+          padding: 0;
+          gap: 8px;
+          --bg: #ffffff;
+          --card: #ffffff;
+          --card-muted: #f4f4f5;
+          --fg: #09090b;
+          --muted-fg: #52525b;
+          --border: #d4d4d8;
+          --shadow: none;
+          --logo-fill: #18181b;
+          --logo-bg: #ffffff;
+        }
+        .hero {
+          padding: 9px 14px;
+          box-shadow: none;
+        }
+        .hero-text h1 {
+          font-size: 19px;
+        }
+        .hero-text p {
+          font-size: 10.5px;
+        }
+        .pill {
+          font-size: 9px;
+          padding: 2px 7px;
+        }
+        .section-title {
+          font-size: 9px;
+        }
+        .section-header {
+          margin-bottom: -4px;
+        }
+        .tabs-grid,
+        .stages-grid,
+        .guardrails-grid,
+        .journey-bar {
+          gap: 7px;
+        }
+        .journey-bar {
+          display: grid !important;
+          margin-bottom: -3px;
+        }
+        .journey-step {
+          font-size: 9px;
+          padding: 4px 8px;
+        }
+        .tab-card,
+        .stage-col,
+        .guard-card {
+          padding: 7px 9px;
+          box-shadow: none;
+          gap: 5px;
+        }
+        .icon-box {
+          width: 26px;
+          height: 26px;
+        }
+        .tab-card h3,
+        .guard-card h3 {
+          font-size: 10px;
+        }
+        .tab-card p,
+        .guard-card p,
+        .who-box,
+        .gate-box {
+          font-size: 8.8px;
+          line-height: 1.25;
+        }
+        .stage-head {
+          padding-bottom: 5px;
+          gap: 3px;
+        }
+        .stage-head h2 {
+          font-size: 12px;
+        }
+        .scope-list {
+          gap: 4px;
+        }
+        .scope-list li {
+          font-size: 9.2px;
+          line-height: 1.25;
+          gap: 5px;
+        }
+        .check {
+          width: 12px;
+          height: 12px;
+          font-size: 8px;
+        }
+        .gate-box {
+          padding: 5px 7px;
+        }
+        .gate-box strong {
+          font-size: 8.5px;
+        }
+        .footer {
+          padding: 5px 10px;
+          font-size: 8.8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Subtle map.f3nation.com Vector Backdrop -->
+    <div class="map-backdrop" aria-hidden="true">
+      <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+        <g stroke="var(--grid-stroke)" stroke-width="1" fill="none">
+          <path d="M0 180 H1600 M0 360 H1600 M0 540 H1600 M0 720 H1600" />
+          <path
+            d="M220 0 V900 M480 0 V900 M740 0 V900 M1000 0 V900 M1260 0 V900 M1500 0 V900"
+          />
+        </g>
+        <g stroke="var(--road-stroke)" stroke-width="1.5" fill="none">
+          <path d="M-40 640 Q 360 520 760 590 T 1640 440" />
+          <path d="M210 -20 Q 430 280 560 560 T 980 920" />
+        </g>
+        <g transform="translate(1410 175)">
+          <circle r="86" fill="var(--primary)" fill-opacity="0.06" />
+          <circle r="58" fill="var(--primary)" fill-opacity="0.09" />
+          <circle r="32" fill="var(--primary)" fill-opacity="0.14" />
+        </g>
+        <g transform="translate(140 780)">
+          <circle r="72" fill="var(--emerald)" fill-opacity="0.05" />
+          <circle r="46" fill="var(--emerald)" fill-opacity="0.08" />
+          <circle r="24" fill="var(--emerald)" fill-opacity="0.12" />
+        </g>
+      </svg>
+    </div>
+
+    <!-- Screen-Only Controls -->
+    <div class="float-controls">
+      <button class="ctrl-btn" id="themeBtn" title="Switch Theme (T)">
+        Light Mode
+      </button>
+      <button
+        class="ctrl-btn primary"
+        id="printBtn"
+        title="Save 1-Page PDF (P)"
+      >
+        Print / PDF
+      </button>
+    </div>
+
+    <main class="page">
+      <!-- HEADER BANNER -->
+      <header class="hero">
+        <div class="hero-left">
+          <svg
+            width="46"
+            height="46"
+            viewBox="0 0 100 100"
+            aria-label="F3 Logo"
+            style="flex-shrink: 0"
+          >
+            <circle
+              cx="50"
+              cy="50"
+              r="45"
+              fill="var(--logo-bg)"
+              stroke="var(--logo-fill)"
+              stroke-width="6.5"
+            />
+            <text
+              x="25"
+              y="69"
+              fill="var(--logo-fill)"
+              font-family="Georgia, 'Times New Roman', serif"
+              font-weight="900"
+              font-size="48"
+            >
+              F
+            </text>
+            <text
+              x="56"
+              y="52"
+              fill="var(--primary)"
+              font-family="Georgia, 'Times New Roman', serif"
+              font-weight="900"
+              font-size="28"
+            >
+              3
+            </text>
+          </svg>
+          <div class="hero-text">
+            <div class="hero-kicker">
+              F3 Nation · Senior Leadership Overview
+            </div>
+            <h1>Project Convergence — 4-Stage Rollout</h1>
+            <p>
+              One unified <strong>iOS, Android &amp; Web</strong> app for F3’s
+              daily workout loop, region communications, and member profile.
+            </p>
+          </div>
+        </div>
+        <div class="hero-pills">
+          <span class="pill red">iOS · Android · Web</span>
+          <span class="pill">4 Focused Tabs in V1</span>
+          <span class="pill emerald">Slack &amp; Band Regions</span>
+        </div>
+      </header>
+
+      <!-- SECTION 1: 4 CORE TABS -->
+      <div class="section-header">
+        <div class="section-title">
+          <span class="section-dot"></span>
+          Day-One Member Experience — 4 Core Tabs in Version 1
+        </div>
+        <span class="pill" style="font-weight: 600; color: var(--muted-fg)"
+          >5:30 AM Gloom Mode + Daylight Mode</span
+        >
+      </div>
+
+      <section class="tabs-grid" aria-label="Four Core App Tabs">
+        <article class="tab-card">
+          <div class="icon-box red" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M3 10.5 12 3l9 7.5" />
+              <path d="M5 10v10h14V10" />
+            </svg>
+          </div>
+          <div>
+            <h3>1. Home</h3>
+            <p>
+              Official SLT announcements (never buried in chat), Special Events
+              &amp; leadership roster.
+            </p>
+          </div>
+        </article>
+
+        <article class="tab-card">
+          <div class="icon-box amber" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" />
+              <circle cx="12" cy="11" r="2.2" />
+            </svg>
+          </div>
+          <div>
+            <h3>2. Map &amp; Calendar</h3>
+            <p>
+              Open workout map, weekly schedule, 1-tap HC &amp; Open Q, public
+              Preblasts &amp; &lt;30s Backblasts.
+            </p>
+          </div>
+        </article>
+
+        <article class="tab-card">
+          <div class="icon-box violet" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
+              />
+            </svg>
+          </div>
+          <div>
+            <h3>3. Commz</h3>
+            <p>
+              AO &amp; Region rooms, workout threads, global Direct Messages
+              &amp; smart push alerts.
+            </p>
+          </div>
+        </article>
+
+        <article class="tab-card">
+          <div class="icon-box emerald" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c1.8-4 14.2-4 16 0" />
+            </svg>
+          </div>
+          <div>
+            <h3>4. Profile</h3>
+            <p>
+              F3 Me, emergency safety lookup, personal stats &amp; workout log,
+              plus links to Codex &amp; PAX Vault.
+            </p>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 2: 4-STAGE ROLLOUT -->
+      <div class="section-header">
+        <div class="section-title">
+          <span class="section-dot"></span>
+          4-Stage Rollout &amp; What Is In Scope at Each Phase
+        </div>
+        <span class="pill red" style="font-weight: 700"
+          >Stages 1–3 = Version 1 Launch · Stage 4 = Post-V1 Backlog</span
+        >
+      </div>
+
+      <!-- Visual Progression Bar -->
+      <div class="journey-bar" aria-hidden="true">
+        <div class="journey-step s1">
+          <span>STAGE 1 · INTERNAL TEST</span><span>&rarr;</span>
+        </div>
+        <div class="journey-step s2">
+          <span>STAGE 2 · 1–3 PILOT REGIONS</span><span>&rarr;</span>
+        </div>
+        <div class="journey-step s3">
+          <span>STAGE 3 · NATIONWIDE V1</span><span>&rarr;</span>
+        </div>
+        <div class="journey-step s4">
+          <span>STAGE 4 · FUTURE EXPANSION</span><span>&#10022;</span>
+        </div>
+      </div>
+
+      <section class="stages-grid" aria-label="Four Rollout Stages">
+        <!-- STAGE 1 -->
+        <article class="stage-col s1">
+          <div class="stage-head">
+            <div class="stage-head-top">
+              <span class="pill amber">Stage 1</span>
+              <span class="pill">Alpha</span>
+            </div>
+            <h2>Build &amp; Sandbox Alpha</h2>
+            <div class="who-box">
+              <strong>Who:</strong> Tech team, Advisory leaders &amp; 5:30 AM
+              testers (Sandbox only)
+            </div>
+          </div>
+
+          <ul class="scope-list">
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Safe Test Setup:</strong> Separate practice space so
+                tests never ping real PAX.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Full Daily Loop:</strong> Sign-in, FNG welcome, Home
+                hub, Map/Cal HC &amp; Q claim, public Preblasts &amp;
+                <strong>&lt;30s Backblasts</strong>.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Sandbox Commz &amp; Push:</strong> AO/Region rooms,
+                workout threads, DMs &amp; App Store safety tools
+                (report/block).
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Profile &amp; Safety:</strong> F3 Me edit &amp; audited
+                Emergency Contact lookup.
+              </span>
+            </li>
+          </ul>
+
+          <div class="gate-box">
+            <strong>Green-Light Gate</strong>
+            2-week sandbox dogfood soak + Apple &amp; Google closed-testing
+            approval with zero major blockers.
+          </div>
+        </article>
+
+        <!-- STAGE 2 -->
+        <article class="stage-col s2">
+          <div class="stage-head">
+            <div class="stage-head-top">
+              <span class="pill red">Stage 2</span>
+              <span class="pill">Pilot Beta</span>
+            </div>
+            <h2>Regional Beta</h2>
+            <div class="who-box">
+              <strong>Who:</strong> Full PAX in 1–3 pilot regions (mix of Slack
+              &amp; Band)
+            </div>
+          </div>
+
+          <ul class="scope-list">
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Slackbot Replacement:</strong> 48h Q reminders,
+                Preblast/Backblast nudges, Q lineups &amp; badge awards run
+                natively.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>One-Way Slack Move:</strong> Guided cutover keeping all
+                past workouts/badges + help claiming old emails.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Band / Non-Slack Setup:</strong> Clean region, AO &amp;
+                roster onboarding with zero Slack requirement.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>New PAX &amp; Stats:</strong> 90s intro video, starter
+                lingo, App Help, bug reporter &amp; personal stats/workout log.
+              </span>
+            </li>
+          </ul>
+
+          <div class="gate-box">
+            <strong>Green-Light Gate</strong>
+            2–4 weeks of smooth daily 5:30 AM operations across both Slack &amp;
+            Band pilots with zero critical issues.
+          </div>
+        </article>
+
+        <!-- STAGE 3 -->
+        <article class="stage-col s3">
+          <div class="stage-head">
+            <div class="stage-head-top">
+              <span class="pill emerald">Stage 3</span>
+              <span class="pill emerald">V1 Launch</span>
+            </div>
+            <h2>Countrywide Launch</h2>
+            <div class="who-box">
+              <strong>Who:</strong> All F3 regions nationwide (opt-in on App
+              Store, Play &amp; Web)
+            </div>
+          </div>
+
+          <ul class="scope-list">
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Self-Service Wizard:</strong> Region Admins run a Slack
+                dry-run/cutover or Band/AO setup without waiting on tech
+                support.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Downrange Browsing:</strong> Traveling PAX easily follow
+                and chat in other regions’ workouts.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Area to Nation Rooms:</strong> Connected Area,
+                Territory, Sector &amp; Nation channels (replacing SyncBot).
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Nationwide Readiness:</strong> Stress-tested for peak
+                5:30 AM nationwide traffic; non-migrated regions stay put until
+                ready.
+              </span>
+            </li>
+          </ul>
+
+          <div class="gate-box">
+            <strong>Green-Light Gate</strong>
+            Self-service onboarding proven + peak 5:30 AM load tests green →
+            public nationwide release.
+          </div>
+        </article>
+
+        <!-- STAGE 4 -->
+        <article class="stage-col s4">
+          <div class="stage-head">
+            <div class="stage-head-top">
+              <span class="pill violet">Stage 4</span>
+              <span class="pill">Post-V1</span>
+            </div>
+            <h2>Ideal Future State</h2>
+            <div class="who-box">
+              <strong>Who:</strong> Prioritized with SLT closer to launch (not
+              promised for V1)
+            </div>
+          </div>
+
+          <ul class="scope-list">
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>5th “Resources” Tab:</strong> Searchable Exicon/Lexicon,
+                QSource &amp; LDP readers, <em>Freed to Lead</em> &amp;
+                <em>43Feet</em> audio.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Q Planner Suite:</strong> Private Q workout builder,
+                5:30 AM live timer &amp; printable 3&times;5 Weinke card.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Full PAX Vault &amp; Admin:</strong> Trend charts, badge
+                progress, leaderboards, full F3 Admin portal &amp; retiring old
+                apps.
+              </span>
+            </li>
+            <li>
+              <span class="check">&#10003;</span>
+              <span>
+                <strong>Optional Expansions:</strong> Offline field mode, Slack
+                chat archive import, F3versary/Kotter/Strava, CSAUP hubs,
+                Desktop &amp; Watch apps.
+              </span>
+            </li>
+          </ul>
+
+          <div class="gate-box">
+            <strong>SLT Cadence</strong>
+            Ranked together closer to Stage 3 launch based on volunteer capacity
+            and regional feedback.
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 3: SLT GUARDRAILS -->
+      <div class="section-header">
+        <div class="section-title">
+          <span class="section-dot"></span>
+          4 Key Decisions &amp; Guardrails
+        </div>
+      </div>
+
+      <section class="guardrails-grid" aria-label="Key SLT Guardrails">
+        <article class="guard-card">
+          <div class="icon-box red" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+          </div>
+          <div>
+            <h3>Zero Lost History</h3>
+            <p>
+              One-way move off Slack keeps past workouts, Qs, roles &amp; badges
+              intact—no fragile two-way sync.
+            </p>
+          </div>
+        </article>
+
+        <article class="guard-card">
+          <div class="icon-box amber" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="9" cy="8" r="3.5" />
+              <path d="M2.5 19c1.4-3.2 11.6-3.2 13 0" />
+              <path d="M17 11h5M19.5 8.5v5" />
+            </svg>
+          </div>
+          <div>
+            <h3>Safe FNG Welcome</h3>
+            <p>
+              No login wall to view the map; new FNGs chat <em>only</em> on the
+              workout they HC’d to until named in a Backblast or approved.
+            </p>
+          </div>
+        </article>
+
+        <article class="guard-card">
+          <div class="icon-box emerald" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 17 12 22 22 17" />
+              <polyline points="2 12 12 17 22 12" />
+            </svg>
+          </div>
+          <div>
+            <h3>Existing Tools Stay Live</h3>
+            <p>
+              <em>The Codex</em>, <em>PAX Vault</em> &amp; <em>F3 Admin</em>
+              remain online (linked in-app) while overlapping apps shift to
+              bug-fix maintenance.
+            </p>
+          </div>
+        </article>
+
+        <article class="guard-card">
+          <div class="icon-box violet" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8" />
+            </svg>
+          </div>
+          <div>
+            <h3>Leaders Co-Pilot Early</h3>
+            <p>
+              A mixed <strong>Slack + Band Regional Advisory Group</strong>
+              (tech &amp; non-tech) helps shape Commz scope and pilots Stage 2.
+            </p>
+          </div>
+        </article>
+      </section>
+
+      <!-- FOOTER -->
+      <footer class="footer">
+        <span>
+          <strong>Culture Guardrail:</strong> No AI-written beatdowns or
+          backblasts—F3 leadership stays authentically peer-led.
+        </span>
+        <span>
+          <strong>Current Focus:</strong> Recruiting volunteer leads for app
+          setup &amp; messaging, kicking off Stage 1, and selecting Stage 2
+          pilot regions.
+        </span>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        var html = document.documentElement;
+        var themeBtn = document.getElementById("themeBtn");
+        var printBtn = document.getElementById("printBtn");
+
+        function toggleTheme() {
+          var isDark = html.getAttribute("data-f3-theme") !== "light";
+          html.setAttribute("data-f3-theme", isDark ? "light" : "dark");
+          themeBtn.textContent = isDark ? "Dark Mode" : "Light Mode";
+        }
+
+        themeBtn.addEventListener("click", toggleTheme);
+        printBtn.addEventListener("click", function () {
+          window.print();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          if (e.key === "t" || e.key === "T") toggleTheme();
+          if (e.key === "p" || e.key === "P") window.print();
+        });
+      })();
+    </script>
+  </body>
+</html>
