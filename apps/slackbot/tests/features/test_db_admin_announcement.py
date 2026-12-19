@@ -3,6 +3,8 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from features import db_admin
@@ -59,3 +61,35 @@ def test_admin_announcement_continues_after_a_client_lookup_error(monkeypatch):
     second_client.chat_postMessage.assert_called_once()
     assert second_client.chat_postMessage.call_args.kwargs["channel"] == "U_B"
     logger.error.assert_called_once_with("Slack client lookup failed for Workspace T1: RuntimeError")
+
+
+def test_slack_user_refresh_reloads_the_local_cache(monkeypatch):
+    calls = []
+    monkeypatch.setattr(db_admin, "update_slack_users", lambda force=False: calls.append(("sync", force)))
+    monkeypatch.setattr(
+        "utilities.helper_functions.update_local_slack_users",
+        lambda: calls.append(("reload", None)),
+    )
+
+    db_admin.handle_slack_user_refresh({}, MagicMock(), MagicMock(), {}, MagicMock())
+
+    assert calls == [("sync", True), ("reload", None)]
+
+
+def test_slack_user_refresh_reloads_the_local_cache_after_sync_failure(monkeypatch):
+    calls = []
+
+    def fail_sync(force=False):
+        calls.append(("sync", force))
+        raise RuntimeError("Slack user sync failed for 1 workspace(s)")
+
+    monkeypatch.setattr(db_admin, "update_slack_users", fail_sync)
+    monkeypatch.setattr(
+        "utilities.helper_functions.update_local_slack_users",
+        lambda: calls.append(("reload", None)),
+    )
+
+    with pytest.raises(RuntimeError, match=r"^Slack user sync failed for 1 workspace\(s\)$"):
+        db_admin.handle_slack_user_refresh({}, MagicMock(), MagicMock(), {}, MagicMock())
+
+    assert calls == [("sync", True), ("reload", None)]

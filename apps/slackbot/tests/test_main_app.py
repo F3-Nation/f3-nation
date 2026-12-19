@@ -83,3 +83,18 @@ def test_health_route_is_still_served():
 
     assert response.status_code == 200
     importlib.reload(main)
+
+
+def test_hourly_complete_reloads_region_and_slack_user_caches():
+    handler = _deployed_handler()
+
+    with (
+        patch.object(main, "update_local_region_records") as regions,
+        patch.object(main, "update_local_slack_users") as slack_users,
+    ):
+        response = handler(_request("/hourly-runner-complete"))
+        assert response.status_code == 200
+        regions.assert_called_once_with()
+        slack_users.assert_called_once_with()
+
+    importlib.reload(main)
