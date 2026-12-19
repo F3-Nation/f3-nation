@@ -68,7 +68,13 @@ def handle_slack_user_refresh(
     context: dict,
     region_record: SlackSettings,
 ):
-    update_slack_users(force=True)
+    from utilities.helper_functions import update_local_slack_users
+
+    try:
+        update_slack_users(force=True)
+    finally:
+        # This handler runs in the live bot, so this instance reloads its own cache.
+        update_local_slack_users()
 
 
 def handle_make_admin(

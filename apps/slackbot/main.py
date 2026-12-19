@@ -37,6 +37,7 @@ from utilities.helper_functions import (
     get_request_type,
     safe_get,
     update_local_region_records,
+    update_local_slack_users,
 )
 from utilities.routing import MAIN_MAPPER
 from utilities.slack.actions import LOADING_ID
@@ -156,6 +157,7 @@ if not LOCAL_DEVELOPMENT:
             return slack_handler.handle(request)
         elif request.path == "/hourly-runner-complete":
             update_local_region_records()
+            update_local_slack_users()
             return Response("Hourly runner completion endpoint", status=200)
         else:
             return Response(f"Invalid path: {request.path}", status=404)
