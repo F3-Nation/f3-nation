@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.14.2](https://github.com/F3-Nation/f3-nation/compare/admin@2.14.1...admin@2.14.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **admin:** keep unsaved edits in location and event modals on refetch ([#2046](https://github.com/F3-Nation/f3-nation/issues/2046)) ([664463c](https://github.com/F3-Nation/f3-nation/commit/664463cec6e200283b5d624fc4b9a96a44eac306))
+
 ## [2.14.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.14.0...admin@2.14.1) (2026-12-17)
 
 
