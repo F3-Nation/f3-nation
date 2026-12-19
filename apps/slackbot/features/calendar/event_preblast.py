@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 from dataclasses import dataclass
 from logging import Logger
 from typing import Any
@@ -996,6 +997,43 @@ def _format_attendance_user(attendance: AttendanceData, attendance_slack_dict: d
 # ---------------------------------------------------------------------------
 
 
+def _valid_channel(channel: object) -> bool:
+    return isinstance(channel, str) and re.fullmatch(r"[CGD][A-Z0-9_]+", channel) is not None
+
+
+def retire_preblast(
+    client: WebClient, logger: Logger, event_id: int, channel: str, ts: str, team: str, new_channel: str, new_ts: str
+) -> bool:
+    """Event editors can change the stored destination. Verify it against Slack before clearing controls."""
+    if not _valid_channel(channel) or not _valid_channel(new_channel):
+        return False
+    try:
+        history = client.conversations_history(
+            channel=channel, latest=ts, inclusive=True, limit=1, include_all_metadata=True
+        )
+        messages = history.get("messages") or []
+        if not messages:
+            return True
+        message = messages[0]
+        if (
+            message.get("ts") != ts
+            or safe_get(message, "metadata", "event_type") != "preblast"
+            or safe_get(message, "metadata", "event_payload", "event_instance_id") != event_id
+        ):
+            return False
+        link = f"slack://channel?team={team}&id={new_channel}&ts={new_ts}"
+        client.chat_update(
+            channel=channel,
+            ts=ts,
+            blocks=[],
+            text=f"This preblast was reposted. Existing HCs carry over. <{link}|View the repost>",
+        )
+        return True
+    except Exception:
+        logger.warning("slack.preblast.retirement_failed")
+        return False
+
+
 def send_preblast(
     body: dict = None,
     client: WebClient = None,
@@ -1136,17 +1174,16 @@ def send_preblast(
                 outcome = "error"
             else:
                 if decision.existing_preblast_ts and decision.posted_channel_id:
-                    link = f"slack://channel?team={post_settings.team_id}&id={desired_channel}&ts={res['ts']}"
-                    try:
-                        post_client.chat_update(
-                            channel=decision.posted_channel_id,
-                            ts=f"{decision.existing_preblast_ts:.6f}",
-                            blocks=[],
-                            text=f"This preblast was reposted. Existing HCs carry over. <{link}|View the repost>",
-                        )
-                    except Exception:
-                        logger.warning("slack.preblast.retirement_failed")
-                        retirement_failed = True
+                    retirement_failed = not retire_preblast(
+                        post_client,
+                        logger,
+                        event_instance_id,
+                        decision.posted_channel_id,
+                        f"{decision.existing_preblast_ts:.6f}",
+                        post_settings.team_id,
+                        desired_channel,
+                        res["ts"],
+                    )
     elif mode == PostMode.UPDATE_EXISTING:
         posted_channel = decision.posted_channel_id or desired_channel
         try:
@@ -1183,7 +1220,7 @@ def send_preblast(
         user_msg += " in that region's Slack"
     if outcome == "success" and not notes:
         user_msg += " successfully!"
-    if desired_channel and event.preblast_ts and outcome == "success":
+    if _valid_channel(desired_channel) and event.preblast_ts and outcome == "success":
         link = f"slack://channel?team={post_settings.team_id}&id={desired_channel}&ts={event.preblast_ts:.6f}"
         log_msg += f" <{link}|Link>\n"
         # The submitter may not belong to the workspace the post is in.
@@ -1421,13 +1458,18 @@ def _current_preblast_message(
             if current_ts == message_ts and (not posted_channel or posted_channel == channel):
                 return True
             notice = "This preblast is out of date. Open the current preblast from the calendar."
-            if posted_channel:
+            if _valid_channel(posted_channel):
                 link = f"slack://channel?team={region_record.team_id}&id={posted_channel}&ts={current_ts}"
                 notice = f"This preblast is out of date. <{link}|View the current preblast>"
     except Exception:
         logger.warning("slack.preblast.lookup_failed")
     user = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    post_hc_ephemeral(body, client, logger, {}, user, notice)
+    if body.get(actions.LOADING_ID):
+        update_submission_wait_view(
+            client, logger, "Preblast unavailable", constants.AlertLevel.ERROR, notice, view_id=body[actions.LOADING_ID]
+        )
+    else:
+        post_hc_ephemeral(body, client, logger, {}, user, notice)
     return False
 
 
@@ -1438,6 +1480,7 @@ def route_preblast_overflow_action(
     metadata = safe_get(body, "message", "metadata", "event_payload")
 
     if action_value.startswith((actions.EVENT_PREBLAST_EDIT, actions.PREBLAST_FILL_BACKBLAST_BUTTON)):
+        body[actions.LOADING_ID] = add_loading_form(body, client)
         if not _current_preblast_message(body, client, logger, region_record, int(action_value.split("_")[-1])):
             return
     if action_value.startswith(actions.EVENT_PREBLAST_EDIT):
@@ -1454,7 +1497,22 @@ def route_preblast_overflow_action(
             body["actions"][0]["action_id"] = "Edit Preblast"
             body["actions"][0]["value"] = "Edit Preblast"
             build_event_preblast_form(
-                body, client, logger, context, region_record, event_instance_id=int(action_value.split("_")[-1])
+                body,
+                client,
+                logger,
+                context,
+                region_record,
+                event_instance_id=int(action_value.split("_")[-1]),
+                update_view_id=body[actions.LOADING_ID],
+            )
+        else:
+            update_submission_wait_view(
+                client,
+                logger,
+                "Cannot edit preblast",
+                constants.AlertLevel.ERROR,
+                "You do not have permission to edit this preblast.",
+                view_id=body[actions.LOADING_ID],
             )
     elif action_value.startswith(actions.PREBLAST_FILL_BACKBLAST_BUTTON):
         body["actions"][0]["action_id"] = action_value.split("_")[0]
@@ -1492,10 +1550,33 @@ def _refresh_posted_preblast(
     is_hc: bool | None,
 ) -> None:
     """Refresh the saved post, not the one that was current when the editor opened."""
-    preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
-    event = preblast_info.event_record
-    if not event.preblast_ts:
+    q_name, q_url = get_user_names([slack_user_id], logger, client, return_urls=True, team_id=region_record.team_id)
+    q_name = (q_name or [""])[0]
+    q_url = q_url[0] if q_url else None
+    try:
+        # Attendance and profile lookups can span a repost. Rebuild once rather than
+        # copying the previous post's text and photo onto its replacement.
+        for _ in range(2):
+            preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
+            event = preblast_info.event_record
+            latest = _build_event_instance_service().get_by_id(event_instance_id)
+            if not latest or not latest.preblast_ts:
+                return
+            if latest.preblast_ts == event.preblast_ts:
+                break
+        else:
+            raise RuntimeError("Preblast changed during refresh")
+        preblast_channel = (latest.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or get_preblast_channel(
+            region_record, preblast_info
+        )
+        current_ts = f"{latest.preblast_ts:.6f}"
+    except Exception:
+        logger.warning("slack.preblast.destination_failed")
+        post_hc_ephemeral(
+            body, client, logger, {}, slack_user_id, "Could not refresh the preblast. Check the calendar."
+        )
         return
+
     q_id_list = [
         r.get("user_id")
         for r in preblast_info.attendance_records
@@ -1510,13 +1591,6 @@ def _refresh_posted_preblast(
     blocks = list(preblast_info.preblast_blocks) + [b.as_form_field() for b in button_blocks]
     _insert_preblast_image(blocks, preblast_info.event_record.meta)
 
-    q_name, q_url = get_user_names([slack_user_id], logger, client, return_urls=True, team_id=region_record.team_id)
-    q_name = (q_name or [""])[0]
-    q_url = q_url[0] if q_url else None
-    preblast_channel = (event.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or get_preblast_channel(
-        region_record, preblast_info
-    )
-    current_ts = f"{event.preblast_ts:.6f}"
     metadata["preblast_channel_id"] = preblast_channel
 
     try:
@@ -1564,6 +1638,8 @@ def handle_event_preblast_action(
         actions.EVENT_PREBLAST_TAKE_Q,
         actions.EVENT_PREBLAST_EDIT,
     ):
+        if action_id != actions.EVENT_PREBLAST_HC_UN_HC:
+            body[actions.LOADING_ID] = add_loading_form(body, client)
         if action_id == actions.EVENT_PREBLAST_TAKE_Q:
             event_instance_id = int(body["actions"][0]["value"])
         if not _current_preblast_message(body, client, logger, region_record, event_instance_id):
@@ -1721,13 +1797,22 @@ def handle_event_preblast_action(
                 user_is_admin = any(u[0].id == user_id for u in admin_users)
             if (user_id in (safe_get(metadata, "qs") or [])) or user_is_admin:
                 build_event_preblast_form(
-                    body, client, logger, context, region_record, event_instance_id=event_instance_id
+                    body,
+                    client,
+                    logger,
+                    context,
+                    region_record,
+                    event_instance_id=event_instance_id,
+                    update_view_id=body[actions.LOADING_ID],
                 )
             else:
-                client.chat_postEphemeral(
-                    channel=body["channel"]["id"],
-                    user=slack_user_id,
-                    text=":warning: Only Qs can edit the preblast! :warning:",
+                update_submission_wait_view(
+                    client,
+                    logger,
+                    "Cannot edit preblast",
+                    constants.AlertLevel.ERROR,
+                    "Only Qs can edit the preblast!",
+                    view_id=body[actions.LOADING_ID],
                 )
 
         elif action_id == actions.MSG_EVENT_PREBLAST_BUTTON:
@@ -1739,4 +1824,12 @@ def handle_event_preblast_action(
                 svc.take_q(event_instance_id, user_id)
             except Exception as e:
                 logger.error(f"Error taking Q for event {event_instance_id}: {e}")
-            build_event_preblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
+            build_event_preblast_form(
+                body,
+                client,
+                logger,
+                context,
+                region_record,
+                event_instance_id=event_instance_id,
+                update_view_id=body[actions.LOADING_ID],
+            )

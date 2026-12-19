@@ -862,6 +862,14 @@ def test_editor_replaces_the_post_only_on_repost(mode, api_client, wired_service
         actions.EVENT_PREBLAST_UPDATE_MODE: {"type": "radio_buttons", "selected_option": {"value": mode}}
     }
     client = MagicMock()
+    client.conversations_history.side_effect = lambda **kwargs: {
+        "messages": [
+            {
+                "ts": kwargs["latest"],
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+            }
+        ]
+    }
     client.chat_postMessage.return_value = {"ts": "1761800001.000200"}
     with (
         patch.object(event_preblast, "_build_attendance_service") as attendance,

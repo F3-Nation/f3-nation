@@ -211,6 +211,14 @@ def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
     info = _info(WITH_LEADERS, 1761800000.0001)
     info.event_record.meta = {"preblast_post_channel_id": "C_FIRST"}
     client = MagicMock()
+    client.conversations_history.side_effect = lambda **kwargs: {
+        "messages": [
+            {
+                "ts": kwargs["latest"],
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+            }
+        ]
+    }
     client.chat_postMessage.side_effect = [{"ts": "1761800001.000200"}, {"ts": "1761800002.000300"}]
     service = PreblastService(event_instance_service=MagicMock())
     with (
@@ -244,6 +252,14 @@ def test_failed_repost_preserves_the_last_saved_post_and_warns_the_editor(failur
     info = _info(WITH_LEADERS, 1761800000.0001)
     info.event_record.meta = {"preblast_post_channel_id": "C_OLD"}
     client, events = MagicMock(), MagicMock()
+    client.conversations_history.side_effect = lambda **kwargs: {
+        "messages": [
+            {
+                "ts": kwargs["latest"],
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+            }
+        ]
+    }
     client.chat_postMessage.return_value = {"ts": "1761800001.000200"}
     operation = {"post": client.chat_postMessage, "save": events.persist_posted_preblast, "retire": client.chat_update}
     operation[failure].side_effect = RuntimeError("private detail")
@@ -271,3 +287,18 @@ def test_failed_repost_preserves_the_last_saved_post_and_warns_the_editor(failur
     else:
         client.chat_update.assert_not_called()
         assert info.event_record.preblast_ts == 1761800000.0001
+
+
+@pytest.mark.parametrize(
+    "event_id,ts,kind",
+    [(EVENT_ID + 1, "1.000100", "preblast"), (EVENT_ID, "1.000200", "preblast"), (EVENT_ID, "1.000100", "backblast")],
+)
+def test_retirement_rejects_unrelated_messages(event_id, ts, kind):
+    client = MagicMock()
+    client.conversations_history.return_value = {
+        "messages": [{"ts": ts, "metadata": {"event_type": kind, "event_payload": {"event_instance_id": event_id}}}]
+    }
+    assert not event_preblast.retire_preblast(
+        client, MagicMock(), EVENT_ID, "C_OLD", "1.000100", "T1", "C_NEW", "2.000200"
+    )
+    client.chat_update.assert_not_called()

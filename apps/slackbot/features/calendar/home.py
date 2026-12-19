@@ -36,6 +36,7 @@ from features.calendar.event_preblast import (
     build_preblast_info,
     get_preblast_channel,
     post_hc_thread_reply,
+    retire_preblast,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
 from features.calendar.other_region_preblast import (
@@ -1240,7 +1241,6 @@ def _update_preblast_post(
             text="Event Preblast",
             metadata={"event_type": "preblast", "event_payload": metadata},
         )
-        # The HC announcement belongs in the new post's thread, since the old one is gone.
         thread_channel, thread_ts = safe_get(response, "channel") or new_channel, safe_get(response, "ts")
         try:
             # No existing_event: the repository reads the event again, so edits made since it was loaded survive.
@@ -1266,6 +1266,25 @@ def _update_preblast_post(
                 )
             except Exception as notice_error:
                 logger.error(f"Error telling {slack_user_id} the replacement preblast wasn't saved: {notice_error}")
+        else:
+            if not retire_preblast(
+                client,
+                logger,
+                event_instance_id,
+                posted_channel,
+                preblast_ts,
+                region_record.team_id,
+                thread_channel,
+                thread_ts,
+            ):
+                try:
+                    client.chat_postEphemeral(
+                        channel=thread_channel,
+                        user=slack_user_id,
+                        text="The previous preblast could not be updated. Use the new post.",
+                    )
+                except Exception:
+                    logger.warning("slack.preblast.retirement_notice_failed")
     if hc_action is not None:
         post_hc_thread_reply(
             client,
