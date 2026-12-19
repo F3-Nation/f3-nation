@@ -14,6 +14,7 @@ from f3_data_models.models import Attendance_Type
 from application.attendance import AttendanceData
 from application.event_instance import EventInstanceData
 from application.preblast import PostMode, PreblastPostDecision
+from application.preblast.service import PreblastService
 from features.calendar import event_preblast
 from utilities.slack import actions
 
@@ -103,7 +104,12 @@ def test_hc_refresh_records_the_leaders(members, qs):
 
     with (
         patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=PAX_USER)),
-        patch.object(event_preblast, "_user_is_q", return_value=False),
+        patch.object(
+            event_preblast,
+            "_build_event_instance_service",
+            return_value=MagicMock(get_by_id=MagicMock(return_value=_info(members, 1761800000.0001).event_record)),
+        ),
+        patch.object(event_preblast, "_build_attendance_service"),
         patch.object(event_preblast, "_build_preblast_service", return_value=MagicMock()),
         patch.object(event_preblast, "build_preblast_info", return_value=_info(members, 1761800000.0001)),
         patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
@@ -199,3 +205,69 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
     assert f"*HCs:* <@{SLACK_IDS[PAX_USER]}> <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
     assert info.user_is_q is expected_is_q
     assert [block["action_id"] for block in info.action_blocks] == expected_actions
+
+
+def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
+    info = _info(WITH_LEADERS, 1761800000.0001)
+    info.event_record.meta = {"preblast_post_channel_id": "C_FIRST"}
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [{"ts": "1761800001.000200"}, {"ts": "1761800002.000300"}]
+    service = PreblastService(event_instance_service=MagicMock())
+    with (
+        patch.object(event_preblast, "build_preblast_info", return_value=info),
+        patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_FIRST"),
+        patch.object(event_preblast, "post_bot_log"),
+    ):
+        for _ in range(2):
+            event_preblast.send_preblast(
+                client=client, region_record=MagicMock(team_id="T1"), event_instance_id=EVENT_ID, repost=True
+            )
+    assert len(client.chat_update.call_args_list) == 2
+    for call, old, new in zip(
+        client.chat_update.call_args_list,
+        ["1761800000.000100", "1761800001.000200"],
+        ["1761800001.000200", "1761800002.000300"],
+        strict=True,
+    ):
+        assert call.kwargs["channel"] == "C_FIRST"
+        assert call.kwargs["ts"] == old
+        assert call.kwargs["blocks"] == []
+        assert f"id=C_FIRST&ts={new}" in call.kwargs["text"]
+    for call in client.chat_postMessage.call_args_list:
+        assert call.kwargs["metadata"]["event_payload"]["attendees"] == [12, 11, 10]
+    client.chat_delete.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["post", "save", "retire"])
+def test_failed_repost_preserves_the_last_saved_post_and_warns_the_editor(failure):
+    info = _info(WITH_LEADERS, 1761800000.0001)
+    info.event_record.meta = {"preblast_post_channel_id": "C_OLD"}
+    client, events = MagicMock(), MagicMock()
+    client.chat_postMessage.return_value = {"ts": "1761800001.000200"}
+    operation = {"post": client.chat_postMessage, "save": events.persist_posted_preblast, "retire": client.chat_update}
+    operation[failure].side_effect = RuntimeError("private detail")
+    with (
+        patch.object(event_preblast, "build_preblast_info", return_value=info),
+        patch.object(event_preblast, "_build_preblast_service", return_value=PreblastService(events)),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_NEW"),
+        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
+        patch.object(event_preblast, "post_bot_log"),
+        patch.object(event_preblast, "update_submission_wait_view") as result,
+    ):
+        event_preblast.send_preblast(
+            body={"user": {"id": SENDER}, "view": {"id": "V"}},
+            client=client,
+            region_record=MagicMock(team_id="T1"),
+            event_instance_id=EVENT_ID,
+            repost=True,
+        )
+    assert result.call_args.kwargs["title"] != "Complete!"
+    if failure == "retire":
+        assert client.chat_update.call_args.kwargs["channel"] == "C_OLD"
+        assert "id=C_NEW&ts=1761800001.000200" in client.chat_update.call_args.kwargs["text"]
+        assert "previous preblast" in result.call_args.kwargs["text"]
+        assert info.event_record.preblast_ts == 1761800001.0002
+    else:
+        client.chat_update.assert_not_called()
+        assert info.event_record.preblast_ts == 1761800000.0001
