@@ -1026,7 +1026,19 @@ export const eventInstanceRouter = {
           })
           .onConflictDoUpdate({
             target: [schema.eventInstances.id],
-            set: { ...eventData, name, isActive, highlight, isPrivate },
+            set: {
+              ...eventData,
+              name,
+              isActive: input.isActive,
+              highlight,
+              isPrivate,
+              deactivatedBySeriesEnd:
+                input.isActive !== undefined ||
+                (input.seriesId !== undefined &&
+                  input.seriesId !== existingSeriesId)
+                  ? false
+                  : undefined,
+            },
           })
           .returning();
 
@@ -1073,7 +1085,8 @@ export const eventInstanceRouter = {
           }
         }
 
-        return upserted;
+        const { deactivatedBySeriesEnd: _cutoff, ...instance } = upserted;
+        return instance;
       });
 
       return result;
@@ -1233,7 +1246,7 @@ export const eventInstanceRouter = {
       // Soft delete for event instances
       await ctx.db
         .update(schema.eventInstances)
-        .set({ isActive: false })
+        .set({ isActive: false, deactivatedBySeriesEnd: false })
         .where(eq(schema.eventInstances.id, input.id));
 
       return { eventInstanceId: input.id };

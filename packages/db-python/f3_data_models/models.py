@@ -974,6 +974,7 @@ class EventInstance(Base):
     location_id: Mapped[Optional[int]] = mapped_column(ForeignKey("locations.id"))
     series_id: Mapped[Optional[int]] = mapped_column(ForeignKey("events.id", onupdate="CASCADE"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    deactivated_by_series_end: Mapped[bool] = mapped_column(Boolean, default=False)
     highlight: Mapped[bool] = mapped_column(Boolean, default=False)
     start_date: Mapped[date]
     end_date: Mapped[Optional[date]]

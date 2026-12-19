@@ -8,12 +8,15 @@
 
 import { isDeepStrictEqual } from "node:util";
 
+import { ORPCError } from "@orpc/server";
 import type { AnyColumn, SQL } from "@acme/db";
 import {
   and,
   asc,
   eq,
+  gt,
   gte,
+  lte,
   inArray,
   isNotNull,
   or,
@@ -23,6 +26,9 @@ import {
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
+
+import type { Context } from "../shared";
+import { checkHasRoleOnAllOrgs } from "../check-has-role-on-org";
 
 export type { SeriesSchedule } from "@acme/shared/app/series-schedule";
 export { seriesScheduleDates };
@@ -50,7 +56,7 @@ export interface SeriesData {
   eventTagIds?: number[];
 }
 
-// Structural fields that require recreating instances
+// Schedule fields cannot change during a series status transition.
 const STRUCTURAL_FIELDS = [
   "dayOfWeek",
   "recurrencePattern",
@@ -62,7 +68,7 @@ const STRUCTURAL_FIELDS = [
 
 /**
  * Check if changes between existing and updated series are structural
- * (require recreating instances vs just updating them in place)
+ * (including a change to the inclusive cutoff).
  */
 export function isStructuralChange(
   existing: Partial<SeriesData>,
@@ -149,7 +155,9 @@ export async function softDeleteFutureInstancesForSeries(
 
   const result = await db
     .update(schema.eventInstances)
-    .set({ isActive: false })
+    // A later cutoff can hide these dates while the series is inactive.
+    // Only dates active at shutdown are eligible for restoration on extension.
+    .set({ isActive: false, deactivatedBySeriesEnd: true })
     .where(
       and(
         eq(schema.eventInstances.seriesId, seriesId),
@@ -169,18 +177,19 @@ export async function softDeleteFutureInstancesForSeries(
 export async function reactivateFutureInstancesForSeries(
   db: AppDb,
   seriesId: number,
-  startDate?: string,
+  endDate: string | null,
 ): Promise<number> {
-  const fromDate = startDate ?? getCurrentDate();
+  const fromDate = getCurrentDate();
 
   const result = await db
     .update(schema.eventInstances)
-    .set({ isActive: true })
+    .set({ isActive: true, deactivatedBySeriesEnd: false })
     .where(
       and(
         eq(schema.eventInstances.seriesId, seriesId),
         eq(schema.eventInstances.isActive, false),
         gte(schema.eventInstances.startDate, fromDate),
+        endDate ? lte(schema.eventInstances.startDate, endDate) : undefined,
       ),
     )
     .returning({ id: schema.eventInstances.id });
@@ -243,8 +252,20 @@ async function createEventInstancesForSeriesInTransaction(
   yearsAhead: number,
   fromDate?: string,
 ): Promise<number> {
+  return insertSeriesDates(
+    db,
+    series,
+    seriesScheduleDates(series, yearsAhead, fromDate),
+  );
+}
+
+async function insertSeriesDates(
+  db: AppDb,
+  series: SeriesData,
+  dates: string[],
+): Promise<number> {
   const instanceRecords: (typeof schema.eventInstances.$inferInsert)[] =
-    seriesScheduleDates(series, yearsAhead, fromDate).map((date) => ({
+    dates.map((date) => ({
       name: series.name,
       description: series.description,
       orgId: series.orgId,
@@ -254,6 +275,7 @@ async function createEventInstancesForSeriesInTransaction(
       startTime: series.startTime,
       endTime: series.endTime,
       isActive: series.isActive,
+      deactivatedBySeriesEnd: !series.isActive,
       seriesId: series.id,
       isPrivate: series.isPrivate,
       meta: series.meta,
@@ -646,18 +668,122 @@ export function changedInstanceFields(
   return fields;
 }
 
+/** The caller holds the series lock so two extensions cannot fill the same gap. */
+export async function syncExistingSeries(
+  db: AppDb,
+  before: SeriesData,
+  after: SeriesData,
+  fields: InstanceSyncField[],
+  session: Context["session"],
+): Promise<void> {
+  // Moving the schedule changes which dates exist. Moving only its boundary
+  // must preserve the instance IDs that attendance and announcements use.
+  if (isStructuralChange(before, { ...after, endDate: before.endDate })) {
+    await recreateFutureInstances(db, after);
+    return;
+  }
+  if (before.endDate !== after.endDate) {
+    await reconcileSeriesEnd(db, before.endDate, after, session);
+  }
+  if (fields.length) {
+    await updateFutureInstances(db, after, undefined, {
+      fields,
+      previous: before,
+    });
+  }
+}
+
+async function reconcileSeriesEnd(
+  db: AppDb,
+  oldEnd: string | null,
+  series: SeriesData,
+  session: Context["session"],
+) {
+  const instance = schema.eventInstances;
+  const today = getCurrentDate();
+  const future = and(
+    eq(instance.seriesId, series.id),
+    gte(instance.startDate, today),
+  );
+  const end = series.endDate;
+  // Temporary AO moves keep the series link. Lock and authorize the exact
+  // dates whose visibility changes, even when another AO owns them.
+  const changeStatus = async (range: SQL, active: boolean) => {
+    const affected = await db
+      .select({ id: instance.id, orgId: instance.orgId })
+      .from(instance)
+      .where(
+        and(
+          range,
+          active
+            ? eq(instance.deactivatedBySeriesEnd, true)
+            : eq(instance.isActive, true),
+        ),
+      )
+      .orderBy(asc(instance.id))
+      .for("no key update");
+    if (!affected.length) return;
+    const otherOrgs = affected
+      .map((row) => row.orgId)
+      .filter((id) => id !== series.orgId);
+    if (
+      otherOrgs.length &&
+      !(await checkHasRoleOnAllOrgs({
+        session,
+        db,
+        orgIds: otherOrgs,
+        roleName: "editor",
+      }))
+    ) {
+      throw new ORPCError("UNAUTHORIZED", {
+        message: "Editor access is required on every affected workout AO",
+      });
+    }
+    await db
+      .update(instance)
+      .set({ isActive: active, deactivatedBySeriesEnd: !active })
+      .where(
+        inArray(
+          instance.id,
+          affected.map((row) => row.id),
+        ),
+      );
+  };
+  if (end && (!oldEnd || end < oldEnd)) {
+    await changeStatus(and(future, gt(instance.startDate, end))!, false);
+    return;
+  }
+  if (!oldEnd) return;
+  const addedRange = and(
+    future,
+    gt(instance.startDate, oldEnd),
+    end ? lte(instance.startDate, end) : undefined,
+  );
+  if (series.isActive) await changeStatus(addedRange!, true);
+  // Independently canceled dates still occupy their slot in the schedule.
+  const existing = await db
+    .select({ date: instance.startDate })
+    .from(instance)
+    .where(addedRange);
+  const occupied = new Set(existing.map((row) => row.date));
+  const missing = seriesScheduleDates(series, 4, today).filter(
+    (date) => date > oldEnd && !occupied.has(date),
+  );
+  await insertSeriesDates(db, series, missing);
+}
+
 /**
  * Bring a series' current and future instances in line with an edit written
  * outside event.crupdate, given the series as it was before the edit. A
- * schedule change regenerates the dates, as crupdate does. Any other change
- * writes only the fields that changed, as crupdate does, so a date with a
- * series exception keeps its own value for the overridable ones. A one-off that becomes a series gets dates from today
- * or its start, whichever is later. An inactive series or a one-off event has
- * no schedule to follow and is left alone.
+ * change to the recurrence or start regenerates dates; a cutoff edit keeps
+ * matching instances. Other edits respect per-date overrides. A one-off
+ * that becomes a series gets dates from today or its start, whichever is
+ * later. Inactive series and one-off events are left alone.
  */
 export async function syncFutureInstancesAfterSeriesEdit(
   db: AppDb,
   before: SeriesSnapshot,
+  session: Context["session"],
 ): Promise<void> {
   const after = await loadSeriesSnapshot(db, before.id);
   if (!after?.isActive || !after.dayOfWeek) return;
@@ -667,16 +793,11 @@ export async function syncFutureInstancesAfterSeriesEdit(
     await createEventInstancesForSeries(db, after);
     return;
   }
-  if (isStructuralChange(before, after)) {
-    await recreateFutureInstances(db, after);
-    return;
-  }
-
-  const fields = changedInstanceFields(before, after);
-  if (fields.length === 0) return;
-
-  await updateFutureInstances(db, after, undefined, {
-    fields,
-    previous: before,
-  });
+  await syncExistingSeries(
+    db,
+    before,
+    after,
+    changedInstanceFields(before, after),
+    session,
+  );
 }

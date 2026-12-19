@@ -38,6 +38,7 @@ const today = () => new Date().toISOString().split("T")[0]!;
 // it with everything beneath it, including the AOs, locations, events and
 // dates the request handlers create inside those regions.
 const created = {
+  userIds: [] as number[],
   regionIds: [] as number[],
   eventTypeIds: [] as number[],
   eventTagIds: [] as number[],
@@ -117,6 +118,9 @@ afterEach(async () => {
       .where(inArray(schema.orgs.id, orgIds.slice(regionIds.length)));
     await db.delete(schema.orgs).where(inArray(schema.orgs.id, regionIds));
   }
+  const userIds = created.userIds.splice(0);
+  if (userIds.length)
+    await db.delete(schema.users).where(inArray(schema.users.id, userIds));
   if (eventTypeIds.length > 0) {
     await db
       .delete(schema.eventTypes)
@@ -1056,6 +1060,87 @@ describe("series that start in the future", () => {
 });
 
 describe("syncFutureInstancesAfterSeriesEdit", () => {
+  it("preserves history and independent cancellations when clearing a series cutoff", async () => {
+    const { series, past } = await createSeries();
+    const original = await futureInstances(series.id);
+    const [first, canceled, third] = original;
+    if (!first || !canceled || !third) throw new Error("Missing dates");
+    await db
+      .update(schema.eventInstances)
+      .set({ isActive: false })
+      .where(eq(schema.eventInstances.id, canceled.id));
+    await db
+      .update(schema.eventInstances)
+      .set({
+        seriesException: "different-time",
+        description: "Local note",
+        preblast: "Bring gloves",
+        backblast: "Workout notes",
+      })
+      .where(eq(schema.eventInstances.id, third.id));
+    const edit = async (endDate: string | null) => {
+      const before = await loadSeriesSnapshot(db, series.id);
+      await db
+        .update(schema.events)
+        .set({ endDate, description: "Series note" })
+        .where(eq(schema.events.id, series.id));
+      await syncFutureInstancesAfterSeriesEdit(db, before!, ctx.session);
+    };
+    const [leader] = await db
+      .insert(schema.users)
+      .values({ email: `leader-${uniqueId()}@example.com` })
+      .returning();
+    created.userIds.push(leader!.id);
+    const [assignment] = await db
+      .insert(schema.attendance)
+      .values({
+        eventInstanceId: third.id,
+        userId: leader!.id,
+        attendanceType: "q",
+        isPlanned: true,
+      })
+      .returning();
+    const readAssignment = () =>
+      db
+        .select()
+        .from(schema.attendance)
+        .where(eq(schema.attendance.id, assignment!.id));
+    await edit(first.startDate);
+    const bounded = await futureInstances(series.id);
+    expect(bounded[0]).toMatchObject({ id: first.id, isActive: true });
+    expect(bounded[2]).toMatchObject({ id: third.id, isActive: false });
+    expect(await readAssignment()).toEqual([assignment]);
+    await edit("2024-04-02");
+    const shortened = await futureInstances(series.id);
+    expect(shortened.map((row) => row.id)).toEqual(
+      original.map((row) => row.id),
+    );
+    expect(shortened.every((row) => !row.isActive)).toBe(true);
+    expect(shortened[0]?.description).toBe("Series note");
+    await edit(null);
+    const expanded = await futureInstances(series.id);
+    expect(expanded[0]).toMatchObject({ id: first.id, isActive: true });
+    expect(expanded[1]).toMatchObject({ id: canceled.id, isActive: false });
+    expect(expanded[2]).toMatchObject({
+      id: third.id,
+      isActive: true,
+      description: "Local note",
+      preblast: "Bring gloves",
+      backblast: "Workout notes",
+    });
+    expect(await readAssignment()).toEqual([assignment]);
+    expect(expanded.length).toBeGreaterThan(original.length);
+    expect(new Set(expanded.map((row) => row.startDate)).size).toBe(
+      expanded.length,
+    );
+    expect(
+      await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, past.id)),
+    ).toEqual([past]);
+  });
+
   it("gives future dates a changed tag set and meta, and leaves past dates alone", async () => {
     const { series, past } = await createSeries();
     const [tag] = await db
@@ -1072,7 +1157,7 @@ describe("syncFutureInstancesAfterSeriesEdit", () => {
     await db
       .insert(schema.eventTagsXEvents)
       .values({ eventId: series.id, eventTagId: tag!.id });
-    await syncFutureInstancesAfterSeriesEdit(db, before!);
+    await syncFutureInstancesAfterSeriesEdit(db, before!, ctx.session);
 
     const future = await futureInstances(series.id);
     expect(future.every((i) => isDeepEqualNote(i.meta))).toBe(true);

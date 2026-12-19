@@ -109,6 +109,9 @@ export const eventInstances = pgTable(
     backblastTs: doublePrecision("backblast_ts"),
     isPrivate: boolean("is_private").default(false).notNull(),
     seriesException: seriesException("series_exception"),
+    deactivatedBySeriesEnd: boolean("deactivated_by_series_end")
+      .default(false)
+      .notNull(),
     meta: jsonb(),
     created: timestamp({ mode: "string" })
       .default(sql`timezone('utc'::text, now())`)

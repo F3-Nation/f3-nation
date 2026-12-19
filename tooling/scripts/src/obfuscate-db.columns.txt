@@ -329,6 +329,7 @@ public.event_instances.backblast:character varying
 public.event_instances.backblast_rich:jsonb
 public.event_instances.backblast_ts:double precision
 public.event_instances.created:timestamp without time zone
+public.event_instances.deactivated_by_series_end:boolean
 public.event_instances.description:character varying
 public.event_instances.email:character varying
 public.event_instances.end_date:date
