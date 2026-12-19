@@ -58,6 +58,16 @@ describe("useOpenLinkedRow", () => {
     expect(window.location.search).toBe("?search=Homestead");
   });
 
+  it("drops id with a null history state so Next's router picks up the change", () => {
+    window.history.replaceState({ __NA: true }, "", "/workouts?id=7");
+    nav.params = new URLSearchParams("?id=7");
+    const replace = vi.spyOn(window.history, "replaceState");
+    renderHook(() => useOpenLinkedRow(vi.fn(), true));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace.mock.calls[0]?.[0]).toBeNull();
+    replace.mockRestore();
+  });
+
   it("opens nothing and leaves the address alone without a usable id", () => {
     for (const query of ["", "?search=Homestead", "?id=abc", "?id=0"]) {
       visit(query);

@@ -42,7 +42,10 @@ export function useOpenLinkedRow(
     open(id);
     const url = new URL(window.location.href);
     url.searchParams.delete("id");
-    window.history.replaceState(window.history.state, "", url);
+    // Null state, as Next documents: Next skips syncing its router for its
+    // own state, and the router would then put `id` back on the next
+    // `router.refresh()`, such as when the modal saves.
+    window.history.replaceState(null, "", url);
   }, [idParam, ready]);
 }
 

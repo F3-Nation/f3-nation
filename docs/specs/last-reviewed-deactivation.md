@@ -181,9 +181,18 @@ suggest trying again; a rate-limited one does, and isn't reported.
   already sorted ascending; reloading the page's URL restores the org, both
   toggles, the sort and the page.
 - **AC-23** — GIVEN a row WHEN it is shown THEN its name links to the admin
-  list page for its type: an org to its org type's page
-  (`orgTypeDisplay[type].routeSegment`), a location to `/locations` and an
-  event to `/workouts`.
+  list page for its type, with `?id=<row id>&search=<name>`: an org to its
+  org type's page (`orgTypeDisplay[type].routeSegment`), a location to
+  `/locations` and an event to `/workouts`. A blank name leaves out `search`;
+  an org of an unknown type links to the admin home page.
+- **AC-23a** — GIVEN an admin list page (events, locations or an org type)
+  opened with those params WHEN the list's first data arrives THEN `search`
+  fills its search box and server search (every list but The Nation, which
+  searches in the browser and holds one row), the
+  edit modal for `id` opens once, as a row click would, and `id` leaves the
+  address bar so a reload, Back or a save's refresh doesn't reopen it. An `id`
+  that isn't a positive integer is ignored. The modal loads the item with the
+  editor's own permissions; the link grants no access.
 
 ## 5. Roles & authorization (RBAC)
 
