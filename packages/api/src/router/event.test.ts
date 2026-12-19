@@ -946,6 +946,54 @@ describe("Event Router", () => {
       expect(rovingEvent?.location).toBeNull();
     });
 
+    it("returns each event's review date and sorts by it", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const reviews = ["2025-03-01", null, "2024-06-01"];
+      const events = await db
+        .insert(schema.events)
+        .values(
+          reviews.map((lastAnnualReview) => ({
+            name: `Review Sort ${uniqueId()}`,
+            orgId: ao.id,
+            isActive: true,
+            highlight: false,
+            startDate: "2026-01-01",
+            lastAnnualReview,
+          })),
+        )
+        .returning({ id: schema.events.id });
+      createdEventIds.push(...events.map((event) => event.id));
+      const [march, never, june] = events.map((event) => event.id);
+
+      const list = (desc: boolean) =>
+        createTestClient().map.event.all({
+          aoIds: [ao.id],
+          statuses: ["active"],
+          pageIndex: 0,
+          pageSize: 10,
+          sorting: [{ id: "lastAnnualReview", desc }],
+        });
+      const ascending = await list(false);
+      const descending = await list(true);
+
+      expect(
+        ascending.events.map((event) => [event.id, event.lastAnnualReview]),
+      ).toEqual([
+        [june, "2024-06-01"],
+        [march, "2025-03-01"],
+        [never, null],
+      ]);
+      expect(descending.events.map((event) => event.id)).toEqual([
+        never,
+        march,
+        june,
+      ]);
+    });
+
     it("should return response shape without pre-existing data", async () => {
       const client = createTestClient();
       const result = await client.map.event.all({
@@ -3354,6 +3402,14 @@ describe("Event Router", () => {
       if (result.event) {
         createdEventIds.push(result.event.id);
       }
+      // A new event counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({ lastAnnualReview: schema.events.lastAnnualReview })
+        .from(schema.events)
+        .where(eq(schema.events.id, result.event?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBe(
+        new Date().toISOString().slice(0, 10),
+      );
     });
 
     it("should persist event tags and expose them in event reads", async () => {

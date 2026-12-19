@@ -36,9 +36,6 @@ const rowSchema = z.object({
     .string()
     .nullable()
     .describe("Last annual review date (YYYY-MM-DD); null if never reviewed"),
-  inInactiveBranch: z
-    .boolean()
-    .describe("True when the owning org or any org above it is inactive"),
   isPrivate: z
     .boolean()
     .describe(
@@ -54,7 +51,6 @@ interface DueRow extends Record<string, unknown> {
   owner_org_id: number | null;
   owner_org_name: string | null;
   last_annual_review: string | null;
-  in_inactive_branch: boolean;
   is_private: boolean;
 }
 
@@ -68,10 +64,9 @@ const pub = aliasedTable(schema.events, "pub");
 
 /**
  * True when no active, non-private event in an active branch meets at the
- * location: the event half of the rule location.all uses to hide a location
- * from anonymous callers. location.all's other half, the owning org's
- * branch, is the row's in_inactive_branch. Joins the query's `inactive` set,
- * so the check walks the org tree once per query rather than once per row.
+ * location: the rule location.all uses to hide a location in an active branch
+ * from anonymous callers. Joins the query's `inactive` set, so the check walks
+ * the org tree once per query rather than once per row.
  */
 const locationIsPrivate = sql`NOT EXISTS (
   SELECT 1 FROM ${schema.events} AS ${as("pub")}
@@ -85,9 +80,9 @@ const isDue = (lastAnnualReview: AnyColumn) =>
   sql`(${lastAnnualReview} IS NULL OR ${lastAnnualReview} < ${thresholdDate})`;
 
 /**
- * Every active org, location and event due for review, one row each.
- * `scope`, when given, limits org rows to those ids and location and event
- * rows to those owned by one of them.
+ * Every active org, location and event due for review whose owning orgs are
+ * all active, one row each. `scope`, when given, limits org rows to those ids
+ * and location and event rows to those owned by one of them.
  */
 const dueRows = (scope: number[] | null) => {
   const inScope = (orgId: AnyColumn) =>
@@ -103,12 +98,12 @@ const dueRows = (scope: number[] | null) => {
       ${owner.id} AS owner_org_id,
       ${owner.name} AS owner_org_name,
       ${org.lastAnnualReview}::text AS last_annual_review,
-      ${inactive.id} IS NOT NULL AS in_inactive_branch,
       false AS is_private
     FROM ${schema.orgs} AS ${as("org")}
     LEFT JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${org.parentId}
     LEFT JOIN inactive ON ${inactive.id} = ${org.parentId}
-    WHERE ${org.isActive} AND ${isDue(org.lastAnnualReview)} ${inScope(org.id)}
+    WHERE ${org.isActive} AND ${isDue(org.lastAnnualReview)}
+      AND ${inactive.id} IS NULL ${inScope(org.id)}
 
     UNION ALL
 
@@ -120,12 +115,12 @@ const dueRows = (scope: number[] | null) => {
       ${owner.id},
       ${owner.name},
       ${location.lastAnnualReview}::text,
-      ${inactive.id} IS NOT NULL,
       ${locationIsPrivate}
     FROM ${schema.locations} AS ${as("location")}
     INNER JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${location.orgId}
     LEFT JOIN inactive ON ${inactive.id} = ${location.orgId}
-    WHERE ${location.isActive} AND ${isDue(location.lastAnnualReview)} ${inScope(location.orgId)}
+    WHERE ${location.isActive} AND ${isDue(location.lastAnnualReview)}
+      AND ${inactive.id} IS NULL ${inScope(location.orgId)}
 
     UNION ALL
 
@@ -137,12 +132,12 @@ const dueRows = (scope: number[] | null) => {
       ${owner.id},
       ${owner.name},
       ${event.lastAnnualReview}::text,
-      ${inactive.id} IS NOT NULL,
       ${event.isPrivate}
     FROM ${schema.events} AS ${as("event")}
     INNER JOIN ${schema.orgs} AS ${as("owner")} ON ${owner.id} = ${event.orgId}
     LEFT JOIN inactive ON ${inactive.id} = ${event.orgId}
-    WHERE ${event.isActive} AND ${isDue(event.lastAnnualReview)} ${inScope(event.orgId)}
+    WHERE ${event.isActive} AND ${isDue(event.lastAnnualReview)}
+      AND ${inactive.id} IS NULL ${inScope(event.orgId)}
   `;
 };
 
@@ -183,11 +178,6 @@ export const lastReviewedRouter = {
         includeDescendants: queryBooleanSchema
           .default(true)
           .describe("Also include every org below orgId and what they own"),
-        hideInactiveBranches: queryBooleanSchema
-          .default(false)
-          .describe(
-            "Leave out rows whose owning org or any org above it is inactive",
-          ),
         sortBy: z.enum(SortBy).default("lastReviewed").describe("Sort key"),
         sortDir: z
           .enum(["asc", "desc"])
@@ -214,11 +204,13 @@ export const lastReviewedRouter = {
       tags: ["Last Reviewed"],
       summary: "List rows due for annual review",
       description:
-        "Return the active orgs, locations and events not reviewed since the threshold date, with the review cycle's dates.",
+        "Return the active orgs, locations and events not reviewed since the threshold date, leaving out any whose owning org or an org above it is inactive, with the review cycle's dates.",
     })
     .output(
       z.object({
-        rows: z.array(rowSchema).describe("Active rows due for annual review"),
+        rows: z
+          .array(rowSchema)
+          .describe("Active rows in active branches due for annual review"),
         total: z
           .number()
           .describe("Rows matching the filters, across all pages"),
@@ -240,18 +232,15 @@ export const lastReviewedRouter = {
             ? await getDescendantOrgIds(ctx.db, [input.orgId])
             : [input.orgId];
 
-      const filtered = sql`
-        SELECT * FROM (${dueRows(scope)}) AS due
-        ${input.hideInactiveBranches ? sql`WHERE NOT in_inactive_branch` : sql``}
-      `;
+      const due = dueRows(scope);
 
       const [rows, total] = await Promise.all([
         ctx.db.execute<DueRow>(sql`
-          ${filtered}
+          SELECT * FROM (${due}) AS due
           ORDER BY ${orderBy(input.sortBy, input.sortDir)}
           LIMIT ${input.limit} OFFSET ${input.offset}
         `),
-        ctx.db.$count(sql`(${filtered}) AS filtered`),
+        ctx.db.$count(sql`(${due}) AS due`),
       ]);
 
       return {
@@ -263,7 +252,6 @@ export const lastReviewedRouter = {
           ownerOrgId: row.owner_org_id,
           ownerOrgName: row.owner_org_name,
           lastAnnualReview: row.last_annual_review,
-          inInactiveBranch: row.in_inactive_branch,
           isPrivate: row.is_private,
         })),
         total,

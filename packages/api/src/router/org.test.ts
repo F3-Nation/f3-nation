@@ -861,6 +861,14 @@ describe("Org Router", () => {
       if (result.org) {
         createdOrgIds.push(result.org.id);
       }
+      // A new org counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({ lastAnnualReview: schema.orgs.lastAnnualReview })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, result.org?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBe(
+        new Date().toISOString().slice(0, 10),
+      );
     });
 
     it("strips the server-owned notification marker from new region metadata", async () => {

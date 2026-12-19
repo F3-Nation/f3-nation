@@ -395,6 +395,52 @@ describe("Location Router", () => {
       );
     });
 
+    it("returns each location's review date and sorts by it", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("test region not created");
+      const reviews = ["2025-03-01", null, "2024-06-01"];
+      const locations = await db
+        .insert(schema.locations)
+        .values(
+          reviews.map((lastAnnualReview) => ({
+            name: `Review Sort ${uniqueId()}`,
+            orgId: region.id,
+            isActive: true,
+            lastAnnualReview,
+          })),
+        )
+        .returning({ id: schema.locations.id });
+      createdLocationIds.push(...locations.map((location) => location.id));
+      const [march, never, june] = locations.map((location) => location.id);
+
+      const list = (desc: boolean) =>
+        createTestClient().location.all({
+          regionIds: [region.id],
+          pageIndex: 0,
+          pageSize: 10,
+          sorting: [{ id: "lastAnnualReview", desc }],
+        });
+      const ascending = await list(false);
+      const descending = await list(true);
+
+      expect(
+        ascending.locations.map((location) => [
+          location.id,
+          location.lastAnnualReview,
+        ]),
+      ).toEqual([
+        [june, "2024-06-01"],
+        [march, "2025-03-01"],
+        [never, null],
+      ]);
+      expect(descending.locations.map((location) => location.id)).toEqual([
+        never,
+        march,
+        june,
+      ]);
+    });
+
     it("should hide a location whose only workout is private from anonymous callers, but not from a signed-in caller", async () => {
       // The test harness defaults to a signed-in admin session; a prior
       // test case may have left the auth mock on a specific session too,
@@ -571,6 +617,14 @@ describe("Location Router", () => {
       if (result.location) {
         createdLocationIds.push(result.location.id);
       }
+      // A new location counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({ lastAnnualReview: schema.locations.lastAnnualReview })
+        .from(schema.locations)
+        .where(eq(schema.locations.id, result.location?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBe(
+        new Date().toISOString().slice(0, 10),
+      );
     });
 
     it("should require orgId", async () => {

@@ -9650,7 +9650,7 @@
     },
     "/v1/last-reviewed": {
       "get": {
-        "description": "Return the active orgs, locations and events not reviewed since the threshold date, with the review cycle's dates.",
+        "description": "Return the active orgs, locations and events not reviewed since the threshold date, leaving out any whose owning org or an org above it is inactive, with the review cycle's dates.",
         "operationId": "lastReviewed.all",
         "parameters": [
           {
@@ -9690,30 +9690,6 @@
               ],
               "default": true,
               "description": "Also include every org below orgId and what they own"
-            }
-          },
-          {
-            "allowEmptyValue": true,
-            "allowReserved": true,
-            "in": "query",
-            "name": "hideInactiveBranches",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "enum": [
-                    "0",
-                    "1",
-                    "true",
-                    "false"
-                  ],
-                  "type": "string"
-                }
-              ],
-              "default": false,
-              "description": "Leave out rows whose owning org or any org above it is inactive"
             }
           },
           {
@@ -9786,7 +9762,7 @@
                       "type": "string"
                     },
                     "rows": {
-                      "description": "Active rows due for annual review",
+                      "description": "Active rows in active branches due for annual review",
                       "items": {
                         "properties": {
                           "entityType": {
@@ -9801,10 +9777,6 @@
                           "id": {
                             "description": "ID of the org, location or event",
                             "type": "number"
-                          },
-                          "inInactiveBranch": {
-                            "description": "True when the owning org or any org above it is inactive",
-                            "type": "boolean"
                           },
                           "isPrivate": {
                             "description": "True for a private event, or a location with no active public event in an active branch; always false for orgs",
@@ -9875,7 +9847,6 @@
                           "ownerOrgId",
                           "ownerOrgName",
                           "lastAnnualReview",
-                          "inInactiveBranch",
                           "isPrivate"
                         ],
                         "type": "object"
@@ -9965,7 +9936,7 @@
             "in": "query",
             "name": "sorting",
             "schema": {
-              "description": "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, created.",
+              "description": "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, lastAnnualReview, created.",
               "items": {
                 "properties": {
                   "desc": {
@@ -10152,6 +10123,17 @@
                             "description": "Whether the location is active",
                             "type": "boolean"
                           },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date"
+                          },
                           "latitude": {
                             "anyOf": [
                               {
@@ -10233,6 +10215,7 @@
                           "addressZip",
                           "addressCountry",
                           "meta",
+                          "lastAnnualReview",
                           "created"
                         ],
                         "type": "object"
@@ -11763,6 +11746,17 @@
                             "description": "Whether the event is private",
                             "type": "boolean"
                           },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date"
+                          },
                           "location": {
                             "anyOf": [
                               {
@@ -11960,6 +11954,7 @@
                           "endTime",
                           "email",
                           "created",
+                          "lastAnnualReview",
                           "locationName",
                           "locationAddress",
                           "locationAddress2",
