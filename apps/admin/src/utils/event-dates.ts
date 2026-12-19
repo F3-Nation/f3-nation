@@ -1,6 +1,7 @@
 /**
- * Formats an ISO date string for table display, or "" when absent — the
- * shared pattern behind the admin tables' date columns.
+ * Formats a stored date for display on the viewer's calendar, or "" when
+ * absent. A bare YYYY-MM-DD is read as a local date, so it never shows a
+ * day early in time zones behind UTC.
  */
 export function formatDateOrEmpty(date: string | null | undefined): string {
   if (!date) return "";

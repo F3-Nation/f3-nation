@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { formatDateOrEmpty } from "~/utils/event-dates";
+import { formatDateOrEmpty, todayLocalIsoDate } from "~/utils/event-dates";
 
 describe("formatDateOrEmpty", () => {
   it("formats a date string using locale formatting", () => {
@@ -23,5 +23,23 @@ describe("formatDateOrEmpty", () => {
     expect(formatDateOrEmpty("2026")).toBe(
       new Date("2026").toLocaleDateString(),
     );
+  });
+});
+
+describe("todayLocalIsoDate", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("uses the viewer's calendar date when UTC has already moved to tomorrow", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const lateEvening = new Date(2026, 5, 1, 23, 30);
+    // Proves the clock really is behind UTC here.
+    expect(lateEvening.toISOString().slice(0, 10)).toBe("2026-06-02");
+    expect(todayLocalIsoDate(lateEvening)).toBe("2026-06-01");
+  });
+
+  it("zero-pads the month and day", () => {
+    expect(todayLocalIsoDate(new Date(2026, 0, 5, 12))).toBe("2026-01-05");
   });
 });

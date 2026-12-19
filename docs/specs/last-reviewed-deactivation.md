@@ -107,7 +107,8 @@ There is no other setting.
   `org.all` returns an entity THEN it includes the stored `lastAnnualReview`,
   while `org.byId` and `org.all` still return null for email, phone and meta.
   These endpoints hide private, inactive and inactive-branch rows from
-  signed-out callers.
+  signed-out callers. `location.all` also returns each location's
+  `lastAnnualReview` to signed-out callers.
 
 ### Rows due for review (`GET /v1/last-reviewed`)
 
@@ -129,7 +130,8 @@ There is no other setting.
 - **AC-11** — GIVEN an active AO under an inactive region WHEN the endpoint
   is called THEN neither the AO nor its locations and events are returned,
   with or without an `orgId`. A row whose owning orgs are all active is
-  returned. A `hideInactiveBranches` parameter is ignored.
+  returned. The endpoint has no parameter that includes rows in inactive
+  branches.
 - **AC-12** — GIVEN no sort parameters WHEN the endpoint is called THEN rows
   with no review date come first, then the oldest review dates, with ties
   broken by name. `sortDir=desc` puts the newest first and rows with no date
@@ -176,8 +178,8 @@ branches. It lists the first 20 matches by name and says how many more there
 are. No org picked means the whole nation. "Include sub-orgs" starts on,
 applies only when an org is picked, and goes back on when the org is cleared.
 The org, that toggle, the sort and the page are kept in the URL as `org`,
-`subs`, `sort`, `dir` and `page`, each left out at its default; a
-`hideInactive` parameter in a link is ignored. A link to an org id the API returns no
+`subs`, `sort`, `dir` and `page`, each left out at its default; any other
+query parameter is ignored. A link to an org id the API returns no
 public org for says so, in place of "nothing due". A failed load is reported
 to PostHog, and a request the API rejects (a 4xx other than 429) doesn't
 suggest trying again; a rate-limited one does, and isn't reported.
@@ -189,9 +191,8 @@ suggest trying again; a rate-limited one does, and isn't reported.
 - **AC-20** — GIVEN a picked region WHEN "Include sub-orgs" is off THEN the
   page asks for `includeDescendants=false` and shows only the region's own
   rows; turning it on asks for its AOs' rows too.
-- **AC-21** — GIVEN any view, including a link with `hideInactive=1`, WHEN
-  the page loads THEN it offers no inactive-branch filter or badge and
-  doesn't send `hideInactiveBranches`.
+- **AC-21** — GIVEN any view WHEN the page loads THEN it offers no
+  inactive-branch filter or badge.
 - **AC-22** — GIVEN a click on a column header WHEN the page refetches THEN it
   asks for that column's `sortBy` ascending, or descending when that column is
   already sorted ascending; reloading the page's URL restores the org, the
