@@ -10,8 +10,48 @@ from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 
 from utilities.constants import is_production_deployment
-from utilities.helper_functions import create_user, is_deactivated_slack_user, safe_get, slack_identity_error_context
+from utilities.helper_functions import (
+    create_user,
+    get_member_email,
+    is_deactivated_slack_user,
+    safe_get,
+    slack_identity_error_context,
+)
 from utilities.slack_tokens.client import slack_client_for_team
+
+
+def _reconcile_linked_email(slack_user: SlackUser, slack_member: dict) -> SlackUser:
+    """Relink a Slack account when its new email belongs to another F3 user.
+
+    F3 email is a sign-in credential, so this sync never changes a user's
+    profile email or creates a user. If no F3 user has the new email, the
+    current link stays and an F3 Nation admin can update the profile separately.
+    If the current F3 user already has the new email, only the stored Slack
+    email is updated so later syncs do not look the address up again.
+    Attendance is not moved.
+    """
+    email = get_member_email(safe_get(slack_member, "profile", "email"))
+    if not email:
+        return slack_user
+    if get_member_email(safe_get(slack_user, "email")) == email:
+        return slack_user
+
+    matched = DbManager.find_first_record(User, filters=[User.email == email])
+    if not matched:
+        return slack_user
+    if matched.id == slack_user.user_id:
+        DbManager.update_record(SlackUser, slack_user.id, {SlackUser.email: email})
+        slack_user.email = email
+        return slack_user
+
+    DbManager.update_record(
+        SlackUser,
+        slack_user.id,
+        {SlackUser.email: email, SlackUser.user_id: matched.id},
+    )
+    slack_user.email = email
+    slack_user.user_id = matched.id
+    return slack_user
 
 
 def _log_sync_failure(team_id: str, error: Exception) -> None:
@@ -68,6 +108,7 @@ def update_slack_users(force=False):
                 users.extend(response["members"])
 
             created = 0
+            relinked = 0
             for user in users:
                 if user["is_bot"] or user["id"] == "USLACKBOT":
                     continue  # Skip bots and the Slackbot
@@ -82,6 +123,12 @@ def update_slack_users(force=False):
                     slack_user_dict[pair] = slack_user
                     if is_new_identity or slack_user.user_id is not None:
                         created += 1
+                elif slack_user.user_id:
+                    previous_user_id = slack_user.user_id
+                    slack_user = _reconcile_linked_email(slack_user, user)
+                    slack_user_dict[pair] = slack_user
+                    if slack_user.user_id != previous_user_id:
+                        relinked += 1
                 if slack_user.slack_updated and slack_user.slack_updated >= user["updated"] and not force:
                     continue
                 else:
@@ -99,10 +146,18 @@ def update_slack_users(force=False):
 
             team_id = slack_identity_error_context(slack_space.team_id, Exception())["team_id"]
             logging.getLogger(__name__).info(
-                "slack.identity.sync_summary team_id=%s created=%s",
+                "slack.identity.sync_summary team_id=%s created=%s relinked=%s",
                 team_id,
                 created,
-                extra={"json_fields": {"event": "slack.identity.sync_summary", "team_id": team_id, "created": created}},
+                relinked,
+                extra={
+                    "json_fields": {
+                        "event": "slack.identity.sync_summary",
+                        "team_id": team_id,
+                        "created": created,
+                        "relinked": relinked,
+                    }
+                },
             )
 
         except SlackApiError as error:
