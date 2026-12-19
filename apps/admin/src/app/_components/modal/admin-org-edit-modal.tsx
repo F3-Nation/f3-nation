@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
 import { IsActiveStatus } from "@acme/shared/app/enums";
@@ -15,7 +16,6 @@ import {
 } from "@acme/ui/dialog";
 import {
   FUTURE_REVIEW_MESSAGE,
-  localReviewToday,
   validLocalReviewDate,
 } from "@acme/validators/review-date";
 import {
@@ -81,6 +81,7 @@ export default function AdminOrgEditModal(props: AdminOrgEditModalProps) {
 }
 
 function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
+  const reviewToday = useLocalReviewToday();
   const config = orgEditorConfig[orgType];
   const label = orgTypeDisplay[orgType].label;
   const { parentTypes } = config;
@@ -864,7 +865,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                             field.value === storedReview &&
                             !validLocalReviewDate(field.value)
                               ? undefined
-                              : localReviewToday()
+                              : reviewToday
                           }
                           onInvalid={(event) => {
                             if (event.currentTarget.validity.rangeOverflow) {

@@ -19,6 +19,9 @@ import {
   vi,
 } from "vitest";
 
+import { ORPCError } from "@orpc/client";
+import { FUTURE_REVIEW_MESSAGE } from "@acme/validators/review-date";
+
 import { toast } from "@acme/ui/toast";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 
@@ -362,6 +365,40 @@ describe("AdminWorkoutsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
+    it("displays a server-side future review error and allows retry", async () => {
+      await loadEvent("2025-01-01");
+
+      mocks.save.mockRejectedValueOnce(
+        new ORPCError("BAD_REQUEST", {
+          message: FUTURE_REVIEW_MESSAGE,
+        }),
+      );
+
+      fireEvent.change(reviewInput(), {
+        target: { value: "2025-02-01" },
+      });
+      save();
+
+      expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
+
+      fireEvent.change(reviewInput(), {
+        target: { value: "2025-01-15" },
+      });
+
+      await waitFor(() =>
+        expect(screen.queryByText(FUTURE_REVIEW_MESSAGE)).toBeNull(),
+      );
+
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+      expect(mocks.save.mock.calls[1]![0]).toMatchObject({
+        lastAnnualReview: "2025-01-15",
+      });
+    });
+
     it.each(["submit", "invalid"] as const)(
       "blocks future review dates through %s",
       async (trigger) => {
@@ -424,22 +461,32 @@ describe("AdminWorkoutsModal", () => {
     });
 
     it("shows the stored date and saves a new one", async () => {
-      await loadEvent("2025-01-01");
-      expect(reviewInput().value).toBe("2025-01-01");
+      const offsetSpy = vi
+        .spyOn(Date.prototype, "getTimezoneOffset")
+        .mockReturnValue(300);
 
-      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
-      save();
+      try {
+        await loadEvent("2025-01-01");
+        expect(reviewInput().value).toBe("2025-01-01");
 
-      await waitFor(() =>
-        expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({
-            id: 12,
-            lastAnnualReview: "2026-06-01",
-            reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
-          }),
-          expect.anything(),
-        ),
-      );
+        fireEvent.change(reviewInput(), {
+          target: { value: "2026-06-01" },
+        });
+        save();
+
+        await waitFor(() =>
+          expect(mocks.save).toHaveBeenCalledWith(
+            expect.objectContaining({
+              id: 12,
+              lastAnnualReview: "2026-06-01",
+              reviewUtcOffsetMinutes: -300,
+            }),
+            expect.anything(),
+          ),
+        );
+      } finally {
+        offsetSpy.mockRestore();
+      }
     });
 
     it.each(["2025-01-01", "9999-01-01"])(

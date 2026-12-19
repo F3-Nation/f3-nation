@@ -10,6 +10,9 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ORPCError } from "@orpc/client";
+import { FUTURE_REVIEW_MESSAGE } from "@acme/validators/review-date";
+
 import { toast } from "@acme/ui/toast";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 
@@ -621,6 +624,77 @@ describe("AdminLocationsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
+    it("updates the maximum review date after local midnight", async () => {
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+
+      vi.useFakeTimers();
+
+      try {
+        vi.setSystemTime(new Date(2026, 5, 1, 23, 59, 59));
+
+        // Remount so the midnight timer uses the simulated clock.
+        cleanup();
+        mount(9);
+
+        await vi.waitFor(() => expect(reviewInput().value).toBe("2025-01-01"));
+
+        expect(reviewInput().max).toBe("2026-06-01");
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+
+        expect(reviewInput().max).toBe("2026-06-02");
+
+        fireEvent.change(reviewInput(), {
+          target: { value: "2026-06-02" },
+        });
+
+        expect(reviewInput().validity.rangeOverflow).toBe(false);
+      } finally {
+        cleanup();
+        vi.useRealTimers();
+      }
+    });
+
+    it("displays a server-side future review error and allows retry", async () => {
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+
+      mocks.save.mockRejectedValueOnce(
+        new ORPCError("BAD_REQUEST", {
+          message: FUTURE_REVIEW_MESSAGE,
+        }),
+      );
+
+      fireEvent.change(reviewInput(), {
+        target: { value: "2025-02-01" },
+      });
+
+      save();
+
+      expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
+
+      fireEvent.change(reviewInput(), {
+        target: { value: "2025-01-15" },
+      });
+
+      await waitFor(() =>
+        expect(screen.queryByText(FUTURE_REVIEW_MESSAGE)).toBeNull(),
+      );
+
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+
+      expect(mocks.save.mock.calls[1]![0]).toMatchObject({
+        lastAnnualReview: "2025-01-15",
+      });
+    });
+
     it.each(["submit", "invalid"] as const)(
       "blocks future review dates through %s",
       async (trigger) => {
@@ -670,23 +744,33 @@ describe("AdminLocationsModal", () => {
     );
 
     it("shows the stored date and saves a new one", async () => {
-      mockLocationReview("2025-01-01");
-      await loadLocation();
-      expect(reviewInput().value).toBe("2025-01-01");
+      const offsetSpy = vi
+        .spyOn(Date.prototype, "getTimezoneOffset")
+        .mockReturnValue(300);
 
-      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
-      save();
+      try {
+        mockLocationReview("2025-01-01");
+        await loadLocation();
+        expect(reviewInput().value).toBe("2025-01-01");
 
-      await waitFor(() =>
-        expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({
-            id: 9,
-            lastAnnualReview: "2026-06-01",
-            reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
-          }),
-          expect.anything(),
-        ),
-      );
+        fireEvent.change(reviewInput(), {
+          target: { value: "2026-06-01" },
+        });
+        save();
+
+        await waitFor(() =>
+          expect(mocks.save).toHaveBeenCalledWith(
+            expect.objectContaining({
+              id: 9,
+              lastAnnualReview: "2026-06-01",
+              reviewUtcOffsetMinutes: -300,
+            }),
+            expect.anything(),
+          ),
+        );
+      } finally {
+        offsetSpy.mockRestore();
+      }
     });
 
     it.each(["2025-01-01", "9999-01-01"])(

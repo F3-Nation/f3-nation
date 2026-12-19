@@ -509,51 +509,61 @@ describe.each([
   it.each(["submit", "invalid"] as const)(
     "blocks future review dates through %s",
     async (trigger) => {
-      mount(type, record.id);
+      const offsetSpy = vi
+        .spyOn(Date.prototype, "getTimezoneOffset")
+        .mockReturnValue(300);
 
-      await waitFor(() => expect(field("Name").value).toBe(record.name));
+      try {
+        mount(type, record.id);
 
-      const input =
-        screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+        await waitFor(() => expect(field("Name").value).toBe(record.name));
 
-      const futureDate = new Date(Date.now() + 7 * 86_400_000)
-        .toISOString()
-        .slice(0, 10);
+        const input =
+          screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
 
-      fireEvent.change(input, {
-        target: { value: futureDate },
-      });
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
 
-      expect(input.validity.rangeOverflow).toBe(true);
+        fireEvent.change(input, {
+          target: { value: futureDate },
+        });
 
-      if (trigger === "invalid") {
-        fireEvent.invalid(input);
-      } else {
-        fireEvent.submit(input.closest("form")!);
-      }
+        expect(input.validity.rangeOverflow).toBe(true);
 
-      expect(
-        await screen.findByText("Last annual review can't be in the future."),
-      ).toBeTruthy();
+        if (trigger === "invalid") {
+          fireEvent.invalid(input);
+        } else {
+          fireEvent.submit(input.closest("form")!);
+        }
 
-      expect(mocks.save).not.toHaveBeenCalled();
-      fireEvent.change(input, {
-        target: { value: "2025-06-01" },
-      });
-
-      await waitFor(() =>
         expect(
-          screen.queryByText("Last annual review can't be in the future."),
-        ).toBeNull(),
-      );
+          await screen.findByText("Last annual review can't be in the future."),
+        ).toBeTruthy();
 
-      fireEvent.submit(input.closest("form")!);
+        expect(mocks.save).not.toHaveBeenCalled();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        fireEvent.change(input, {
+          target: { value: "2025-06-01" },
+        });
 
-      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
-        lastAnnualReview: "2025-06-01",
-      });
+        await waitFor(() =>
+          expect(
+            screen.queryByText("Last annual review can't be in the future."),
+          ).toBeNull(),
+        );
+
+        fireEvent.submit(input.closest("form")!);
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+        expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+          lastAnnualReview: "2025-06-01",
+          reviewUtcOffsetMinutes: -300,
+        });
+      } finally {
+        offsetSpy.mockRestore();
+      }
     },
   );
 

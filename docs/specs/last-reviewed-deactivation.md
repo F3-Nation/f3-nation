@@ -19,7 +19,7 @@ are due for review before the deactivation date. The homepage's
   - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
   - `packages/validators/src/index.ts` (`lastAnnualReview` on org, location and
     event inputs)
-  - `packages/validators/src/review-date.ts` (calendar-date validation)
+  - `packages/validators/src/review-date.ts` (the future-date check and the editor's local today)
   - `packages/api/src/router/review-date.ts` (API validation and offset handling)
   - `apps/admin/src/app/_components/modal/admin-org-edit-modal.tsx`,
     `admin-locations-modal.tsx` and `admin-workouts-modal.tsx` (the Last Annual

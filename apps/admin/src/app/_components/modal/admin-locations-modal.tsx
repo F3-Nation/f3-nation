@@ -3,11 +3,11 @@
 import { CircleQuestionMark } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 import { z } from "zod";
 
 import {
   FUTURE_REVIEW_MESSAGE,
-  localReviewToday,
   validLocalReviewDate,
 } from "@acme/validators/review-date";
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
@@ -80,6 +80,7 @@ export default function AdminLocationsModal({
   googleApiKey: string;
   isProd: boolean;
 }) {
+  const reviewToday = useLocalReviewToday();
   const { data: locationResponse } = useQuery(
     orpc.location.byId.queryOptions({
       input: { id: data.id ?? -1 },
@@ -209,11 +210,23 @@ export default function AdminLocationsModal({
         setIsSubmitting(false);
       },
       onError: (err) => {
-        toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this location`
-            : `Failed to ${actionText} location`,
-        );
+        if (
+          err instanceof ORPCError &&
+          err.code === "BAD_REQUEST" &&
+          err.message === FUTURE_REVIEW_MESSAGE
+        ) {
+          form.setError("lastAnnualReview", {
+            type: "server",
+            message: FUTURE_REVIEW_MESSAGE,
+          });
+        } else {
+          toast.error(
+            err instanceof ORPCError && err.code === "UNAUTHORIZED"
+              ? `You are not authorized to ${actionText} this location`
+              : `Failed to ${actionText} location`,
+          );
+        }
+
         setIsSubmitting(false);
       },
     }),
@@ -259,19 +272,23 @@ export default function AdminLocationsModal({
                     return;
                   }
                   const { lastAnnualReview, ...locationFields } = data;
-                  await crupdateLocation.mutateAsync({
-                    ...locationFields,
-                    // Sent only when edited, so saving other fields never
-                    // writes back a review date someone else has since moved.
-                    ...(lastAnnualReview !==
-                      (location?.lastAnnualReview ?? undefined) && {
-                      lastAnnualReview,
-                      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
-                    }),
-                    orgId: data.regionId,
-                    latitude: safeParseFloat(data.latitude),
-                    longitude: safeParseFloat(data.longitude),
-                  });
+                  await crupdateLocation
+                    .mutateAsync({
+                      ...locationFields,
+                      // Sent only when edited, so saving other fields never
+                      // writes back a review date someone else has since moved.
+                      ...(lastAnnualReview !==
+                        (location?.lastAnnualReview ?? undefined) && {
+                        lastAnnualReview,
+                        reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
+                      }),
+                      orgId: data.regionId,
+                      latitude: safeParseFloat(data.latitude),
+                      longitude: safeParseFloat(data.longitude),
+                    })
+                    .catch(() => {
+                      // Mutation errors are handled by onError.
+                    });
                 })}
                 className="space-y-4"
               >
@@ -616,7 +633,7 @@ export default function AdminLocationsModal({
                                 field.value === location?.lastAnnualReview &&
                                 !validLocalReviewDate(field.value)
                                   ? undefined
-                                  : localReviewToday()
+                                  : reviewToday
                               }
                               onInvalid={(event) => {
                                 if (

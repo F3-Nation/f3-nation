@@ -2,11 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 import { z } from "zod";
 
 import {
   FUTURE_REVIEW_MESSAGE,
-  localReviewToday,
   validLocalReviewDate,
 } from "@acme/validators/review-date";
 import { EVENT_CATEGORY_LABEL_MAP, Z_INDEX } from "@acme/shared/app/constants";
@@ -95,6 +95,7 @@ export default function AdminWorkoutsModal({
 }: {
   data: DataType[ModalType.ADMIN_EVENTS];
 }) {
+  const reviewToday = useLocalReviewToday();
   const { data: regionOrgs } = useFetchAllPages({
     path: ["org", "all"],
     queryKey: ["org.all.everyRegion", "adminWorkoutsModal"],
@@ -229,11 +230,23 @@ export default function AdminWorkoutsModal({
         setIsSubmitting(false);
       },
       onError: (err) => {
-        toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this event`
-            : `Failed to ${fallbackActionText} event`,
-        );
+        if (
+          err instanceof ORPCError &&
+          err.code === "BAD_REQUEST" &&
+          err.message === FUTURE_REVIEW_MESSAGE
+        ) {
+          form.setError("lastAnnualReview", {
+            type: "server",
+            message: FUTURE_REVIEW_MESSAGE,
+          });
+        } else {
+          toast.error(
+            err instanceof ORPCError && err.code === "UNAUTHORIZED"
+              ? `You are not authorized to ${actionText} this event`
+              : `Failed to ${fallbackActionText} event`,
+          );
+        }
+
         setIsSubmitting(false);
       },
     }),
@@ -293,19 +306,23 @@ export default function AdminWorkoutsModal({
 
     setIsSubmitting(true);
     const { lastAnnualReview, ...eventFields } = data;
-    await crupdateEvent.mutateAsync({
-      ...eventFields,
-      // The form does not edit metadata. Keep the stored value on updates.
-      ...(!isEditing && { meta: { mapSeed: false } }),
-      // Sent only when edited, so saving other fields never writes back a
-      // review date someone else has since moved.
-      ...(lastAnnualReview !== (event?.lastAnnualReview ?? undefined) && {
-        lastAnnualReview,
-        reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
-      }),
-      startTime: convertHH_mmToHHmm(startTime),
-      endTime: convertHH_mmToHHmm(endTime),
-    });
+    await crupdateEvent
+      .mutateAsync({
+        ...eventFields,
+        // The form does not edit metadata. Keep the stored value on updates.
+        ...(!isEditing && { meta: { mapSeed: false } }),
+        // Sent only when edited, so saving other fields never writes back a
+        // review date someone else has since moved.
+        ...(lastAnnualReview !== (event?.lastAnnualReview ?? undefined) && {
+          lastAnnualReview,
+          reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
+        }),
+        startTime: convertHH_mmToHHmm(startTime),
+        endTime: convertHH_mmToHHmm(endTime),
+      })
+      .catch(() => {
+        // Mutation errors are handled by onError.
+      });
   };
 
   const showDeleteButton = isEditing && event.isActive !== false;
@@ -765,7 +782,7 @@ export default function AdminWorkoutsModal({
                               field.value === event?.lastAnnualReview &&
                               !validLocalReviewDate(field.value)
                                 ? undefined
-                                : localReviewToday()
+                                : reviewToday
                             }
                             onInvalid={(event) => {
                               if (event.currentTarget.validity.rangeOverflow) {
