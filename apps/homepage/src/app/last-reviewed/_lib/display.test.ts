@@ -24,7 +24,6 @@ function row(overrides: Partial<DueRow>): DueRow {
     ownerOrgId: null,
     ownerOrgName: null,
     lastAnnualReview: null,
-    inInactiveBranch: false,
     isPrivate: false,
     ...overrides,
   };

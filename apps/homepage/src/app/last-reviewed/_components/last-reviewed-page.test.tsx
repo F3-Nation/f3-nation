@@ -26,7 +26,6 @@ function row(overrides: Partial<DueRow>): DueRow {
     ownerOrgId: 5,
     ownerOrgName: "Boone",
     lastAnnualReview: null,
-    inInactiveBranch: false,
     isPrivate: false,
     ...overrides,
   };
@@ -179,7 +178,6 @@ describe("LastReviewedPage table", () => {
               id: 13,
               name: "Tuesday Ruck",
               orgType: null,
-              inInactiveBranch: true,
             }),
           ],
         }),
@@ -200,14 +198,12 @@ describe("LastReviewedPage table", () => {
     expect(within(lot).getByText("Location")).toBeTruthy();
     expect(within(lot).getByText("April 15, 2025")).toBeTruthy();
     expect(within(lot).getByText("Private")).toBeTruthy();
-    expect(within(lot).queryByText("Inactive branch")).toBeNull();
     expect(
       within(lot).getByRole("link", { name: "Park Lot" }).getAttribute("href"),
     ).toBe("https://admin.f3nation.com/locations");
 
     const ruck = screen.getByRole("row", { name: /Tuesday Ruck/ });
     expect(within(ruck).getByText("Event")).toBeTruthy();
-    expect(within(ruck).getByText("Inactive branch")).toBeTruthy();
     expect(within(ruck).queryByText("Private")).toBeNull();
     expect(
       within(ruck)
@@ -338,39 +334,19 @@ describe("LastReviewedPage filters", () => {
     expect(window.location.search).toBe("?org=5&subs=0");
   });
 
-  it("asks the API to leave out inactive branches when the box is checked", async () => {
+  it("offers no inactive-branch filter", async () => {
     mockApi({
-      dueRows: (url) =>
-        dueResponse({
-          total: 2,
-          rows:
-            url.searchParams.get("hideInactiveBranches") === "true"
-              ? [row({ id: 1, name: "Live AO" })]
-              : [
-                  row({ id: 1, name: "Live AO" }),
-                  row({ id: 2, name: "Orphan AO", inInactiveBranch: true }),
-                ],
-        }),
+      dueRows: () => dueResponse({ rows: [row({ name: "Live AO" })] }),
     });
     render(<LastReviewedPage />);
-    await screen.findByRole("row", { name: /Orphan AO/ });
+    await screen.findByRole("row", { name: /Live AO/ });
 
-    const box = screen.getByRole<HTMLInputElement>("checkbox", {
-      name: "Hide inactive branches",
-    });
-    expect(box.checked).toBe(false);
-    fireEvent.click(box);
-
-    await waitFor(() => {
-      expect(screen.queryByRole("row", { name: /Orphan AO/ })).toBeNull();
-    });
-    expect(screen.getByRole("row", { name: /Live AO/ })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /inactive/i })).toBeNull();
     expect(screen.queryByText("Inactive branch")).toBeNull();
-    expect(lastDueQuery().hideInactiveBranches).toBe("true");
-    expect(window.location.search).toBe("?hideInactive=1");
+    expect(lastDueQuery()).not.toHaveProperty("hideInactiveBranches");
   });
 
-  it("restores the org, toggles, sort and page from the URL", async () => {
+  it("restores the org, sub-org toggle, sort and page from the URL, ignoring hideInactive", async () => {
     setUrl("?org=5&subs=0&hideInactive=1&sort=owner&dir=desc&page=2");
     mockApi({
       orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
@@ -383,7 +359,6 @@ describe("LastReviewedPage filters", () => {
     expect(lastDueQuery()).toEqual({
       orgId: "5",
       includeDescendants: "false",
-      hideInactiveBranches: "true",
       sortBy: "owner",
       sortDir: "desc",
       limit: "100",
@@ -394,11 +369,6 @@ describe("LastReviewedPage filters", () => {
         name: "Include sub-orgs",
       }).checked,
     ).toBe(false);
-    expect(
-      screen.getByRole<HTMLInputElement>("checkbox", {
-        name: "Hide inactive branches",
-      }).checked,
-    ).toBe(true);
     expect(
       screen
         .getByRole("columnheader", { name: /Owning org/ })
@@ -587,15 +557,16 @@ describe("LastReviewedPage pagination", () => {
   });
 
   it("goes back to the first page when a filter changes", async () => {
-    setUrl("?page=2");
-    mockApi({ dueRows: () => dueResponse({ total: 150, rows: [row({})] }) });
+    setUrl("?org=5&page=2");
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+      dueRows: () => dueResponse({ total: 150, rows: [row({})] }),
+    });
     render(<LastReviewedPage />);
     await screen.findByText("Page 2 of 2 · 150 rows");
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Hide inactive branches" }),
-    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include sub-orgs" }));
     await screen.findByText("Page 1 of 2 · 150 rows");
-    expect(window.location.search).toBe("?hideInactive=1");
+    expect(window.location.search).toBe("?org=5&subs=0");
   });
 
   it("follows the browser's back and forward buttons", async () => {
@@ -771,17 +742,17 @@ describe("LastReviewedPage counts per filter", () => {
   });
 
   it("hides the page bar when another filter's rows fail to load", async () => {
+    setUrl("?org=5");
     mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
       dueRows: (url) =>
-        url.searchParams.get("hideInactiveBranches") === "true"
+        url.searchParams.get("includeDescendants") === "false"
           ? 500
           : dueResponse({ total: 250, rows: [row({})] }),
     });
     render(<LastReviewedPage />);
     await screen.findByText("Page 1 of 3 · 250 rows");
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Hide inactive branches" }),
-    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include sub-orgs" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.queryByText(/250 rows/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
