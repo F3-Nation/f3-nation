@@ -6,9 +6,11 @@
 export function formatDateOrEmpty(date: string | null | undefined): string {
   if (!date) return "";
   const [year, month, day] = date.split("-").map(Number);
-  return year && month && day
-    ? new Date(year, month - 1, day).toLocaleDateString()
-    : new Date(date).toLocaleDateString();
+  if (!(year && month && day)) return new Date(date).toLocaleDateString();
+  const local = new Date(year, month - 1, day);
+  // The constructor reads years 0–99 as 1900–1999.
+  local.setFullYear(year);
+  return local.toLocaleDateString();
 }
 
 /** Today's date on the viewer's own calendar, as YYYY-MM-DD. */

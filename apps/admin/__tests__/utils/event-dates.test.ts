@@ -26,6 +26,17 @@ describe("formatDateOrEmpty", () => {
   });
 });
 
+describe("formatDateOrEmpty with a year below 100", () => {
+  it("keeps the stored year", () => {
+    const expected = new Date(2000, 2, 5);
+    expected.setFullYear(99);
+    expect(formatDateOrEmpty("0099-03-05")).toBe(expected.toLocaleDateString());
+    expect(formatDateOrEmpty("0099-03-05")).not.toBe(
+      new Date(1999, 2, 5).toLocaleDateString(),
+    );
+  });
+});
+
 describe("todayLocalIsoDate", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
