@@ -50,6 +50,10 @@ describe("parseViewState", () => {
     expect(parseViewState(`?${query}`)[key]).toBe(DEFAULT_VIEW[key]);
   });
 
+  it("reads subs=1 as including sub-orgs", () => {
+    expect(parseViewState("?subs=1").includeDescendants).toBe(true);
+  });
+
   it("ignores a hideInactive parameter", () => {
     expect(parseViewState("?hideInactive=1&org=5")).toEqual({
       ...DEFAULT_VIEW,

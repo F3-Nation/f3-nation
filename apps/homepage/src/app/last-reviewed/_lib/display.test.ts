@@ -120,6 +120,12 @@ describe("adminHref", () => {
     );
   });
 
+  it("sends an org with no type to the admin home page", () => {
+    expect(adminHref(row({ entityType: "org", orgType: null }), base)).toBe(
+      `${base}/`,
+    );
+  });
+
   it("sends an org of an unknown type to the admin home page", () => {
     expect(adminHref(row({ orgType: "galaxy" as never }), base)).toBe(
       `${base}/`,
