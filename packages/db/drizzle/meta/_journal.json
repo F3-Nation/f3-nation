@@ -330,6 +330,13 @@
       "when": 1797032246336,
       "tag": "0046_codex_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797649431220,
+      "tag": "0047_track_series_end_deactivation",
+      "breakpoints": true
     }
   ]
 }

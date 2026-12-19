@@ -5,7 +5,7 @@
 ## 1. Summary
 
 Reactivating an existing event series reactivates its already-existing current
-and future instances, including instances individually deactivated, without
+and future instances through the inclusive end date, including instances individually deactivated, without
 recreating instances or changing their history and relationships. Reactivating
 an inactive one-off event whose `dayOfWeek` is null with a request that supplies
 a non-null `dayOfWeek` generates its series instances. Deactivating an active
@@ -39,8 +39,8 @@ hard-deleting or regenerating instances.
 ## 4. Acceptance criteria (testable, non-contradictory)
 
 - **AC-1** — GIVEN an inactive series with active or inactive instances dated
-  today or later WHEN an editor reactivates the series THEN all those existing
-  instances are active.
+  today or later WHEN an editor reactivates the series THEN only instances through the
+  inclusive end date are reactivated. An open series has no cutoff.
 - **AC-2** — GIVEN past instances or instances belonging to another series
   WHEN a series is reactivated THEN their statuses are unchanged.
 - **AC-3** — GIVEN an instance with `seriesException: "closed"` WHEN its series
@@ -102,6 +102,16 @@ hard-deleting or regenerating instances.
   leaves every date's own types and tags alone. See
   [`should keep a date's own event types when only the series description changes`](../../packages/api/src/router/event.test.ts).
 
+- **AC-15** — WHEN only the schedule end changes THEN keep existing IDs,
+  assignments, attendance, blasts and exceptions. Deactivate active dates
+  from today onward strictly after a new or earlier cutoff. Never change
+  past workouts. Apply accompanying field edits under AC-11 through AC-14.
+- **AC-16** — WHEN an active series is extended or reopened THEN restore
+  only dates deactivated by the cutoff in the newly eligible range. Keep
+  individual cancellations inactive, including cancellations made while
+  hidden. Generate missing dates in that range once. Saving the same cutoff
+  again does not change the schedule.
+
 ## 5. Roles & authorization (RBAC)
 
 The active-event and active-AO deactivation admin gates are new in this change;
@@ -132,8 +142,10 @@ event authorization is unchanged.
 
 ## 7. Critical-path test cases
 
-- Reactivate a series and verify today's/future instances, including inactive
-  ones, while past/unrelated instances and instance relationships stay intact.
+- Shorten a series, cancel one hidden date, then extend it. Verify IDs and
+  Qs survive and the canceled date stays inactive.
+- Reactivate a series and verify only current and future instances through
+  the end date reactivate. Past and unrelated instances stay intact.
 - Reactivate an existing series with a structural schedule edit and verify
   `BAD_REQUEST` with no instances deleted, recreated, or generated.
 - Reactivate an inactive one-off event with `dayOfWeek: null`, supplying

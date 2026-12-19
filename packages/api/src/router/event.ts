@@ -1228,10 +1228,9 @@ export const eventRouter = {
         if (result.dayOfWeek || transactionExistingEvent?.dayOfWeek) {
           const {
             changedInstanceFields,
-            isStructuralChange,
+            syncExistingSeries,
             createEventInstancesForSeries,
             updateFutureInstances,
-            recreateFutureInstances,
             softDeleteFutureInstancesForSeries,
             reactivateFutureInstancesForSeries,
           } = await import("../lib/cascade-service");
@@ -1304,6 +1303,7 @@ export const eventRouter = {
                 await reactivateFutureInstancesForSeries(
                   transactionDb,
                   result.id,
+                  result.endDate,
                 );
               }
             }
@@ -1335,49 +1335,12 @@ export const eventRouter = {
               seriesData.startDate,
             );
           } else if (transactionExistingEvent.dayOfWeek) {
-            // Existing series: check for structural changes
-            const existingSeriesData = {
-              dayOfWeek: transactionExistingEvent.dayOfWeek,
-              recurrencePattern: transactionExistingEvent.recurrencePattern,
-              recurrenceInterval: transactionExistingEvent.recurrenceInterval,
-              indexWithinInterval: transactionExistingEvent.indexWithinInterval,
-              startDate: transactionExistingEvent.startDate,
-              endDate: transactionExistingEvent.endDate,
-            };
-
-            const updatedSeriesData = {
-              dayOfWeek: result.dayOfWeek,
-              recurrencePattern: result.recurrencePattern,
-              recurrenceInterval: result.recurrenceInterval,
-              indexWithinInterval: result.indexWithinInterval,
-              startDate: result.startDate,
-              endDate: result.endDate,
-            };
-
-            if (isStructuralChange(existingSeriesData, updatedSeriesData)) {
-              // Structural change: delete and recreate future instances
-              await recreateFutureInstances(transactionDb, {
-                ...seriesData,
-              });
-            } else if (changedFields.length > 0) {
-              // Non-structural change: write only the changed fields to
-              // future instances, preserving differing overridable fields on
-              // marked exceptions. Closed dates keep their types and tags.
-              await updateFutureInstances(
-                transactionDb,
-                {
-                  ...seriesData,
-                  // An omitted tag field must not overwrite per-instance
-                  // overrides during an in-place series update.
-                  eventTagIds:
-                    normalizedEventTagIds === undefined
-                      ? undefined
-                      : effectiveEventTagIds,
-                },
-                undefined,
-                { fields: changedFields, previous: transactionExistingEvent },
-              );
-            }
+            await syncExistingSeries(
+              transactionDb,
+              transactionExistingEvent,
+              seriesData,
+              changedFields,
+            );
           } else {
             // Converting a non-series event to a series: create instances from series start date
             await createEventInstancesForSeries(
