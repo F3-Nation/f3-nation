@@ -427,6 +427,31 @@ describe("AdminWorkoutsModal", () => {
       });
     });
 
+    it("keeps a failed confirmed save editable and lets the editor retry", async () => {
+      await loadEvent(null);
+      mocks.save.mockRejectedValueOnce(new Error("Save failed"));
+      fireEvent.click(toggleEnd());
+      fireEvent.change(screen.getByLabelText("End Date"), {
+        target: { value: "2026-12-31" },
+      });
+      const confirm = async () => {
+        save();
+        const dialog = await screen.findByRole("alertdialog");
+        expect(dialog.textContent).toContain("December 31, 2026");
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: "Confirm end date" }),
+        );
+      };
+      await confirm();
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      await confirm();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+      expect(mocks.save.mock.calls[1]?.[0]).toMatchObject({
+        endDate: "2026-12-31",
+      });
+    });
+
     it.each(["2026-12-31", null])(
       "saves an unchanged or removed end date (%s) without confirmation",
       async (expected) => {

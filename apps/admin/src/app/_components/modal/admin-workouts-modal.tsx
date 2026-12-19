@@ -246,10 +246,7 @@ export default function AdminWorkoutsModal({
   const endDateToggleId = useId();
   const [pendingEndDate, setPendingEndDate] = useState<string | null>(null);
 
-  const onSubmit = async (
-    data: EventInsertFormType,
-    confirmedEndDate?: string,
-  ) => {
+  const onSubmit = (data: EventInsertFormType, confirmedEndDate?: string) => {
     // Validate times
     const eventTypeIds = data.eventTypeIds;
     if (!eventTypeIds.length) {
@@ -312,7 +309,7 @@ export default function AdminWorkoutsModal({
 
     setIsSubmitting(true);
     const { lastAnnualReview, ...eventFields } = data;
-    await crupdateEvent.mutateAsync({
+    crupdateEvent.mutate({
       ...eventFields,
       // The form does not edit metadata. Keep the stored value on updates.
       ...(!isEditing && { meta: { mapSeed: false } }),
