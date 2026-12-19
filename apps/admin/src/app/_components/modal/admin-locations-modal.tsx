@@ -95,7 +95,13 @@ export default function AdminLocationsModal({
   });
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [reviewConfirmed, setReviewConfirmed] = useState(false);
+  // Holds the id of the record the box was checked for, so a checked box
+  // never carries over to another record shown in the same window.
+  const [reviewConfirmedId, setReviewConfirmedId] = useState<number | null>(
+    null,
+  );
+  const reviewConfirmed =
+    reviewConfirmedId != null && reviewConfirmedId === location?.id;
 
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
@@ -602,7 +608,9 @@ export default function AdminLocationsModal({
                     <div className="mb-4 w-full px-2">
                       <AnnualReviewField
                         checked={reviewConfirmed}
-                        onCheckedChange={setReviewConfirmed}
+                        onCheckedChange={(checked) =>
+                          setReviewConfirmedId(checked ? location.id : null)
+                        }
                         lastAnnualReview={location.lastAnnualReview}
                       />
                     </div>

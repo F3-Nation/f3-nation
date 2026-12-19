@@ -416,6 +416,59 @@ describe("AdminWorkoutsModal", () => {
         );
       });
 
+      it("doesn't carry a checked box over to another workout shown in the same window", async () => {
+        mocks.byId.mockImplementation((input) => {
+          const id = (input as { id: number }).id;
+          return Promise.resolve({
+            event: {
+              id,
+              name: id === 12 ? "The Grind" : "The Forge",
+              locationId: null,
+              email: null,
+              startTime: "0530",
+              endTime: "0615",
+              startDate: "2026-01-05",
+              endDate: null,
+              dayOfWeek: "monday",
+              isActive: true,
+              highlight: false,
+              isPrivate: false,
+              description: null,
+              regions: [{ regionId: 5 }],
+              aos: [{ aoId: 8 }],
+              eventTypes: [{ eventTypeId: 3 }],
+              meta: null,
+              lastAnnualReview: "2025-01-01",
+            },
+          });
+        });
+        const client = new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        });
+        clients.push(client);
+        const show = (id: number) => (
+          <QueryClientProvider client={client}>
+            <AdminWorkoutsModal data={{ id }} />
+          </QueryClientProvider>
+        );
+        const idField = () =>
+          screen.getByPlaceholderText<HTMLInputElement>("ID");
+        const { rerender } = render(show(12));
+        await waitFor(() => expect(idField().value).toBe("12"));
+        fireEvent.click(reviewBox());
+        expect(reviewBox().getAttribute("aria-checked")).toBe("true");
+
+        rerender(show(14));
+        await waitFor(() => expect(idField().value).toBe("14"));
+        expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+        save();
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 14 });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+      });
+
       it("leaves the review date out of the save when unchecked", async () => {
         await loadEvent("2025-01-01");
 

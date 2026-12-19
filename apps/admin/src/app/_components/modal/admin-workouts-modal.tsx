@@ -153,7 +153,13 @@ export default function AdminWorkoutsModal({
   const router = useRouter();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [reviewConfirmed, setReviewConfirmed] = useState(false);
+  // Holds the id of the record the box was checked for, so a checked box
+  // never carries over to another record shown in the same window.
+  const [reviewConfirmedId, setReviewConfirmedId] = useState<number | null>(
+    null,
+  );
+  const reviewConfirmed =
+    reviewConfirmedId != null && reviewConfirmedId === event?.id;
   const form = useForm({
     schema: EventInsertForm,
   });
@@ -750,7 +756,9 @@ export default function AdminWorkoutsModal({
                   <div className="mb-4 w-full px-2">
                     <AnnualReviewField
                       checked={reviewConfirmed}
-                      onCheckedChange={setReviewConfirmed}
+                      onCheckedChange={(checked) =>
+                        setReviewConfirmedId(checked ? event.id : null)
+                      }
                       lastAnnualReview={event.lastAnnualReview}
                     />
                   </div>

@@ -6,7 +6,7 @@ import { formatDateOrEmpty } from "~/utils/event-dates";
 
 /**
  * The annual-review confirmation in an org, location or workout edit window.
- * The window owns `checked` and starts it unchecked each time it opens; saving
+ * The window owns `checked` and starts it unchecked for each record it shows; saving
  * with it checked records today as the last annual review, and saving with it
  * unchecked leaves the stored date alone.
  */

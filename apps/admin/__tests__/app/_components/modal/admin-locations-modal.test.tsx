@@ -700,6 +700,55 @@ describe("AdminLocationsModal", () => {
       expect(sent).not.toHaveProperty("lastAnnualReview");
     });
 
+    it("doesn't carry a checked box over to another location shown in the same window", async () => {
+      mocks.byId.mockImplementation((input) => {
+        const id = (input as { id: number }).id;
+        return Promise.resolve({
+          location: {
+            id,
+            locationName: id === 9 ? "The Park" : "The Pond",
+            regionId: 5,
+            latitude: 35,
+            longitude: -80,
+            addressCountry: "US",
+            isActive: true,
+            lastAnnualReview: "2025-01-01",
+          },
+        });
+      });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      clients.push(client);
+      const show = (id: number) => (
+        <QueryClientProvider client={client}>
+          <AdminLocationsModal data={{ id }} googleApiKey="" isProd={false} />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(show(9));
+      await waitFor(() =>
+        expect(
+          screen.getByPlaceholderText<HTMLInputElement>("Name").value,
+        ).toBe("The Park"),
+      );
+      fireEvent.click(reviewBox());
+      expect(reviewBox().getAttribute("aria-checked")).toBe("true");
+
+      rerender(show(12));
+      await waitFor(() =>
+        expect(
+          screen.getByPlaceholderText<HTMLInputElement>("Name").value,
+        ).toBe("The Pond"),
+      );
+      expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+      save();
+
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]?.[0];
+      expect(sent).toMatchObject({ id: 12 });
+      expect(sent).not.toHaveProperty("lastAnnualReview");
+    });
+
     it("isn't offered when adding a location", async () => {
       mount(-1);
       await screen.findByText("Add Location");

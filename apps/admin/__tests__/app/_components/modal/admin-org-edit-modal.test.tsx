@@ -3275,6 +3275,34 @@ describe("Annual review confirmation", () => {
     expect(screen.getByText("Never reviewed")).toBeTruthy();
   });
 
+  it("doesn't carry a checked box over to another org shown in the same window", async () => {
+    mocks.byId.mockImplementation((input) => {
+      const id = (input as { id: number }).id;
+      return Promise.resolve({
+        org: { ...record, id, name: id === 40 ? "Example Org" : "Other Org" },
+      });
+    });
+    const client = createTestQueryClient();
+    const show = (id: number) => (
+      <QueryClientProvider client={client}>
+        <AdminOrgEditModal orgType="area" id={id} isProd />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(show(40));
+    await waitFor(() => expect(field("Name").value).toBe("Example Org"));
+    fireEvent.click(reviewBox());
+    expect(reviewBox().getAttribute("aria-checked")).toBe("true");
+
+    rerender(show(41));
+    await waitFor(() => expect(field("Name").value).toBe("Other Org"));
+    expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+    save();
+
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({ id: 41 });
+    expect(mocks.save.mock.calls[0]![0]).not.toHaveProperty("lastAnnualReview");
+  });
+
   it("saves the admin's local date when checked", async () => {
     // Late evening local time, when the UTC date is often already tomorrow.
     vi.useFakeTimers({ toFake: ["Date"] });
