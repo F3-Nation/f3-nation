@@ -105,7 +105,9 @@ export default function AdminLocationsModal({
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
       lastAnnualReview: LocationInsertSchema.shape.lastAnnualReview.refine(
-        validLocalReviewDate,
+        (value) =>
+          value === (location?.lastAnnualReview ?? undefined) ||
+          validLocalReviewDate(value),
         { error: FUTURE_REVIEW_MESSAGE },
       ),
       regionId: z.number(),
@@ -261,7 +263,8 @@ export default function AdminLocationsModal({
                     ...locationFields,
                     // Sent only when edited, so saving other fields never
                     // writes back a review date someone else has since moved.
-                    ...(lastAnnualReview !== location?.lastAnnualReview && {
+                    ...(lastAnnualReview !==
+                      (location?.lastAnnualReview ?? undefined) && {
                       lastAnnualReview,
                       reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
                     }),
@@ -609,7 +612,12 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Last Annual Review"
                               type="date"
-                              max={localReviewToday()}
+                              max={
+                                field.value === location?.lastAnnualReview &&
+                                !validLocalReviewDate(field.value)
+                                  ? undefined
+                                  : localReviewToday()
+                              }
                               onInvalid={(event) => {
                                 if (
                                   event.currentTarget.validity.rangeOverflow

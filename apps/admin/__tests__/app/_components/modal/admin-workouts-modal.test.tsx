@@ -442,19 +442,24 @@ describe("AdminWorkoutsModal", () => {
       );
     });
 
-    it("leaves an untouched stored date out of the save", async () => {
-      await loadEvent("2025-01-01");
+    it.each(["2025-01-01", "9999-01-01"])(
+      "leaves an untouched stored date %s out of the save",
+      async (storedDate) => {
+        await loadEvent(storedDate);
+        expect(reviewInput().validity.rangeOverflow).toBe(false);
 
-      fireEvent.change(screen.getByPlaceholderText("Name"), {
-        target: { value: "The Grind North" },
-      });
-      save();
+        fireEvent.change(screen.getByPlaceholderText("Name"), {
+          target: { value: "The Grind North" },
+        });
+        save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      const sent = mocks.save.mock.calls[0]?.[0];
-      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
-      expect(sent).not.toHaveProperty("lastAnnualReview");
-    });
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+        expect(sent).not.toHaveProperty("reviewUtcOffsetMinutes");
+      },
+    );
 
     it("refuses to save an emptied stored date", async () => {
       await loadEvent("2025-01-01");
@@ -480,8 +485,13 @@ describe("AdminWorkoutsModal", () => {
       await waitFor(() => expect(mocks.save).toHaveBeenCalled());
       expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
         id: 12,
-        lastAnnualReview: undefined,
       });
+      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
+        "lastAnnualReview",
+      );
+      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
+        "reviewUtcOffsetMinutes",
+      );
     });
   });
 

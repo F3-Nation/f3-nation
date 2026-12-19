@@ -16,6 +16,7 @@ import {
 import {
   FUTURE_REVIEW_MESSAGE,
   localReviewToday,
+  validLocalReviewDate,
 } from "@acme/validators/review-date";
 import {
   Form,
@@ -47,6 +48,7 @@ import { uploadLogo } from "~/utils/image/upload-logo";
 import { DebouncedImage } from "../debounced-image";
 import gte from "lodash/gte";
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
+import { OrgInsertSchema } from "@acme/validators";
 import { orgEditorConfig, orgEditorSchema } from "./org-editor-config";
 import { PasswordVaultField } from "./password-vault-field";
 import type { EditableOrgType } from "./org-editor-config";
@@ -89,7 +91,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   const parentLabel = parentTypes
     .map((parentType) => orgTypeDisplay[parentType].label)
     .join(" or ");
-  const schema = useMemo(() => orgEditorSchema(config), [config]);
   const fieldClass = config.compactLayout
     ? "mb-4 w-1/2 px-2"
     : "mb-4 w-full px-2 sm:w-1/2";
@@ -110,6 +111,17 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   // heading or Deactivate action.
   const recordMismatch = loadedOrg != null && loadedOrg.id !== id;
   const org = recordMismatch ? undefined : loadedOrg;
+  const storedReview = org?.lastAnnualReview ?? null;
+  const schema = useMemo(
+    () =>
+      orgEditorSchema(config).extend({
+        lastAnnualReview: OrgInsertSchema.shape.lastAnnualReview.refine(
+          (value) => value === storedReview || validLocalReviewDate(value),
+          { error: FUTURE_REVIEW_MESSAGE },
+        ),
+      }),
+    [config, storedReview],
+  );
   const {
     data: sourceAccess,
     isPending: sourceAccessPending,
@@ -481,9 +493,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   let saved = false;
                   let step: "upload" | "update" = "update";
                   try {
+                    const { lastAnnualReview, ...orgFields } = data;
                     const payload = {
-                      ...data,
-                      reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
+                      ...orgFields,
+                      ...(lastAnnualReview != null &&
+                        lastAnnualReview !== storedReview && {
+                          lastAnnualReview,
+                          reviewUtcOffsetMinutes:
+                            -new Date().getTimezoneOffset(),
+                        }),
                       // Empty metadata is sent as null without saved Region metadata,
                       // including on create.
                       ...(isRegionEditor &&
@@ -842,7 +860,12 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                         <Input
                           placeholder="Last Annual Review"
                           type="date"
-                          max={localReviewToday()}
+                          max={
+                            field.value === storedReview &&
+                            !validLocalReviewDate(field.value)
+                              ? undefined
+                              : localReviewToday()
+                          }
                           onInvalid={(event) => {
                             if (event.currentTarget.validity.rangeOverflow) {
                               form.setError("lastAnnualReview", {
@@ -854,7 +877,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           {...field}
                           value={field.value ?? ""}
                           onChange={(event) => {
-                            field.onChange(event);
+                            field.onChange(event.target.value || null);
 
                             if (
                               form.getFieldState("lastAnnualReview").error

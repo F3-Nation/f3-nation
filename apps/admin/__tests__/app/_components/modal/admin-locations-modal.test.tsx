@@ -689,20 +689,25 @@ describe("AdminLocationsModal", () => {
       );
     });
 
-    it("leaves an untouched stored date out of the save", async () => {
-      mockLocationReview("2025-01-01");
-      await loadLocation();
+    it.each(["2025-01-01", "9999-01-01"])(
+      "leaves an untouched stored date %s out of the save",
+      async (storedDate) => {
+        mockLocationReview(storedDate);
+        await loadLocation();
+        expect(reviewInput().validity.rangeOverflow).toBe(false);
 
-      fireEvent.change(screen.getByPlaceholderText("Name"), {
-        target: { value: "The Park North" },
-      });
-      save();
+        fireEvent.change(screen.getByPlaceholderText("Name"), {
+          target: { value: "The Park North" },
+        });
+        save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      const sent = mocks.save.mock.calls[0]?.[0];
-      expect(sent).toMatchObject({ id: 9, name: "The Park North" });
-      expect(sent).not.toHaveProperty("lastAnnualReview");
-    });
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 9, name: "The Park North" });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+        expect(sent).not.toHaveProperty("reviewUtcOffsetMinutes");
+      },
+    );
 
     it("refuses to save an emptied stored date", async () => {
       mockLocationReview("2025-01-01");
@@ -730,8 +735,13 @@ describe("AdminLocationsModal", () => {
       await waitFor(() => expect(mocks.save).toHaveBeenCalled());
       expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
         id: 9,
-        lastAnnualReview: undefined,
       });
+      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
+        "lastAnnualReview",
+      );
+      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
+        "reviewUtcOffsetMinutes",
+      );
     });
   });
 });

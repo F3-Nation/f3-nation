@@ -1,5 +1,4 @@
 "use client";
-"use client";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -77,10 +76,6 @@ import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 const NO_LOCATION = "__no_location__";
 
 const EventInsertForm = EventInsertSchema.omit({ meta: true }).extend({
-  lastAnnualReview: EventInsertSchema.shape.lastAnnualReview.refine(
-    validLocalReviewDate,
-    { error: FUTURE_REVIEW_MESSAGE },
-  ),
   startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
     error: "Start time must be in 24hr format (HH:mm)",
   }),
@@ -162,7 +157,14 @@ export default function AdminWorkoutsModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const form = useForm({
-    schema: EventInsertForm,
+    schema: EventInsertForm.extend({
+      lastAnnualReview: EventInsertSchema.shape.lastAnnualReview.refine(
+        (value) =>
+          value === (event?.lastAnnualReview ?? undefined) ||
+          validLocalReviewDate(value),
+        { error: FUTURE_REVIEW_MESSAGE },
+      ),
+    }),
   });
 
   // Watch regionId from form to filter event types
@@ -297,7 +299,7 @@ export default function AdminWorkoutsModal({
       ...(!isEditing && { meta: { mapSeed: false } }),
       // Sent only when edited, so saving other fields never writes back a
       // review date someone else has since moved.
-      ...(lastAnnualReview !== event?.lastAnnualReview && {
+      ...(lastAnnualReview !== (event?.lastAnnualReview ?? undefined) && {
         lastAnnualReview,
         reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
       }),
@@ -759,7 +761,12 @@ export default function AdminWorkoutsModal({
                           <Input
                             placeholder="Last Annual Review"
                             type="date"
-                            max={localReviewToday()}
+                            max={
+                              field.value === event?.lastAnnualReview &&
+                              !validLocalReviewDate(field.value)
+                                ? undefined
+                                : localReviewToday()
+                            }
                             onInvalid={(event) => {
                               if (event.currentTarget.validity.rangeOverflow) {
                                 form.setError("lastAnnualReview", {
