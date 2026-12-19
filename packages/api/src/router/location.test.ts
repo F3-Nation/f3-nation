@@ -619,12 +619,14 @@ describe("Location Router", () => {
       }
       // A new location counts as reviewed on the UTC day it was created.
       const [stored] = await db
-        .select({ lastAnnualReview: schema.locations.lastAnnualReview })
+        .select({
+          lastAnnualReview: schema.locations.lastAnnualReview,
+          created: schema.locations.created,
+        })
         .from(schema.locations)
         .where(eq(schema.locations.id, result.location?.id ?? -1));
-      expect(stored?.lastAnnualReview).toBe(
-        new Date().toISOString().slice(0, 10),
-      );
+      expect(stored?.lastAnnualReview).toBeTruthy();
+      expect(stored?.lastAnnualReview).toBe(stored?.created.slice(0, 10));
     });
 
     it("should require orgId", async () => {

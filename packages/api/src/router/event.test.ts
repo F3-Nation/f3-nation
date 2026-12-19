@@ -3404,12 +3404,14 @@ describe("Event Router", () => {
       }
       // A new event counts as reviewed on the UTC day it was created.
       const [stored] = await db
-        .select({ lastAnnualReview: schema.events.lastAnnualReview })
+        .select({
+          lastAnnualReview: schema.events.lastAnnualReview,
+          created: schema.events.created,
+        })
         .from(schema.events)
         .where(eq(schema.events.id, result.event?.id ?? -1));
-      expect(stored?.lastAnnualReview).toBe(
-        new Date().toISOString().slice(0, 10),
-      );
+      expect(stored?.lastAnnualReview).toBeTruthy();
+      expect(stored?.lastAnnualReview).toBe(stored?.created.slice(0, 10));
     });
 
     it("should persist event tags and expose them in event reads", async () => {
