@@ -70,6 +70,12 @@ vi.mock("~/orpc/react", () => ({
     };
   },
 }));
+const nav = vi.hoisted(() => ({
+  params: null as URLSearchParams | null,
+}));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => nav.params,
+}));
 vi.mock("~/utils/store/modal", () => ({
   DeleteType: { ORG: "ORG" },
   ModalType: {
@@ -157,6 +163,7 @@ vi.mock("../reset-filter", () => ({
 }));
 
 beforeEach(() => {
+  nav.params = null;
   mocks.inputs = [];
   mocks.orgs = [];
   mocks.props = {};
@@ -577,4 +584,20 @@ describe("row cells", () => {
       );
     },
   );
+});
+
+describe("link to one org", () => {
+  it("starts the list searched to the linked name and opens the linked org", () => {
+    window.history.replaceState(null, "", "/aos?id=33049&search=Homestead");
+    nav.params = new URLSearchParams("id=33049&search=Homestead");
+    render(<OrgTable orgType="ao" />);
+    expect(lastQuery("ao")?.searchTerm).toBe("Homestead");
+    expect(mocks.props.searchTerm).toBe("Homestead");
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+    expect(mocks.open).toHaveBeenCalledWith("ADMIN_ORG", {
+      orgType: "ao",
+      id: 33049,
+    });
+    window.history.replaceState(null, "", "/");
+  });
 });

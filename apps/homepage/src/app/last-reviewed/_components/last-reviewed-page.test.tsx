@@ -194,7 +194,7 @@ describe("LastReviewedPage table", () => {
       within(grind)
         .getByRole("link", { name: "The Grind" })
         .getAttribute("href"),
-    ).toBe("https://admin.f3nation.com/aos");
+    ).toBe("https://admin.f3nation.com/aos?id=11&search=The+Grind");
 
     const lot = screen.getByRole("row", { name: /Park Lot/ });
     expect(within(lot).getByText("Location")).toBeTruthy();
@@ -203,7 +203,7 @@ describe("LastReviewedPage table", () => {
     expect(within(lot).queryByText("Inactive branch")).toBeNull();
     expect(
       within(lot).getByRole("link", { name: "Park Lot" }).getAttribute("href"),
-    ).toBe("https://admin.f3nation.com/locations");
+    ).toBe("https://admin.f3nation.com/locations?id=12&search=Park+Lot");
 
     const ruck = screen.getByRole("row", { name: /Tuesday Ruck/ });
     expect(within(ruck).getByText("Event")).toBeTruthy();
@@ -213,7 +213,7 @@ describe("LastReviewedPage table", () => {
       within(ruck)
         .getByRole("link", { name: "Tuesday Ruck" })
         .getAttribute("href"),
-    ).toBe("https://admin.f3nation.com/workouts");
+    ).toBe("https://admin.f3nation.com/workouts?id=13&search=Tuesday+Ruck");
   });
 
   it("shows a dash for a row with no owning org", async () => {

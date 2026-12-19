@@ -24,13 +24,18 @@ import { MobileFilterSheet } from "../_components/mobile-filter-sheet";
 import { RegionFilter } from "../_components/region-filter";
 import { ResetFilter } from "../_components/reset-filter";
 import { StatusFilter } from "../_components/status-filter";
+import {
+  useLinkedSearch,
+  useOpenLinkedRow,
+} from "../_components/use-list-deep-link";
 
 type Org = RouterOutputs["org"]["all"]["orgs"][number];
 
 export const LocationsTable = () => {
   const [selectedRegions, setSelectedRegions] = useState<Org[]>([]);
   const { pagination, setPagination } = usePagination();
-  const [searchTerm, setSearchTerm] = useState("");
+  const linkedSearch = useLinkedSearch();
+  const [searchTerm, setSearchTerm] = useState(linkedSearch);
   const [sorting, setSorting] = useState<SortingSchema>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<IsActiveStatus[]>([
     "active",
@@ -48,6 +53,10 @@ export const LocationsTable = () => {
         onlyMine: onlyMine || undefined,
       },
     }),
+  );
+  useOpenLinkedRow(
+    (id) => openModal(ModalType.ADMIN_LOCATIONS, { id }),
+    locations !== undefined,
   );
 
   const handleResetFilters = () => {
