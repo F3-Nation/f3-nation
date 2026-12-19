@@ -11,6 +11,11 @@
       ]
     },
     {
+      "path": "docs/specs/admin-workout-end-dates.md",
+      "description": "Recurring workout end date opt-in, confirmation, preservation and clearing in Admin and Slackbot.",
+      "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
+    },
+    {
       "path": "docs/specs/admin-user-home-region.md",
       "description": "Source-admin home-region correction permissions, active destination validation, concurrency, confirmation and attribution; no member notifications.",
       "scope": [

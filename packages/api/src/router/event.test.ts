@@ -3404,6 +3404,61 @@ describe("Event Router", () => {
       ).toEqual(tagIds.sort());
     });
 
+    it("rejects stale end date edits and clears without changing the stored series", async () => {
+      const region = (await createTestRegion())!;
+      const ao = (await createTestAO(region.id))!;
+      const eventType = (await createTestEventType())!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+      const client = createTestClient();
+      const input = {
+        name: "Date conflict",
+        aoId: ao.id,
+        regionId: region.id,
+        locationId: null,
+        dayOfWeek: "monday" as const,
+        startTime: "0530",
+        endTime: "0615",
+        startDate: nextFutureMonday(1),
+        highlight: false,
+        isActive: true,
+        eventTypeIds: [eventType.id],
+        email: null,
+      };
+      const created = await client.event.crupdate({ ...input, endDate: null });
+      const id = created.event!.id;
+      createdEventIds.push(id);
+      const update = { ...input, id };
+      const saved = nextFutureMonday(4);
+      await client.event.crupdate({
+        ...update,
+        expectedEndDate: null,
+        endDate: saved,
+      });
+      for (const change of [
+        { expectedEndDate: null, endDate: nextFutureMonday(6) },
+        { expectedEndDate: nextFutureMonday(3), endDate: null },
+      ]) {
+        await expect(
+          client.event.crupdate({ ...update, ...change, name: "Stale" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+      }
+      await client.event.crupdate(update);
+      expect((await client.event.byId({ id })).event).toMatchObject({
+        name: input.name,
+        endDate: saved,
+      });
+      await client.event.crupdate({
+        ...update,
+        expectedEndDate: saved,
+        endDate: null,
+      });
+      expect((await client.event.byId({ id })).event).toMatchObject({
+        endDate: null,
+      });
+    });
+
     it("should clear series and future instance tags when explicitly cleared", async () => {
       const region = await createTestRegion();
       if (!region) return;

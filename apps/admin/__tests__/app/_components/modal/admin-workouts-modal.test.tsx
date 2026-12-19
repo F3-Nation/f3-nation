@@ -332,35 +332,183 @@ describe("AdminWorkoutsModal", () => {
     const loadEvent = async (
       lastAnnualReview: string | null,
       meta: Record<string, unknown> | null = null,
+      endDate: string | null = null,
     ) => {
-      mocks.byId.mockResolvedValue({
-        event: {
-          id: 12,
-          name: "The Grind",
-          locationId: null,
-          email: null,
-          startTime: "0530",
-          endTime: "0615",
-          startDate: "2026-01-05",
-          endDate: null,
-          dayOfWeek: "monday",
-          isActive: true,
-          highlight: false,
-          isPrivate: false,
-          description: null,
-          regions: [{ regionId: 5 }],
-          aos: [{ aoId: 8 }],
-          eventTypes: [{ eventTypeId: 3 }],
-          meta,
-          lastAnnualReview,
-        },
-      });
+      const event = {
+        id: 12,
+        name: "The Grind",
+        locationId: null,
+        email: null,
+        startTime: "0530",
+        endTime: "0615",
+        startDate: "2026-01-05",
+        endDate,
+        dayOfWeek: "monday",
+        isActive: true,
+        highlight: false,
+        isPrivate: false,
+        description: null,
+        regions: [{ regionId: 5 }],
+        aos: [{ aoId: 8 }],
+        eventTypes: [{ eventTypeId: 3 }],
+        meta,
+        lastAnnualReview,
+      };
+      mocks.byId.mockResolvedValue({ event });
       mount(12);
       const id = await screen.findByPlaceholderText<HTMLInputElement>("ID");
       await waitFor(() => expect(id.value).toBe("12"));
+      return event;
     };
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    const toggleEnd = () =>
+      screen.getByRole("checkbox", { name: "Set an end date" });
+
+    it("keeps an ongoing workout open-ended on unrelated edits", async () => {
+      await loadEvent(null);
+      expect(toggleEnd().getAttribute("aria-checked")).toBe("false");
+      expect(screen.queryByLabelText("End Date")).toBeNull();
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "North" },
+      });
+      save();
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+        name: "North",
+        endDate: null,
+      });
+    });
+
+    it("requires a date after opting in but allows opting back out", async () => {
+      await loadEvent(null);
+      fireEvent.click(toggleEnd());
+      expect(screen.queryByText("End Date")).toBeNull();
+      expect(screen.getByLabelText<HTMLInputElement>("End Date").value).toBe(
+        "",
+      );
+      save();
+      await screen.findByText("Choose an end date or uncheck Set an end date.");
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.click(toggleEnd());
+      save();
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({ endDate: null });
+    });
+
+    it("only saves the date explicitly confirmed, preserving edits on cancel", async () => {
+      await loadEvent(null);
+      fireEvent.change(screen.getByPlaceholderText("Name"), {
+        target: { value: "North" },
+      });
+      fireEvent.click(toggleEnd());
+      const date = screen.getByLabelText("End Date");
+      fireEvent.change(date, { target: { value: "2026-12-07" } });
+      save();
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain("December 7, 2026");
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Keep editing" }),
+      );
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(date, { target: { value: "2026-12-31" } });
+      save();
+      const next = await screen.findByRole("alertdialog");
+      expect(next.textContent).toContain("December 31, 2026");
+      fireEvent.click(
+        within(next).getByRole("button", { name: "Confirm end date" }),
+      );
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+        name: "North",
+        expectedEndDate: null,
+        endDate: "2026-12-31",
+      });
+    });
+
+    it("keeps a failed confirmed save editable and lets the editor retry", async () => {
+      await loadEvent(null);
+      mocks.save.mockRejectedValueOnce(new Error("Save failed"));
+      fireEvent.click(toggleEnd());
+      fireEvent.change(screen.getByLabelText("End Date"), {
+        target: { value: "2026-12-31" },
+      });
+      const confirm = async () => {
+        save();
+        const dialog = await screen.findByRole("alertdialog");
+        expect(dialog.textContent).toContain("December 31, 2026");
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: "Confirm end date" }),
+        );
+      };
+      await confirm();
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      await confirm();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+      expect(mocks.save.mock.calls[1]?.[0]).toMatchObject({
+        endDate: "2026-12-31",
+      });
+    });
+
+    it.each(["2026-12-31", null])(
+      "saves an unchanged or removed end date (%s) without confirmation",
+      async (expected) => {
+        await loadEvent(null, null, "2026-12-31");
+        expect(toggleEnd().getAttribute("aria-checked")).toBe("true");
+        expect(screen.getByLabelText<HTMLInputElement>("End Date").value).toBe(
+          "2026-12-31",
+        );
+        if (expected === null) {
+          fireEvent.click(toggleEnd());
+          expect(screen.queryByLabelText("End Date")).toBeNull();
+        }
+        save();
+        await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+        expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+          expectedEndDate: "2026-12-31",
+          endDate: expected,
+        });
+      },
+    );
+
+    it("keeps the original date precondition when a refetch races a clear", async () => {
+      const event = await loadEvent(null, null, "2026-12-31");
+      fireEvent.click(toggleEnd());
+      mocks.byId.mockResolvedValue({
+        event: { ...event, endDate: "2027-01-31", name: "Changed" },
+      });
+      await act(async () => {
+        await clients[0]?.refetchQueries();
+      });
+      await screen.findByDisplayValue("Changed");
+      expect(screen.queryByLabelText("End Date")).toBeNull();
+      save();
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+        endDate: null,
+        expectedEndDate: "2026-12-31",
+      });
+    });
+
+    it("checks date order before asking to change a stored end date", async () => {
+      await loadEvent(null, null, "2026-12-31");
+      const date = screen.getByLabelText("End Date");
+      fireEvent.change(date, { target: { value: "2026-01-04" } });
+      save();
+      await waitFor(() =>
+        expect(date.getAttribute("aria-invalid")).toBe("true"),
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      fireEvent.change(date, { target: { value: "2026-01-05" } });
+      save();
+      expect((await screen.findByRole("alertdialog")).textContent).toContain(
+        "January 5, 2026",
+      );
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
 
     it("leaves stored metadata out of a workout rename", async () => {
       await loadEvent(null, { mapSeed: true, note: "keep" });
@@ -448,6 +596,7 @@ describe("AdminWorkoutsModal", () => {
       totalCount: 1,
     });
     mount(-1);
+    expect(screen.queryByLabelText("End Date")).toBeNull();
 
     fireEvent.change(screen.getByPlaceholderText("Name"), {
       target: { value: "The Grind" },
@@ -484,6 +633,7 @@ describe("AdminWorkoutsModal", () => {
         expect.objectContaining({
           name: "The Grind",
           meta: { mapSeed: false },
+          endDate: null,
         }),
         expect.anything(),
       ),

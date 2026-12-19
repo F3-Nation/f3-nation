@@ -20,6 +20,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features import strava
+from features.calendar.series import series_date_errors
 from infrastructure.api_client.exceptions import (
     F3ApiAuthError,
     F3ApiError,
@@ -39,7 +40,7 @@ from utilities.helper_functions import (
     update_local_region_records,
 )
 from utilities.routing import MAIN_MAPPER
-from utilities.slack.actions import LOADING_ID
+from utilities.slack.actions import ADD_SERIES_CALLBACK_ID, LOADING_ID
 from utilities.slack_tokens.crypto import check_encryption_key
 
 
@@ -186,6 +187,9 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             if submission_view_id:
                 body["submission_view_id"] = submission_view_id
 
+            if request_id == ADD_SERIES_CALLBACK_ID and (errors := series_date_errors(body)):
+                ack(response_action="errors", errors=errors)
+                return
             if has_submission_ack:
                 logger.info("View submission received, sending loading modal...")
                 ack(

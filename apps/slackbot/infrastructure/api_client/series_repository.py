@@ -238,6 +238,8 @@ class ApiSeriesRepository:
         is_private: bool,
         highlight: bool,
         meta: dict | None,
+        clear_end_date: bool = False,
+        expected_end_date: str | None = None,
     ) -> SeriesData:
         """Update an existing series; the API cascades changes to future instances."""
         payload = _build_crupdate_payload(
@@ -262,6 +264,10 @@ class ApiSeriesRepository:
             highlight=highlight,
             meta=meta,
         )
+        if end_date is not None or clear_end_date:
+            payload["expectedEndDate"] = expected_end_date
+        if clear_end_date:
+            payload["endDate"] = None
         result = self._client.post("/v1/event", json=payload)
         raw = result.get("event") or result.get("result")
         return _parse_series(raw)
