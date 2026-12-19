@@ -8,10 +8,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { toast } from "@acme/ui/toast";
-import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import AdminLocationsModal from "~/app/_components/modal/admin-locations-modal";
 import type * as ModalStore from "~/utils/store/modal";
@@ -112,6 +117,24 @@ vi.mock("~/orpc/react", async () => ({
 vi.mock("~/orpc/client", () => ({
   client: { org: { all: (input: unknown) => mocks.all(input) } },
 }));
+
+// jsdom has no ResizeObserver; Radix's Checkbox measures itself with one.
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {
+        /* no-op */
+      }
+      unobserve() {
+        /* no-op */
+      }
+      disconnect() {
+        /* no-op */
+      }
+    },
+  );
+});
 
 const clients: QueryClient[] = [];
 function mount(id: number) {
@@ -594,9 +617,9 @@ describe("AdminLocationsModal", () => {
     },
   );
 
-  describe("Last Annual Review", () => {
-    const reviewInput = () =>
-      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+  describe("Is everything accurate?", () => {
+    const reviewBox = () =>
+      screen.getByRole("checkbox", { name: "Is everything accurate?" });
     const mockLocationReview = (lastAnnualReview: string | null) =>
       mocks.byId.mockResolvedValue({
         location: {
@@ -621,12 +644,37 @@ describe("AdminLocationsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
-    it("shows the stored date and saves a new one", async () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("starts unchecked and shows the stored review date", async () => {
       mockLocationReview("2025-01-01");
       await loadLocation();
-      expect(reviewInput().value).toBe("2025-01-01");
 
-      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
+      expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+      expect(
+        screen.getByText(
+          `Last reviewed: ${new Date(2025, 0, 1).toLocaleDateString()}`,
+        ),
+      ).toBeTruthy();
+    });
+
+    it("says a location was never reviewed", async () => {
+      mockLocationReview(null);
+      await loadLocation();
+
+      expect(screen.getByText("Never reviewed")).toBeTruthy();
+    });
+
+    it("saves the admin's local date when checked", async () => {
+      // Late evening local time, when the UTC date is often already tomorrow.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 5, 1, 23, 30));
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+
+      fireEvent.click(reviewBox());
       save();
 
       await waitFor(() =>
@@ -637,7 +685,7 @@ describe("AdminLocationsModal", () => {
       );
     });
 
-    it("leaves an untouched stored date out of the save", async () => {
+    it("leaves the review date out of the save when unchecked", async () => {
       mockLocationReview("2025-01-01");
       await loadLocation();
 
@@ -652,34 +700,13 @@ describe("AdminLocationsModal", () => {
       expect(sent).not.toHaveProperty("lastAnnualReview");
     });
 
-    it("refuses to save an emptied stored date", async () => {
-      mockLocationReview("2025-01-01");
-      await loadLocation();
-
-      fireEvent.change(reviewInput(), { target: { value: "" } });
-      save();
+    it("isn't offered when adding a location", async () => {
+      mount(-1);
+      await screen.findByText("Add Location");
 
       expect(
-        await screen.findByText(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE),
-      ).toBeTruthy();
-      expect(toast.error).toHaveBeenCalledWith(
-        LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-      );
-      expect(mocks.save).not.toHaveBeenCalled();
-    });
-
-    it("saves a never-reviewed location without a date", async () => {
-      mockLocationReview(null);
-      await loadLocation();
-      expect(reviewInput().value).toBe("");
-
-      save();
-
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
-        id: 9,
-        lastAnnualReview: undefined,
-      });
+        screen.queryByRole("checkbox", { name: "Is everything accurate?" }),
+      ).toBeNull();
     });
   });
 });

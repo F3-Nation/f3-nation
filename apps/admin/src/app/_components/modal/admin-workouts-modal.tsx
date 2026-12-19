@@ -46,7 +46,6 @@ import {
   EVENT_DATE_ORDER_MESSAGE,
   EventInsertSchema,
   isEndDateBeforeStartDate,
-  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
 } from "@acme/validators";
 
 import gte from "lodash/gte";
@@ -59,7 +58,9 @@ import {
   useQuery,
 } from "~/orpc/react";
 import type { DataType } from "~/utils/store/modal";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
+import { AnnualReviewField } from "./annual-review-field";
 import {
   closeModal,
   DeleteType,
@@ -152,6 +153,7 @@ export default function AdminWorkoutsModal({
   const router = useRouter();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const form = useForm({
     schema: EventInsertForm,
   });
@@ -201,7 +203,6 @@ export default function AdminWorkoutsModal({
         eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
         description: event?.description ?? "",
         isPrivate: event?.isPrivate ?? false,
-        lastAnnualReview: event?.lastAnnualReview ?? undefined,
       },
       { keepDirtyValues: true },
     );
@@ -258,14 +259,6 @@ export default function AdminWorkoutsModal({
       return;
     }
 
-    if (event?.lastAnnualReview && !data.lastAnnualReview) {
-      form.setError("lastAnnualReview", {
-        message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-      });
-      toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
-      return;
-    }
-
     // Validate day of week
     // if (!data.dayOfWeek) {
     //   form.setError("dayOfWeek", { message: "Day of week is required" });
@@ -281,16 +274,14 @@ export default function AdminWorkoutsModal({
     // }
 
     setIsSubmitting(true);
-    const { lastAnnualReview, ...eventFields } = data;
+    const { lastAnnualReview: _, ...eventFields } = data;
     await crupdateEvent.mutateAsync({
       ...eventFields,
       // The form does not edit metadata. Keep the stored value on updates.
       ...(!isEditing && { meta: { mapSeed: false } }),
-      // Sent only when edited, so saving other fields never writes back a
+      // Sent only when confirmed, so saving other fields never writes back a
       // review date someone else has since moved.
-      ...(lastAnnualReview !== event?.lastAnnualReview && {
-        lastAnnualReview,
-      }),
+      ...(reviewConfirmed && { lastAnnualReview: todayLocalIsoDate() }),
       startTime: convertHH_mmToHHmm(startTime),
       endTime: convertHH_mmToHHmm(endTime),
     });
@@ -738,29 +729,6 @@ export default function AdminWorkoutsModal({
                     )}
                   />
                 </div>
-                <div className="mb-4 w-1/2 px-2">
-                  <FormField
-                    control={form.control}
-                    name="lastAnnualReview"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Last Annual Review</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder="Last Annual Review"
-                            type="date"
-                            {...field}
-                            value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(e.target.value || undefined)
-                            }
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
                 <div className="mb-4 w-full px-2">
                   <FormField
                     control={form.control}
@@ -778,6 +746,15 @@ export default function AdminWorkoutsModal({
                     )}
                   />
                 </div>
+                {isEditing && (
+                  <div className="mb-4 w-full px-2">
+                    <AnnualReviewField
+                      checked={reviewConfirmed}
+                      onCheckedChange={setReviewConfirmed}
+                      lastAnnualReview={event.lastAnnualReview}
+                    />
+                  </div>
+                )}
                 <div className="mb-4 w-full px-2">
                   <div className="flex space-x-4 pt-4">
                     <Button

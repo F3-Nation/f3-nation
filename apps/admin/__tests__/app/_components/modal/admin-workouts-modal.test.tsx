@@ -19,9 +19,6 @@ import {
   vi,
 } from "vitest";
 
-import { toast } from "@acme/ui/toast";
-import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
-
 import AdminWorkoutsModal from "~/app/_components/modal/admin-workouts-modal";
 import type * as ModalStore from "~/utils/store/modal";
 
@@ -327,8 +324,6 @@ describe("AdminWorkoutsModal", () => {
   });
 
   describe("saving an existing event", () => {
-    const reviewInput = () =>
-      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
     const loadEvent = async (
       lastAnnualReview: string | null,
       meta: Record<string, unknown> | null = null,
@@ -376,62 +371,74 @@ describe("AdminWorkoutsModal", () => {
       expect(sent).not.toHaveProperty("meta");
     });
 
-    it("shows the stored date and saves a new one", async () => {
-      await loadEvent("2025-01-01");
-      expect(reviewInput().value).toBe("2025-01-01");
+    describe("Is everything accurate?", () => {
+      const reviewBox = () =>
+        screen.getByRole("checkbox", { name: "Is everything accurate?" });
 
-      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
-      save();
-
-      await waitFor(() =>
-        expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 12, lastAnnualReview: "2026-06-01" }),
-          expect.anything(),
-        ),
-      );
-    });
-
-    it("leaves an untouched stored date out of the save", async () => {
-      await loadEvent("2025-01-01");
-
-      fireEvent.change(screen.getByPlaceholderText("Name"), {
-        target: { value: "The Grind North" },
+      afterEach(() => {
+        vi.useRealTimers();
       });
-      save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      const sent = mocks.save.mock.calls[0]?.[0];
-      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
-      expect(sent).not.toHaveProperty("lastAnnualReview");
-    });
+      it("starts unchecked and shows the stored review date", async () => {
+        await loadEvent("2025-01-01");
 
-    it("refuses to save an emptied stored date", async () => {
-      await loadEvent("2025-01-01");
+        expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+        expect(
+          screen.getByText(
+            `Last reviewed: ${new Date(2025, 0, 1).toLocaleDateString()}`,
+          ),
+        ).toBeTruthy();
+      });
 
-      fireEvent.change(reviewInput(), { target: { value: "" } });
-      save();
+      it("says a workout was never reviewed", async () => {
+        await loadEvent(null);
 
-      expect(
-        await screen.findByText(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE),
-      ).toBeTruthy();
-      expect(toast.error).toHaveBeenCalledWith(
-        LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-      );
-      expect(mocks.save).not.toHaveBeenCalled();
-    });
+        expect(screen.getByText("Never reviewed")).toBeTruthy();
+      });
 
-    it("saves a never-reviewed event without a date", async () => {
-      await loadEvent(null);
-      expect(reviewInput().value).toBe("");
+      it("saves the admin's local date when checked", async () => {
+        // Late evening local time, when the UTC date is often already tomorrow.
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date(2026, 5, 1, 23, 30));
+        await loadEvent("2025-01-01");
 
-      save();
+        fireEvent.click(reviewBox());
+        save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
-        id: 12,
-        lastAnnualReview: undefined,
+        await waitFor(() =>
+          expect(mocks.save).toHaveBeenCalledWith(
+            expect.objectContaining({
+              id: 12,
+              lastAnnualReview: "2026-06-01",
+            }),
+            expect.anything(),
+          ),
+        );
+      });
+
+      it("leaves the review date out of the save when unchecked", async () => {
+        await loadEvent("2025-01-01");
+
+        fireEvent.change(screen.getByPlaceholderText("Name"), {
+          target: { value: "The Grind North" },
+        });
+        save();
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
       });
     });
+  });
+
+  it("doesn't offer the review checkbox when adding a workout", async () => {
+    mount(-1);
+    await screen.findByText("Add Event");
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Is everything accurate?" }),
+    ).toBeNull();
   });
 
   it("keeps the default map seed value for a new workout", async () => {
