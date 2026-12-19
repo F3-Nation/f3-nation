@@ -85,6 +85,7 @@ vi.mock("@acme/ui/virtualized-combobox", () => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
   usePathname: () => "/territories",
+  useSearchParams: () => new URLSearchParams(),
   notFound: () => {
     throw new Error("NOT_FOUND");
   },

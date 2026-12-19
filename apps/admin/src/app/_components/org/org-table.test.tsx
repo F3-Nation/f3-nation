@@ -24,11 +24,13 @@ const mocks = vi.hoisted(
     orgs: ({ orgType: string } & Record<string, unknown>)[];
     props: Record<string, unknown>;
     open: ReturnType<typeof vi.fn>;
+    loading: boolean;
   } => ({
     inputs: [] as Record<string, unknown>[],
     orgs: [],
     props: {},
     open: vi.fn(),
+    loading: false,
   }),
 );
 vi.mock("~/orpc/react", () => ({
@@ -46,6 +48,7 @@ vi.mock("~/orpc/react", () => ({
       const { input, enabled } = options;
       if (enabled === false) return {};
       mocks.inputs.push(input);
+      if (mocks.loading) return {};
       const orgTypes = (input.orgTypes ?? []) as string[];
       return {
         data: {
@@ -69,6 +72,12 @@ vi.mock("~/orpc/react", () => ({
       data: mocks.orgs.filter((org) => orgTypes.includes(org.orgType)),
     };
   },
+}));
+const nav = vi.hoisted(() => ({
+  params: null as URLSearchParams | null,
+}));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => nav.params,
 }));
 vi.mock("~/utils/store/modal", () => ({
   DeleteType: { ORG: "ORG" },
@@ -157,9 +166,11 @@ vi.mock("../reset-filter", () => ({
 }));
 
 beforeEach(() => {
+  nav.params = null;
   mocks.inputs = [];
   mocks.orgs = [];
   mocks.props = {};
+  mocks.loading = false;
   vi.clearAllMocks();
 });
 const lastQuery = (type: string) =>
@@ -577,4 +588,36 @@ describe("row cells", () => {
       );
     },
   );
+});
+
+describe("link to one org", () => {
+  it("starts the list searched to the linked name and opens the linked org", () => {
+    window.history.replaceState(null, "", "/aos?id=33049&search=Homestead");
+    nav.params = new URLSearchParams("id=33049&search=Homestead");
+    render(<OrgTable orgType="ao" />);
+    expect(lastQuery("ao")?.searchTerm).toBe("Homestead");
+    expect(mocks.props.searchTerm).toBe("Homestead");
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+    expect(mocks.open).toHaveBeenCalledWith("ADMIN_ORG", {
+      orgType: "ao",
+      id: 33049,
+    });
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("waits for the list to load before opening the linked org", () => {
+    window.history.replaceState(null, "", "/aos?id=33049");
+    nav.params = new URLSearchParams("id=33049");
+    mocks.loading = true;
+    const { rerender } = render(<OrgTable orgType="ao" />);
+    expect(mocks.open).not.toHaveBeenCalled();
+    mocks.loading = false;
+    rerender(<OrgTable orgType="ao" />);
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+    expect(mocks.open).toHaveBeenCalledWith("ADMIN_ORG", {
+      orgType: "ao",
+      id: 33049,
+    });
+    window.history.replaceState(null, "", "/");
+  });
 });
