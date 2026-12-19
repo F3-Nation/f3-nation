@@ -36,12 +36,20 @@ require confirmation before saving a new or changed end date.
   the selected end date and explain when the workout leaves the map. Changing
   the date requires fresh confirmation. An unchecked duration option ignores
   any stale picker value.
+- **AC-7** — Admin edits and Slack end date changes include the date the
+  editor saw. The event API compares `expectedEndDate` with the locked row
+  before writing. A mismatch returns `CONFLICT` without changing the series.
+  A null expectation requires an ongoing series. Callers that omit the field
+  keep their existing behavior. Slack omits unchanged end dates on edit.
 
 ## 5. Roles & authorization (RBAC)
 
 The event editor procedure requires editor or admin access to the workout's
 AO, including both AOs for a move. Anonymous users and users without that
 access cannot save. Confirmation grants no additional permissions.
+Slackbot checks the current workspace identity against the region’s admins
+when saving Add or Edit Series, not just when opening settings. The existing
+all-users-as-admins setting applies to both checks.
 
 ## 6. Out of scope
 
@@ -57,6 +65,11 @@ changing and clearing a date to verify each saved value.
 In Slack, create an open-ended series. Edit it to set a date, then change
 the date after confirming. Verify the new date needs its own confirmation.
 Save, reopen, clear the date and verify the series is open-ended in Admin.
+
+Open a series in two sessions. Save a new end date in one, then try to clear
+the old date in the other. Verify the first save remains intact. Remove a
+test admin’s role while a Slack form is open and verify submission cannot
+write the series.
 
 ## 8. Observability
 

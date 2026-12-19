@@ -166,7 +166,16 @@ export const checkEventDateOrder = (
 
 export const EventCrupdateSchema = EventInsertSchema.partial({
   id: true,
-}).superRefine(checkEventDateOrder);
+})
+  .extend({
+    expectedEndDate: isoDateOnly
+      .nullable()
+      .optional()
+      .describe(
+        "End date seen by the editor; null expects an ongoing series. Omit to skip the conflict check.",
+      ),
+  })
+  .superRefine(checkEventDateOrder);
 
 export const EventSelectSchema = createSelectSchema(events);
 

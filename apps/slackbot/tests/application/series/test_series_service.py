@@ -189,7 +189,9 @@ class SeriesServiceTest(unittest.TestCase):
             start_time="0600",
             end_time="0645",
             clear_end_date=True,
+            expected_end_date="2100-12-22",
         )
+        self.assertEqual(repo.update.call_args.kwargs["expected_end_date"], "2100-12-22")
         self.assertIs(repo.update.call_args.kwargs["clear_end_date"], True)
         self.assertIsNone(repo.update.call_args.kwargs["end_date"])
 

@@ -343,7 +343,11 @@ class ApiSeriesRepositoryTest(unittest.TestCase):
         }
         self.repo.update(**args)
         self.assertNotIn("endDate", self.client.post.call_args.kwargs["json"])
-        self.repo.update(**args, clear_end_date=True)
+        self.assertNotIn("expectedEndDate", self.client.post.call_args.kwargs["json"])
+        self.repo.update(**{**args, "end_date": "2027-01-01"})
+        self.assertIsNone(self.client.post.call_args.kwargs["json"]["expectedEndDate"])
+        self.repo.update(**args, clear_end_date=True, expected_end_date="2100-12-22")
+        self.assertEqual(self.client.post.call_args.kwargs["json"]["expectedEndDate"], "2100-12-22")
         payload = self.client.post.call_args.kwargs["json"]
         self.assertIsNone(payload["endDate"])
         self.assertEqual(payload["id"], 1)

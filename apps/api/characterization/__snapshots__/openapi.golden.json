@@ -5302,6 +5302,18 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "expectedEndDate": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "End date seen by the editor; null expects an ongoing series. Omit to skip the conflict check."
+                  },
                   "highlight": {
                     "type": "boolean"
                   },

@@ -23,6 +23,7 @@ from utilities import constants
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     MapUpdateData,
     _parse_view_private_metadata,
@@ -312,6 +313,18 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
     form_data = SERIES_FORM.get_selected_values(body)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
+    # Settings can stay open after a role or Slack account link changes.
+    if not constants.ALL_USERS_ARE_ADMINS and not (
+        slack_user_id
+        and region_record.team_id
+        and region_record.org_id
+        and any(
+            identity and identity.slack_id == slack_user_id
+            for _, identity in get_admin_users(region_record.org_id, region_record.team_id)
+        )
+    ):
+        raise PermissionError("Regional Admin access is required to save a series.")
+
     enabled = "set" in form_data[actions.SERIES_SET_END_DATE]
     end_date = form_data[actions.CALENDAR_ADD_SERIES_END_DATE] if enabled else None
 
@@ -375,9 +388,9 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
         toggle = actions.SERIES_SET_END_DATE
         selections = safe_get(body, "view", "state", "values", toggle, toggle, "selected_options")
         clear_end_date = selections == [] and bool(metadata.get("original_end"))
-        if not enabled and not clear_end_date:
-            end_date = existing_series.end_date
-        elif "original_end" in metadata and metadata["original_end"] != existing_series.end_date:
+        if enabled and end_date == metadata.get("original_end"):
+            end_date = None
+        if (end_date is not None or clear_end_date) and metadata.get("original_end") != existing_series.end_date:
             raise ValueError("The series end date changed. Reopen the series and try again.")
         merged_meta = dict(safe_get(existing_series, "meta") or {})
         if exclude_from_pax_vault:
@@ -402,6 +415,7 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             location_id=location_id,
             end_date=end_date,
             clear_end_date=clear_end_date,
+            expected_end_date=existing_series.end_date,
             event_type_ids=[event_type_id] if event_type_id else [],
             event_tag_ids=[event_tag_id] if event_tag_id else [],
             is_active=True,

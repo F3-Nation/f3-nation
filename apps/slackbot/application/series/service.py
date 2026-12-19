@@ -94,6 +94,7 @@ class SeriesService:
         highlight: bool = False,
         meta: dict | None = None,
         clear_end_date: bool = False,
+        expected_end_date: str | None = None,
     ) -> SeriesData:
         """Update an existing series (and trigger API-side future-instance update)."""
         return self._repository.update(
@@ -108,6 +109,7 @@ class SeriesService:
             location_id=int(location_id) if location_id is not None else None,
             end_date=end_date,
             clear_end_date=clear_end_date,
+            expected_end_date=expected_end_date,
             event_type_ids=event_type_ids or [],
             event_tag_ids=event_tag_ids or [],
             is_active=is_active,

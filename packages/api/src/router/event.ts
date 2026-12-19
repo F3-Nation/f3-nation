@@ -986,7 +986,8 @@ export const eventRouter = {
           message: "AO ID is required",
         });
       }
-      const { eventTypeIds, eventTagIds, meta, ...eventData } = input;
+      const { eventTypeIds, eventTagIds, meta, expectedEndDate, ...eventData } =
+        input;
       const normalizedEventTagIds =
         eventTagIds === undefined ? undefined : [...new Set(eventTagIds)];
       const mapSeed =
@@ -1052,6 +1053,14 @@ export const eventRouter = {
           targetOrgId: input.aoId,
           entity: "Event",
         });
+        if (
+          expectedEndDate !== undefined &&
+          transactionExistingEvent?.endDate !== expectedEndDate
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message: "The end date changed. Reopen the workout and try again.",
+          });
+        }
         await assertEventRefsInScope({
           ctx: transactionContext,
           aoId: input.aoId,

@@ -2,7 +2,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
 import { EVENT_CATEGORY_LABEL_MAP, Z_INDEX } from "@acme/shared/app/constants";
@@ -195,9 +195,14 @@ export default function AdminWorkoutsModal({
     },
   });
 
+  const originalEndDate = useRef<string | null>(null);
+
   // A background refetch hands back a new `event`; keep fields the admin has
   // edited and refresh only the untouched ones.
   useEffect(() => {
+    if (!form.getFieldState("endDate").isDirty) {
+      originalEndDate.current = event?.endDate ?? null;
+    }
     form.reset(
       {
         id: event?.id,
@@ -236,7 +241,9 @@ export default function AdminWorkoutsModal({
         toast.error(
           err instanceof ORPCError && err.code === "UNAUTHORIZED"
             ? `You are not authorized to ${actionText} this event`
-            : `Failed to ${fallbackActionText} event`,
+            : err instanceof ORPCError && err.code === "CONFLICT"
+              ? "This event changed. Reopen it and try again."
+              : `Failed to ${fallbackActionText} event`,
         );
         setIsSubmitting(false);
       },
@@ -311,6 +318,7 @@ export default function AdminWorkoutsModal({
     const { lastAnnualReview, ...eventFields } = data;
     crupdateEvent.mutate({
       ...eventFields,
+      ...(isEditing && { expectedEndDate: originalEndDate.current }),
       // The form does not edit metadata. Keep the stored value on updates.
       ...(!isEditing && { meta: { mapSeed: false } }),
       // Sent only when edited, so saving other fields never writes back a
@@ -347,7 +355,9 @@ export default function AdminWorkoutsModal({
         ) : (
           <Form {...form}>
             <form
-              onSubmit={form.handleSubmit((data) => onSubmit(data))}
+              onSubmit={(e) =>
+                void form.handleSubmit((data) => onSubmit(data))(e)
+              }
               className="space-y-4"
             >
               <div className="flex flex-wrap">

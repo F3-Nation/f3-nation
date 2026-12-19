@@ -334,31 +334,31 @@ describe("AdminWorkoutsModal", () => {
       meta: Record<string, unknown> | null = null,
       endDate: string | null = null,
     ) => {
-      mocks.byId.mockResolvedValue({
-        event: {
-          id: 12,
-          name: "The Grind",
-          locationId: null,
-          email: null,
-          startTime: "0530",
-          endTime: "0615",
-          startDate: "2026-01-05",
-          endDate,
-          dayOfWeek: "monday",
-          isActive: true,
-          highlight: false,
-          isPrivate: false,
-          description: null,
-          regions: [{ regionId: 5 }],
-          aos: [{ aoId: 8 }],
-          eventTypes: [{ eventTypeId: 3 }],
-          meta,
-          lastAnnualReview,
-        },
-      });
+      const event = {
+        id: 12,
+        name: "The Grind",
+        locationId: null,
+        email: null,
+        startTime: "0530",
+        endTime: "0615",
+        startDate: "2026-01-05",
+        endDate,
+        dayOfWeek: "monday",
+        isActive: true,
+        highlight: false,
+        isPrivate: false,
+        description: null,
+        regions: [{ regionId: 5 }],
+        aos: [{ aoId: 8 }],
+        eventTypes: [{ eventTypeId: 3 }],
+        meta,
+        lastAnnualReview,
+      };
+      mocks.byId.mockResolvedValue({ event });
       mount(12);
       const id = await screen.findByPlaceholderText<HTMLInputElement>("ID");
       await waitFor(() => expect(id.value).toBe("12"));
+      return event;
     };
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
@@ -423,6 +423,7 @@ describe("AdminWorkoutsModal", () => {
       await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
       expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
         name: "North",
+        expectedEndDate: null,
         endDate: "2026-12-31",
       });
     });
@@ -467,10 +468,30 @@ describe("AdminWorkoutsModal", () => {
         save();
         await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
         expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+          expectedEndDate: "2026-12-31",
           endDate: expected,
         });
       },
     );
+
+    it("keeps the original date precondition when a refetch races a clear", async () => {
+      const event = await loadEvent(null, null, "2026-12-31");
+      fireEvent.click(toggleEnd());
+      mocks.byId.mockResolvedValue({
+        event: { ...event, endDate: "2027-01-31", name: "Changed" },
+      });
+      await act(async () => {
+        await clients[0]?.refetchQueries();
+      });
+      await screen.findByDisplayValue("Changed");
+      expect(screen.queryByLabelText("End Date")).toBeNull();
+      save();
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+        endDate: null,
+        expectedEndDate: "2026-12-31",
+      });
+    });
 
     it("checks date order before asking to change a stored end date", async () => {
       await loadEvent(null, null, "2026-12-31");

@@ -57,6 +57,7 @@ def _make_series(
 def _make_region_record(org_id: int = 5) -> SlackSettings:
     r = MagicMock(spec=SlackSettings)
     r.org_id = org_id
+    r.team_id = "T_REGION"
     return r
 
 
@@ -298,6 +299,30 @@ class HandleSeriesEditDeleteTest(unittest.TestCase):
 class HandleSeriesAddUpdateTest(unittest.TestCase):
     """Tests for the update (edit) path of handle_series_add."""
 
+    def setUp(self):
+        self.enterContext(patch("features.calendar.series.constants.ALL_USERS_ARE_ADMINS", False))
+        self.admins = self.enterContext(patch("features.calendar.series.get_admin_users"))
+        self.admins.return_value = [(MagicMock(), MagicMock(slack_id="U_EDITOR"))]
+
+    def test_revoked_editor_cannot_set_or_clear_a_date(self):
+        self.admins.return_value = [(MagicMock(), None), (MagicMock(), MagicMock(slack_id="U_OTHER"))]
+        for day in (None, "2027-05-01"):
+            body = self._make_body()
+            body["view"]["private_metadata"] = json.dumps({"series_id": 1, "original_end": "2100-12-22"})
+            values = body["view"]["state"]["values"]
+            toggle = actions.SERIES_SET_END_DATE
+            values[toggle] = {toggle: {"type": "checkboxes", "selected_options": [{"value": "set"}] if day else []}}
+            if day:
+                picker = actions.CALENDAR_ADD_SERIES_END_DATE
+                values[picker] = {picker: {"type": "datepicker", "selected_date": day}}
+                confirm = f"series_confirm_end_date:{day}"
+                values[confirm] = {confirm: {"type": "checkboxes", "selected_options": [{"value": day}]}}
+            with patch("features.calendar.series._build_series_service") as build:
+                with self.assertRaisesRegex(PermissionError, "Regional Admin"):
+                    handle_series_add(body, MagicMock(), MagicMock(), {}, _make_region_record())
+                build.assert_not_called()
+            self.admins.assert_called_with(5, "T_REGION")
+
     def test_series_form_end_date_opt_in_and_saved_date(self):
         from features.calendar.series import build_series_add_form
 
@@ -435,8 +460,9 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 ack.assert_called_once_with()
                 write = svc.update_series if editing else svc.create_series
                 write.assert_called_once()
-                self.assertEqual(write.call_args.kwargs["end_date"], day)
+                self.assertEqual(write.call_args.kwargs["end_date"], None if editing and day == original else day)
                 if editing:
+                    self.assertEqual(write.call_args.kwargs["expected_end_date"], original)
                     self.assertEqual(write.call_args.kwargs["clear_end_date"], day is None)
 
     def test_edit_rejects_unavailable_and_stale_series(self):
@@ -526,6 +552,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         ]
 
         return {
+            "user": {"id": "U_EDITOR"},
             "view": {
                 "id": "V1",
                 "previous_view_id": "V0",
@@ -558,7 +585,8 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         svc.update_series.assert_called_once()
         call_kwargs = svc.update_series.call_args.kwargs
         self.assertEqual(call_kwargs["start_date"], "2025-01-06")
-        self.assertEqual(call_kwargs["end_date"], "2026-01-01")
+        self.assertIsNone(call_kwargs["end_date"])
+        self.assertFalse(call_kwargs["clear_end_date"])
 
     @patch("features.calendar.series.build_series_list_form")
     @patch("features.calendar.series.trigger_map_revalidation")
