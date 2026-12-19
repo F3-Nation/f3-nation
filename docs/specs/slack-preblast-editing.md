@@ -64,6 +64,19 @@ attendance while respecting Slack's presentation limits.
   sections, separate from the short alert. An added account reported
   missing or inactive gets account-correction guidance rather than a retry
   that cannot fix that condition.
+- **AC-13** — GIVEN an existing preblast WHEN its replacement is posted and
+  saved THEN the bot replaces the previous message’s roster and controls with
+  a link to its immediate replacement. The thread and planned attendance
+  remain intact. A failed post or save leaves the previous message untouched.
+  If Slack rejects the edit, the submitter sees a warning.
+- **AC-14** — GIVEN a superseded message WHEN someone tries to HC, take Q,
+  edit the event or fill the backblast from it THEN the bot redirects them
+  privately without acting. If the current post cannot be verified, the bot
+  asks them to use the calendar instead.
+- **AC-15** — GIVEN an HC/Un-HC tap on the current post WHEN the displayed
+  roster is stale THEN planned attendance determines the action. Qs and
+  Co-Qs stay on the roster. An editor opened before a repost refreshes the
+  saved post rather than restoring controls on the previous message.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -83,6 +96,8 @@ collision-disambiguation policy.
 
 ## 7. Critical-path test cases
 
+- [Repost tests](../../apps/slackbot/tests/features/calendar/test_preblast_leaders.py)
+  check successive replacements, attendance and failure handling.
 - [View and handler tests](../../apps/slackbot/tests/features/calendar/test_preblast_views.py)
   exercise serialization, failure recovery, metadata, raw picker state and
   save-after-step-down behavior.

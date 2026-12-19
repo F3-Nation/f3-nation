@@ -796,7 +796,12 @@ def _act(body, client):
     )
     with (
         patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=7)),
-        patch.object(event_preblast, "_user_is_q", return_value=False),
+        patch.object(
+            event_preblast,
+            "_build_event_instance_service",
+            return_value=MagicMock(get_by_id=MagicMock(return_value=info.event_record)),
+        ),
+        patch.object(event_preblast, "_build_attendance_service"),
         patch.object(event_preblast, "_build_preblast_service", return_value=MagicMock()),
         patch.object(event_preblast, "build_preblast_info", return_value=info),
         patch.object(event_preblast, "get_user_names", return_value=(["Q"], ["https://img/q.png"])),
@@ -844,3 +849,48 @@ def test_send_preblast_uses_workspace_name_and_avatar(monkeypatch):
     client, _, _ = _send({}, PostMode.POST_NEW, names=helper_functions.get_user_names)
     assert client.chat_postMessage.call_args.kwargs["username"] == "Active Q (via F3 Nation)"
     assert client.chat_postMessage.call_args.kwargs["icon_url"] == "active-avatar"
+
+
+@pytest.mark.parametrize("mode", ["Update preblast", "Repost preblast"])
+def test_editor_replaces_the_post_only_on_repost(mode, api_client, wired_services, wait_view):
+    event = _raw_instance({**EXISTING_META, "preblast_post_channel_id": "C_AO"})
+    event["preblastTs"] = 1761800000.0001
+    api_client.get.return_value = {"eventInstance": event}
+    body = _submission_body()
+    body["view"]["private_metadata"] = json.dumps({"event_instance_id": EVENT_ID, "preblast_ts": "1761800000.000100"})
+    body["view"]["state"]["values"][actions.EVENT_PREBLAST_UPDATE_MODE] = {
+        actions.EVENT_PREBLAST_UPDATE_MODE: {"type": "radio_buttons", "selected_option": {"value": mode}}
+    }
+    client = MagicMock()
+    client.conversations_history.side_effect = lambda **kwargs: {
+        "messages": [
+            {
+                "ts": kwargs["latest"],
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+            }
+        ]
+    }
+    client.chat_postMessage.return_value = {"ts": "1761800001.000200"}
+    with (
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
+        patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=7)),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
+        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
+        patch.object(event_preblast, "post_bot_log"),
+    ):
+        attendance.return_value.get_planned_for_event_instance.return_value = []
+        event_preblast.handle_event_preblast_edit(
+            body, client, MagicMock(), {}, MagicMock(team_id="T1", preblast_moleskin_template=None)
+        )
+    assert wait_view.call_args.kwargs["title"] == "Complete!"
+    client.chat_update.assert_called_once()
+    update = client.chat_update.call_args.kwargs
+    assert update["ts"] == "1761800000.000100"
+    if mode == "Repost preblast":
+        assert api_client.post.call_args.kwargs["json"]["preblastTs"] == 1761800001.0002
+        assert update["blocks"] == []
+        assert "1761800001.000200" in update["text"]
+        assert _image_blocks(client.chat_postMessage.call_args.kwargs["blocks"])
+    else:
+        client.chat_postMessage.assert_not_called()
+        assert _image_blocks(update["blocks"])

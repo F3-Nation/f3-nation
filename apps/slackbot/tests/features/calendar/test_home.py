@@ -2584,3 +2584,25 @@ def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch
 def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(monkeypatch):
     # The reader closed the view before the update reached it.
     _images_then_failed_update(monkeypatch, "not_found")
+
+
+def test_home_retires_verified_previous_post_after_transient_failure(brook_event):
+    client = MagicMock()
+    client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
+    client.chat_postMessage.return_value = {"channel": "C_NEW", "ts": "1800000000.000100"}
+    client.conversations_history.return_value = {
+        "messages": [
+            {
+                "ts": "1700000000.000100",
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+            }
+        ]
+    }
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+    assert client.chat_update.call_count == 2
+    retired = client.chat_update.call_args.kwargs
+    assert retired["ts"] == "1700000000.000100"
+    assert retired["blocks"] == []
+    assert "C_NEW&ts=1800000000.000100" in retired["text"]
