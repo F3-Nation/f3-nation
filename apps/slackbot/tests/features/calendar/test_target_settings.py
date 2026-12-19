@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from application.event_instance import EventInstanceData
 from features.calendar import nearby_events
 from utilities.database.orm import SlackSettings
 
@@ -39,28 +40,51 @@ def test_unparseable_saved_settings_fall_back_to_the_cache_and_are_logged(brook_
     assert "slack.settings.invalid" in caplog.text
 
 
-def _nearby_hc(monkeypatch, region_record, preblast_ts=1700000000.1, action_id=None, pax_record=None):
+def _nearby_hc(
+    monkeypatch,
+    region_record,
+    preblast_ts=1700000000.1,
+    action_id=None,
+    pax_record=None,
+    event_record=None,
+    create_error=None,
+    event_org=None,
+    event_region_id=400,
+    redraw_error=None,
+):
     """HC (or `action_id`) on event 7 of region 400 from Nearby, read from `region_record`'s workspace, whose bot
-    client is returned with region 400's."""
+    client is returned with region 400's. Its preblast was posted in C_POSTED unless `event_record` is given;
+    `event_org` is the event's org as read from the database, and `event_region_id` the event's region read at action
+    time."""
     from features.calendar import event_preblast, home
 
     database = MagicMock()
     database.find_first_record.return_value = pax_record
+    database.create_record.side_effect = create_error
+    database.get.return_value = SimpleNamespace(org=event_org)
     monkeypatch.setattr(nearby_events, "DbManager", database)
     monkeypatch.setattr(nearby_events, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
-    monkeypatch.setattr(nearby_events, "build_nearby_events_modal", lambda *_a, **_k: None)
-    target = SlackSettings(team_id="T_400", org_id=400)
+    monkeypatch.setattr(nearby_events, "get_event_region_id", lambda _event_instance_id: event_region_id)
+    modal = MagicMock()
+    monkeypatch.setattr(nearby_events, "build_nearby_events_modal", modal)
+    target = SlackSettings(team_id=f"T_{event_region_id}", org_id=event_region_id)
     target_client = MagicMock()
-    monkeypatch.setattr(home, "get_target_settings", lambda org_id, stored=False: target if org_id == 400 else None)
-    monkeypatch.setattr(home, "slack_client_for_team", lambda team_id: target_client if team_id == "T_400" else None)
-    monkeypatch.setattr(home, "get_preblast_channel", lambda _settings, _info: "C_PREBLAST")
+    monkeypatch.setattr(
+        home, "get_target_settings", lambda org_id, stored=False: target if org_id == event_region_id else None
+    )
+    monkeypatch.setattr(
+        home, "slack_client_for_team", lambda team_id: target_client if team_id == target.team_id else None
+    )
+    if event_record is None:
+        monkeypatch.setattr(home, "get_preblast_channel", lambda _settings, _info: "C_PREBLAST")
     monkeypatch.setattr(home, "user_label_in_workspace", lambda user_id, team_id: f"label:{user_id}@{team_id}")
     preblast_info = SimpleNamespace(
-        event_record=SimpleNamespace(preblast_ts=preblast_ts, meta={}),
+        event_record=event_record
+        or SimpleNamespace(preblast_ts=preblast_ts, meta={"preblast_post_channel_id": "C_POSTED"}),
         attendance_records=[{"user_id": 42, "attendance_type": nearby_events.Attendance_Type.pax}],
         preblast_blocks=[{"type": "section", "text": {"type": "mrkdwn", "text": "Preblast with the new HC"}}],
     )
-    build_info = MagicMock(return_value=preblast_info)
+    build_info = MagicMock(return_value=preblast_info, side_effect=redraw_error)
     monkeypatch.setattr(event_preblast, "build_preblast_info", build_info)
     monkeypatch.setattr(home, "build_preblast_info", build_info)
     reply = MagicMock()
@@ -75,22 +99,25 @@ def _nearby_hc(monkeypatch, region_record, preblast_ts=1700000000.1, action_id=N
         ],
     }
     client = MagicMock()
+    logger = MagicMock()
 
-    nearby_events.handle_nearby_events_hc_action(body, client, MagicMock(), {}, region_record)
+    nearby_events.handle_nearby_events_hc_action(body, client, logger, {}, region_record)
 
-    return SimpleNamespace(client=client, target_client=target_client, target=target, reply=reply)
+    return SimpleNamespace(
+        client=client, target_client=target_client, target=target, reply=reply, modal=modal, logger=logger
+    )
 
 
 def test_a_nearby_hc_on_the_readers_own_regions_event_redraws_its_preblast(monkeypatch):
     sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400))
 
     update = sent.client.chat_update.call_args.kwargs
-    assert (update["channel"], update["ts"]) == ("C_PREBLAST", "1700000000.100000")
+    assert (update["channel"], update["ts"]) == ("C_POSTED", "1700000000.100000")
     assert "Preblast with the new HC" in str(update["blocks"])
     assert update["metadata"]["event_payload"]["attendees"] == [42]
     # One thread reply, in the reader's own workspace, mentioning them.
     sent.reply.assert_called_once()
-    assert sent.reply.call_args.args[3:6] == ("C_PREBLAST", "1700000000.100000", "U_READER")
+    assert sent.reply.call_args.args[3:6] == ("C_POSTED", "1700000000.100000", "U_READER")
     assert sent.reply.call_args.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": None}
 
 
@@ -99,11 +126,55 @@ def test_a_nearby_hc_on_another_regions_event_redraws_its_preblast_through_that_
 
     sent.client.chat_update.assert_not_called()
     update = sent.target_client.chat_update.call_args.kwargs
-    assert (update["channel"], update["ts"]) == ("C_PREBLAST", "1700000000.100000")
+    assert (update["channel"], update["ts"]) == ("C_POSTED", "1700000000.100000")
     sent.reply.assert_called_once()
     assert sent.reply.call_args.args[0] is sent.target_client
     assert sent.reply.call_args.args[2] is sent.target
+    assert sent.reply.call_args.args[3:5] == ("C_POSTED", "1700000000.100000")
     assert sent.reply.call_args.kwargs["user_label"] == "label:42@T_400"
+
+
+def test_a_nearby_hc_uses_the_events_current_region_over_the_one_in_the_button(monkeypatch):
+    # The button was drawn when the event was in region 400; its AO has since moved to region 500.
+    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), event_region_id=500)
+
+    sent.client.chat_update.assert_not_called()
+    sent.client.chat_postMessage.assert_not_called()
+    assert sent.target.org_id == 500
+    assert sent.target_client.chat_update.call_args.kwargs["channel"] == "C_POSTED"
+    assert sent.reply.call_args.args[0] is sent.target_client
+
+
+def test_a_failed_own_region_redraw_from_nearby_is_logged_and_the_modal_still_refreshes(monkeypatch):
+    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), redraw_error=RuntimeError("boom"))
+
+    sent.modal.assert_called_once()
+    sent.reply.assert_not_called()
+    sent.logger.error.assert_called_once()
+    assert "nearby event 7" in sent.logger.error.call_args.args[0]
+    assert "RuntimeError: boom" in sent.logger.error.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    "region_record", [SlackSettings(team_id="T_400", org_id=400), SlackSettings(team_id="T_HOME", org_id=1)]
+)
+def test_a_nearby_hc_on_a_region_level_event_finds_its_preblast_in_the_regions_channel(monkeypatch, region_record):
+    # The API returns no org for an event whose org isn't an AO; the channel is only in the region org's meta.
+    event_record = EventInstanceData(id=7, org_id=400, meta={}, preblast_ts=1700000000.1)
+    region_org = SimpleNamespace(org_type=nearby_events.Org_Type.region, meta={"slack_channel_id": "C_REGION"})
+
+    sent = _nearby_hc(monkeypatch, region_record, event_record=event_record, event_org=region_org)
+
+    client = sent.client if region_record.org_id == 400 else sent.target_client
+    assert client.chat_update.call_args.kwargs["channel"] == "C_REGION"
+    assert sent.reply.call_args.args[3:5] == ("C_REGION", "1700000000.100000")
+
+
+def test_a_nearby_hc_that_is_not_saved_leaves_the_preblast_alone(monkeypatch):
+    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), create_error=RuntimeError("db down"))
+
+    sent.client.chat_update.assert_not_called()
+    sent.reply.assert_not_called()
 
 
 @pytest.mark.parametrize(

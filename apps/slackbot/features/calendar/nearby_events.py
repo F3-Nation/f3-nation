@@ -22,7 +22,7 @@ from slack_sdk.web import WebClient
 from sqlalchemy import or_
 
 from utilities.database.orm import SlackSettings
-from utilities.database.special_queries import open_to_other_regions, region_midpoints
+from utilities.database.special_queries import get_event_region_id, open_to_other_regions, region_midpoints
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
@@ -89,6 +89,21 @@ def _event_region_id(org: Optional[Org]) -> Optional[int]:
     if org is None:
         return None
     return org.parent_id if org.org_type == Org_Type.ao else org.id
+
+
+def _event_org_meta(event_instance_id: int, logger: Logger) -> Optional[dict]:
+    """Return the meta of a region- or area-level event's own org, whose Slack channel its preblast falls back to.
+
+    The API returns an event's org meta only for an AO."""
+    try:
+        event: EventInstance = DbManager.get(EventInstance, event_instance_id, joinedloads=[EventInstance.org])
+    except Exception as e:
+        logger.error(f"Error reading the org of nearby event {event_instance_id}: {e}")
+        return None
+    org = event.org if event else None
+    if org and org.org_type in (Org_Type.region, Org_Type.area):
+        return org.meta
+    return None
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -503,7 +518,6 @@ def handle_nearby_events_hc_action(
     action_id = safe_get(body, "actions", 0, "action_id")
     action_value = json.loads(safe_get(body, "actions", 0, "value") or "{}")
     event_instance_id = safe_convert(action_value.get("event_instance_id"), int)
-    region_org_id = safe_convert(action_value.get("region_org_id"), int)
 
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user = get_user(slack_user_id, region_record, client, logger)
@@ -523,6 +537,7 @@ def handle_nearby_events_hc_action(
                 )
             )
         except Exception as e:
+            announce = False
             logger.error(f"Error creating HC attendance for nearby event {event_instance_id}: {e}")
     else:
         # Only a PAX record is removed. A Q or Co-Q steps down through Assign Q, so their Un-HC
@@ -541,22 +556,31 @@ def handle_nearby_events_hc_action(
             announce = False
             logger.error(f"Error deleting HC attendance for nearby event {event_instance_id}: {e}")
 
-    # Redraw the event's posted preblast and announce the HC or Un-HC in its thread, as Calendar Home does. A
-    # preblast not yet posted is left alone.
-    if region_org_id and announce:
+    # Redraw the event's posted preblast with its new HC count and roster, and announce the HC or Un-HC once in its
+    # thread. A preblast not yet posted is left alone. A region- or area-level event with no other preblast channel
+    # falls back to its own org's channel.
+    # The event's region is read now, not from the button: its AO may have moved since the modal was drawn.
+    event_region_id = get_event_region_id(event_instance_id) if announce else None
+    if event_region_id:
         from features.calendar import home
 
-        if region_org_id == region_record.org_id:
+        org_meta = _event_org_meta(event_instance_id, logger)
+        if event_region_id == region_record.org_id:
             try:
                 preblast_info = build_preblast_info(None, client, logger, context, region_record, event_instance_id)
+                if org_meta is not None and preblast_info.event_record.org_meta is None:
+                    preblast_info.event_record.org_meta = org_meta
                 home._update_preblast_post(
                     client, logger, region_record, preblast_info, event_instance_id, slack_user_id, is_hc
                 )
             except Exception as e:
-                logger.error(f"Error updating the preblast of nearby event {event_instance_id}: {e}")
+                logger.error(
+                    f"Error updating the preblast of nearby event {event_instance_id}: {type(e).__name__}: {e}",
+                    exc_info=True,
+                )
         else:
             home.update_other_region_preblast_post(
-                logger, context, event_instance_id, region_org_id, slack_user_id, user_id, is_hc
+                logger, context, event_instance_id, event_region_id, slack_user_id, user_id, is_hc, org_meta=org_meta
             )
 
     # Refresh the modal with updated HC state

@@ -78,12 +78,13 @@ job's refreshed image references and posting timestamp from being saved.
   opened from, and fills in once they return.
 - **AC-10** — GIVEN a reader HCs or Un-HCs an event from Nearby Special Events
   WHEN the attendance is saved THEN the event's posted preblast is redrawn with
-  its new HC count and roster, as Calendar Home's HC does, and the change is
-  announced once in the preblast's thread, in the channel the preblast was
-  posted in, using the settings and Slack bot of the region the event is listed
-  under. An event with no posted preblast gets none, and another region's
-  preblast is never posted again when it can't be updated. A Q's or Co-Q's
-  Un-HC changes and announces nothing.
+  its new HC count and roster, and the change is announced once in the
+  preblast's thread, in the channel the preblast was posted in, using the
+  settings and Slack bot of the region the event is listed under. A region- or
+  area-level event with no other channel uses its own org's channel. An event
+  with no posted preblast gets none, and another region's preblast is never
+  posted again when it can't be updated. A Q's or Co-Q's Un-HC, or an HC whose
+  attendance fails to save, changes and announces nothing.
 - **AC-11** — GIVEN the special-event lookup fails WHEN Calendar Images is
   built THEN the view still opens with its images and the Nearby Special
   Events button, and the failure is logged.
@@ -153,7 +154,10 @@ and events of their inactive AOs or regions (AC-9).
 - HC from Nearby on an event of the reader's own region and of another region;
   assert the preblast is updated through that region's bot, in the channel it
   was posted in, with one thread reply. Repeat for an event with no posted
-  preblast and a leader's Un-HC; assert nothing is posted or updated (AC-10).
+  preblast, a leader's Un-HC and an HC whose attendance fails to save; assert
+  nothing is posted or updated. HC on a region-level event whose channel is
+  only in its own org's meta; assert that channel's preblast is updated and
+  replied to, from both regions (AC-10).
 
 These are Python tests of the posting and view paths, not browser Playwright tests. Live
 Slack delivery requires a separately configured test workspace.
