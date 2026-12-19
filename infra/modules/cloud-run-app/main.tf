@@ -55,14 +55,9 @@ resource "google_service_account_iam_policy" "deploy" {
   policy_data        = data.google_iam_policy.deploy.policy_data
 }
 
-# A new revision runs as the runtime account, so the deploy account must be
-# able to act as it.
-data "google_iam_policy" "runtime" {
-  binding {
-    role    = "roles/iam.serviceAccountUser"
-    members = [google_service_account.deploy.member]
-  }
-}
+# Keep direct grants on the runtime account empty. The stack applier must
+# have permission to act as this account when it deploys revisions.
+data "google_iam_policy" "runtime" {}
 
 resource "google_service_account_iam_policy" "runtime" {
   service_account_id = google_service_account.runtime.name

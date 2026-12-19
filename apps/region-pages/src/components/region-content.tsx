@@ -240,7 +240,7 @@ export function RegionContent({
                 width={150}
                 height={150}
                 className="mr-2 mb-4 size-37.5 dark:hidden"
-                priority={true}
+                preload={true}
               />
               <Image
                 src="/f3-white.svg"
@@ -248,7 +248,7 @@ export function RegionContent({
                 width={150}
                 height={150}
                 className="mr-2 mb-4 hidden size-37.5 dark:block"
-                priority={true}
+                preload={true}
               />
             </>
           ) : (
@@ -258,7 +258,7 @@ export function RegionContent({
               width={150}
               height={150}
               className="mr-2 mb-4 size-37.5"
-              priority={true}
+              preload={true}
               onError={() => setLogoError(true)}
             />
           )}

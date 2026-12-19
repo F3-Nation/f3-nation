@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.10.1](https://github.com/F3-Nation/f3-nation/compare/auth@2.10.0...auth@2.10.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **auth,homepage,region-pages:** rename next/image priority to preload ([#2134](https://github.com/F3-Nation/f3-nation/issues/2134)) ([63a32ca](https://github.com/F3-Nation/f3-nation/commit/63a32ca1c2c3911b391544ec0acc0011e684ddc9))
+* **auth:** use a full-page redirect after account creation to avoid an RSC CORS error ([#2094](https://github.com/F3-Nation/f3-nation/issues/2094)) ([8e89c5a](https://github.com/F3-Nation/f3-nation/commit/8e89c5a0d540fb94bc0d8ae59aad04adf44b085a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.1.0
+    * @acme/db bumped to 0.15.0
+
+## [2.10.0](https://github.com/F3-Nation/f3-nation/compare/auth@2.9.1...auth@2.10.0) (2026-12-12)
+
+
+### Features
+
+* **admin,auth,me:** report server errors to PostHog ([#1880](https://github.com/F3-Nation/f3-nation/issues/1880)) ([54421c8](https://github.com/F3-Nation/f3-nation/commit/54421c82892fd7ad86309d5ac2dc063daa1616f5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.0.0
+    * @acme/db bumped to 0.14.0
+    * @acme/logger bumped to 0.4.0
+    * @acme/shared bumped to 0.10.0
+    * @acme/ui bumped to 0.3.4
+
 ## [2.9.1](https://github.com/F3-Nation/f3-nation/compare/auth@2.9.0...auth@2.9.1) (2026-12-01)
 
 

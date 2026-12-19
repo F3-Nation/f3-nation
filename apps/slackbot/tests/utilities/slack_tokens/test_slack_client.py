@@ -148,3 +148,21 @@ def test_getter_propagates_unexpected_errors():
     with patch.object(client_module.refresh, "refresh_if_needed", side_effect=ValueError("boom")):
         with pytest.raises(ValueError):
             get_bot_token(TEAM)
+
+
+def test_read_only_client_never_rotates_or_reloads_revoked_token():
+    http = FakeHttp({"xoxb-stored": "token_revoked"})
+    with (
+        patch.object(
+            client_module.refresh, "refresh_if_needed", side_effect=AssertionError("must not rotate")
+        ) as rotate,
+        patch.object(client_module.refresh, "load_bot", return_value=_bot("xoxb-stored")) as load,
+        _patch_http(http),
+    ):
+        client = slack_client_for_team(TEAM, read_only=True)
+        assert type(client) is WebClient
+        with pytest.raises(SlackApiError):
+            client.api_call("auth.test")
+    rotate.assert_not_called()
+    load.assert_called_once_with(TEAM)
+    assert http.authorizations == ["Bearer xoxb-stored"]

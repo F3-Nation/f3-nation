@@ -71,7 +71,7 @@
     {
       "displayName": "Other production Cloud Run service, 5 in 10 minutes",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND (resource.label.project_id=\"f3-api-app\" OR resource.label.project_id=\"f3-map-app\" OR resource.label.project_id=\"f3-admin-portal\" OR resource.label.project_id=\"f3-authentication\" OR resource.label.project_id=\"f3-me-app\" OR resource.label.project_id=\"f3-region-pages-app\" OR resource.label.project_id=\"f3data\") AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
         "aggregations": [
           {
             "alignmentPeriod": "600s",
@@ -97,7 +97,7 @@
     {
       "displayName": "Other production Cloud Run job, 5 in 10 minutes",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND resource.label.project_id!=\"f3-slackbot\" AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
+        "filter": "metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_job\" AND (resource.label.project_id=\"f3-api-app\" OR resource.label.project_id=\"f3-map-app\" OR resource.label.project_id=\"f3-admin-portal\" OR resource.label.project_id=\"f3-authentication\" OR resource.label.project_id=\"f3-me-app\" OR resource.label.project_id=\"f3-region-pages-app\" OR resource.label.project_id=\"f3data\") AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))",
         "aggregations": [
           {
             "alignmentPeriod": "600s",

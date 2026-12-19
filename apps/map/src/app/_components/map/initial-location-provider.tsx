@@ -19,11 +19,8 @@ import {
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 
-import { getQueryData, orpc, useQuery } from "~/orpc/react";
-import {
-  clearQueryErrorReport,
-  reportQueryError,
-} from "~/utils/report-query-error";
+import { getQueryData, orpc } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { setView } from "~/utils/set-view";
 import { mapStore } from "~/utils/store/map";
 import { setSelectedItem } from "~/utils/store/selected-item";
@@ -114,36 +111,17 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
 
   // Same query (and cache entry) the details panel uses, so this adds no
   // request: it covers every location a shared link can select. A failure
-  // has its own fallback, so it must not throw into the global error page
-  // and replace the map. Skipping that throw also skips its error capture.
+  // falls back to the default view below.
   const {
     data: lookedUpLocation,
     isError: lookupFailed,
-    isSuccess: lookupSucceeded,
     error: lookupError,
-  } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId: initialLocation.lookupLocationId ?? -1 },
-      enabled: initialLocation.needsLocationLookup,
-      throwOnError: false,
-    }),
-  );
+  } = useLocationWorkout({
+    locationId: initialLocation.lookupLocationId ?? -1,
+    enabled: initialLocation.needsLocationLookup,
+  });
   const map = mapStore.use.map();
   const hasCenteredOnLookedUpLocation = useRef(false);
-
-  const lookupReportKey = `map.location_workout.fetch_failed:${initialLocation.lookupLocationId}`;
-
-  useEffect(() => {
-    reportQueryError(
-      lookupError,
-      "map.location_workout.fetch_failed",
-      lookupReportKey,
-    );
-  }, [lookupError, lookupReportKey]);
-
-  useEffect(() => {
-    if (lookupSucceeded) clearQueryErrorReport(lookupReportKey);
-  }, [lookupSucceeded, lookupReportKey]);
 
   // Sync the derived initial state into the external stores in an effect.
   // Writing to these stores during render updates other subscribed components

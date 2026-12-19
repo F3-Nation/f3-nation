@@ -196,6 +196,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     for (const id of [998, 999]) {
       clearQueryErrorReport(`map.event_by_id.fetch_failed:${id}`);
     }
+    clearQueryErrorReport("map.location_workout.fetch_failed:10");
     // Most locations carry a series event. An empty events array alongside a
     // non-null location means the location's only workouts are upcoming
     // instances; that case has its own describe block below.
@@ -358,6 +359,33 @@ describe("WorkoutDetailsContent event resolution", () => {
     renderPanel(999);
 
     expect(captureException).toHaveBeenCalledTimes(2);
+  });
+
+  it("opts the location lookup out of the app-wide throwOnError", () => {
+    queryStates.set("upcomingInstances", { data: [] });
+
+    renderPanel(999);
+
+    // A 4xx such as a rate limit would otherwise throw into the error boundary
+    // and replace the whole map instead of reaching the warning below.
+    const calls = enabledCalls.filter((call) => call.key === "locationWorkout");
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => call.throwOnError === false)).toBe(true);
+  });
+
+  it("warns and reports once when the location lookup fails", () => {
+    const error = new Error("Too many requests");
+    queryStates.set("upcomingInstances", { data: [] });
+    queryStates.set("locationWorkout", { isError: true, error });
+
+    const { rerender } = renderPanel(999);
+    rerender(<WorkoutDetailsContent locationId={10} providedEventId={999} />);
+
+    expect(screen.getByText("Location not found or unavailable.")).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, {
+      event: "map.location_workout.fetch_failed",
+    });
   });
 
   it("holds off warning while the parent-series fallback is still in flight", () => {

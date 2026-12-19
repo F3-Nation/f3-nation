@@ -124,9 +124,12 @@ to the API, change `get_user` itself, not the handlers that call it.
 
 A call a person makes in Slack can go to the API on their behalf, so the API
 checks their own permissions and history names them: pass their F3 id as
-`acting_user_id` to the client's `post` or `patch`. Take it only from `get_user` for the
-Slack user on the request's own `body["user"]["id"]`, never from typed text or
-`private_metadata`. The API endpoint must accept delegated calls, and the
+`acting_user_id` to the client's `post` or `patch`. Take it only from the
+Slack account linked to the request's own `body["user"]["id"]`, never from
+typed text or `private_metadata`. That lookup is `get_user`, or, where creating
+an F3 user would be wrong (a button on a DM sent to an existing member), a
+lookup of the `slack_users` row for that id and workspace that stops when
+there is none. The API endpoint must accept delegated calls, and the
 client sends the header only when `F3_API_ACT_FOR_USERS` is `true`
 ([API_REFERENCE.md](API_REFERENCE.md#the-client)). Scheduled jobs and user
 creation never pass one.

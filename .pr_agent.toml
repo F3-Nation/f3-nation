@@ -7,11 +7,13 @@
 # Apply the review rules in REVIEW.md.
 enable_review_md = true
 
-# Post each finding as an inline review comment on the changed line, so it
-# can be answered and resolved in its own thread, and keep the summary
-# comment as an overview. "summary" alone puts every finding in one
-# conversation comment that can't be replied to per finding.
-comments_location_policy = "both"
+# Post each finding only as an inline review comment on the changed line, so
+# it can be answered and resolved in its own thread. "summary" and "both" also
+# list findings in a conversation comment that can't be replied to or
+# resolved per finding. comments_routing_preset takes precedence over
+# comments_location_policy, so it is set too, to override a portal setting.
+comments_location_policy = "inline"
+comments_routing_preset = "inline"
 
 # Post findings of every severity inline (3 = action required,
 # 2 = remediation recommended, 1 = informational).

@@ -116,6 +116,13 @@ the correction event records who made the change.
   a human or API-key session, THEN no member notification is sent or queued,
   including through Slack or email. The attribution event required by AC-9
   is still emitted.
+- **AC-12** — GIVEN a caller viewing an existing member in the Admin Users
+  form whose profile they cannot edit, THEN the profile fields' values remain
+  selectable and copyable: text inputs are read-only and muted, Status is
+  plain muted text, and the ID stays disabled. An existing member's email is
+  read-only for anyone but a nation admin, including on their own profile,
+  even when the caller can edit the other fields; existing PII visibility
+  rules apply.
 
 ### Member preference and notification policy
 
@@ -181,6 +188,9 @@ requirement.
 - Cancelling the confirmation submits no mutation; its destination and warning
   match the proposed move.
 - Preserve the existing source-only editor denial regression.
+- Locked profile inputs remain focusable and read-only, Status has no picker,
+  and authorized edits still save. A caller who is not a nation admin can copy a visible email
+  without being able to edit it.
 - For both human administrators and API keys with qualifying roles, verify
   otherwise valid corrections succeed for members with the nudge opt-out set
   and after a declined nudge, as well as members without those preferences.

@@ -36,6 +36,7 @@ import {
   resolveDelegatedSession,
 } from "./acting-user";
 import { checkHasPermissionsOnOrg } from "./check-has-role-on-org";
+import { recordApiKeyUsage, statusFromError } from "./api-key-usage";
 import { toAuditSource } from "./audit-source";
 import { jwksFetchFailure } from "./jwks-failure";
 import { logError, logInfo, logWarn } from "./logger";
@@ -219,37 +220,66 @@ const base = os
     return next({ context });
   });
 
-const withSessionAndDb = base.use(async ({ context, next, path }) => {
-  const session = await getSession({ context });
-  const newContext: Context = { ...context, session, db };
-  const userId = toAuditUserId(session?.id);
-  if (session?.delegation) {
-    logInfo("api.auth.delegated_call", {
-      apiKeyId: session.delegation.apiKeyId,
-      actingUserId: session.id,
-      procedure: path.join("."),
-    });
-    // The acting user made the change. `changed_via` stays empty: the calling
-    // app is taken only from the key's own record, never from the client
-    // header, and keys don't record an app yet.
-    return runWithAuditContext({ userId, source: null }, () =>
-      next({ context: newContext }),
+const withSessionAndDb = base.use(
+  async ({ context, next, path, procedure }, input: unknown) => {
+    const session = await getSession({ context });
+    const newContext: Context = { ...context, session, db };
+    const userId = toAuditUserId(session?.id);
+
+    const finish = async <T>(run: () => T): Promise<Awaited<T>> => {
+      const usage = {
+        session,
+        path,
+        input,
+        inputSchema: procedure["~orpc"].inputSchema,
+      };
+      try {
+        const result = await run();
+        recordApiKeyUsage({ ...usage, status: 200 });
+        return result;
+      } catch (err) {
+        recordApiKeyUsage({ ...usage, status: statusFromError(err) });
+        // Passed on unchanged: this only observes the outcome. The handler's
+        // error reporter (`reportHandlerError` in apps/api) logs the original
+        // once, and oRPC answers an untyped throw with a generic 500. Wrapping
+        // it here would report every fault twice and hide the original from
+        // that reporter.
+        throw err;
+      }
+    };
+
+    if (session?.delegation) {
+      logInfo("api.auth.delegated_call", {
+        apiKeyId: session.delegation.apiKeyId,
+        actingUserId: session.id,
+        procedure: path.join("."),
+      });
+      // The acting user made the change. `changed_via` stays empty: the calling
+      // app is taken only from the key's own record, never from the client
+      // header, and keys don't record an app yet.
+      return finish(() =>
+        runWithAuditContext({ userId, source: null }, () =>
+          next({ context: newContext }),
+        ),
+      );
+    }
+    // An unmarked cookie for user 1 may be a person or a Development Mode login.
+    const ambiguousLegacyIdentity =
+      userId === 1 && session?.devMode === undefined;
+    return finish(() =>
+      runWithAuditContext(
+        {
+          userId:
+            session?.apiKey || session?.devMode || ambiguousLegacyIdentity
+              ? null
+              : userId,
+          source: toAuditSource(context.reqHeaders?.get(Header.Client)),
+        },
+        () => next({ context: newContext }),
+      ),
     );
-  }
-  // An unmarked cookie for user 1 may be a person or a Development Mode login.
-  const ambiguousLegacyIdentity =
-    userId === 1 && session?.devMode === undefined;
-  return runWithAuditContext(
-    {
-      userId:
-        session?.apiKey || session?.devMode || ambiguousLegacyIdentity
-          ? null
-          : userId,
-      source: toAuditSource(context.reqHeaders?.get(Header.Client)),
-    },
-    () => next({ context: newContext }),
-  );
-});
+  },
+);
 
 /**
  * A middleware that does nothing at runtime and only sets the OpenAPI
@@ -638,15 +668,21 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     });
   }
 
-  // Only editor and admin grants authorize anything, matching what `create`
-  // accepts; other role names on a key are ignored.
-  const orgRoles = grants.filter(
+  // editor and admin authorize what their permissions allow. strava_credentials
+  // authorizes only the Strava endpoints. Any other role name on a key is ignored.
+  const authorizing = grants.filter(
     (grant) => grant.roleName === "editor" || grant.roleName === "admin",
   );
+  const stravaGrants = grants.filter(
+    (grant) => grant.roleName === "strava_credentials",
+  );
+  const orgRoles = [...authorizing, ...stravaGrants];
 
-  // A key with no role grants authorizes nothing, so it resolves to no
-  // session and its caller is treated as anonymous. A session here would pass
-  // `protectedProcedure` and see the fields reads hide from anonymous callers.
+  // A key with none of those grants authorizes nothing, so it resolves to no
+  // session and its caller is treated as anonymous. A session with `user` set
+  // would pass `protectedProcedure` and see the fields reads hide from
+  // anonymous callers. A key that holds only strava_credentials keeps the
+  // role (so the Strava endpoints can see it) and leaves `user` unset.
   if (orgRoles.length === 0) {
     logInfo("api.auth.api_key_without_roles", {
       apiKeyId: apiKeyRecord.apiKeyId,
@@ -668,10 +704,9 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     id: API_KEY_SESSION_USER_ID,
     email: undefined,
     roles,
-    user: {
-      name: apiKeyRecord.name,
-      roles,
-    },
+    ...(authorizing.length > 0
+      ? { user: { name: apiKeyRecord.name, roles } }
+      : {}),
     apiKey: apiKeyInfo(orgRoles.map((or) => or.orgId)),
     expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(),
   };

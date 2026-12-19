@@ -12,6 +12,7 @@ from utilities import constants
 from utilities.builders import update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users, make_user_admin
 from utilities.helper_functions import (
     get_user,
@@ -98,6 +99,16 @@ def build_config_email_form(body: dict, client: WebClient, logger: Logger, conte
     )
 
 
+def _backblast_weather_choice(region_record: SlackSettings) -> str:
+    """The "Add weather to backblasts?" choice for the saved settings: weather counts as on and the
+    Gloom Misery Index as off until saved otherwise."""
+    if region_record.backblast_weather_enabled is False:
+        return constants.BACKBLAST_WEATHER_OFF
+    if region_record.backblast_gloom_index_enabled is True:
+        return constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX
+    return constants.BACKBLAST_WEATHER_ONLY
+
+
 def build_config_general_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
@@ -117,7 +128,7 @@ def build_config_general_form(
             actions.CONFIG_PREBLAST_MOLESKINE_TEMPLATE: region_record.preblast_moleskin_template
             or constants.DEFAULT_PREBLAST_MOLESKINE_TEMPLATE,
             actions.CONFIG_ENABLE_STRAVA: "enable" if region_record.strava_enabled == 1 else "disable",
-            actions.CONFIG_BACKBLAST_WEATHER: "no" if region_record.backblast_weather_enabled is False else "yes",
+            actions.CONFIG_BACKBLAST_WEATHER: _backblast_weather_choice(region_record),
             actions.CONFIG_PREBLAST_REMINDER_DAYS: region_record.preblast_reminder_days,
             actions.CONFIG_BACKBLAST_REMINDER_DAYS: region_record.backblast_reminder_days,
             actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option
@@ -239,7 +250,27 @@ def handle_kotter_report_config_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "HOME_AO_CAPTURE",
+                    "NO_POST_THRESHOLD",
+                    "NO_Q_THRESHOLD_POSTS",
+                    "NO_Q_THRESHOLD_WEEKS",
+                    "REMINDER_WEEKS",
+                    "kotter_report_day",
+                    "kotter_report_hour_cst",
+                    "kotter_report_include_admins",
+                    "kotter_report_include_site_qs",
+                    "kotter_report_recipient_users",
+                    "kotter_report_send_mode",
+                    "kotter_report_split_site_qs",
+                    "kotter_reports_enabled",
+                    "send_aoq_reports",
+                ],
+            )
+        },
     )
 
     update_local_region_records()
@@ -282,7 +313,21 @@ def handle_config_email_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "email_enabled",
+                    "email_option_show",
+                    "email_password",
+                    "email_server",
+                    "email_server_port",
+                    "email_to",
+                    "email_user",
+                    "postie_format",
+                ],
+            )
+        },
     )
 
     update_local_region_records()
@@ -301,7 +346,9 @@ def handle_config_general_post(
     region_record.backblast_moleskin_template = safe_get(config_data, actions.CONFIG_BACKBLAST_MOLESKINE_TEMPLATE)
     region_record.preblast_moleskin_template = safe_get(config_data, actions.CONFIG_PREBLAST_MOLESKINE_TEMPLATE)
     region_record.strava_enabled = 1 if safe_get(config_data, actions.CONFIG_ENABLE_STRAVA) == "enable" else 0
-    region_record.backblast_weather_enabled = safe_get(config_data, actions.CONFIG_BACKBLAST_WEATHER) != "no"
+    weather_choice = safe_get(config_data, actions.CONFIG_BACKBLAST_WEATHER)
+    region_record.backblast_weather_enabled = weather_choice != constants.BACKBLAST_WEATHER_OFF
+    region_record.backblast_gloom_index_enabled = weather_choice == constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX
     region_record.preblast_reminder_days = safe_convert(
         safe_get(config_data, actions.CONFIG_PREBLAST_REMINDER_DAYS), int
     )
@@ -327,7 +374,32 @@ def handle_config_general_post(
     DbManager.update_records(
         cls=SlackSpace,
         filters=[SlackSpace.team_id == region_record.team_id],
-        fields={SlackSpace.settings: region_record.__dict__},
+        fields={
+            SlackSpace.settings: settings_patch(
+                region_record,
+                [
+                    "automated_preblast_hour_cst",
+                    "automated_preblast_option",
+                    "backblast_destination_channel",
+                    "backblast_moleskin_template",
+                    "backblast_reminder_days",
+                    "backblast_gloom_index_enabled",
+                    "backblast_weather_enabled",
+                    "bot_log_channel",
+                    "default_backblast_destination",
+                    "default_preblast_destination",
+                    "editing_locked",
+                    "hc_announce_option",
+                    "hc_announce_targets",
+                    "preblast_destination_channel",
+                    "preblast_moleskin_template",
+                    "preblast_reminder_days",
+                    "preblast_reminder_hour_cst",
+                    "scheduled_preblast_hour_cst",
+                    "strava_enabled",
+                ],
+            )
+        },
     )
 
     update_local_region_records()

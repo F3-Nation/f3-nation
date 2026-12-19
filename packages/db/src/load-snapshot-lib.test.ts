@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it, vi } from "vitest";
@@ -14,20 +13,20 @@ import {
   assertMigration,
   assertTarListing,
   createLoadDb,
+  applyArgs,
+  BUILD_ARGS,
   LIST_ARGS,
   manifestAge,
   NATION_CHECK_SQL,
   parseArgs,
   parseManifest,
-  pinnedSnapshotSha256,
   redactStderr,
-  restoreArgs,
   runLoad,
-  sha256File,
   SNAPSHOT_URL,
   truncateSql,
   validateSourceUrl,
 } from "./load-snapshot-lib";
+import { SNAPSHOT_TABLES } from "./snapshot-tables";
 import { DISPOSABLE_MARKER } from "./migrate-guards";
 
 vi.mock("./lib/logging", () => ({ logInfo: vi.fn(), logWarn: vi.fn() }));
@@ -183,7 +182,7 @@ describe("parseManifest", () => {
       "an injected column",
       JSON.stringify({
         ...manifest(),
-        tables: { "public.x": { rows: 1, columns: ["id; --"] } },
+        tables: { "public.orgs": { rows: 1, columns: ["id; --"] } },
       }),
       /malformed/,
     ],
@@ -191,12 +190,37 @@ describe("parseManifest", () => {
       "a table with no columns",
       JSON.stringify({
         ...manifest(),
-        tables: { "public.x": { rows: 1, columns: [] } },
+        tables: { "public.orgs": { rows: 1, columns: [] } },
       }),
       /malformed/,
     ],
+    [
+      "a public table the snapshot never holds",
+      JSON.stringify({
+        ...manifest(),
+        tables: {
+          "public.orgs": { rows: 1, columns: ["id"] },
+          "public.api_keys": { rows: 1, columns: ["id"] },
+        },
+      }),
+      /"public\.api_keys" is not a snapshot table/,
+    ],
   ])("rejects %s", (_, raw, message) => {
     expect(() => parseManifest(raw)).toThrow(message);
+  });
+
+  it("accepts every snapshot table, and a table a migration retired", () => {
+    const tables = Object.fromEntries(
+      [...SNAPSHOT_TABLES, "public.attendance_types"].map((t) => [
+        t,
+        { rows: 1, columns: ["id"] },
+      ]),
+    );
+    expect(
+      Object.keys(
+        parseManifest(JSON.stringify({ ...manifest(), tables })).tables,
+      ),
+    ).toHaveLength(SNAPSHOT_TABLES.length + 1);
   });
 
   it("rejects a manifest with too many tables", () => {
@@ -419,6 +443,15 @@ const TAR_LISTING = [
   "-rw-r--r--  0 u g  900 Oct 10 12:00 snapshot.dump",
 ].join("\n");
 const URL_LOCAL = "postgresql://f3local:f3local@localhost:5433/f3nation";
+const SCRIPT_LINES = [
+  "\\restrict k",
+  "ALTER TABLE public.orgs DISABLE TRIGGER ALL;",
+  "COPY public.orgs (id, name) FROM stdin;",
+  "1\tF3",
+  "\\.",
+  "ALTER TABLE public.orgs ENABLE TRIGGER ALL;",
+  "\\unrestrict k",
+];
 const ok = { code: 0, stdout: "", stderr: "" };
 
 function harness(over: Partial<LoadDeps> = {}) {
@@ -458,9 +491,12 @@ function harness(over: Partial<LoadDeps> = {}) {
     rmTmp: vi.fn(rec("rmTmp", () => Promise.resolve())),
     fetchToFile: vi.fn(rec("fetch", () => Promise.resolve())),
     copyFile: vi.fn(rec("copy", () => Promise.resolve())),
-    sha256File: vi.fn(
-      rec("sha256", () => Promise.resolve(pinnedSnapshotSha256())),
-    ),
+    dockerToFile: vi.fn(rec("docker:build", () => Promise.resolve(ok))),
+    readLines: vi.fn((file: string) => {
+      calls.push("readLines");
+      void file;
+      return SCRIPT_LINES;
+    }),
     readText: rec("readText", () =>
       Promise.resolve(JSON.stringify(manifest())),
     ),
@@ -498,7 +534,12 @@ function harness(over: Partial<LoadDeps> = {}) {
         rec("seedUsers", () =>
           Promise.resolve({
             adminUserId: 1,
-            roleIds: { adminId: 1, editorId: 2, actForUsersId: 3 },
+            roleIds: {
+              adminId: 1,
+              editorId: 2,
+              actForUsersId: 3,
+              stravaCredentialsId: 4,
+            },
           }),
         ),
       ),
@@ -525,13 +566,14 @@ describe("runLoad", () => {
       "docker:psql",
       "mkTmp",
       "fetch",
-      "sha256",
       "tar:list",
       "tar:extract",
       "readText",
       "docker:list",
       "localColumns",
       "newestMigration",
+      "docker:build",
+      "readLines",
       "confirm",
       "docker:restore",
       "analyze",
@@ -553,58 +595,27 @@ describe("runLoad", () => {
       'TRUNCATE_SQL=TRUNCATE TABLE "public"."orgs", "public"."users" CASCADE',
     );
     expect(restores[0]).toContain(`NATION_CHECK_SQL=${NATION_CHECK_SQL}`);
-    const script = restores[0]?.at(-1) ?? "";
-    expect(script).toMatch(/^set -euo pipefail/);
-    expect(script).toMatch(
-      /psql .*-v ON_ERROR_STOP=1 --single-transaction -f "\$f"/,
+    expect(deps.dockerToFile).toHaveBeenCalledWith(
+      BUILD_ARGS,
+      "/tmp/x/snapshot.dump",
+      "/tmp/x/restore.sql",
     );
-    expect(script).not.toMatch(/pg_restore[^\n]*\|\s*psql/);
+    expect(deps.readLines).toHaveBeenCalledWith("/tmp/x/restore.sql");
+    expect(deps.docker).toHaveBeenCalledWith(restores[0], "/tmp/x/restore.sql");
   });
 
-  it("does not unpack a download whose sha256 is not the pin", async () => {
-    const { deps } = harness();
-    deps.sha256File = vi.fn(() => Promise.resolve("0".repeat(64)));
+  it("refuses a restore script that fails the check, before psql runs", async () => {
+    const { deps, restores } = harness();
+    deps.readLines = () => [
+      "\\restrict k",
+      "SELECT pg_catalog.pg_read_file('/etc/passwd');",
+      "\\unrestrict k",
+    ];
     await expect(runLoad({ ...ARGS, yes: true }, deps)).rejects.toThrow(
-      /does not match the pinned[\s\S]*Publishing a snapshot/,
+      /restore script has a statement on line 2\b/,
     );
-    expect(deps.tar).not.toHaveBeenCalled();
-    expect(deps.docker).not.toHaveBeenCalledWith(
-      expect.arrayContaining(["bash"]),
-    );
-  });
-
-  it("pins a 64-character sha256", () => {
-    expect(pinnedSnapshotSha256()).toMatch(/^[a-f0-9]{64}$/);
-  });
-
-  it("tells a publisher to hash the published generation", () => {
-    const doc = readFileSync(
-      path.join(
-        path.dirname(fileURLToPath(import.meta.url)),
-        "../../../docs/STAGING_REFRESH.md",
-      ),
-      "utf8",
-    );
-    const start = doc.indexOf("### Publishing a snapshot");
-    const pinStep = doc.slice(
-      doc.indexOf("4. Update the pin", start),
-      doc.indexOf("The scoped-access check", start),
-    );
-    expect(pinStep).toContain(
-      "uploaded gs://f3-public-images/dev-snapshots/f3-dev-snapshot.tar",
-    );
-    expect(pinStep).toContain("#GENERATION");
-    expect(pinStep).toMatch(/does not\s+upload it/);
-    expect(pinStep).not.toContain("or the tar from");
-  });
-
-  it("hashes a file as sha256", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "snapshot-sha-"));
-    const file = path.join(dir, "payload");
-    writeFileSync(file, "abc");
-    await expect(sha256File(file)).resolves.toBe(
-      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-    );
+    expect(restores).toEqual([]);
+    expect(deps.rmTmp).toHaveBeenCalledWith("/tmp/x");
   });
 
   it("copies a local --file instead of downloading", async () => {
@@ -615,7 +626,6 @@ describe("runLoad", () => {
       "/tmp/x/snapshot.tar",
     );
     expect(deps.fetchToFile).not.toHaveBeenCalled();
-    expect(deps.sha256File).not.toHaveBeenCalled();
     expect(deps.confirm).not.toHaveBeenCalled();
   });
 
@@ -628,7 +638,12 @@ describe("runLoad", () => {
     expect(deps.seeders.seedApiKeys).toHaveBeenCalledWith(
       1,
       1,
-      { adminId: 1, editorId: 2, actForUsersId: 3 },
+      {
+        adminId: 1,
+        editorId: 2,
+        actForUsersId: 3,
+        stravaCredentialsId: 4,
+      },
       { Boone: 9 },
     );
   });
@@ -832,6 +847,14 @@ describe("runLoad", () => {
         },
         /Load cancelled/,
       ],
+      [
+        "a restore script pg_restore can't build",
+        (d) => {
+          d.dockerToFile = () =>
+            Promise.resolve({ code: 1, stdout: "", stderr: "bad dump" });
+        },
+        /could not build the restore script: bad dump/,
+      ],
       ["a bad URL", () => undefined, /must be https/],
     ];
     it.each(cases)("%s", async (name, tweak, message) => {
@@ -923,9 +946,13 @@ describe("runLoad", () => {
   });
 });
 
-describe("restore script", () => {
-  // Runs the real script against stub pg_restore/psql on PATH, no Docker.
-  const run = (env: Record<string, string> = {}) => {
+describe("restore scripts", () => {
+  // Run the real container scripts against stub pg_restore/psql on PATH, no Docker.
+  const run = (
+    args: string[],
+    input: string,
+    env: Record<string, string> = {},
+  ) => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "f3-restore-test-"));
     const stub = (name: string, body: string) => {
       const file = path.join(dir, name);
@@ -952,12 +979,11 @@ if grep -q 'BLOBS' "$list"; then echo "SELECT pg_catalog.lo_open('16384', 131072
       `echo "$@" > "${dir}/psql.args"
 while [ $# -gt 0 ]; do [ "$1" = -f ] && cp "$2" "${dir}/psql.sql"; shift; done`,
     );
-    const args = restoreArgs(truncateSql(["public.orgs"]));
     const envFrom = (prefix: string) =>
       args.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? "";
     const inherited = { ...process.env };
     const result = spawnSync("bash", ["-c", args.at(-1) ?? ""], {
-      input: "dump",
+      input,
       env: {
         ...inherited,
         PATH: `${dir}${path.delimiter}${inherited.PATH ?? ""}`,
@@ -975,13 +1001,26 @@ while [ $# -gt 0 ]; do [ "$1" = -f ] && cp "$2" "${dir}/psql.sql"; shift; done`,
     };
     return {
       status: result.status,
+      stdout: result.stdout.toString(),
       args: read("psql.args"),
       sql: read("psql.sql"),
     };
   };
 
-  it("applies truncate, data and the nation check in one transaction", () => {
-    const r = run();
+  it("builds the restore script from the dump's table data only", () => {
+    // setval is not rolled back, and large objects aren't in the manifest.
+    const r = run(BUILD_ARGS, "dump");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("COPY x FROM stdin;\n");
+    expect(r.args).toBeNull();
+  });
+
+  it("fails the build when pg_restore fails", () => {
+    expect(run(BUILD_ARGS, "dump", { FAIL: "1" }).status).not.toBe(0);
+  });
+
+  it("applies truncate, the checked script and the nation check in one transaction", () => {
+    const r = run(applyArgs(truncateSql(["public.orgs"])), "CHECKED\n");
     expect(r.status).toBe(0);
     expect(r.args).toContain("--single-transaction");
     expect(r.args).toContain("ON_ERROR_STOP=1");
@@ -989,26 +1028,11 @@ while [ $# -gt 0 ]; do [ "$1" = -f ] && cp "$2" "${dir}/psql.sql"; shift; done`,
       [
         "SET client_min_messages = warning;",
         'TRUNCATE TABLE "public"."orgs" CASCADE;',
-        "COPY x FROM stdin;",
+        "CHECKED",
         NATION_CHECK_SQL,
         "",
       ].join("\n"),
     );
-  });
-
-  it("restores only table data", () => {
-    // setval is not rolled back, and large objects aren't in the manifest.
-    const r = run();
-    expect(r.status).toBe(0);
-    expect(r.sql).toContain("COPY x FROM stdin;");
-    expect(r.sql).not.toContain("setval");
-    expect(r.sql).not.toContain("lo_open");
-  });
-
-  it("never reaches psql when pg_restore fails", () => {
-    const r = run({ FAIL: "1" });
-    expect(r.status).not.toBe(0);
-    expect(r.args).toBeNull();
   });
 });
 

@@ -306,7 +306,10 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
       const safeUrl = isValidCallbackUrl(callbackUrl, window.location.origin)
         ? callbackUrl
         : "/";
-      router.push(safeUrl);
+      // The callback can be the OAuth authorize endpoint, which redirects to the
+      // client app's origin. A client-side router.push would fetch that redirect
+      // as an RSC payload across origins and fail CORS, so use a full navigation.
+      window.location.assign(safeUrl);
       setRegistrationComplete(true);
     } catch {
       if (accountCreated) {
@@ -337,7 +340,7 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
               alt="F3 Nation Logo"
               width={100}
               height={100}
-              priority
+              preload
             />
             <h1 className="text-3xl font-bold">Create Your Account</h1>
             <p className="text-center text-base text-muted-foreground">

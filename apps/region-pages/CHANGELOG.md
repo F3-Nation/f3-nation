@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.3.1](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.0...region-pages@0.3.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **auth,homepage,region-pages:** rename next/image priority to preload ([#2134](https://github.com/F3-Nation/f3-nation/issues/2134)) ([63a32ca](https://github.com/F3-Nation/f3-nation/commit/63a32ca1c2c3911b391544ec0acc0011e684ddc9))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @acme/api bumped to 1.1.0
+
+## [0.3.0](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.2.4...region-pages@0.3.0) (2026-12-12)
+
+
+### Features
+
+* **region-pages:** report server and browser errors to PostHog ([#1930](https://github.com/F3-Nation/f3-nation/issues/1930)) ([bcc630b](https://github.com/F3-Nation/f3-nation/commit/bcc630b72ca4b54705504e54ecf32ecd3943cf70))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/logger bumped to 0.4.0
+    * @acme/shared bumped to 0.10.0
+  * devDependencies
+    * @acme/api bumped to 1.0.0
+
 ## [0.2.4](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.2.3...region-pages@0.2.4) (2026-12-01)
 
 

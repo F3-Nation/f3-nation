@@ -2,6 +2,8 @@ import os
 import sys
 from unittest.mock import MagicMock
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from features import config
@@ -77,13 +79,26 @@ def _general_form_initial_weather(monkeypatch, region_record):
     return block["element"]["initial_option"]["value"]
 
 
-def test_backblast_weather_setting_defaults_to_on(monkeypatch):
-    assert _general_form_initial_weather(monkeypatch, SlackSettings(team_id="T1")) == "yes"
+def test_backblast_weather_setting_defaults_to_weather_without_gloom_index(monkeypatch):
+    assert _general_form_initial_weather(monkeypatch, SlackSettings(team_id="T1")) == constants.BACKBLAST_WEATHER_ONLY
 
 
-def test_backblast_weather_setting_shows_saved_off(monkeypatch):
-    region_record = SlackSettings(team_id="T1", backblast_weather_enabled=False)
-    assert _general_form_initial_weather(monkeypatch, region_record) == "no"
+@pytest.mark.parametrize(
+    ("weather_enabled", "gloom_index_enabled", "expected"),
+    [
+        (True, None, constants.BACKBLAST_WEATHER_ONLY),
+        (True, False, constants.BACKBLAST_WEATHER_ONLY),
+        (None, True, constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX),
+        (True, True, constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX),
+        (False, None, constants.BACKBLAST_WEATHER_OFF),
+        (False, True, constants.BACKBLAST_WEATHER_OFF),
+    ],
+)
+def test_backblast_weather_setting_shows_saved_choice(monkeypatch, weather_enabled, gloom_index_enabled, expected):
+    region_record = SlackSettings(
+        team_id="T1", backblast_weather_enabled=weather_enabled, backblast_gloom_index_enabled=gloom_index_enabled
+    )
+    assert _general_form_initial_weather(monkeypatch, region_record) == expected
 
 
 def _submit_general_form(monkeypatch, weather_choice):
@@ -107,13 +122,20 @@ def _submit_general_form(monkeypatch, weather_choice):
         }
     }
     config.handle_config_general_post(body, MagicMock(), MagicMock(), {}, region_record)
-    saved = update_db.call_args.kwargs["fields"][config.SlackSpace.settings]
-    return saved["backblast_weather_enabled"]
+    saved = update_db.call_args.kwargs["fields"][config.SlackSpace.settings].right.clause.value
+    return saved["backblast_weather_enabled"], saved["backblast_gloom_index_enabled"]
 
 
-def test_backblast_weather_setting_saves_off(monkeypatch):
-    assert _submit_general_form(monkeypatch, "no") is False
-
-
-def test_backblast_weather_setting_saves_on(monkeypatch):
-    assert _submit_general_form(monkeypatch, "yes") is True
+@pytest.mark.parametrize(
+    ("choice", "expected"),
+    [
+        (constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX, (True, True)),
+        (constants.BACKBLAST_WEATHER_ONLY, (True, False)),
+        (constants.BACKBLAST_WEATHER_OFF, (False, False)),
+        # Values a settings modal opened on the previous version still submits.
+        ("yes", (True, False)),
+        ("no", (False, False)),
+    ],
+)
+def test_backblast_weather_setting_saves_choice(monkeypatch, choice, expected):
+    assert _submit_general_form(monkeypatch, choice) == expected

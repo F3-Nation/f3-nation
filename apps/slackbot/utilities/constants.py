@@ -73,6 +73,12 @@ AUTOMATED_PREBLAST_ALWAYS = "always"
 AUTOMATED_PREBLAST_NO_Q_ONLY = "no_q_only"
 AUTOMATED_PREBLAST_DISABLE = "disable"
 
+# Choices of the "Add weather to backblasts?" setting. The settings store them as
+# `backblast_weather_enabled` and `backblast_gloom_index_enabled`, so they are never saved as is.
+BACKBLAST_WEATHER_WITH_GLOOM_INDEX = "weather_and_gloom_index"
+BACKBLAST_WEATHER_ONLY = "weather_only"
+BACKBLAST_WEATHER_OFF = "no"
+
 CONFIG_DESTINATION_AO = {"name": "The AO Channel", "value": "ao_channel"}
 CONFIG_DESTINATION_CURRENT = {"name": "Current Channel", "value": "current_channel"}
 CONFIG_DESTINATION_SPECIFIED = {"name": "Specified Channel:", "value": "specified_channel"}

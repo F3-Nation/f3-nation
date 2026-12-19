@@ -14,6 +14,7 @@ import type { Context } from "../shared";
  * AO 1 moves from region 1 to region 2,
  * We need to make a copy of the locations for AO 1's Event 1 and Event 2 to the new region
  * We need to move the Events, and their upcoming workouts, to the new location
+ * Each series' current and future dates move once with that copy: today counts, past dates stay, and a date with its own location (including a series exception) keeps it
  * We need to delete the old locations if no events exist on it
  * We need to point AO 1's default location at its copy (copying it too if none of AO 1's events use it)
  *
@@ -425,14 +426,17 @@ const moveAODefaultLocation = async (
 
 /**
  * Points the moving AO's series at a venue's copy, and moves the AO's
- * upcoming workouts of those series that are still at the old venue. A
- * workout at another venue keeps it, with or without a series exception:
- * the copy is the same place, not a new choice. Locks the series in id order
- * with NO KEY UPDATE, which a workout write's foreign-key KEY SHARE check on
- * the series does not wait for. The workout update rechecks series, AO,
- * venue and date on each row it waits for, so a workout relinked, transferred
- * or moved while the move runs is judged on its committed values. Call inside
- * the move's transaction.
+ * upcoming workouts of those series that are still at the old venue. This is
+ * the only date move: a second sync would pull a drifted date back and would
+ * rewrite another AO's workout on the same series. Today counts. Past dates
+ * stay. A workout at another venue keeps it, with or without a series
+ * exception: the copy is the same place, not a new choice. Locks the series
+ * in id order with NO KEY UPDATE, then the upcoming dates, then writes them.
+ * A workout write's foreign-key KEY SHARE check on the series does not wait
+ * for NO KEY UPDATE. The workout update rechecks series, AO, venue and date
+ * on each row it waits for, so a workout relinked, transferred or moved while
+ * the move runs is judged on its committed values. Call inside the move's
+ * transaction.
  */
 const moveSeriesToCopiedLocation = async ({
   ctx,
@@ -454,23 +458,39 @@ const moveSeriesToCopiedLocation = async ({
     .where(inArray(schema.events.id, eventIds))
     .orderBy(asc(schema.events.id))
     .for("no key update");
+  // Recheck AO and venue. A series that moved to another AO, or onto another
+  // venue, before this lock commits keeps that change. Matching by id alone
+  // would point it at this copy.
   const updatedEvents = await ctx.db
     .update(schema.events)
     .set({ locationId: toLocationId })
-    .where(inArray(schema.events.id, eventIds))
+    .where(
+      and(
+        inArray(schema.events.id, eventIds),
+        eq(schema.events.orgId, aoId),
+        eq(schema.events.locationId, fromLocationId),
+      ),
+    )
     .returning();
   // CURRENT_DATE matches isLocationReferenced, so every upcoming workout
-  // that would keep the old venue referenced moves with its series.
+  // that would keep the old venue referenced moves with its series. Lock
+  // those dates in id order before the write. Venues were locked first, then
+  // the series above.
+  const upcomingOfMovingAo = and(
+    inArray(schema.eventInstances.seriesId, eventIds),
+    eq(schema.eventInstances.orgId, aoId),
+    eq(schema.eventInstances.locationId, fromLocationId),
+    sql`${schema.eventInstances.startDate} >= CURRENT_DATE`,
+  );
+  await ctx.db
+    .select({ id: schema.eventInstances.id })
+    .from(schema.eventInstances)
+    .where(upcomingOfMovingAo)
+    .orderBy(asc(schema.eventInstances.id))
+    .for("no key update");
   await ctx.db
     .update(schema.eventInstances)
     .set({ locationId: toLocationId })
-    .where(
-      and(
-        inArray(schema.eventInstances.seriesId, eventIds),
-        eq(schema.eventInstances.orgId, aoId),
-        eq(schema.eventInstances.locationId, fromLocationId),
-        sql`${schema.eventInstances.startDate} >= CURRENT_DATE`,
-      ),
-    );
+    .where(upcomingOfMovingAo);
   return updatedEvents;
 };

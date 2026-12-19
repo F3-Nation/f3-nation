@@ -71,7 +71,10 @@ a permission, on _some_ org. More in
   verify it belongs to an org the caller can edit; only this permission check
   is waived for the home-region correction destination described above. An
   unchanged home region is not revalidated, so profiles remain editable when
-  their existing region becomes inactive.
+  their existing region becomes inactive. An achievement filter clause
+  resubmitted unchanged on the same list is not revalidated for AO, event type
+  or tag activity, so the achievement stays editable after one is deactivated;
+  it must still be in the achievement's range.
 - Anonymous or `publicReadProcedure` paths:
   - Force `isActive` on the row, its series and its full ancestor org chain
     (`orgAndAncestorsAreActive` / `ancestorOrgsAreActive`), and `!isPrivate`

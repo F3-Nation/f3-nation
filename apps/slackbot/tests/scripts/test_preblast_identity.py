@@ -15,6 +15,7 @@ from sqlalchemy.sql.elements import Over
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from scripts import auto_preblast_send, preblast_reminders, q_lineups
+from utilities import constants
 
 TODAY = date(2026, 11, 8)
 EVENT_DATE = date(2026, 11, 9)
@@ -648,3 +649,95 @@ def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
     client.chat_postMessage.assert_called_once()
     text = client.chat_postMessage.call_args.kwargs["text"]
     assert ("I'll still send one out on your behalf" in text) is promises_preblast
+
+
+@pytest.mark.parametrize(
+    "preblast,expected_hours",
+    [
+        ({}, [12]),
+        ({"preblast": "The Q's own preblast"}, [18]),
+        ({"preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
+        ({"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
+    ],
+    ids=["unwritten", "plain-text", "rich-text-only", "both"],
+)
+def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data, monkeypatch, preblast, expected_hours):
+    add_identities(query_data, {}, {"id": 11})
+    if preblast:
+        query_data.session.query(query_data.models.EventInstance).update(preblast)
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {
+            "settings": {
+                **query_data.settings,
+                "automated_preblast_option": "all",
+                "automated_preblast_hour_cst": 12,
+                "scheduled_preblast_hour_cst": 18,
+            }
+        }
+    )
+    query_data.session.commit()
+    send = Mock()
+    monkeypatch.setattr(auto_preblast_send.event_preblast, "send_preblast", send)
+    monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
+
+    sent_at = []
+    for hour in (12, 18):
+        monkeypatch.setattr(
+            auto_preblast_send,
+            "datetime",
+            type(
+                "FixedHour",
+                (),
+                {"now": classmethod(lambda cls, tz=None, hour=hour: datetime(2026, 11, 8, hour, tzinfo=tz))},
+            ),
+        )
+        send.reset_mock()
+        auto_preblast_send.send_automated_preblasts()
+        if send.called:
+            sent_at.append(hour)
+
+    assert sent_at == expected_hours
+
+
+@pytest.mark.parametrize(
+    "option,q_f3_name,expected_promised",
+    [
+        ("q_only", "Synthetic F3 Q", True),
+        ("q_only", None, False),
+        ("q_only", "", False),
+        (constants.AUTOMATED_PREBLAST_ALWAYS, None, True),
+    ],
+    ids=[
+        "q-only-with-f3-name",
+        "q-only-missing-f3-name",
+        "q-only-empty-f3-name",
+        "always-missing-f3-name",
+    ],
+)
+def test_reminder_q_only_promise_matches_auto_preblast_send(
+    query_data, monkeypatch, option, q_f3_name, expected_promised
+):
+    add_identities(query_data, {})
+    query_data.session.query(query_data.models.User).filter_by(id=1).update({"f3_name": q_f3_name})
+    query_data.session.query(query_data.models.SlackSpace).update(
+        {"settings": {**query_data.settings, "automated_preblast_option": option}}
+    )
+    query_data.session.commit()
+
+    client = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lambda *args, **kwargs: client)
+    preblast_reminders.send_preblast_reminders(force=True)
+
+    client.chat_postMessage.assert_called_once()
+    dm_text = client.chat_postMessage.call_args.kwargs["text"]
+    promised = "I'll still send one out on your behalf" in dm_text
+    assert promised is expected_promised
+
+    auto_send = Mock()
+    monkeypatch.setattr(auto_preblast_send.event_preblast, "send_preblast", auto_send)
+    monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", lambda *args, **kwargs: client)
+    auto_preblast_send.send_automated_preblasts(force=True)
+
+    sent = auto_send.call_count > 0
+    assert sent is expected_promised
+    assert promised is sent

@@ -233,7 +233,7 @@ export default function HomePage() {
               alt="F3 Nation logo"
               width={64}
               height={64}
-              priority
+              preload
             />
           </div>
           <h1 className="text-4xl font-extrabold tracking-tight text-foreground sm:text-5xl">

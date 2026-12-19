@@ -21,7 +21,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-import { and, eq, gte, inArray, schema } from "@acme/db";
+import { and, eq, gte, inArray, schema, sql } from "@acme/db";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
 import type { SeriesData, SeriesSnapshot } from "./cascade-service";
@@ -1522,6 +1522,126 @@ describe("Cascade Service", () => {
       );
       expect(updatedCount).toBe(0);
     });
+
+    it("leaves a date on its new series when that date moves while the update waits", async () => {
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const eventType = await createTestEventType();
+      const series = await createTestSeries(ao.id, null, {
+        dayOfWeek: "tuesday",
+        recurrencePattern: "weekly",
+        startDate: "2026-04-01",
+        endDate: "2026-05-31",
+        name: "Original Series",
+      });
+      const other = await createTestSeries(ao.id, null, {
+        dayOfWeek: "friday",
+        recurrencePattern: "weekly",
+        startDate: "2026-04-03",
+        endDate: "2026-05-31",
+        name: "Other Series",
+      });
+      await createEventInstancesForSeries(db, series, 4, "2026-04-01");
+
+      const instances = await db
+        .select({
+          id: schema.eventInstances.id,
+          name: schema.eventInstances.name,
+        })
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.seriesId, series.id))
+        .orderBy(schema.eventInstances.id);
+      const moved = instances[0];
+      const stayed = instances[1];
+      if (!moved || !stayed) throw new Error("Expected two instances");
+
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let rowMoved!: () => void;
+      const movedRow = new Promise<void>((resolve) => {
+        rowMoved = resolve;
+      });
+      const mover = db.transaction(async (tx) => {
+        await tx
+          .update(schema.eventInstances)
+          .set({ seriesId: other.id })
+          .where(eq(schema.eventInstances.id, moved.id));
+        rowMoved();
+        await gate;
+      });
+
+      const waitForLock = async () => {
+        const deadline = Date.now() + 5_000;
+        while (Date.now() < deadline) {
+          const waiting = await db.execute(
+            sql`SELECT pid FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND wait_event_type = 'Lock'
+                  AND pid <> pg_backend_pid()`,
+          );
+          if (waiting.length > 0) return;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw new Error("updateFutureInstances never waited on the date row");
+      };
+
+      await movedRow;
+      const updater = updateFutureInstances(
+        db,
+        { ...series, name: "Swept Name", eventTypeIds: [eventType.id] },
+        "2026-04-01",
+      );
+
+      try {
+        await waitForLock();
+        release();
+        await mover;
+        const updatedCount = await updater;
+        expect(updatedCount).toBe(instances.length - 1);
+
+        const [movedAfter] = await db
+          .select({
+            seriesId: schema.eventInstances.seriesId,
+            name: schema.eventInstances.name,
+          })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, moved.id));
+        expect(movedAfter).toMatchObject({
+          seriesId: other.id,
+          name: moved.name,
+        });
+
+        const [stayedAfter] = await db
+          .select({
+            seriesId: schema.eventInstances.seriesId,
+            name: schema.eventInstances.name,
+          })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, stayed.id));
+        expect(stayedAfter).toMatchObject({
+          seriesId: series.id,
+          name: "Swept Name",
+        });
+
+        const links = await db
+          .select({
+            eventInstanceId: schema.eventInstancesXEventTypes.eventInstanceId,
+          })
+          .from(schema.eventInstancesXEventTypes)
+          .where(
+            inArray(schema.eventInstancesXEventTypes.eventInstanceId, [
+              moved.id,
+              stayed.id,
+            ]),
+          );
+        expect(links.map((link) => link.eventInstanceId)).toEqual([stayed.id]);
+      } finally {
+        release();
+        await Promise.allSettled([mover, updater]);
+      }
+    }, 20_000);
   });
 
   describe("recreateFutureInstances", () => {

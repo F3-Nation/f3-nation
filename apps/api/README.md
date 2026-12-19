@@ -64,6 +64,25 @@ curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users/1" \
 
 No path that grants roles to people accepts this role.
 
+#### Strava connections
+
+Storing and refreshing a member's Strava connection is a separate role, `strava_credentials`. It includes only the permission `strava.credentials`, so `admin` does not imply it. Only an F3 Nation admin, signed in with their own account, can grant or revoke it, and only on F3 Nation (org id 1). Nothing that grants roles to people accepts it. A signed-in session cannot call the endpoints, and neither can a request that names an acting user.
+
+The API uses `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` for token exchange and refresh. If either is unset, both credential endpoints refuse the request. The bot uses `STRAVA_CLIENT_ID` for its authorize URL and needs an API key with `strava_credentials` on F3 Nation.
+
+```bash
+# Grant: the key may store and refresh Strava connections
+curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/strava-credentials" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"orgId": 1}'
+
+# Remove it. The key's next Strava call is refused
+curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/strava-credentials/1" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+```
+
+`POST /v1/strava/connection` takes an F3 user id and a Strava authorization code. `GET /v1/strava/access-token/{userId}` returns a usable access token and refreshes the stored connection when it has expired. Neither response includes a refresh token. An athlete already linked to another F3 user is refused with `strava_ownership_conflict`.
+
 ## Local Development
 
 ### Setup
