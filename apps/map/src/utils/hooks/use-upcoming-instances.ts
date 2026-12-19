@@ -2,7 +2,12 @@
 
 import { useEffect } from "react";
 import { orpc, useQuery } from "~/orpc/react";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
+
+const UPCOMING_INSTANCES_FAILED = "map.upcoming_instances.fetch_failed";
 
 const STALE_LIST_MS = 24 * 60 * 60 * 1000;
 
@@ -21,9 +26,12 @@ const STALE_LIST_MS = 24 * 60 * 60 * 1000;
  * reported only if it fails after that list is more than a day old
  * (`STALE_LIST_MS`): a list that old can no longer pass for a recently loaded
  * schedule.
+ *
+ * Either way the failure is reported once per outage, not once per retry: the
+ * report is released only when the query succeeds again.
  */
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
-  const { data, dataUpdatedAt, isError, error } = useQuery(
+  const { data, dataUpdatedAt, isError, isSuccess, error } = useQuery(
     orpc.map.location.upcomingInstances.queryOptions({
       input: undefined,
       throwOnError: false,
@@ -36,8 +44,12 @@ export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
   useEffect(() => {
     // Checked when the error arrives: each failed fetch is a new `error`.
     if (hasData && Date.now() - dataUpdatedAt <= STALE_LIST_MS) return;
-    reportQueryError(error, "map.upcoming_instances.fetch_failed");
+    reportQueryError(error, UPCOMING_INSTANCES_FAILED);
   }, [error, hasData, dataUpdatedAt]);
+
+  useEffect(() => {
+    if (isSuccess) clearQueryErrorReport(UPCOMING_INSTANCES_FAILED);
+  }, [isSuccess]);
 
   return { instances: data, isUnavailable: isError };
 }
