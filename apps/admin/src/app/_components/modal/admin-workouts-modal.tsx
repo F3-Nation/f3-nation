@@ -1,10 +1,14 @@
 "use client";
-"use client";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 import { z } from "zod";
 
+import {
+  FUTURE_REVIEW_MESSAGE,
+  validLocalReviewDate,
+} from "@acme/validators/review-date";
 import { EVENT_CATEGORY_LABEL_MAP, Z_INDEX } from "@acme/shared/app/constants";
 import { DayOfWeek } from "@acme/shared/app/enums";
 import {
@@ -91,6 +95,7 @@ export default function AdminWorkoutsModal({
 }: {
   data: DataType[ModalType.ADMIN_EVENTS];
 }) {
+  const reviewToday = useLocalReviewToday();
   const { data: regionOrgs } = useFetchAllPages({
     path: ["org", "all"],
     queryKey: ["org.all.everyRegion", "adminWorkoutsModal"],
@@ -153,7 +158,14 @@ export default function AdminWorkoutsModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const form = useForm({
-    schema: EventInsertForm,
+    schema: EventInsertForm.extend({
+      lastAnnualReview: EventInsertSchema.shape.lastAnnualReview.refine(
+        (value) =>
+          value === (event?.lastAnnualReview ?? undefined) ||
+          validLocalReviewDate(value),
+        { error: FUTURE_REVIEW_MESSAGE },
+      ),
+    }),
   });
 
   // Watch regionId from form to filter event types
@@ -218,11 +230,23 @@ export default function AdminWorkoutsModal({
         setIsSubmitting(false);
       },
       onError: (err) => {
-        toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this event`
-            : `Failed to ${fallbackActionText} event`,
-        );
+        if (
+          err instanceof ORPCError &&
+          err.code === "BAD_REQUEST" &&
+          err.message === FUTURE_REVIEW_MESSAGE
+        ) {
+          form.setError("lastAnnualReview", {
+            type: "server",
+            message: FUTURE_REVIEW_MESSAGE,
+          });
+        } else {
+          toast.error(
+            err instanceof ORPCError && err.code === "UNAUTHORIZED"
+              ? `You are not authorized to ${actionText} this event`
+              : `Failed to ${fallbackActionText} event`,
+          );
+        }
+
         setIsSubmitting(false);
       },
     }),
@@ -282,18 +306,23 @@ export default function AdminWorkoutsModal({
 
     setIsSubmitting(true);
     const { lastAnnualReview, ...eventFields } = data;
-    await crupdateEvent.mutateAsync({
-      ...eventFields,
-      // The form does not edit metadata. Keep the stored value on updates.
-      ...(!isEditing && { meta: { mapSeed: false } }),
-      // Sent only when edited, so saving other fields never writes back a
-      // review date someone else has since moved.
-      ...(lastAnnualReview !== event?.lastAnnualReview && {
-        lastAnnualReview,
-      }),
-      startTime: convertHH_mmToHHmm(startTime),
-      endTime: convertHH_mmToHHmm(endTime),
-    });
+    await crupdateEvent
+      .mutateAsync({
+        ...eventFields,
+        // The form does not edit metadata. Keep the stored value on updates.
+        ...(!isEditing && { meta: { mapSeed: false } }),
+        // Sent only when edited, so saving other fields never writes back a
+        // review date someone else has since moved.
+        ...(lastAnnualReview !== (event?.lastAnnualReview ?? undefined) && {
+          lastAnnualReview,
+          reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
+        }),
+        startTime: convertHH_mmToHHmm(startTime),
+        endTime: convertHH_mmToHHmm(endTime),
+      })
+      .catch(() => {
+        // Mutation errors are handled by onError.
+      });
   };
 
   const showDeleteButton = isEditing && event.isActive !== false;
@@ -749,11 +778,32 @@ export default function AdminWorkoutsModal({
                           <Input
                             placeholder="Last Annual Review"
                             type="date"
+                            max={
+                              field.value === event?.lastAnnualReview &&
+                              !validLocalReviewDate(field.value)
+                                ? undefined
+                                : reviewToday
+                            }
+                            onInvalid={(event) => {
+                              if (event.currentTarget.validity.rangeOverflow) {
+                                form.setError("lastAnnualReview", {
+                                  type: "validate",
+                                  message: FUTURE_REVIEW_MESSAGE,
+                                });
+                              }
+                            }}
                             {...field}
                             value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(e.target.value || undefined)
-                            }
+                            onChange={(event) => {
+                              field.onChange(event.target.value || undefined);
+
+                              if (
+                                form.getFieldState("lastAnnualReview").error
+                                  ?.message === FUTURE_REVIEW_MESSAGE
+                              ) {
+                                void form.trigger("lastAnnualReview");
+                              }
+                            }}
                           />
                         </FormControl>
                         <FormMessage />

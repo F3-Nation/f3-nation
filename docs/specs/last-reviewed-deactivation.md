@@ -17,10 +17,13 @@ are due for review before the deactivation date. The homepage's
 - Key code:
   - `packages/shared/src/app/annual-review.ts` (the cycle's dates)
   - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
-  - `packages/validators/src/index.ts` (`lastAnnualReview` on location and
+  - `packages/validators/src/index.ts` (`lastAnnualReview` on org, location and
     event inputs)
-  - `apps/admin/src/app/_components/modal/admin-locations-modal.tsx` and
-    `admin-workouts-modal.tsx` (the Last Annual Review field)
+  - `packages/validators/src/review-date.ts` (the future-date check and the editor's local today)
+  - `packages/api/src/router/review-date.ts` (API validation and offset handling)
+  - `apps/admin/src/app/_components/modal/admin-org-edit-modal.tsx`,
+    `admin-locations-modal.tsx` and `admin-workouts-modal.tsx` (the Last Annual
+    Review field)
   - `packages/api/src/router/org.ts` (`SENSITIVE_ORG_FIELD_MASK`)
   - `apps/homepage/src/app/last-reviewed/` (the page)
 
@@ -81,6 +84,15 @@ There is no other setting.
   opens THEN its Last Annual Review field shows the stored date. Emptying a
   stored date and saving shows that message and saves nothing. A save that
   leaves the field untouched doesn't send it.
+
+- **AC-24** — GIVEN an editor creating or updating an org, location or event
+  WHEN a Last Annual Review date later than the editor's local today is sent
+  with their UTC offset THEN the API refuses it with `BAD_REQUEST` and leaves
+  stored records unchanged. Admin limits the field to local today and shows
+  a field-level error for future dates. The API computes today using server
+  time and `reviewUtcOffsetMinutes` (integer minutes east of UTC, from -720
+  to 840). When no offset is supplied, the latest permitted date is today in
+  UTC+14, so a valid local today is accepted in every time zone.
 
 ### Public review dates
 
@@ -216,6 +228,8 @@ and `inInactiveBranch`.
 - AC-4: an editor whose grants don't cover the owning org can't change a
   review date.
 - AC-22: a shared `/last-reviewed` URL restores the same view.
+- AC-24: reject future review dates on create and update without changing
+  stored records, and accept local today across time zones.
 
 ## 8. Observability
 

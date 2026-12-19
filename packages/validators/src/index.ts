@@ -361,7 +361,11 @@ const createChildOrgInsertSchema = () =>
     twitter: twitterUrlSchema.nullable(),
     facebook: facebookUrlSchema.nullable(),
     instagram: instagramUrlSchema.nullable(),
-  }).omit({ orgType: true });
+  })
+    .omit({ orgType: true })
+    .extend({
+      lastAnnualReview: lastAnnualReview().nullable(),
+    });
 export const SectorInsertSchema = createChildOrgInsertSchema();
 export const SectorSelectSchema = createSelectSchema(orgs);
 
@@ -395,6 +399,8 @@ export const OrgInsertSchema = createInsertSchema(orgs, {
   twitter: twitterUrlSchema.nullable(),
   facebook: facebookUrlSchema.nullable(),
   instagram: instagramUrlSchema.nullable(),
+}).extend({
+  lastAnnualReview: lastAnnualReview().nullable(),
 });
 export const OrgSelectSchema = createSelectSchema(orgs);
 

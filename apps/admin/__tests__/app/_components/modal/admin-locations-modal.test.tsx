@@ -10,6 +10,9 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ORPCError } from "@orpc/client";
+import { FUTURE_REVIEW_MESSAGE } from "@acme/validators/review-date";
+
 import { toast } from "@acme/ui/toast";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 
@@ -621,36 +624,174 @@ describe("AdminLocationsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
-    it("shows the stored date and saves a new one", async () => {
+    it("updates the maximum review date after local midnight", async () => {
       mockLocationReview("2025-01-01");
       await loadLocation();
-      expect(reviewInput().value).toBe("2025-01-01");
 
-      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
+      vi.useFakeTimers();
+
+      try {
+        vi.setSystemTime(new Date(2026, 5, 1, 23, 59, 59));
+
+        // Remount so the midnight timer uses the simulated clock.
+        cleanup();
+        mount(9);
+
+        await vi.waitFor(() => expect(reviewInput().value).toBe("2025-01-01"));
+
+        expect(reviewInput().max).toBe("2026-06-01");
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+
+        expect(reviewInput().max).toBe("2026-06-02");
+
+        fireEvent.change(reviewInput(), {
+          target: { value: "2026-06-02" },
+        });
+
+        expect(reviewInput().validity.rangeOverflow).toBe(false);
+      } finally {
+        cleanup();
+        vi.useRealTimers();
+      }
+    });
+
+    it("displays a server-side future review error and allows retry", async () => {
+      mockLocationReview("2025-01-01");
+      await loadLocation();
+
+      mocks.save.mockRejectedValueOnce(
+        new ORPCError("BAD_REQUEST", {
+          message: FUTURE_REVIEW_MESSAGE,
+        }),
+      );
+
+      fireEvent.change(reviewInput(), {
+        target: { value: "2025-02-01" },
+      });
+
       save();
+
+      expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
+
+      fireEvent.change(reviewInput(), {
+        target: { value: "2025-01-15" },
+      });
 
       await waitFor(() =>
-        expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 9, lastAnnualReview: "2026-06-01" }),
-          expect.anything(),
-        ),
+        expect(screen.queryByText(FUTURE_REVIEW_MESSAGE)).toBeNull(),
       );
-    });
 
-    it("leaves an untouched stored date out of the save", async () => {
-      mockLocationReview("2025-01-01");
-      await loadLocation();
-
-      fireEvent.change(screen.getByPlaceholderText("Name"), {
-        target: { value: "The Park North" },
-      });
       save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      const sent = mocks.save.mock.calls[0]?.[0];
-      expect(sent).toMatchObject({ id: 9, name: "The Park North" });
-      expect(sent).not.toHaveProperty("lastAnnualReview");
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+
+      expect(mocks.save.mock.calls[1]![0]).toMatchObject({
+        lastAnnualReview: "2025-01-15",
+      });
     });
+
+    it.each(["submit", "invalid"] as const)(
+      "blocks future review dates through %s",
+      async (trigger) => {
+        mockLocationReview("2025-01-01");
+        await loadLocation();
+
+        const input = reviewInput();
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        fireEvent.change(input, {
+          target: { value: futureDate },
+        });
+
+        expect(input.validity.rangeOverflow).toBe(true);
+
+        if (trigger === "invalid") {
+          fireEvent.invalid(input);
+        } else {
+          fireEvent.submit(input.closest("form")!);
+        }
+
+        expect(
+          await screen.findByText("Last annual review can't be in the future."),
+        ).toBeTruthy();
+
+        expect(mocks.save).not.toHaveBeenCalled();
+        fireEvent.change(input, {
+          target: { value: "2025-06-01" },
+        });
+
+        await waitFor(() =>
+          expect(
+            screen.queryByText("Last annual review can't be in the future."),
+          ).toBeNull(),
+        );
+
+        fireEvent.submit(input.closest("form")!);
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+        expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+          lastAnnualReview: "2025-06-01",
+        });
+      },
+    );
+
+    it("shows the stored date and saves a new one", async () => {
+      const offsetSpy = vi
+        .spyOn(Date.prototype, "getTimezoneOffset")
+        .mockReturnValue(300);
+
+      try {
+        mockLocationReview("2025-01-01");
+        await loadLocation();
+        expect(reviewInput().value).toBe("2025-01-01");
+
+        fireEvent.change(reviewInput(), {
+          target: { value: "2026-06-01" },
+        });
+        save();
+
+        await waitFor(() =>
+          expect(mocks.save).toHaveBeenCalledWith(
+            expect.objectContaining({
+              id: 9,
+              lastAnnualReview: "2026-06-01",
+              reviewUtcOffsetMinutes: -300,
+            }),
+            expect.anything(),
+          ),
+        );
+      } finally {
+        offsetSpy.mockRestore();
+      }
+    });
+
+    it.each(["2025-01-01", "9999-01-01"])(
+      "leaves an untouched stored date %s out of the save",
+      async (storedDate) => {
+        mockLocationReview(storedDate);
+        await loadLocation();
+        expect(reviewInput().validity.rangeOverflow).toBe(false);
+
+        fireEvent.change(screen.getByPlaceholderText("Name"), {
+          target: { value: "The Park North" },
+        });
+        save();
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 9, name: "The Park North" });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+        expect(sent).not.toHaveProperty("reviewUtcOffsetMinutes");
+      },
+    );
 
     it("refuses to save an emptied stored date", async () => {
       mockLocationReview("2025-01-01");
@@ -678,8 +819,13 @@ describe("AdminLocationsModal", () => {
       await waitFor(() => expect(mocks.save).toHaveBeenCalled());
       expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
         id: 9,
-        lastAnnualReview: undefined,
       });
+      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
+        "lastAnnualReview",
+      );
+      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
+        "reviewUtcOffsetMinutes",
+      );
     });
   });
 });

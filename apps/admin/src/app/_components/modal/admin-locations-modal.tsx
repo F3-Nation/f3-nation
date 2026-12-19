@@ -3,8 +3,13 @@
 import { CircleQuestionMark } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 import { z } from "zod";
 
+import {
+  FUTURE_REVIEW_MESSAGE,
+  validLocalReviewDate,
+} from "@acme/validators/review-date";
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 import { cn } from "@acme/ui";
@@ -75,6 +80,7 @@ export default function AdminLocationsModal({
   googleApiKey: string;
   isProd: boolean;
 }) {
+  const reviewToday = useLocalReviewToday();
   const { data: locationResponse } = useQuery(
     orpc.location.byId.queryOptions({
       input: { id: data.id ?? -1 },
@@ -99,6 +105,12 @@ export default function AdminLocationsModal({
 
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
+      lastAnnualReview: LocationInsertSchema.shape.lastAnnualReview.refine(
+        (value) =>
+          value === (location?.lastAnnualReview ?? undefined) ||
+          validLocalReviewDate(value),
+        { error: FUTURE_REVIEW_MESSAGE },
+      ),
       regionId: z.number(),
       longitude: z.string(),
       latitude: z.string(),
@@ -198,11 +210,23 @@ export default function AdminLocationsModal({
         setIsSubmitting(false);
       },
       onError: (err) => {
-        toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this location`
-            : `Failed to ${actionText} location`,
-        );
+        if (
+          err instanceof ORPCError &&
+          err.code === "BAD_REQUEST" &&
+          err.message === FUTURE_REVIEW_MESSAGE
+        ) {
+          form.setError("lastAnnualReview", {
+            type: "server",
+            message: FUTURE_REVIEW_MESSAGE,
+          });
+        } else {
+          toast.error(
+            err instanceof ORPCError && err.code === "UNAUTHORIZED"
+              ? `You are not authorized to ${actionText} this location`
+              : `Failed to ${actionText} location`,
+          );
+        }
+
         setIsSubmitting(false);
       },
     }),
@@ -248,17 +272,23 @@ export default function AdminLocationsModal({
                     return;
                   }
                   const { lastAnnualReview, ...locationFields } = data;
-                  await crupdateLocation.mutateAsync({
-                    ...locationFields,
-                    // Sent only when edited, so saving other fields never
-                    // writes back a review date someone else has since moved.
-                    ...(lastAnnualReview !== location?.lastAnnualReview && {
-                      lastAnnualReview,
-                    }),
-                    orgId: data.regionId,
-                    latitude: safeParseFloat(data.latitude),
-                    longitude: safeParseFloat(data.longitude),
-                  });
+                  await crupdateLocation
+                    .mutateAsync({
+                      ...locationFields,
+                      // Sent only when edited, so saving other fields never
+                      // writes back a review date someone else has since moved.
+                      ...(lastAnnualReview !==
+                        (location?.lastAnnualReview ?? undefined) && {
+                        lastAnnualReview,
+                        reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
+                      }),
+                      orgId: data.regionId,
+                      latitude: safeParseFloat(data.latitude),
+                      longitude: safeParseFloat(data.longitude),
+                    })
+                    .catch(() => {
+                      // Mutation errors are handled by onError.
+                    });
                 })}
                 className="space-y-4"
               >
@@ -599,11 +629,34 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Last Annual Review"
                               type="date"
+                              max={
+                                field.value === location?.lastAnnualReview &&
+                                !validLocalReviewDate(field.value)
+                                  ? undefined
+                                  : reviewToday
+                              }
+                              onInvalid={(event) => {
+                                if (
+                                  event.currentTarget.validity.rangeOverflow
+                                ) {
+                                  form.setError("lastAnnualReview", {
+                                    type: "validate",
+                                    message: FUTURE_REVIEW_MESSAGE,
+                                  });
+                                }
+                              }}
                               {...field}
                               value={field.value ?? ""}
-                              onChange={(e) =>
-                                field.onChange(e.target.value || undefined)
-                              }
+                              onChange={(event) => {
+                                field.onChange(event.target.value || undefined);
+
+                                if (
+                                  form.getFieldState("lastAnnualReview").error
+                                    ?.message === FUTURE_REVIEW_MESSAGE
+                                ) {
+                                  void form.trigger("lastAnnualReview");
+                                }
+                              }}
                             />
                           </FormControl>
                           <FormMessage />

@@ -247,6 +247,10 @@ const record = {
   lastAnnualReview: "2026-08-01",
   meta: { region_location_short_description: "Keep this metadata" },
 };
+function withoutReview<T extends { lastAnnualReview: unknown }>(value: T) {
+  const { lastAnnualReview: _review, ...rest } = value;
+  return rest;
+}
 const parents = [
   { id: 2, name: "Zulu", orgType: "sector", isActive: true },
   { id: 3, name: "Alpha", orgType: "sector", isActive: true },
@@ -411,7 +415,7 @@ describe.each([
       ),
     );
     const payload = mocks.save.mock.calls[0]![0];
-    const { logoUrl, ...common } = record;
+    const { logoUrl, lastAnnualReview: _review, ...common } = record;
     expect(payload).toEqual({
       ...common,
       name: "Renamed Org",
@@ -476,6 +480,90 @@ describe.each([
       await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
       expect(mocks.save).toHaveBeenCalledTimes(2);
       expect(mocks.error).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([false, true])(
+    "preserves a stored future review date when saving unrelated edits (clear=%s)",
+    async (clear) => {
+      mocks.byId.mockResolvedValue({
+        org: { ...record, lastAnnualReview: "9999-01-01" },
+      });
+      mount(type, record.id);
+      await waitFor(() => expect(field("Name").value).toBe(record.name));
+      const input =
+        screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+      expect(input.value).toBe("9999-01-01");
+      expect(input.validity.rangeOverflow).toBe(false);
+      if (clear) fireEvent.change(input, { target: { value: "" } });
+      fireEvent.change(field("Name"), { target: { value: "Renamed Org" } });
+      save();
+      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+      const sent = mocks.save.mock.calls[0]![0];
+      expect(sent).toMatchObject({ id: record.id, name: "Renamed Org" });
+      expect(sent).not.toHaveProperty("lastAnnualReview");
+      expect(sent).not.toHaveProperty("reviewUtcOffsetMinutes");
+    },
+  );
+
+  it.each(["submit", "invalid"] as const)(
+    "blocks future review dates through %s",
+    async (trigger) => {
+      const offsetSpy = vi
+        .spyOn(Date.prototype, "getTimezoneOffset")
+        .mockReturnValue(300);
+
+      try {
+        mount(type, record.id);
+
+        await waitFor(() => expect(field("Name").value).toBe(record.name));
+
+        const input =
+          screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        fireEvent.change(input, {
+          target: { value: futureDate },
+        });
+
+        expect(input.validity.rangeOverflow).toBe(true);
+
+        if (trigger === "invalid") {
+          fireEvent.invalid(input);
+        } else {
+          fireEvent.submit(input.closest("form")!);
+        }
+
+        expect(
+          await screen.findByText("Last annual review can't be in the future."),
+        ).toBeTruthy();
+
+        expect(mocks.save).not.toHaveBeenCalled();
+
+        fireEvent.change(input, {
+          target: { value: "2025-06-01" },
+        });
+
+        await waitFor(() =>
+          expect(
+            screen.queryByText("Last annual review can't be in the future."),
+          ).toBeNull(),
+        );
+
+        fireEvent.submit(input.closest("form")!);
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+
+        expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
+          lastAnnualReview: "2025-06-01",
+          reviewUtcOffsetMinutes: -300,
+        });
+      } finally {
+        offsetSpy.mockRestore();
+      }
     },
   );
 
@@ -1465,8 +1553,14 @@ describe("Region Area or Territory parent selection", () => {
       save();
 
       await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
-      expect(mocks.save.mock.calls[0]![0]).toMatchObject({
-        ...record,
+      const { lastAnnualReview: _review, ...unchangedFields } = record;
+      const payload = mocks.save.mock.calls[0]![0];
+
+      expect(payload).not.toHaveProperty("lastAnnualReview");
+      expect(payload).not.toHaveProperty("reviewUtcOffsetMinutes");
+
+      expect(payload).toMatchObject({
+        ...unchangedFields,
         orgType: "region",
         name: "Renamed Region",
         website: "https://renamed.example.com",
@@ -1505,7 +1599,12 @@ describe("Nation exceptions", () => {
     expect(screen.queryByText("Deactivate Nation")).toBeNull();
     save();
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
-    const { parentId: _parent, logoUrl: _logo, ...common } = record;
+    const {
+      parentId: _parent,
+      logoUrl: _logo,
+      lastAnnualReview: _review,
+      ...common
+    } = record;
     expect(mocks.save.mock.calls[0]![0]).toEqual({
       ...common,
       parentId: undefined,
@@ -2302,7 +2401,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
       ),
     );
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
-      ...record,
+      ...withoutReview(record),
       name: "New name",
       badImage: false,
       orgType: type,
@@ -2365,7 +2464,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
       orgId: record.id,
     });
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
-      ...record,
+      ...withoutReview(record),
       name: "Unsaved name",
       isActive: false,
       logoUrl: "https://example.com/new-logo.png",
@@ -2467,7 +2566,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     save();
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
-        ...other,
+        ...withoutReview(other),
         orgType: type,
         badImage: false,
       }),
@@ -2936,7 +3035,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     }
     await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
-      ...stored,
+      ...withoutReview(stored),
       name: "Renamed during upload",
       logoUrl: "https://example.com/new-logo.png",
       badImage: false,
