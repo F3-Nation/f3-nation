@@ -186,13 +186,13 @@ suggest trying again; a rate-limited one does, and isn't reported.
   `/locations` and an event to `/workouts`. A blank name leaves out `search`;
   an org of an unknown type links to the admin home page.
 - **AC-23a** — GIVEN an admin list page (events, locations or an org type)
-  opened with those params WHEN the list's first data arrives THEN `search`
-  fills its search box and server search (every list but The Nation, which
-  searches in the browser and holds one row), the
+  opened with those params WHEN it loads THEN `search` fills its search box
+  and server search (every list but The Nation, which searches in the
+  browser and holds one row), and once the list's first data arrives the
   edit modal for `id` opens once, as a row click would, and `id` leaves the
-  address bar so a reload, Back or a save's refresh doesn't reopen it. An `id`
-  that isn't a positive integer is ignored. The modal loads the item with the
-  editor's own permissions; the link grants no access.
+  address bar so a reload, Back or a save's refresh doesn't reopen it. An
+  `id` that isn't a positive integer is ignored. The modal loads the item
+  with the editor's own permissions; the link grants no access.
 
 ## 5. Roles & authorization (RBAC)
 
