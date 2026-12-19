@@ -1,5 +1,14 @@
 # Changelog
 
+## [7.13.2](https://github.com/F3-Nation/f3-nation/compare/map@7.13.1...map@7.13.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **map,repo:** stop one offline phone and staging spiking #prod-alerts ([#2208](https://github.com/F3-Nation/f3-nation/issues/2208)) ([7db428c](https://github.com/F3-Nation/f3-nation/commit/7db428c582acfb4e92614a4ef9399715f2d41d89))
+* **map:** keep the map up when a location's details fail with a non-outage error ([#2093](https://github.com/F3-Nation/f3-nation/issues/2093)) ([9d4c9d0](https://github.com/F3-Nation/f3-nation/commit/9d4c9d098dbd24ac90812070cf81e56fca8b3395))
+* **map:** stop server renders keeping the map data alive for 30 minutes ([#2201](https://github.com/F3-Nation/f3-nation/issues/2201)) ([ce0e283](https://github.com/F3-Nation/f3-nation/commit/ce0e283643d97c23c0318cc4bfabc5057c80e2c3))
+
 ## [7.13.1](https://github.com/F3-Nation/f3-nation/compare/map@7.13.0...map@7.13.1) (2026-12-17)
 
 

@@ -1,9 +1,9 @@
 {
   "apps/api": "7.1.0",
-  "apps/admin": "2.14.1",
+  "apps/admin": "2.14.2",
   "apps/auth": "2.10.1",
   "apps/homepage": "1.12.0",
-  "apps/map": "7.13.1",
+  "apps/map": "7.13.2",
   "apps/me": "2.6.1",
   "apps/region-pages": "0.3.1",
   "apps/slackbot": "2.17.0",
