@@ -1340,6 +1340,7 @@ export const eventRouter = {
               transactionExistingEvent,
               seriesData,
               changedFields,
+              ctx.session,
             );
           } else {
             // Converting a non-series event to a series: create instances from series start date

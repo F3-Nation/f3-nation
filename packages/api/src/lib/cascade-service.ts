@@ -8,6 +8,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 
+import { ORPCError } from "@orpc/server";
 import type { AnyColumn, SQL } from "@acme/db";
 import {
   and,
@@ -25,6 +26,9 @@ import {
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
+
+import type { Context } from "../shared";
+import { checkHasRoleOnAllOrgs } from "../check-has-role-on-org";
 
 export type { SeriesSchedule } from "@acme/shared/app/series-schedule";
 export { seriesScheduleDates };
@@ -151,7 +155,9 @@ export async function softDeleteFutureInstancesForSeries(
 
   const result = await db
     .update(schema.eventInstances)
-    .set({ isActive: false })
+    // A later cutoff can hide these dates while the series is inactive.
+    // Only dates active at shutdown are eligible for restoration on extension.
+    .set({ isActive: false, deactivatedBySeriesEnd: true })
     .where(
       and(
         eq(schema.eventInstances.seriesId, seriesId),
@@ -269,6 +275,7 @@ async function insertSeriesDates(
       startTime: series.startTime,
       endTime: series.endTime,
       isActive: series.isActive,
+      deactivatedBySeriesEnd: !series.isActive,
       seriesId: series.id,
       isPrivate: series.isPrivate,
       meta: series.meta,
@@ -667,6 +674,7 @@ export async function syncExistingSeries(
   before: SeriesData,
   after: SeriesData,
   fields: InstanceSyncField[],
+  session: Context["session"],
 ): Promise<void> {
   // Moving the schedule changes which dates exist. Moving only its boundary
   // must preserve the instance IDs that attendance and announcements use.
@@ -675,7 +683,7 @@ export async function syncExistingSeries(
     return;
   }
   if (before.endDate !== after.endDate) {
-    await reconcileSeriesEnd(db, before.endDate, after);
+    await reconcileSeriesEnd(db, before.endDate, after, session);
   }
   if (fields.length) {
     await updateFutureInstances(db, after, undefined, {
@@ -689,6 +697,7 @@ async function reconcileSeriesEnd(
   db: AppDb,
   oldEnd: string | null,
   series: SeriesData,
+  session: Context["session"],
 ) {
   const instance = schema.eventInstances;
   const today = getCurrentDate();
@@ -697,13 +706,51 @@ async function reconcileSeriesEnd(
     gte(instance.startDate, today),
   );
   const end = series.endDate;
-  if (end && (!oldEnd || end < oldEnd)) {
+  // Temporary AO moves keep the series link. Lock and authorize the exact
+  // dates whose visibility changes, even when another AO owns them.
+  const changeStatus = async (range: SQL, active: boolean) => {
+    const affected = await db
+      .select({ id: instance.id, orgId: instance.orgId })
+      .from(instance)
+      .where(
+        and(
+          range,
+          active
+            ? eq(instance.deactivatedBySeriesEnd, true)
+            : eq(instance.isActive, true),
+        ),
+      )
+      .orderBy(asc(instance.id))
+      .for("no key update");
+    if (!affected.length) return;
+    const otherOrgs = affected
+      .map((row) => row.orgId)
+      .filter((id) => id !== series.orgId);
+    if (
+      otherOrgs.length &&
+      !(await checkHasRoleOnAllOrgs({
+        session,
+        db,
+        orgIds: otherOrgs,
+        roleName: "editor",
+      }))
+    ) {
+      throw new ORPCError("UNAUTHORIZED", {
+        message: "Editor access is required on every affected workout AO",
+      });
+    }
     await db
       .update(instance)
-      .set({ isActive: false, deactivatedBySeriesEnd: true })
+      .set({ isActive: active, deactivatedBySeriesEnd: !active })
       .where(
-        and(future, gt(instance.startDate, end), eq(instance.isActive, true)),
+        inArray(
+          instance.id,
+          affected.map((row) => row.id),
+        ),
       );
+  };
+  if (end && (!oldEnd || end < oldEnd)) {
+    await changeStatus(and(future, gt(instance.startDate, end))!, false);
     return;
   }
   if (!oldEnd) return;
@@ -712,12 +759,7 @@ async function reconcileSeriesEnd(
     gt(instance.startDate, oldEnd),
     end ? lte(instance.startDate, end) : undefined,
   );
-  if (series.isActive) {
-    await db
-      .update(instance)
-      .set({ isActive: true, deactivatedBySeriesEnd: false })
-      .where(and(addedRange, eq(instance.deactivatedBySeriesEnd, true)));
-  }
+  if (series.isActive) await changeStatus(addedRange!, true);
   // Independently canceled dates still occupy their slot in the schedule.
   const existing = await db
     .select({ date: instance.startDate })
@@ -741,6 +783,7 @@ async function reconcileSeriesEnd(
 export async function syncFutureInstancesAfterSeriesEdit(
   db: AppDb,
   before: SeriesSnapshot,
+  session: Context["session"],
 ): Promise<void> {
   const after = await loadSeriesSnapshot(db, before.id);
   if (!after?.isActive || !after.dayOfWeek) return;
@@ -755,5 +798,6 @@ export async function syncFutureInstancesAfterSeriesEdit(
     before,
     after,
     changedInstanceFields(before, after),
+    session,
   );
 }

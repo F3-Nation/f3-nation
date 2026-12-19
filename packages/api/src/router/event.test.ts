@@ -5379,19 +5379,129 @@ describe("Event Router", () => {
         expect(await readAssignments()).toEqual(assignments);
         await client.event.crupdate(shorten);
         expect(await rowsById()).toEqual(rows);
+        await client.eventInstance.crupdate({
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+          seriesId: unchangedInput.id,
+          description: "Bring gloves",
+        });
         await client.event.crupdate({
           ...unchangedInput,
           endDate: nextFutureMonday(6),
         });
         const extended = await rowsById();
         expect(extended.size).toBe(5);
-        expect(extended.get(drifted.id)?.isActive).toBe(true);
+        expect(extended.get(drifted.id)).toMatchObject({
+          isActive: true,
+          description: "Bring gloves",
+        });
         expect(extended.get(closed.id)?.seriesException).toBe("closed");
         expect(await tagsOf(closed.id)).toEqual([tags.t2]);
         expect(await readAssignments()).toEqual(assignments);
         expect(
           [...extended.values()].map((row) => row.startDate).sort(),
         ).toEqual([2, 3, 4, 5, 6].map(nextFutureMonday));
+      });
+
+      it("restores only the eligible dates after a series cutoff while inactive", async () => {
+        const {
+          instances: { plain, ownTypes, closed, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: closed.id });
+        await client.event.crupdate({ ...unchangedInput, isActive: false });
+        await client.event.crupdate({
+          ...unchangedInput,
+          isActive: false,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: ownTypes.startDate,
+        });
+        const partial = await rowsById();
+        expect(partial.get(ownTypes.id)?.isActive).toBe(true);
+        expect(partial.get(drifted.id)?.isActive).toBe(false);
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const all = await rowsById();
+        expect(all.get(drifted.id)?.isActive).toBe(true);
+        expect(all.get(closed.id)?.isActive).toBe(false);
+      });
+
+      it("requires editor access on other AOs affected by a series cutoff", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const sibling = await createTestAO(unchangedInput.regionId);
+        if (!sibling) throw new Error("Missing sibling");
+        await db
+          .update(schema.eventInstances)
+          .set({ orgId: sibling.id })
+          .where(eq(schema.eventInstances.id, drifted.id));
+        const before = await rowsById();
+        const edit = (endDate: string) =>
+          createTestClient().event.crupdate({ ...unchangedInput, endDate });
+        await expect(edit(plain.startDate)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+        expect(await rowsById()).toEqual(before);
+        await mockAuthWithSession(await createAdminSession());
+        await edit(plain.startDate);
+        const hidden = await rowsById();
+        expect(hidden.get(drifted.id)?.isActive).toBe(false);
+        await mockAuthWithSession(
+          createEditorSession({
+            orgId: unchangedInput.aoId,
+            orgName: "Only series AO",
+          }),
+        );
+        await expect(edit(drifted.startDate)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+        expect(await rowsById()).toEqual(hidden);
+        await mockAuthWithSession(await createAdminSession());
+        await edit(drifted.startDate);
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(true);
+      });
+
+      it("drops the series cutoff marker when a hidden date leaves its series", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.eventInstance.crupdate({
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+          seriesId: null,
+        });
+        const [detached] = await db
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, drifted.id));
+        expect(detached).toMatchObject({
+          isActive: false,
+          seriesId: null,
+          deactivatedBySeriesEnd: false,
+        });
       });
 
       it("respects individual cancellations made while hidden by a series cutoff", async () => {

@@ -1084,7 +1084,7 @@ describe("syncFutureInstancesAfterSeriesEdit", () => {
         .update(schema.events)
         .set({ endDate, description: "Series note" })
         .where(eq(schema.events.id, series.id));
-      await syncFutureInstancesAfterSeriesEdit(db, before!);
+      await syncFutureInstancesAfterSeriesEdit(db, before!, ctx.session);
     };
     const [leader] = await db
       .insert(schema.users)
@@ -1157,7 +1157,7 @@ describe("syncFutureInstancesAfterSeriesEdit", () => {
     await db
       .insert(schema.eventTagsXEvents)
       .values({ eventId: series.id, eventTagId: tag!.id });
-    await syncFutureInstancesAfterSeriesEdit(db, before!);
+    await syncFutureInstancesAfterSeriesEdit(db, before!, ctx.session);
 
     const future = await futureInstances(series.id);
     expect(future.every((i) => isDeepEqualNote(i.meta))).toBe(true);

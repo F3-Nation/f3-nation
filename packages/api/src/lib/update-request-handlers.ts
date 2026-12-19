@@ -360,7 +360,7 @@ const syncSeriesAround = async <T>(
   }
   const result = await fn();
   for (const snapshot of before) {
-    await syncFutureInstancesAfterSeriesEdit(txCtx.db, snapshot);
+    await syncFutureInstancesAfterSeriesEdit(txCtx.db, snapshot, txCtx.session);
   }
   return result;
 };

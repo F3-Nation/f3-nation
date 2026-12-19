@@ -109,8 +109,14 @@ hard-deleting or regenerating instances.
 - **AC-16** — WHEN an active series is extended or reopened THEN restore
   only dates deactivated by the cutoff in the newly eligible range. Keep
   individual cancellations inactive, including cancellations made while
-  hidden. Generate missing dates in that range once. Saving the same cutoff
+  hidden. Generate missing dates once in that range, through the normal
+  generation horizon when the end date is cleared. Saving the same cutoff
   again does not change the schedule.
+- **AC-17** — WHEN a series is shortened while inactive THEN workouts active
+  at series shutdown remain eligible for restoration on later extension.
+  Saving an unrelated Admin edit does not count as canceling a hidden date.
+- **AC-18** — WHEN a cutoff changes visibility for a workout hosted by
+  another AO THEN require editor access on that AO or reject the whole edit.
 
 ## 5. Roles & authorization (RBAC)
 

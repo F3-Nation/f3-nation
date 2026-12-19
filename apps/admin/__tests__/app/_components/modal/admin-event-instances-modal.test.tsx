@@ -523,6 +523,24 @@ describe("AdminEventInstancesModal", () => {
   });
 
   describe("submit", () => {
+    it("sends the active default for a new workout", async () => {
+      render(<AdminEventInstancesModal data={{}} />);
+      selectOption("Select a region", 3);
+      selectOption("Select an AO", 42);
+      fireEvent.change(field("Start date"), {
+        target: { value: "2027-01-04" },
+      });
+      save();
+      expect(await saved()).toMatchObject({ orgId: 42, isActive: true });
+    });
+
+    it("omits unchanged inactive status so a save is not a cancellation", async () => {
+      renderEditing({ isActive: false });
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      save();
+      expect(await saved()).not.toHaveProperty("isActive");
+    });
+
     it("converts the form's HH:mm times back to stored HHmm", async () => {
       renderEditing();
       await waitFor(() => {
