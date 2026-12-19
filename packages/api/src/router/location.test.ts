@@ -755,6 +755,29 @@ describe("Location Router", () => {
         }
       });
 
+      it.each([841, -721, 60.5])(
+        "rejects invalid review UTC offset %s",
+        async (reviewUtcOffsetMinutes) => {
+          const location = await createEditableLocation();
+          const client = createTestClient();
+
+          await expect(
+            client.location.crupdate({
+              id: location.id,
+              name: location.name,
+              orgId: location.orgId,
+              isActive: true,
+              lastAnnualReview: "2025-06-01",
+              reviewUtcOffsetMinutes,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+          });
+
+          expect(await storedReview(location.id)).toBe("2025-01-01");
+        },
+      );
+
       it.each([
         ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
         ["0000-01-01", "Last annual review year must be 0001 or later"],
