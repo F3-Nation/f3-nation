@@ -18,8 +18,10 @@ deactivation date. The homepage's `/last-reviewed` page shows that list.
 - Key code:
   - `packages/shared/src/app/annual-review.ts` (the cycle's dates)
   - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
-  - `packages/validators/src/index.ts` (`lastAnnualReview` on location and
+  - `packages/validators/src/index.ts` (`lastAnnualReview` on org, location and
     event inputs)
+  - `packages/validators/src/review-date.ts` (the future-date check)
+  - `packages/api/src/router/review-date.ts` (API validation and offset handling)
   - `apps/admin/src/app/_components/modal/annual-review-field.tsx` (the
     "Is everything accurate?" checkbox in `admin-org-edit-modal.tsx`,
     `admin-locations-modal.tsx` and `admin-workouts-modal.tsx`)
@@ -100,6 +102,14 @@ There is no other setting.
   date as a local date, blank when there is none, as the org tables do.
   `location.all` and `map.event.all` return `lastAnnualReview` and accept it
   as a sort key.
+
+- **AC-24** — GIVEN an editor creating or updating an org, location or event
+  WHEN a Last Annual Review date later than the editor's local today is sent
+  with their UTC offset THEN the API refuses it with `BAD_REQUEST` and leaves
+  stored records unchanged. The API computes today using server
+  time and `reviewUtcOffsetMinutes` (integer minutes east of UTC, from -720
+  to 840). When no offset is supplied, the latest permitted date is today in
+  UTC+14, so a valid local today is accepted in every time zone.
 
 ### Public review dates
 
@@ -225,6 +235,7 @@ branches.
 | Open the `/last-reviewed` page                                                                 | Anyone, signed in or not                                      | No one                                                             |
 | Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all`, `location.all` return | Anyone, signed in or not                                      | No one                                                             |
 | Set `lastAnnualReview` on an org, location or event                                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
+| Clear a stored `lastAnnualReview` on an org (`lastAnnualReview: null`)                         | Whoever that org's existing update permission check allows    | An editor whose grants don't cover the org (`UNAUTHORIZED`)        |
 | Clear a stored `lastAnnualReview` on a location or event                                       | No one                                                        | Everyone (`BAD_REQUEST`)                                           |
 
 ## 6. Out of scope / non-goals
@@ -245,6 +256,8 @@ branches.
 - AC-4: an editor whose grants don't cover the owning org can't change a
   review date.
 - AC-22: a shared `/last-reviewed` URL restores the same view.
+- AC-24: reject future review dates on create and update without changing
+  stored records, and accept local today across time zones.
 
 ## 8. Observability
 

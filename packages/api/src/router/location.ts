@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
+import { reviewOffset, validateReviewInput } from "./review-date";
 
 import {
   aliasedTable,
@@ -383,7 +384,7 @@ export const locationRouter = {
       return { location: location ?? null };
     }),
   crupdate: editorProcedure
-    .input(LocationInsertSchema.partial({ id: true }))
+    .input(LocationInsertSchema.partial({ id: true }).safeExtend(reviewOffset))
     .route({
       method: "POST",
       path: "/",
@@ -436,7 +437,8 @@ export const locationRouter = {
           .describe("The location"),
       }),
     )
-    .handler(async ({ context: ctx, input }) => {
+    .handler(async ({ context: ctx, input: request }) => {
+      const input = validateReviewInput(request);
       const [existingLocation] = input.id
         ? await ctx.db
             .select()
