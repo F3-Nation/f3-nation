@@ -802,7 +802,12 @@ export const eventInstanceRouter = {
     .input(
       z.object({
         id: z.coerce.number().optional(),
-        name: z.string().optional(),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            "Event instance name. Omit the field to keep the stored name; an empty or blank name resets it to the default, '<AO name> - <first event type name>'.",
+          ),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
         locationId: z.coerce.number().nullish(),
@@ -964,14 +969,15 @@ export const eventInstanceRouter = {
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
 
-      // Generate a default name if not provided or empty
+      // An omitted name keeps the stored one; an empty or blank name asks for
+      // the default, so callers can reset a custom name.
       let name = input.name;
       if (!name || name.trim() === "") {
-        if (existingName) {
+        if (input.name === undefined && existingName) {
           name = existingName;
         }
 
-        // If still no name (new record or existing had no name), generate default
+        // Still no name (new record, blank name, none stored): generate default
         if (!name || name.trim() === "") {
           // Get AO name
           const [ao] = await ctx.db
@@ -980,8 +986,24 @@ export const eventInstanceRouter = {
             .where(eq(schema.orgs.id, input.orgId));
           const aoName = ao?.name ?? "Workout";
 
+          // An update that leaves the event types untouched names the default
+          // after the types already stored on the instance.
+          let firstEventTypeId = resolvedEventTypeIds[0];
+          if (!shouldUpdateEventType && input.id) {
+            const [stored] = await ctx.db
+              .select({
+                eventTypeId: schema.eventInstancesXEventTypes.eventTypeId,
+              })
+              .from(schema.eventInstancesXEventTypes)
+              .where(
+                eq(schema.eventInstancesXEventTypes.eventInstanceId, input.id),
+              )
+              .orderBy(asc(schema.eventInstancesXEventTypes.eventTypeId))
+              .limit(1);
+            firstEventTypeId = stored?.eventTypeId;
+          }
+
           let eventTypeName = "Event";
-          const firstEventTypeId = resolvedEventTypeIds[0];
           if (firstEventTypeId != null) {
             const [eventType] = await ctx.db
               .select({ name: schema.eventTypes.name })

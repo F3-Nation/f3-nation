@@ -6381,6 +6381,7 @@
                     ]
                   },
                   "name": {
+                    "description": "Event instance name. Omit the field to keep the stored name; an empty or blank name resets it to the default, '<AO name> - <first event type name>'.",
                     "type": "string"
                   },
                   "orgId": {
