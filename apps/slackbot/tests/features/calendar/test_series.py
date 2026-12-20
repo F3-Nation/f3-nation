@@ -304,6 +304,106 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         self.admins = self.enterContext(patch("features.calendar.series.get_admin_users"))
         self.admins.return_value = [(MagicMock(), MagicMock(slack_id="U_EDITOR"))]
 
+        self.aos = self.enterContext(patch("features.calendar.series._build_ao_service")).return_value
+        self.aos.get_region_aos.return_value = [MagicMock(id=10)]
+
+    def test_moved_ao_blocks_add_edit_and_move_from_another_region(self):
+        for editing, source, destination in [(False, 10, 11), (True, 10, 11), (True, 11, 10)]:
+            body = self._make_body(ao_id=str(destination))
+            if not editing:
+                body["view"]["private_metadata"] = "{}"
+            svc = _make_series_service(by_id=_make_series(org_id=source))
+            with (
+                patch("features.calendar.series._build_series_service", return_value=svc),
+                patch("features.calendar.series._build_event_type_service"),
+                patch("features.calendar.series.build_series_list_form"),
+                patch("features.calendar.series.trigger_map_revalidation"),
+                patch("features.calendar.series.post_bot_log"),
+                self.assertRaisesRegex(ValueError, "unavailable in this region"),
+            ):
+                handle_series_add(body, MagicMock(), MagicMock(), {}, _make_region_record())
+            self.aos.get_region_aos.assert_called_with(5)
+            svc.update_series.assert_not_called()
+            svc.create_series.assert_not_called()
+
+    def test_ao_refresh_preserves_clear_and_original_date(self):
+        from features.calendar.series import build_series_add_form
+
+        body = self._make_body()
+        body["actions"] = [{"action_id": actions.CALENDAR_ADD_SERIES_AO}]
+        body["view"].update(
+            hash="revision", private_metadata=json.dumps({"series_id": 1, "original_end": "2027-01-01"})
+        )
+        toggle = actions.SERIES_SET_END_DATE
+        body["view"]["state"]["values"][toggle] = {toggle: {"type": "checkboxes", "selected_options": []}}
+        svc = _make_series_service(by_id=_make_series(end_date="2027-02-01"))
+        client = MagicMock()
+        self.aos.get_ao_by_id.return_value = None
+        with (
+            patch("features.calendar.series._build_series_service", return_value=svc),
+            patch("features.calendar.series._build_location_service"),
+            patch("features.calendar.series._build_event_type_service"),
+            patch("features.calendar.series._build_event_tag_service"),
+        ):
+            build_series_add_form(body, client, MagicMock(), {}, _make_region_record())
+            sent = client.views_update.call_args.kwargs
+            self.assertEqual(sent.get("hash"), "revision")
+            view = sent["view"]
+            self.assertEqual(json.loads(view["private_metadata"])["original_end"], "2027-01-01")
+            self.assertNotIn(actions.CALENDAR_ADD_SERIES_END_DATE, [b["block_id"] for b in view["blocks"]])
+            body["view"].update(view)
+            with self.assertRaisesRegex(ValueError, "end date changed"):
+                handle_series_add(body, client, MagicMock(), {}, _make_region_record())
+            svc.update_series.assert_not_called()
+
+    def test_submission_explains_access_and_conflict_errors(self):
+        from infrastructure.api_client.exceptions import F3ApiError
+        from main import main_response
+
+        for reason, message in [
+            ("role", "Regional Admin"),
+            ("missing", "unavailable"),
+            ("stale", "Reopen"),
+            ("race", "Reopen"),
+        ]:
+            body = self._make_body()
+            body["type"] = "view_submission"
+            body["view"].update(
+                callback_id=actions.ADD_SERIES_CALLBACK_ID,
+                private_metadata=json.dumps({"series_id": 1, "original_end": "2027-01-01"}),
+            )
+            toggle = actions.SERIES_SET_END_DATE
+            body["view"]["state"]["values"][toggle] = {toggle: {"type": "checkboxes", "selected_options": []}}
+            svc = _make_series_service(
+                by_id=None if reason == "missing" else _make_series(end_date="2027-01-01" if reason == "race" else None)
+            )
+            svc.update_series.side_effect = F3ApiError(409, "internal detail")
+            client = MagicMock()
+            with (
+                patch("main.get_region_record", return_value=_make_region_record()),
+                patch("features.calendar.series._build_series_service", return_value=svc),
+                patch("features.calendar.series._build_event_type_service"),
+                patch(
+                    "features.calendar.series.get_admin_users",
+                    return_value=[] if reason == "role" else self.admins.return_value,
+                ),
+            ):
+                main_response(body, MagicMock(), client, MagicMock(), {})
+            text = client.chat_postMessage.call_args.kwargs["text"]
+            self.assertIn(message, text)
+            self.assertNotIn("internal detail", text)
+
+    def test_only_series_conflicts_prompt_reopening_manage_series(self):
+        from infrastructure.api_client.exceptions import F3ApiError
+        from main import get_user_facing_error_message
+
+        for callback, status in [("other_callback", 409), (actions.ADD_SERIES_CALLBACK_ID, 500)]:
+            with self.subTest(callback=callback, status=status):
+                self.assertEqual(
+                    get_user_facing_error_message(F3ApiError(status, "internal detail"), callback),
+                    "Something went wrong while contacting the F3 Nation API. Please try again later.",
+                )
+
     def test_revoked_editor_cannot_set_or_clear_a_date(self):
         self.admins.return_value = [(MagicMock(), None), (MagicMock(), MagicMock(slack_id="U_OTHER"))]
         for day in (None, "2027-05-01"):
@@ -458,7 +558,6 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             with (
                 patch("main.get_region_record", return_value=_make_region_record()),
                 patch("features.calendar.series._build_series_service", return_value=svc),
-                patch("features.calendar.series._build_ao_service"),
                 patch("features.calendar.series._build_event_type_service"),
                 patch("features.calendar.series.build_series_list_form"),
                 patch("features.calendar.series.trigger_map_revalidation"),
@@ -491,7 +590,6 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             body["view"]["state"]["values"][toggle] = {toggle: {"type": "checkboxes", "selected_options": []}}
             with (
                 patch("features.calendar.series._build_series_service", return_value=svc),
-                patch("features.calendar.series._build_ao_service"),
                 patch("features.calendar.series._build_event_type_service"),
                 self.assertRaisesRegex(ValueError, "Series unavailable|end date changed"),
             ):
@@ -575,15 +673,11 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
     @patch("features.calendar.series.build_series_list_form")
     @patch("features.calendar.series.trigger_map_revalidation")
     @patch("features.calendar.series._build_event_type_service")
-    @patch("features.calendar.series._build_ao_service")
     @patch("features.calendar.series._build_series_service")
-    def test_update_preserves_start_date_from_existing(
-        self, mock_build_series, mock_build_ao, mock_build_et, mock_trigger, mock_list
-    ):
+    def test_update_preserves_start_date_from_existing(self, mock_build_series, mock_build_et, mock_trigger, mock_list):
         existing = _make_series(id=1, start_date="2025-01-06", end_date="2026-01-01")
         svc = _make_series_service(by_id=existing)
         mock_build_series.return_value = svc
-        mock_build_ao.return_value = MagicMock()
         mock_build_et.return_value = MagicMock()
 
         body = self._make_body(series_id=1)
@@ -600,13 +694,11 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
     @patch("features.calendar.series.build_series_list_form")
     @patch("features.calendar.series.trigger_map_revalidation")
     @patch("features.calendar.series._build_event_type_service")
-    @patch("features.calendar.series._build_ao_service")
     @patch("features.calendar.series._build_series_service")
-    def test_update_merges_meta_flags(self, mock_build_series, mock_build_ao, mock_build_et, mock_trigger, mock_list):
+    def test_update_merges_meta_flags(self, mock_build_series, mock_build_et, mock_trigger, mock_list):
         existing = _make_series(id=1, meta={"existing_key": True})
         svc = _make_series_service(by_id=existing)
         mock_build_series.return_value = svc
-        mock_build_ao.return_value = MagicMock()
         mock_build_et.return_value = MagicMock()
 
         body = self._make_body(series_id=1, selected_options=["no_auto_preblasts"])
@@ -619,15 +711,11 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
     @patch("features.calendar.series.build_series_list_form")
     @patch("features.calendar.series.trigger_map_revalidation")
     @patch("features.calendar.series._build_event_type_service")
-    @patch("features.calendar.series._build_ao_service")
     @patch("features.calendar.series._build_series_service")
-    def test_update_no_meta_flags_passes_none(
-        self, mock_build_series, mock_build_ao, mock_build_et, mock_trigger, mock_list
-    ):
+    def test_update_no_meta_flags_passes_none(self, mock_build_series, mock_build_et, mock_trigger, mock_list):
         existing = _make_series(id=1, meta=None)
         svc = _make_series_service(by_id=existing)
         mock_build_series.return_value = svc
-        mock_build_ao.return_value = MagicMock()
         mock_build_et.return_value = MagicMock()
 
         body = self._make_body(series_id=1)

@@ -50,6 +50,8 @@ access cannot save. Confirmation grants no additional permissions.
 Slackbot checks the current workspace identity against the region’s admins
 when saving Add or Edit Series, not just when opening settings. The existing
 all-users-as-admins setting applies to both checks.
+At submission, Slackbot also verifies that the selected AO and, for edits,
+the original AO are active in the workspace’s region.
 
 ## 6. Out of scope
 

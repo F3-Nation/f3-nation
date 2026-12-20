@@ -77,6 +77,14 @@ def manage_series(body: dict, client: WebClient, logger: Logger, context: dict, 
         build_series_list_form(body, client, logger, context, region_record, loading_form=True)
 
 
+class SeriesAccessError(PermissionError):
+    pass
+
+
+class SeriesEditError(ValueError):
+    pass
+
+
 def _confirmation_id(day: str) -> str:
     return f"{actions.SERIES_CONFIRM_END_DATE}:{day}"
 
@@ -271,6 +279,7 @@ def build_series_add_form(
         form.update_modal(
             client=client,
             view_id=safe_get(body, "view", "id"),
+            view_hash=body["view"]["hash"],
             callback_id=actions.ADD_SERIES_CALLBACK_ID,
             title_text=title_text,
             parent_metadata=parent_metadata,
@@ -336,7 +345,7 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             for _, identity in get_admin_users(region_record.org_id, region_record.team_id)
         )
     ):
-        raise PermissionError("Regional Admin access is required to save a series.")
+        raise SeriesAccessError("Regional Admin access is required to save a series.")
 
     enabled = "set" in form_data[actions.SERIES_SET_END_DATE]
     end_date = form_data[actions.CALENDAR_ADD_SERIES_END_DATE] if enabled else None
@@ -379,6 +388,11 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
     ao_service = _build_ao_service()
     event_type_service = _build_event_type_service()
 
+    # An AO can move after the form opens. The bot writes with its own API key.
+    region_aos = {ao.id for ao in ao_service.get_region_aos(region_record.org_id)}
+    if org_id not in region_aos:
+        raise SeriesEditError("Selected AO unavailable in this region. Reopen Manage Series.")
+
     if safe_get(form_data, actions.CALENDAR_ADD_SERIES_NAME):
         series_name = safe_get(form_data, actions.CALENDAR_ADD_SERIES_NAME)
     else:
@@ -395,16 +409,17 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             not existing_series
             or existing_series.id != series_id
             or not existing_series.is_active
+            or existing_series.org_id not in region_aos
             or existing_series.region_id != region_record.org_id
         ):
-            raise ValueError("Series unavailable in this region.")
+            raise SeriesEditError("Series unavailable in this region. Reopen Manage Series.")
         toggle = actions.SERIES_SET_END_DATE
         selections = safe_get(body, "view", "state", "values", toggle, toggle, "selected_options")
         clear_end_date = selections == [] and bool(metadata.get("original_end"))
         if enabled and end_date == metadata.get("original_end"):
             end_date = None
         if (end_date is not None or clear_end_date) and metadata.get("original_end") != existing_series.end_date:
-            raise ValueError("The series end date changed. Reopen the series and try again.")
+            raise SeriesEditError("The series end date changed. Reopen the series and try again.")
         merged_meta = dict(safe_get(existing_series, "meta") or {})
         if exclude_from_pax_vault:
             merged_meta[META_EXCLUDE_FROM_PAX_VAULT] = True

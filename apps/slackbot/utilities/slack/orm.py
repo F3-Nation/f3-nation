@@ -982,6 +982,7 @@ class BlockView:
         close_button_text: str = "Close",
         notify_on_close: bool = False,
         raise_on_error: bool = False,
+        view_hash: str | None = None,
     ) -> dict:
         blocks = self.as_form_field()
 
@@ -1002,6 +1003,8 @@ class BlockView:
             if ENABLE_DEBUGGING:
                 view["external_id"] = actions.DEBUG_FORM_EXTERNAL_ID
                 res = client.views_update(external_id=actions.DEBUG_FORM_EXTERNAL_ID, view=view)
+            elif view_hash:
+                res = client.views_update(view_id=view_id, view=view, hash=view_hash)
             else:
                 res = client.views_update(view_id=view_id, view=view)
         except SlackApiError as exc:

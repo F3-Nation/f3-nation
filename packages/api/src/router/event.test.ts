@@ -3254,132 +3254,156 @@ describe("Event Router", () => {
       expect(instances).toEqual([{ id: instance.id, isActive: true }]);
     });
 
-    it("rejects an update when the event organization changes before its row lock", async () => {
-      const region = await createTestRegion();
-      if (!region) return;
-      const sourceAo = await createTestAO(region.id);
-      const concurrentAo = await createTestAO(region.id);
-      const destinationAo = await createTestAO(region.id);
-      if (!sourceAo || !concurrentAo || !destinationAo) return;
-      const eventType = await createTestEventType();
-      if (!eventType) return;
-      const adminSession = await createAdminSession();
-      for (const ao of [sourceAo, concurrentAo, destinationAo]) {
-        adminSession.roles?.push({
-          orgId: ao.id,
-          orgName: ao.name,
-          roleName: "admin",
-        });
-        adminSession.user?.roles.push({
-          orgId: ao.id,
-          orgName: ao.name,
-          roleName: "admin",
-        });
-      }
-      await mockAuthWithSession(adminSession);
+    it.each(["organization", "end date"] as const)(
+      "rejects an update when the event %s changes before its row lock",
+      async (change) => {
+        const dateChanged = change === "end date";
+        const region = await createTestRegion();
+        if (!region) return;
+        const sourceAo = await createTestAO(region.id);
+        const concurrentAo = await createTestAO(region.id);
+        const destinationAo = await createTestAO(region.id);
+        if (!sourceAo || !concurrentAo || !destinationAo) return;
+        const eventType = await createTestEventType();
+        if (!eventType) return;
+        const adminSession = await createAdminSession();
+        for (const ao of [sourceAo, concurrentAo, destinationAo]) {
+          adminSession.roles?.push({
+            orgId: ao.id,
+            orgName: ao.name,
+            roleName: "admin",
+          });
+          adminSession.user?.roles.push({
+            orgId: ao.id,
+            orgName: ao.name,
+            roleName: "admin",
+          });
+        }
+        await mockAuthWithSession(adminSession);
 
-      const [event] = await db
-        .insert(schema.events)
-        .values({
-          name: `Concurrent org event ${uniqueId()}`,
-          orgId: sourceAo.id,
+        const [event] = await db
+          .insert(schema.events)
+          .values({
+            name: `Concurrent org event ${uniqueId()}`,
+            orgId: sourceAo.id,
+            locationId: null,
+            dayOfWeek: null,
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2020-01-06",
+            isActive: true,
+            highlight: false,
+            isPrivate: false,
+          })
+          .returning();
+        if (!event) throw new Error("Failed to create test event");
+        createdEventIds.push(event.id);
+
+        let signalLockHeld!: () => void;
+        let releaseLock!: () => void;
+        const lockHeld = new Promise<void>((resolve) => {
+          signalLockHeld = resolve;
+        });
+        const waitToReleaseLock = new Promise<void>((resolve) => {
+          releaseLock = resolve;
+        });
+        let blockerPid!: number;
+        const lockTransaction = db.transaction(async (tx) => {
+          await tx
+            .update(schema.events)
+            .set(
+              dateChanged
+                ? { endDate: "2030-01-07" }
+                : { orgId: concurrentAo.id },
+            )
+            .where(eq(schema.events.id, event.id));
+          const [backend] = (await tx.execute(
+            sql`SELECT pg_backend_pid() AS pid`,
+          )) as unknown as { pid: number }[];
+          if (!backend) throw new Error("Failed to identify lock backend");
+          blockerPid = backend.pid;
+          signalLockHeld();
+          await waitToReleaseLock;
+        });
+
+        await lockHeld;
+        const update = createTestClient().event.crupdate({
+          id: event.id,
+          name: "Stale edit",
+          ...(dateChanged && { expectedEndDate: null }),
+          aoId: destinationAo.id,
+          regionId: region.id,
           locationId: null,
           dayOfWeek: null,
           startTime: "0530",
           endTime: "0615",
-          startDate: "2020-01-06",
-          isActive: true,
+          startDate: event.startDate,
+          endDate: null,
+          recurrencePattern: null,
+          recurrenceInterval: null,
+          indexWithinInterval: null,
           highlight: false,
-          isPrivate: false,
-        })
-        .returning();
-      if (!event) throw new Error("Failed to create test event");
-      createdEventIds.push(event.id);
+          isActive: true,
+          eventTypeIds: [eventType.id],
+          email: null,
+        });
 
-      let signalLockHeld!: () => void;
-      let releaseLock!: () => void;
-      const lockHeld = new Promise<void>((resolve) => {
-        signalLockHeld = resolve;
-      });
-      const waitToReleaseLock = new Promise<void>((resolve) => {
-        releaseLock = resolve;
-      });
-      let blockerPid!: number;
-      const lockTransaction = db.transaction(async (tx) => {
-        await tx
-          .update(schema.events)
-          .set({ orgId: concurrentAo.id })
-          .where(eq(schema.events.id, event.id));
-        const [backend] = (await tx.execute(
-          sql`SELECT pg_backend_pid() AS pid`,
-        )) as unknown as { pid: number }[];
-        if (!backend) throw new Error("Failed to identify lock backend");
-        blockerPid = backend.pid;
-        signalLockHeld();
-        await waitToReleaseLock;
-      });
-
-      await lockHeld;
-      const update = createTestClient().event.crupdate({
-        id: event.id,
-        name: event.name,
-        aoId: destinationAo.id,
-        regionId: region.id,
-        locationId: null,
-        dayOfWeek: null,
-        startTime: "0530",
-        endTime: "0615",
-        startDate: event.startDate,
-        endDate: null,
-        recurrencePattern: null,
-        recurrenceInterval: null,
-        indexWithinInterval: null,
-        highlight: false,
-        isActive: true,
-        eventTypeIds: [eventType.id],
-        email: null,
-      });
-
-      let waitingBackendPid: number | undefined;
-      let pollingError: unknown;
-      try {
-        for (let attempt = 0; attempt < 1000 && !waitingBackendPid; attempt++) {
-          const activity = (await db.execute(sql`
+        let waitingBackendPid: number | undefined;
+        let pollingError: unknown;
+        try {
+          for (
+            let attempt = 0;
+            attempt < 1000 && !waitingBackendPid;
+            attempt++
+          ) {
+            const activity = (await db.execute(sql`
             SELECT activity.pid, activity.wait_event_type
             FROM pg_stat_activity AS activity
             WHERE activity.wait_event_type = 'Lock'
               AND ${blockerPid} = ANY(pg_blocking_pids(activity.pid))
               AND activity.query ILIKE '%for update%'
           `)) as unknown as {
-            pid: number;
-            wait_event_type: string | null;
-          }[];
-          waitingBackendPid = activity.find(
-            ({ wait_event_type }) => wait_event_type === "Lock",
-          )?.pid;
-          if (!waitingBackendPid) {
-            await new Promise((resolve) => setTimeout(resolve, 10));
+              pid: number;
+              wait_event_type: string | null;
+            }[];
+            waitingBackendPid = activity.find(
+              ({ wait_event_type }) => wait_event_type === "Lock",
+            )?.pid;
+            if (!waitingBackendPid) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
           }
+        } catch (error) {
+          pollingError = error;
+        } finally {
+          releaseLock();
+          await Promise.allSettled([lockTransaction, update]);
         }
-      } catch (error) {
-        pollingError = error;
-      } finally {
-        releaseLock();
-        await Promise.allSettled([lockTransaction, update]);
-      }
 
-      expect(pollingError).toBeUndefined();
-      expect(waitingBackendPid).toBeDefined();
-      await expect(update).rejects.toMatchObject({
-        code: "CONFLICT",
-        message: "Event was modified concurrently; reload and retry",
-      });
-      const [unchangedEvent] = await db
-        .select({ orgId: schema.events.orgId })
-        .from(schema.events)
-        .where(eq(schema.events.id, event.id));
-      expect(unchangedEvent?.orgId).toBe(concurrentAo.id);
-    }, 30000);
+        expect(pollingError).toBeUndefined();
+        expect(waitingBackendPid).toBeDefined();
+        await expect(update).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: dateChanged
+            ? "The end date changed. Reopen the workout and try again."
+            : "Event was modified concurrently; reload and retry",
+        });
+        const [unchangedEvent] = await db
+          .select({
+            orgId: schema.events.orgId,
+            name: schema.events.name,
+            endDate: schema.events.endDate,
+          })
+          .from(schema.events)
+          .where(eq(schema.events.id, event.id));
+        expect(unchangedEvent).toEqual({
+          orgId: dateChanged ? sourceAo.id : concurrentAo.id,
+          name: event.name,
+          endDate: dateChanged ? "2030-01-07" : null,
+        });
+      },
+      30000,
+    );
 
     it("creates instances when an inactive one-off becomes an active series", async () => {
       const region = await createTestRegion();
@@ -3586,6 +3610,10 @@ describe("Event Router", () => {
           client.event.crupdate({ ...update, ...change, name: "Stale" }),
         ).rejects.toMatchObject({ code: "CONFLICT" });
       }
+      expect((await client.event.byId({ id })).event).toMatchObject({
+        name: input.name,
+        endDate: saved,
+      });
       await client.event.crupdate(update);
       expect((await client.event.byId({ id })).event).toMatchObject({
         name: input.name,
