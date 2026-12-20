@@ -1966,6 +1966,7 @@ def test_edit_reuses_the_loading_modal(current_preblast, direct, status):
     if status == "stale":
         current_preblast.get_by_id.return_value.preblast_ts += 1
     with (
+        patch.object(event_preblast, "_build_preblast_service") as service,
         patch.object(event_preblast.constants, "ALL_USERS_ARE_ADMINS", False),
         patch.object(event_preblast, "add_loading_form", return_value="V") as load,
         patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=8 if status == "denied" else 7)),
@@ -1976,6 +1977,7 @@ def test_edit_reuses_the_loading_modal(current_preblast, direct, status):
     ):
         handler = handle_event_preblast_action if direct else event_preblast.route_preblast_overflow_action
         handler(body, MagicMock(), MagicMock(), {}, MagicMock())
+    assert service.return_value.method_calls == []
     load.assert_called_once()
     if status == "allowed":
         assert edit.call_args.kwargs == {"event_instance_id": 42, "update_view_id": "V"}
