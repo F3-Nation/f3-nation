@@ -32,3 +32,25 @@ export interface OrgOption {
   name: string;
   orgType: OrgType;
 }
+
+export interface ReviewProgress {
+  asOf: string;
+  groups: {
+    type: "region" | "ao" | "location" | "event" | "other";
+    total: number;
+    qualifying: number;
+  }[];
+}
+
+export interface ReviewActivity {
+  asOf: string;
+  campaignStart: string;
+  campaign: {
+    qualifying: number;
+    withEdits: number;
+    emailAdded: number;
+    logistics: number;
+  } | null;
+  /** Oldest first. A missing period is not a measured zero. */
+  weeks: (number | null)[];
+}

@@ -6,6 +6,7 @@
 
 import { vi } from "vitest";
 
+import * as descendants from "../get-descendant-org-ids";
 import type * as orgTree from "../org-tree";
 
 const mockDepthScan = vi.hoisted(() => vi.fn());
@@ -28,8 +29,9 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-import { eq, schema } from "@acme/db";
+import { eq, schema, sql } from "@acme/db";
 import {
+  campaignStart,
   deactivationDate,
   thresholdDate,
 } from "@acme/shared/app/annual-review";
@@ -177,6 +179,210 @@ describe("Last Reviewed Router", () => {
 
   const keysOf = (rows: { entityType: string; id: number }[]) =>
     rows.map((row) => `${row.entityType}:${row.id}`);
+
+  it("counts all active records in the selected branches, including private workouts", async () => {
+    const region = await addRegion();
+    const ao = await addOrg("ao", region.id, { review: null });
+    await addLocation(ao.id, DAY_BEFORE_THRESHOLD);
+    await addEvent(ao.id, thresholdDate, { isPrivate: true });
+    await addEvent(ao.id, null, { isActive: false });
+    const hidden = await addRegion({ isActive: false });
+    await addOrg("ao", hidden.id);
+    const client = createTestClient().lastReviewed;
+    const progress = await client.progress({ orgId: region.id });
+    expect(progress).toEqual({
+      asOf: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/) as unknown,
+      groups: [
+        { type: "ao", total: 1, qualifying: 0 },
+        { type: "event", total: 1, qualifying: 1 },
+        { type: "location", total: 1, qualifying: 0 },
+        { type: "region", total: 1, qualifying: 1 },
+      ],
+    });
+    expect(
+      (await client.progress({ orgId: region.id, includeDescendants: false }))
+        .groups,
+    ).toEqual([{ type: "region", total: 1, qualifying: 1 }]);
+    expect((await client.progress({ orgId: hidden.id })).groups).toEqual([]);
+  });
+
+  it("includes all active regions nationally but not inactive branches", async () => {
+    const client = createTestClient().lastReviewed;
+    const regions = async () =>
+      (await client.progress({})).groups.find((g) => g.type === "region");
+    const before = await regions();
+    await addRegion();
+    await addRegion({ isActive: false });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 300_000);
+    try {
+      expect(await regions()).toEqual({
+        type: "region",
+        total: (before?.total ?? 0) + 1,
+        qualifying: (before?.qualifying ?? 0) + 1,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("retries a failed scope lookup without waiting for cache expiry", async () => {
+    const region = await addRegion();
+    const input = { orgId: region.id };
+    const client = createTestClient().lastReviewed;
+    const lookup = vi.spyOn(descendants, "getDescendantOrgIds");
+    try {
+      lookup.mockRejectedValueOnce(new Error("Scope unavailable"));
+      await expect(client.progress(input)).rejects.toThrow("Scope unavailable");
+      expect((await client.progress(input)).groups).toEqual([
+        { type: "region", total: 1, qualifying: 1 },
+      ]);
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it(
+    "evicts the oldest scope when the summary cache fills",
+    { timeout: 30_000 },
+    async () => {
+      const region = await addRegion();
+      const client = createTestClient().lastReviewed;
+      const input = { orgId: region.id, includeDescendants: false };
+      await client.progress(input);
+      await setOrg(region.id, { lastAnnualReview: null });
+      for (let i = 0; i < 512; i++) {
+        await client.progress({
+          orgId: 2_147_483_647 - i,
+          includeDescendants: false,
+        });
+      }
+      expect((await client.progress(input)).groups).toEqual([
+        { type: "region", total: 1, qualifying: 0 },
+      ]);
+    },
+  );
+
+  it("keeps the refreshed result when an expired request fails late", async () => {
+    const region = await addRegion();
+    const input = { orgId: region.id };
+    const client = createTestClient().lastReviewed;
+    const lookup = vi.spyOn(descendants, "getDescendantOrgIds");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      let fail!: (reason: Error) => void;
+      const pending = new Promise<number[]>((_, reject) => {
+        fail = reject;
+      });
+      lookup.mockReturnValueOnce(pending);
+      const stale = client.progress(input);
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+      clock.mockReturnValue(Date.now() + 300_000);
+      const fresh = await client.progress(input);
+      fail(new Error("Scope expired"));
+      await expect(stale).rejects.toThrow("Scope expired");
+      await setOrg(region.id, { lastAnnualReview: null });
+      expect((await client.progress(input)).groups).toEqual(fresh.groups);
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      lookup.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("refreshes a cached scope after five minutes without affecting the live due list", async () => {
+    const region = await addRegion();
+    const client = createTestClient().lastReviewed;
+    const input = { orgId: region.id };
+    const first = await client.progress(input);
+    await setOrg(region.id, { lastAnnualReview: null });
+    expect((await list(input)).total).toBe(1);
+    expect(await client.progress(input)).toEqual(first);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 300_000);
+    try {
+      expect((await client.progress(input)).groups).toEqual([
+        { type: "region", total: 1, qualifying: 0 },
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("reports incomplete activity as unknown instead of zero or raw history", async () => {
+    const region = await addRegion();
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.parse("2000-01-01T00:00:00Z"));
+    try {
+      expect(
+        await createTestClient().lastReviewed.activity({ orgId: region.id }),
+      ).toEqual({
+        asOf: "2000-01-01T00:00:00.000Z",
+        campaignStart,
+        campaign: null,
+        weeks: Array(7).fill(null),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("attributes activity to the current active area and isolates cached responses", async () => {
+    const region = await addRegion();
+    const sibling = await addRegion();
+    const child = await addOrg("ao", region.id, { review: null });
+    const tag = uniqueId();
+    const tables = ["orgs", "locations", "events"];
+    const end = Date.parse(campaignStart) + 86_400_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(end);
+    try {
+      for (const table of tables) {
+        await db.execute(sql`INSERT INTO public_history.${sql.identifier(table)}
+          (row_id, changed_via, op, changed_at)
+          VALUES ('0', ${tag}, 'I', ${campaignStart}::timestamptz - interval '60 days')`);
+      }
+      await db.execute(sql`INSERT INTO public_history.orgs
+        (row_id, changed_via, op, changed_at, old_row, new_row)
+        VALUES (${String(child.id)}, ${tag}, 'U', ${campaignStart},
+        '{"is_active":true,"last_annual_review":null,"email":null}',
+        jsonb_build_object('is_active',true,'last_annual_review',${thresholdDate}::text,'email','test@example.invalid'))`);
+      const client = createTestClient().lastReviewed;
+      const expected = {
+        asOf: new Date(end).toISOString(),
+        campaignStart,
+        campaign: { qualifying: 1, withEdits: 1, emailAdded: 1, logistics: 0 },
+        weeks: [0, 0, 0, 0, 0, 0, 1],
+      };
+      expect(await client.activity({ orgId: region.id })).toEqual(expected);
+      for (const input of [
+        { orgId: sibling.id },
+        { orgId: region.id, includeDescendants: false },
+      ]) {
+        expect(await client.activity(input)).toMatchObject({
+          campaign: {
+            qualifying: 0,
+            withEdits: 0,
+            emailAdded: 0,
+            logistics: 0,
+          },
+          weeks: [0, 0, 0, 0, 0, 0, 0],
+        });
+      }
+      await setOrg(region.id, { isActive: false });
+      expect(await client.activity({ orgId: region.id })).toEqual(expected);
+      expect(
+        (await client.activity({ orgId: child.id })).campaign?.qualifying,
+      ).toBe(0);
+    } finally {
+      clock.mockRestore();
+      for (const table of tables) {
+        await db.execute(
+          sql`DELETE FROM public_history.${sql.identifier(table)} WHERE changed_via = ${tag}`,
+        );
+      }
+    }
+  });
 
   describe("due rule", () => {
     it.each(["org", "location", "event"] as const)(

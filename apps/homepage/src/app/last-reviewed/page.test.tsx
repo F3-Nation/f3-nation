@@ -16,10 +16,13 @@ afterEach(() => {
 describe("/last-reviewed route", () => {
   it("renders the page inside the main landmark", () => {
     render(<LastReviewedRoute />);
+    expect(
+      screen.getByRole("link", { name: /Review guide/ }).getAttribute("href"),
+    ).toBe("https://help.f3nation.com/admin/annual-review/");
     expect(screen.getByRole("main").textContent).toBe("due rows");
   });
 
   it("titles the page", () => {
-    expect(metadata.title).toBe("Last Reviewed | F3 Nation");
+    expect(metadata.title).toBe("Annual data review | F3 Nation");
   });
 });

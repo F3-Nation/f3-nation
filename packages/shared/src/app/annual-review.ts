@@ -9,3 +9,6 @@
  */
 export const thresholdDate = "2026-01-01";
 export const deactivationDate = "2027-03-01";
+
+/** Inclusive UTC launch instant for counting changes during this review cycle. */
+export const campaignStart = "2026-12-19T04:39:19Z";
