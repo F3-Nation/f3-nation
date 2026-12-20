@@ -154,7 +154,12 @@ def trigger_map_revalidation(
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
-        logger.warning("slack.map.revalidation_failed reason=%s", type(e).__name__)
+        logger.warning(
+            "slack.map.revalidation_failed event_id=%s reason=%s status=%s",
+            map_update_data.eventId if map_update_data else None,
+            type(e).__name__,
+            e.response.status_code if e.response is not None else None,
+        )
         return False
     return True
 
