@@ -369,9 +369,10 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         }
         client = MagicMock()
 
-        def dispatch(action):
+        def dispatch(action, **payload):
             handler = MAIN_MAPPER["block_actions"][action][0]
-            handler({"view": view, "actions": [{"action_id": action}]}, client, MagicMock(), {}, _make_region_record())
+            body = {"view": view, "actions": [{"action_id": action, **payload}]}
+            handler(body, client, MagicMock(), {}, _make_region_record())
             view["blocks"] = client.views_update.call_args.kwargs["view"]["blocks"]
             return view["blocks"]
 
@@ -382,6 +383,11 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             self.assertEqual(len(blocks), 4)
             self.assertEqual(blocks[2]["element"]["options"][0]["value"], day)
             self.assertIn(day, blocks[2]["element"]["options"][0]["text"]["text"])
+        blocks = dispatch(date_id, selected_date=None)
+        self.assertEqual([b["block_id"] for b in blocks], [toggle, date_id, "other"])
+        self.assertTrue(blocks[1]["optional"])
+        self.assertNotIn("initial_date", blocks[1]["element"])
+        self.assertIn("uncheck", blocks[1]["hint"]["text"])
         values[toggle][toggle]["selected_options"] = []
         self.assertEqual(dispatch(toggle), [{"block_id": toggle}, {"block_id": "other"}])
 
@@ -401,7 +407,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         stale = "series_confirm_end_date:2028-01-01"
         values[stale] = {stale: {"type": "checkboxes", "selected_options": [{"value": "2028-01-01"}]}}
         for day, reason in [
-            (None, "Choose"),
+            (None, "Choose an end date or uncheck"),
             ("2027-02-30", "Choose"),
             ("2024-12-31", "before"),
             ("2027-02-01", "Confirm"),

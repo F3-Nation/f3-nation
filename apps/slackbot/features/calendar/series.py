@@ -89,7 +89,9 @@ def _date_blocks(enabled: bool, day: str | None, original: str | None) -> list[o
             label="End Date",
             action=actions.CALENDAR_ADD_SERIES_END_DATE,
             element=orm.DatepickerElement(placeholder="Enter the end date", initial_value=day),
-            optional=False,
+            # Allow native Clear while editing; series_date_errors validates the date on submit.
+            optional=True,
+            hint="Choose a date or uncheck Set an end date to keep the series ongoing.",
             dispatch_action=True,
         )
     ]
@@ -111,6 +113,9 @@ def update_series_dates(body: dict, client: WebClient, logger: Logger, context: 
     data = SERIES_FORM.get_selected_values(body)
     enabled = "set" in data[actions.SERIES_SET_END_DATE]
     day = data[actions.CALENDAR_ADD_SERIES_END_DATE]
+    action = body["actions"][0]
+    if action["action_id"] == actions.CALENDAR_ADD_SERIES_END_DATE:
+        day = action.get("selected_date", day)
     original = _parse_view_private_metadata(body).get("original_end")
     updated = {
         key: view[key] for key in ("type", "title", "callback_id", "submit", "close", "private_metadata") if key in view
@@ -292,7 +297,7 @@ def series_date_errors(body: dict) -> dict[str, str]:
     day = data[picker]
     if not day:
         target = picker if picker in body["view"]["state"]["values"] else actions.SERIES_SET_END_DATE
-        return {target: "Choose an end date."}
+        return {target: "Choose an end date or uncheck Set an end date to keep the series ongoing."}
     try:
         if date.fromisoformat(day).isoformat() != day:
             raise ValueError
