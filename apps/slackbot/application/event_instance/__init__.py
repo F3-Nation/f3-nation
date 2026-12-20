@@ -24,6 +24,9 @@ class EventInstanceData(BaseModel):
     preblast_rich: Any | None = None
     preblast: str | None = None
     preblast_ts: int | float | None = None
+    # Returned only by a post save, never copied into event metadata.
+    previous_preblast_ts: float | None = None
+    previous_preblast_channel: str | None = None
     series_id: int | None = None
     series_exception: str | None = None  # "closed" | "different-time" | "miscellaneous" | None
     # Nested display data (populated from API by-id response, not crupdate)
