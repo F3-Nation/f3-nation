@@ -86,6 +86,16 @@ class SeriesEditError(ValueError):
     pass
 
 
+class PartialSeriesCreateError(Exception):
+    def __init__(self, saved_days: list[str], failure: Exception):
+        self.failure = failure
+        days = ", ".join(d.name.capitalize() for d in Day_Of_Week if d.name in saved_days)
+        super().__init__(
+            f"Saved series for: {days}. The remaining saves could not be confirmed. "
+            "Check existing series, including inactive ones, and retry only missing days."
+        )
+
+
 def _confirmation_id(day: str) -> str:
     return f"{actions.SERIES_CONFIRM_END_DATE}:{day}"
 
@@ -487,36 +497,42 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             meta[META_DO_NOT_SEND_AUTO_PREBLASTS] = True
 
         created_series = []
-        for dow in day_of_weeks:
-            created = series_service.create_series(
-                region_id=region_record.org_id,
-                ao_id=org_id,
-                name=series_name,
-                start_date=safe_get(form_data, actions.CALENDAR_ADD_SERIES_START_DATE),
-                start_time=start_time,
-                end_time=end_time,
-                day_of_week=dow,
-                description=safe_get(form_data, actions.CALENDAR_ADD_SERIES_DESCRIPTION),
-                location_id=location_id,
-                end_date=end_date,
-                recurrence_pattern=safe_get(form_data, actions.CALENDAR_ADD_SERIES_FREQUENCY),
-                recurrence_interval=recurrence_interval,
-                index_within_interval=index_within_interval,
-                event_type_ids=[event_type_id] if event_type_id else [],
-                event_tag_ids=[event_tag_id] if event_tag_id else [],
-                is_active=True,
-                is_private=is_private,
-                highlight=highlight,
-                meta=meta or None,
-            )
-            created_series.append(created)
-        # The API cascade automatically creates all future EventInstances; no local create needed.
-        for record in created_series:
-            trigger_map_revalidation(
-                logger=logger,
-                action="map.created",
-                map_update_data=MapUpdateData(eventId=record.id),
-            )
+        try:
+            for dow in day_of_weeks:
+                created = series_service.create_series(
+                    region_id=region_record.org_id,
+                    ao_id=org_id,
+                    name=series_name,
+                    start_date=safe_get(form_data, actions.CALENDAR_ADD_SERIES_START_DATE),
+                    start_time=start_time,
+                    end_time=end_time,
+                    day_of_week=dow,
+                    description=safe_get(form_data, actions.CALENDAR_ADD_SERIES_DESCRIPTION),
+                    location_id=location_id,
+                    end_date=end_date,
+                    recurrence_pattern=safe_get(form_data, actions.CALENDAR_ADD_SERIES_FREQUENCY),
+                    recurrence_interval=recurrence_interval,
+                    index_within_interval=index_within_interval,
+                    event_type_ids=[event_type_id] if event_type_id else [],
+                    event_tag_ids=[event_tag_id] if event_tag_id else [],
+                    is_active=True,
+                    is_private=is_private,
+                    highlight=highlight,
+                    meta=meta or None,
+                )
+                created_series.append((dow, created.id))
+        except Exception as exc:
+            if not created_series:
+                raise
+            raise PartialSeriesCreateError([day for day, _ in created_series], exc) from exc
+        finally:
+            for _, event_id in created_series:
+                trigger_map_revalidation(
+                    logger=logger,
+                    action="map.created",
+                    map_update_data=MapUpdateData(eventId=event_id),
+                    timeout=(2, 3),
+                )
         post_bot_log(
             client=client,
             region_record=region_record,

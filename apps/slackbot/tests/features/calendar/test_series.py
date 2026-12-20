@@ -625,6 +625,50 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                     self.assertEqual(write.call_args.kwargs["expected_end_date"], original)
                     self.assertEqual(write.call_args.kwargs["clear_end_date"], day is None)
 
+    def test_add_revalidates_and_reports_only_completed_days_on_partial_failure(self):
+        from requests.exceptions import Timeout
+
+        from infrastructure.api_client.exceptions import F3ApiError
+        from main import main_response
+
+        body = self._make_body()
+        body["type"] = "view_submission"
+        body["view"].update(callback_id=actions.ADD_SERIES_CALLBACK_ID, private_metadata="{}")
+        values = body["view"]["state"]["values"]
+        toggle = actions.SERIES_SET_END_DATE
+        values[toggle] = {toggle: {"type": "checkboxes", "selected_options": []}}
+        dow = actions.CALENDAR_ADD_SERIES_DOW
+        days = ["monday", "wednesday", "friday", "sunday"]
+        values[dow] = {dow: {"type": "checkboxes", "selected_options": [{"value": d} for d in days]}}
+        for status, count in [(409, 0), (409, 2), (500, 2)]:
+            client, logger = MagicMock(), MagicMock()
+            svc = _make_series_service()
+            records = [_make_series(id=20 + i, day_of_week=d) for i, d in enumerate(days[:count])]
+            svc.create_series.side_effect = [*records, F3ApiError(status, "internal detail")]
+            with (
+                self.subTest(status=status, count=count),
+                patch("main.get_region_record", return_value=_make_region_record()),
+                patch("features.calendar.series._build_series_service", return_value=svc),
+                patch("features.calendar.series._build_event_type_service"),
+                patch.dict(os.environ, {"MAP_REVALIDATION_URL": "https://example.invalid/map"}),
+                patch("utilities.helper_functions.requests.post", side_effect=[Timeout(), MagicMock()]) as refresh,
+                patch("features.calendar.series.post_bot_log") as success,
+            ):
+                main_response(body, logger, client, MagicMock(), {})
+                self.assertEqual(svc.create_series.call_count, count + 1)
+                self.assertEqual(
+                    [json.loads(c.kwargs["data"])["data"]["eventId"] for c in refresh.call_args_list],
+                    [r.id for r in records],
+                )
+                for call in refresh.call_args_list:
+                    self.assertEqual(call.kwargs["timeout"], (2, 3))
+                success.assert_not_called()
+                text = client.chat_postMessage.call_args.kwargs["text"]
+                self.assertIn("Monday, Wednesday" if count else "Reopen", text)
+                self.assertNotIn("Friday", text)
+                self.assertNotIn("internal detail", text)
+                self.assertEqual(logger.error.called, status == 500)
+
     def test_edit_rejects_unavailable_and_stale_series(self):
         original = "2100-12-22"
         inactive = _make_series(end_date=original)

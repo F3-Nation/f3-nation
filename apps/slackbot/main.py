@@ -20,7 +20,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features import strava
-from features.calendar.series import SeriesAccessError, SeriesEditError, series_date_errors
+from features.calendar.series import PartialSeriesCreateError, SeriesAccessError, SeriesEditError, series_date_errors
 from infrastructure.api_client.exceptions import (
     F3ApiAuthError,
     F3ApiError,
@@ -65,7 +65,7 @@ setup_debugger()
 
 
 def get_user_facing_error_message(exc: Exception, request_id: str | None = None) -> str:
-    if isinstance(exc, (SeriesAccessError, SeriesEditError)):
+    if isinstance(exc, (SeriesAccessError, SeriesEditError, PartialSeriesCreateError)):
         return str(exc)
     if request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409:
         return "The series changed. Reopen Manage Series and try again."
@@ -232,6 +232,8 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 client=client,
                 error=get_user_facing_error_message(exc, request_id),
             )
+            if isinstance(exc, PartialSeriesCreateError):
+                exc = exc.failure
             if isinstance(exc, (SeriesAccessError, SeriesEditError)) or (
                 request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409
             ):

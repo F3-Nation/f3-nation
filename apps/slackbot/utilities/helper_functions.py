@@ -118,7 +118,13 @@ class MapUpdate:
     data: MapUpdateData
 
 
-def trigger_map_revalidation(logger: Logger, action: str = None, map_update_data: MapUpdateData = None) -> bool:
+def trigger_map_revalidation(
+    logger: Logger,
+    action: str = None,
+    map_update_data: MapUpdateData = None,
+    *,
+    timeout: tuple[float, float] | None = None,
+) -> bool:
     if action and map_update_data:
         update_info = MapUpdate(
             version="1.0",
@@ -144,10 +150,11 @@ def trigger_map_revalidation(logger: Logger, action: str = None, map_update_data
                 "x-api-key": os.environ.get("MAP_REVALIDATION_KEY"),
             },
             data=json.dumps(dataclasses.asdict(update_info)) if update_info else None,
+            timeout=timeout,
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
-        print(f"Error triggering map revalidation: {e}")
+        logger.warning("slack.map.revalidation_failed reason=%s", type(e).__name__)
         return False
     return True
 
