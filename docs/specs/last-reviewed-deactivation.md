@@ -210,13 +210,13 @@ user data. Unlike other public reads, it lists private events and locations
 with no public event, flagged by `isPrivate`. It never lists rows in inactive
 branches.
 
-| Action                                                                         | Allowed                                                       | Explicitly denied                                                  |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------ |
-| List rows due for review                                                       | Anyone, signed in or not                                      | No one                                                             |
-| Open the `/last-reviewed` page                                                 | Anyone, signed in or not                                      | No one                                                             |
-| Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all` return | Anyone, signed in or not                                      | No one                                                             |
-| Set `lastAnnualReview` on an org, location or event                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
-| Clear a stored `lastAnnualReview` on a location or event                       | No one                                                        | Everyone (`BAD_REQUEST`)                                           |
+| Action                                                                                         | Allowed                                                       | Explicitly denied                                                  |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------ |
+| List rows due for review                                                                       | Anyone, signed in or not                                      | No one                                                             |
+| Open the `/last-reviewed` page                                                                 | Anyone, signed in or not                                      | No one                                                             |
+| Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all`, `location.all` return | Anyone, signed in or not                                      | No one                                                             |
+| Set `lastAnnualReview` on an org, location or event                                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
+| Clear a stored `lastAnnualReview` on a location or event                                       | No one                                                        | Everyone (`BAD_REQUEST`)                                           |
 
 ## 6. Out of scope / non-goals
 

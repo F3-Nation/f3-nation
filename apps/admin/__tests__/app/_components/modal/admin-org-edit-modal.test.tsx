@@ -3253,6 +3253,7 @@ describe("Annual review confirmation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("starts unchecked and shows the stored review date", async () => {
@@ -3304,9 +3305,12 @@ describe("Annual review confirmation", () => {
   });
 
   it("saves the admin's local date when checked", async () => {
-    // Late evening local time, when the UTC date is often already tomorrow.
+    // Late evening west of UTC, when the UTC date is already tomorrow.
+    vi.stubEnv("TZ", "America/Los_Angeles");
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 10, 3, 23, 30));
+    const lateEvening = new Date(2026, 10, 3, 23, 30);
+    expect(lateEvening.toISOString().slice(0, 10)).toBe("2026-11-04");
+    vi.setSystemTime(lateEvening);
     await loadArea();
 
     fireEvent.click(reviewBox());

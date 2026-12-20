@@ -377,6 +377,7 @@ describe("AdminWorkoutsModal", () => {
 
       afterEach(() => {
         vi.useRealTimers();
+        vi.unstubAllEnvs();
       });
 
       it("starts unchecked and shows the stored review date", async () => {
@@ -397,9 +398,12 @@ describe("AdminWorkoutsModal", () => {
       });
 
       it("saves the admin's local date when checked", async () => {
-        // Late evening local time, when the UTC date is often already tomorrow.
+        // Late evening west of UTC, when the UTC date is already tomorrow.
+        vi.stubEnv("TZ", "America/Los_Angeles");
         vi.useFakeTimers({ toFake: ["Date"] });
-        vi.setSystemTime(new Date(2026, 5, 1, 23, 30));
+        const lateEvening = new Date(2026, 5, 1, 23, 30);
+        expect(lateEvening.toISOString().slice(0, 10)).toBe("2026-06-02");
+        vi.setSystemTime(lateEvening);
         await loadEvent("2025-01-01");
 
         fireEvent.click(reviewBox());
