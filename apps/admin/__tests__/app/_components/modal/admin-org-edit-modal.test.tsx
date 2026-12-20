@@ -20,6 +20,7 @@ import {
   vi,
 } from "vitest";
 import { ORPCError } from "@orpc/client";
+import { FUTURE_REVIEW_MESSAGE } from "@acme/validators/review-date";
 
 import AdminOrgEditModal from "~/app/_components/modal/admin-org-edit-modal";
 import OrgPage from "~/app/[orgSegment]/page";
@@ -483,8 +484,34 @@ describe.each([
     },
   );
 
+  it("shows a server-side future review error and permits retry", async () => {
+    mocks.save.mockRejectedValueOnce(
+      new ORPCError("BAD_REQUEST", { message: FUTURE_REVIEW_MESSAGE }),
+    );
+    mount(type, record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    const input =
+      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+    fireEvent.change(input, { target: { value: "2025-06-01" } });
+    save();
+    expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.close).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "2025-05-01" } });
+    await waitFor(() =>
+      expect(screen.queryByText(FUTURE_REVIEW_MESSAGE)).toBeNull(),
+    );
+    save();
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(mocks.save.mock.calls[1]?.[0]).toMatchObject({
+      lastAnnualReview: "2025-05-01",
+    });
+  });
+
   it.each([false, true])(
-    "preserves a stored future review date when saving unrelated edits (clear=%s)",
+    "preserves or clears a stored future review date (clear=%s)",
     async (clear) => {
       mocks.byId.mockResolvedValue({
         org: { ...record, lastAnnualReview: "9999-01-01" },
@@ -501,7 +528,11 @@ describe.each([
       await waitFor(() => expect(mocks.save).toHaveBeenCalled());
       const sent = mocks.save.mock.calls[0]![0];
       expect(sent).toMatchObject({ id: record.id, name: "Renamed Org" });
-      expect(sent).not.toHaveProperty("lastAnnualReview");
+      if (clear) {
+        expect(sent).toHaveProperty("lastAnnualReview", null);
+      } else {
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+      }
       expect(sent).not.toHaveProperty("reviewUtcOffsetMinutes");
     },
   );
@@ -2387,6 +2418,32 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
       originalRevokeObjectURL,
     );
   });
+  it("shows a server-side future review error and permits retry", async () => {
+    mocks.save.mockRejectedValueOnce(
+      new ORPCError("BAD_REQUEST", { message: FUTURE_REVIEW_MESSAGE }),
+    );
+    mount(type, record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    const input =
+      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
+    fireEvent.change(input, { target: { value: "2025-06-01" } });
+    save();
+    expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.close).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "2025-05-01" } });
+    await waitFor(() =>
+      expect(screen.queryByText(FUTURE_REVIEW_MESSAGE)).toBeNull(),
+    );
+    save();
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(mocks.save.mock.calls[1]?.[0]).toMatchObject({
+      lastAnnualReview: "2025-05-01",
+    });
+  });
+
   it("preserves contact fields, metadata and stored logo on rename", async () => {
     mount(type, 40);
     await waitFor(() => expect(field("Name").value).toBe(record.name));

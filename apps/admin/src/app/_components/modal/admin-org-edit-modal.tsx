@@ -358,7 +358,20 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       : error instanceof ORPCError && error.code === "UNAUTHORIZED"
         ? `You are not authorized to ${action} this ${orgType}`
         : `Failed to ${action} ${orgType}`;
-  const onError = (error: unknown) => toast.error(errorDetail(error));
+  const isFutureReviewError = (error: unknown) =>
+    error instanceof ORPCError &&
+    error.code === "BAD_REQUEST" &&
+    error.message === FUTURE_REVIEW_MESSAGE;
+  const onError = (error: unknown) => {
+    if (isFutureReviewError(error)) {
+      form.setError("lastAnnualReview", {
+        type: "server",
+        message: FUTURE_REVIEW_MESSAGE,
+      });
+    } else {
+      toast.error(errorDetail(error));
+    }
+  };
   const partialSaveMessage = (step: "upload" | "update") =>
     `This ${label} was created, but ${step === "upload" ? "uploading its logo" : "saving its remaining changes"} failed.`;
   const savedRecoveryMessage = `This ${label} was saved, but the screen could not finish updating. Close this form, reload the page, and check the organization list before making more changes.`;
@@ -497,11 +510,13 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                     const { lastAnnualReview, ...orgFields } = data;
                     const payload = {
                       ...orgFields,
-                      ...(lastAnnualReview != null &&
+                      ...(lastAnnualReview !== undefined &&
                         lastAnnualReview !== storedReview && {
                           lastAnnualReview,
-                          reviewUtcOffsetMinutes:
-                            -new Date().getTimezoneOffset(),
+                          ...(lastAnnualReview !== null && {
+                            reviewUtcOffsetMinutes:
+                              -new Date().getTimezoneOffset(),
+                          }),
                         }),
                       // Empty metadata is sent as null without saved Region metadata,
                       // including on create.
@@ -554,21 +569,26 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                       await crupdateOrg.mutateAsync(payload);
                     }
                   } catch (error) {
+                    const futureReviewError =
+                      !saved && step === "update" && isFutureReviewError(error);
                     if (config.logoPosition) {
+                      if (futureReviewError) onError(error);
                       if (saved) {
                         setSaveRecovery("saved");
                         toast.error(savedRecoveryMessage);
                       } else if (typeof createdOrgId.current === "number") {
-                        const detail = errorDetail(error, "update");
+                        const detail = futureReviewError
+                          ? FUTURE_REVIEW_MESSAGE
+                          : errorDetail(error, "update");
                         toast.error(`${partialSaveMessage(step)} ${detail}`);
                         setSaveRecovery({
                           step,
                           detail,
                           orgId: createdOrgId.current,
                         });
-                      } else onError(error);
+                      } else if (!futureReviewError) onError(error);
                     }
-                    if (config.submitErrorToast)
+                    if (config.submitErrorToast && !futureReviewError)
                       toast.error(`Failed to update ${orgType}`);
                   } finally {
                     setIsUploadingLogo(false);
