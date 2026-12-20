@@ -94,6 +94,12 @@ describe("InitialLocationProvider initial zoom", () => {
     mapStore.setState({ zoom: 7 });
   });
 
+  it("shares the linked viewport with markers before the first idle event", () => {
+    expect(initialZoom("?lat=32.802&lng=-79.9&zoom=14")).toBe(14);
+    expect(mapStore.get("zoom")).toBe(14);
+    expect(mapStore.get("center")).toEqual({ lat: 32.802, lng: -79.9 });
+  });
+
   it("keeps zoom=0 from the URL even with a lat/lon", () => {
     expect(initialZoom("?lat=36.2&lon=-81.66&zoom=0")).toBe(0);
   });

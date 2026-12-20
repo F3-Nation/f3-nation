@@ -135,6 +135,8 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
     hasSyncedInitialMapState.current = true;
 
     mapStore.setState({
+      center: initialLocation.center,
+      zoom: initialLocation.zoom,
       didSetQueryParamLocation: initialLocation.didSetQueryParamLocation,
       nearbyLocationCenter: {
         ...initialLocation.center,
