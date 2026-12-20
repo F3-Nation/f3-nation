@@ -144,7 +144,7 @@ def _build_crupdate_payload(
     location_id: int | None,
     event_type_id: int,
     event_tag_id: int | None,
-    is_active: bool,
+    is_active: bool | None,
     is_private: bool,
     meta: dict | None,
     highlight: bool,
@@ -160,12 +160,13 @@ def _build_crupdate_payload(
         "startDate": start_date.strftime("%Y-%m-%d"),
         "startTime": start_time,
         "endTime": end_time,
-        "isActive": is_active,
         "isPrivate": is_private,
         "highlight": highlight,
         "eventTypeId": event_type_id,
         "seriesException": series_exception,
     }
+    if is_active is not None:
+        payload["isActive"] = is_active
     payload["eventTagId"] = event_tag_id
     if description is not None:
         payload["description"] = description
@@ -239,7 +240,7 @@ def _build_state_change_payload(
         location_id=instance.location_id,
         event_type_id=instance.event_type_ids[0],
         event_tag_id=instance.event_tag_ids[0] if instance.event_tag_ids else None,
-        is_active=instance.is_active,
+        is_active=None,
         is_private=instance.is_private,
         meta=instance.meta if meta is None else meta,
         highlight=instance.highlight,
@@ -476,7 +477,7 @@ class ApiEventInstanceRepository:
             location_id=resolved_location_id,
             event_type_id=existing.event_type_ids[0],
             event_tag_id=tag_ids[0] if tag_ids else None,
-            is_active=existing.is_active,
+            is_active=None,
             is_private=existing.is_private,
             meta=_merged_meta(existing.meta, meta_updates),
             highlight=existing.highlight,
@@ -523,7 +524,7 @@ class ApiEventInstanceRepository:
             location_id=existing.location_id,
             event_type_id=existing.event_type_ids[0],
             event_tag_id=existing.event_tag_ids[0] if existing.event_tag_ids else None,
-            is_active=existing.is_active,
+            is_active=None,
             is_private=existing.is_private,
             meta=_merged_meta(existing.meta, {PREBLAST_POST_CHANNEL_META_KEY: preblast_post_channel_id}),
             highlight=existing.highlight,

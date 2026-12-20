@@ -221,6 +221,7 @@ export const EventInstanceFormSchema = z
     isPrivate: z.boolean(),
     highlight: z.boolean(),
     isActive: z.boolean(),
+    keepCanceled: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (
@@ -394,6 +395,7 @@ export default function AdminEventInstancesModal({
       isPrivate: instance?.isPrivate ?? false,
       highlight: instance?.highlight ?? false,
       isActive: instance?.isActive ?? true,
+      keepCanceled: false,
     });
   }, [form, instance]);
 
@@ -455,7 +457,7 @@ export default function AdminEventInstancesModal({
         isPrivate: formData.isPrivate,
         highlight: formData.highlight,
         // An explicit false cancels a date even if a series cutoff already hid it.
-        ...(instance?.isActive === formData.isActive
+        ...(instance?.isActive === formData.isActive && !formData.keepCanceled
           ? {}
           : { isActive: formData.isActive }),
       });
@@ -856,6 +858,17 @@ export default function AdminEventInstancesModal({
                         <SelectItem value="false">Inactive</SelectItem>
                       </SelectContent>
                     </Select>
+                    {instance?.isActive === false &&
+                      instance.seriesId != null &&
+                      !field.value && (
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            {...form.register("keepCanceled")}
+                          />
+                          Keep canceled if the series is extended
+                        </label>
+                      )}
                     <FormMessage />
                   </FormItem>
                 )}

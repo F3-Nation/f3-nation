@@ -15,6 +15,7 @@ import {
   inArray,
   isNull,
   lte,
+  ne,
   notExists,
   or,
   schema,
@@ -857,10 +858,12 @@ export const eventInstanceRouter = {
       let existingHighlight: boolean | null = null;
       let existingIsPrivate: boolean | null = null;
       let existingSeriesId: number | null = null;
+      let placement: { orgId: number; startDate: string } | undefined;
       if (input.id) {
         const [existing] = await ctx.db
           .select({
             orgId: schema.eventInstances.orgId,
+            startDate: schema.eventInstances.startDate,
             name: schema.eventInstances.name,
             isActive: schema.eventInstances.isActive,
             highlight: schema.eventInstances.highlight,
@@ -908,6 +911,7 @@ export const eventInstanceRouter = {
         existingHighlight = existing.highlight;
         existingIsPrivate = existing.isPrivate;
         existingSeriesId = existing.seriesId;
+        placement = existing;
       } else {
         const createAuth = await checkHasRoleOnOrg({
           orgId: input.orgId,
@@ -1014,6 +1018,72 @@ export const eventInstanceRouter = {
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        const target =
+          input.seriesId === undefined ? existingSeriesId : input.seriesId;
+        const instance = schema.eventInstances;
+        const moved =
+          target !== existingSeriesId ||
+          input.startDate !== placement?.startDate;
+        const seriesIds = [existingSeriesId, target].filter((id) => id != null);
+        // Lock both schedules in ID order before the workout, matching generation.
+        if (moved && seriesIds.length) {
+          await tx
+            .select({ id: schema.events.id })
+            .from(schema.events)
+            .where(inArray(schema.events.id, seriesIds))
+            .orderBy(asc(schema.events.id))
+            .for("no key update");
+        }
+        let seriesSlotDate: string | null | undefined;
+        if (input.id) {
+          const [current] = await tx
+            .select({
+              orgId: instance.orgId,
+              seriesId: instance.seriesId,
+              startDate: instance.startDate,
+              slot: instance.seriesSlotDate,
+            })
+            .from(instance)
+            .where(eq(instance.id, input.id))
+            .for("no key update");
+          if (
+            !current ||
+            current.orgId !== placement?.orgId ||
+            current.seriesId !== existingSeriesId ||
+            current.startDate !== placement.startDate
+          ) {
+            throw new ORPCError("CONFLICT", {
+              message: "Workout changed. Reload before saving.",
+            });
+          }
+          const original = current.slot ?? current.startDate;
+          seriesSlotDate =
+            target != null &&
+            target === existingSeriesId &&
+            input.startDate !== original
+              ? original
+              : null;
+        }
+        if (moved && target != null) {
+          const [occupied] = await tx
+            .select({ id: instance.id })
+            .from(instance)
+            .where(
+              and(
+                eq(instance.seriesId, target),
+                input.id ? ne(instance.id, input.id) : undefined,
+                or(
+                  eq(instance.startDate, input.startDate),
+                  eq(instance.seriesSlotDate, input.startDate),
+                ),
+              ),
+            )
+            .limit(1);
+          if (occupied)
+            throw new ORPCError("CONFLICT", {
+              message: "This series already has a workout for that date.",
+            });
+        }
         // Create or update the event instance
         const [upserted] = await tx
           .insert(schema.eventInstances)
@@ -1032,6 +1102,7 @@ export const eventInstanceRouter = {
               isActive: input.isActive,
               highlight,
               isPrivate,
+              seriesSlotDate,
               deactivatedBySeriesEnd:
                 input.isActive !== undefined ||
                 (input.seriesId !== undefined &&
@@ -1085,8 +1156,12 @@ export const eventInstanceRouter = {
           }
         }
 
-        const { deactivatedBySeriesEnd: _cutoff, ...instance } = upserted;
-        return instance;
+        const {
+          deactivatedBySeriesEnd: _cutoff,
+          seriesSlotDate: _slot,
+          ...saved
+        } = upserted;
+        return saved;
       });
 
       return result;

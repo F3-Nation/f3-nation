@@ -534,6 +534,16 @@ describe("AdminEventInstancesModal", () => {
       expect(await saved()).toMatchObject({ orgId: 42, isActive: true });
     });
 
+    it("explicitly cancels a hidden series workout in one save", async () => {
+      renderEditing({ isActive: false, seriesId: 200 });
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      fireEvent.click(
+        screen.getByLabelText("Keep canceled if the series is extended"),
+      );
+      save();
+      expect(await saved()).toMatchObject({ isActive: false, seriesId: 200 });
+    });
+
     it("omits unchanged inactive status so a save is not a cancellation", async () => {
       renderEditing({ isActive: false });
       await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));

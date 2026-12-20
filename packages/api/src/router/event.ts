@@ -1304,8 +1304,8 @@ export const eventRouter = {
               } else {
                 await reactivateFutureInstancesForSeries(
                   transactionDb,
-                  result.id,
-                  result.endDate,
+                  seriesData,
+                  ctx.session,
                 );
               }
             }

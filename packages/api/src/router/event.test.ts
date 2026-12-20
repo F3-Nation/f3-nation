@@ -5458,6 +5458,242 @@ describe("Event Router", () => {
         };
       };
 
+      it.each(["move", "extend"])(
+        "serializes a series cutoff race when %s locks first",
+        async (first) => {
+          const {
+            instances: { plain, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const client = createTestClient();
+          await client.event.crupdate({
+            ...unchangedInput,
+            endDate: plain.startDate,
+          });
+          const startDate = nextFutureMonday(6);
+          const move = () =>
+            client.eventInstance.crupdate({
+              id: drifted.id,
+              orgId: unchangedInput.aoId,
+              startDate,
+            });
+          const extend = () =>
+            client.event.crupdate({ ...unchangedInput, endDate: startDate });
+          const operations =
+            first === "move"
+              ? ([move, extend] as const)
+              : ([extend, move] as const);
+          const pending: Promise<unknown>[] = [];
+          let results: PromiseSettledResult<unknown>[];
+          try {
+            await db.transaction(async (tx) => {
+              const [blocker] = await tx
+                .select({ pid: sql<number>`pg_backend_pid()` })
+                .from(schema.events)
+                .where(eq(schema.events.id, unchangedInput.id))
+                .for("update");
+              if (!blocker) throw new Error("Missing series");
+              const blockers = [blocker.pid];
+              for (const operation of operations) {
+                pending.push(operation());
+                await vi.waitFor(
+                  async () => {
+                    const waiting = await db.execute<{
+                      pid: number;
+                    }>(sql`SELECT pid FROM pg_stat_activity
+                  WHERE datname=current_database() AND wait_event_type='Lock'
+                  AND pg_blocking_pids(pid) && ARRAY[${sql.join(
+                    blockers.map((pid) => sql`${pid}`),
+                    sql`, `,
+                  )}]::int[]`);
+                    expect(waiting).toHaveLength(pending.length);
+                    if (waiting[0]) blockers.push(waiting[0].pid);
+                  },
+                  { timeout: 3000 },
+                );
+              }
+            });
+          } finally {
+            results = await Promise.allSettled(pending);
+          }
+          expect(results[0]?.status).toBe("fulfilled");
+          if (first === "extend")
+            expect(results[1]).toMatchObject({
+              status: "rejected",
+              reason: { code: "CONFLICT" },
+            });
+          else expect(results[1]?.status).toBe("fulfilled");
+          const dates = [...(await rowsById()).values()].filter(
+            (row) => row.startDate === startDate,
+          );
+          expect(dates).toHaveLength(1);
+          expect(dates[0]?.id === drifted.id).toBe(first === "move");
+        },
+      );
+
+      it("reserves the original series cutoff slot through repeated moves and partial extensions", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        const [leader] = await db
+          .insert(schema.users)
+          .values({ email: `moved-${uniqueId()}@example.com` })
+          .returning();
+        if (!leader) throw new Error("Missing leader");
+        createdUserIds.push(leader.id);
+        await db.insert(schema.attendance).values({
+          eventInstanceId: drifted.id,
+          userId: leader.id,
+          attendanceType: "q",
+          isPlanned: true,
+        });
+        const move = (startDate: string) =>
+          client.eventInstance.crupdate({
+            id: drifted.id,
+            orgId: unchangedInput.aoId,
+            startDate,
+          });
+        await move(nextFutureMonday(6));
+        await move(nextFutureMonday(7));
+        await expect(
+          client.eventInstance.crupdate({
+            id: plain.id,
+            orgId: unchangedInput.aoId,
+            startDate: drifted.startDate,
+          }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        const edit = (endDate: string) =>
+          client.event.crupdate({ ...unchangedInput, endDate });
+        await edit(plain.startDate);
+        await edit(drifted.startDate);
+        const partial = [...(await rowsById()).values()];
+        expect(partial.some((row) => row.startDate === drifted.startDate)).toBe(
+          false,
+        );
+        await edit(nextFutureMonday(7));
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)).toMatchObject({
+          seriesSlotDate: drifted.startDate,
+          isActive: true,
+        });
+        expect(
+          [...rows.values()].filter(
+            (row) => row.startDate === nextFutureMonday(7),
+          ),
+        ).toHaveLength(1);
+        expect(
+          await db
+            .select()
+            .from(schema.attendance)
+            .where(eq(schema.attendance.eventInstanceId, drifted.id)),
+        ).toMatchObject([{ userId: leader.id, attendanceType: "q" }]);
+        await expect(move(nextFutureMonday(6))).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        await move(drifted.startDate);
+        expect((await rowsById()).get(drifted.id)?.seriesSlotDate).toBeNull();
+      });
+
+      it("preserves series cutoff eligibility across AO shutdown without marking canceled dates", async () => {
+        const {
+          instances: { plain, closed, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: closed.id });
+        const setAO = (isActive: boolean) =>
+          client.org.crupdate({
+            id: unchangedInput.aoId,
+            name: `Series AO ${unchangedInput.aoId}`,
+            description: null,
+            email: null,
+            website: null,
+            phone: null,
+            twitter: null,
+            facebook: null,
+            instagram: null,
+            orgType: "ao",
+            isActive,
+          });
+        await setAO(false);
+        expect((await rowsById()).get(drifted.id)).toMatchObject({
+          isActive: false,
+          deactivatedBySeriesEnd: true,
+        });
+        await setAO(true);
+        await client.event.crupdate({
+          ...unchangedInput,
+          isActive: false,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)?.isActive).toBe(true);
+        expect(rows.get(closed.id)?.isActive).toBe(false);
+      });
+
+      it("checks the host AO on deferred series cutoff reactivation", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const host = await createTestAO(unchangedInput.regionId);
+        if (!host) throw new Error("Missing host");
+        await db
+          .update(schema.eventInstances)
+          .set({ orgId: host.id })
+          .where(eq(schema.eventInstances.id, drifted.id));
+        await mockAuthWithSession(await createAdminSession());
+        const edit = (isActive: boolean, endDate: string) =>
+          createTestClient().event.crupdate({
+            ...unchangedInput,
+            isActive,
+            endDate,
+          });
+        await edit(true, plain.startDate);
+        await edit(false, plain.startDate);
+        await edit(false, drifted.startDate);
+        const hidden = await rowsById();
+        await mockAuthWithSession(
+          createEditorSession({
+            orgId: unchangedInput.aoId,
+            orgName: "Series AO",
+          }),
+        );
+        await expect(edit(true, drifted.startDate)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+        expect(await rowsById()).toEqual(hidden);
+        await mockAuthWithSession(await createAdminSession());
+        const setHost = (isActive: boolean) =>
+          db
+            .update(schema.orgs)
+            .set({ isActive })
+            .where(eq(schema.orgs.id, host.id));
+        await setHost(false);
+        await expect(edit(true, drifted.startDate)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+        expect(await rowsById()).toEqual(hidden);
+        await setHost(true);
+        await edit(true, drifted.startDate);
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(true);
+      });
+
       it("keeps workouts and assignments through a series cutoff and restores them on extension", async () => {
         const { instances, unchangedInput, rowsById, tagsOf, tags } =
           await setUpSeriesForInPlaceEdit();

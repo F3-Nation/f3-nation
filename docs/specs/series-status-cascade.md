@@ -113,10 +113,19 @@ hard-deleting or regenerating instances.
   generation horizon when the end date is cleared. Saving the same cutoff
   again does not change the schedule.
 - **AC-17** — WHEN a series is shortened while inactive THEN workouts active
-  at series shutdown remain eligible for restoration on later extension.
-  Saving an unrelated Admin edit does not count as canceling a hidden date.
+  at series or AO shutdown remain eligible for restoration on later extension.
+  Unmarked inactive dates have unknown history and stay inactive on extension.
+  Routine Admin and Slack preblast edits omit unchanged status. Admin can
+  explicitly cancel a hidden workout without activating it first.
 - **AC-18** — WHEN a cutoff changes visibility for a workout hosted by
   another AO THEN require editor access on that AO or reject the whole edit.
+  This also applies to deferred restoration during series reactivation.
+  Reject restoration if any affected host AO is inactive.
+- **AC-19** — WHEN a linked workout moves THEN reserve its original scheduled
+  date and its actual date during extension, including after repeated moves.
+  Returning to the original date or leaving the series clears the reservation.
+  A move and an extension serialize on the series; reject a placement that
+  would duplicate an occupied date. Do not infer unrecorded historical slots.
 
 ## 5. Roles & authorization (RBAC)
 

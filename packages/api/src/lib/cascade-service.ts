@@ -130,7 +130,10 @@ export async function softDeleteFutureInstancesForOrg(
 
   const result = await db
     .update(schema.eventInstances)
-    .set({ isActive: false })
+    .set({
+      isActive: false,
+      deactivatedBySeriesEnd: sql`${schema.eventInstances.seriesId} IS NOT NULL`,
+    })
     .where(
       and(
         eq(schema.eventInstances.orgId, orgId),
@@ -176,25 +179,22 @@ export async function softDeleteFutureInstancesForSeries(
  */
 export async function reactivateFutureInstancesForSeries(
   db: AppDb,
-  seriesId: number,
-  endDate: string | null,
+  series: SeriesData,
+  session: Context["session"],
 ): Promise<number> {
-  const fromDate = getCurrentDate();
-
-  const result = await db
-    .update(schema.eventInstances)
-    .set({ isActive: true, deactivatedBySeriesEnd: false })
-    .where(
-      and(
-        eq(schema.eventInstances.seriesId, seriesId),
-        eq(schema.eventInstances.isActive, false),
-        gte(schema.eventInstances.startDate, fromDate),
-        endDate ? lte(schema.eventInstances.startDate, endDate) : undefined,
-      ),
-    )
-    .returning({ id: schema.eventInstances.id });
-
-  return result.length;
+  const instance = schema.eventInstances;
+  return changeSeriesStatus(
+    db,
+    series,
+    session,
+    and(
+      eq(instance.seriesId, series.id),
+      eq(instance.isActive, false),
+      gte(instance.startDate, getCurrentDate()),
+      series.endDate ? lte(instance.startDate, series.endDate) : undefined,
+    )!,
+    true,
+  );
 }
 
 /**
@@ -693,6 +693,66 @@ export async function syncExistingSeries(
   }
 }
 
+// Temporary moves keep the series link, so permission on the series alone
+// does not authorize changes at every host AO.
+async function changeSeriesStatus(
+  db: AppDb,
+  series: SeriesData,
+  session: Context["session"],
+  range: SQL,
+  active: boolean,
+) {
+  const instance = schema.eventInstances;
+  const affected = await db
+    .select({ id: instance.id, orgId: instance.orgId })
+    .from(instance)
+    .where(range)
+    .orderBy(asc(instance.id))
+    .for("no key update");
+  if (!affected.length) return 0;
+  const otherOrgs = affected
+    .map((row) => row.orgId)
+    .filter((id) => id !== series.orgId);
+  if (
+    otherOrgs.length &&
+    !(await checkHasRoleOnAllOrgs({
+      session,
+      db,
+      orgIds: otherOrgs,
+      roleName: "editor",
+    }))
+  ) {
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "Editor access is required on every affected workout AO",
+    });
+  }
+  if (active) {
+    const hosts = await db
+      .select({ active: schema.orgs.isActive })
+      .from(schema.orgs)
+      .where(
+        inArray(schema.orgs.id, [...new Set(affected.map((row) => row.orgId))]),
+      )
+      .orderBy(asc(schema.orgs.id))
+      .for("share");
+    if (hosts.some((host) => !host.active)) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "Reactivate the host AO before restoring its workouts",
+      });
+    }
+  }
+  await db
+    .update(instance)
+    .set({ isActive: active, deactivatedBySeriesEnd: !active })
+    .where(
+      inArray(
+        instance.id,
+        affected.map((row) => row.id),
+      ),
+    );
+  return affected.length;
+}
+
 async function reconcileSeriesEnd(
   db: AppDb,
   oldEnd: string | null,
@@ -706,51 +766,14 @@ async function reconcileSeriesEnd(
     gte(instance.startDate, today),
   );
   const end = series.endDate;
-  // Temporary AO moves keep the series link. Lock and authorize the exact
-  // dates whose visibility changes, even when another AO owns them.
-  const changeStatus = async (range: SQL, active: boolean) => {
-    const affected = await db
-      .select({ id: instance.id, orgId: instance.orgId })
-      .from(instance)
-      .where(
-        and(
-          range,
-          active
-            ? eq(instance.deactivatedBySeriesEnd, true)
-            : eq(instance.isActive, true),
-        ),
-      )
-      .orderBy(asc(instance.id))
-      .for("no key update");
-    if (!affected.length) return;
-    const otherOrgs = affected
-      .map((row) => row.orgId)
-      .filter((id) => id !== series.orgId);
-    if (
-      otherOrgs.length &&
-      !(await checkHasRoleOnAllOrgs({
-        session,
-        db,
-        orgIds: otherOrgs,
-        roleName: "editor",
-      }))
-    ) {
-      throw new ORPCError("UNAUTHORIZED", {
-        message: "Editor access is required on every affected workout AO",
-      });
-    }
-    await db
-      .update(instance)
-      .set({ isActive: active, deactivatedBySeriesEnd: !active })
-      .where(
-        inArray(
-          instance.id,
-          affected.map((row) => row.id),
-        ),
-      );
-  };
   if (end && (!oldEnd || end < oldEnd)) {
-    await changeStatus(and(future, gt(instance.startDate, end))!, false);
+    await changeSeriesStatus(
+      db,
+      series,
+      session,
+      and(future, gt(instance.startDate, end), eq(instance.isActive, true))!,
+      false,
+    );
     return;
   }
   if (!oldEnd) return;
@@ -759,13 +782,30 @@ async function reconcileSeriesEnd(
     gt(instance.startDate, oldEnd),
     end ? lte(instance.startDate, end) : undefined,
   );
-  if (series.isActive) await changeStatus(addedRange!, true);
-  // Independently canceled dates still occupy their slot in the schedule.
+  if (series.isActive)
+    await changeSeriesStatus(
+      db,
+      series,
+      session,
+      and(addedRange, eq(instance.deactivatedBySeriesEnd, true))!,
+      true,
+    );
+  // A moved workout may sit outside the extension but still reserve a slot inside it.
   const existing = await db
-    .select({ date: instance.startDate })
+    .select({ date: instance.startDate, slot: instance.seriesSlotDate })
     .from(instance)
-    .where(addedRange);
-  const occupied = new Set(existing.map((row) => row.date));
+    .where(
+      or(
+        addedRange,
+        and(
+          eq(instance.seriesId, series.id),
+          gte(instance.seriesSlotDate, today),
+          gt(instance.seriesSlotDate, oldEnd),
+          end ? lte(instance.seriesSlotDate, end) : undefined,
+        ),
+      ),
+    );
+  const occupied = new Set(existing.flatMap((row) => [row.date, row.slot]));
   const missing = seriesScheduleDates(series, 4, today).filter(
     (date) => date > oldEnd && !occupied.has(date),
   );

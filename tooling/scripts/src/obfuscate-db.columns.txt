@@ -349,6 +349,7 @@ public.event_instances.preblast_rich:jsonb
 public.event_instances.preblast_ts:double precision
 public.event_instances.series_exception:USER-DEFINED
 public.event_instances.series_id:integer
+public.event_instances.series_slot_date:date
 public.event_instances.start_date:date
 public.event_instances.start_time:character varying
 public.event_instances.updated:timestamp without time zone

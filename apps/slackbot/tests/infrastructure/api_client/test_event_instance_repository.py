@@ -423,6 +423,13 @@ class PreblastFieldsTest(unittest.TestCase):
         _, kwargs = self.client.post.call_args
         return kwargs["json"]
 
+    def test_preblast_writes_leave_hidden_status_unchanged(self):
+        hidden = _instance(is_active=False)
+        self.repo.update_preblast_fields(5, start_time="0730", existing_instance=hidden)
+        self.assertNotIn("isActive", self._posted_payload())
+        self.repo.persist_posted_preblast(5, preblast_ts=123, preblast_post_channel_id="C123", existing_instance=hidden)
+        self.assertNotIn("isActive", self._posted_payload())
+
     def test_updating_the_time_carries_the_existing_event_type_through(self):
         """The preblast edit rebuilds the whole payload from the stored instance,
         so the event type has to survive a change that never mentions it."""
