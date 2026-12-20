@@ -778,6 +778,22 @@ describe("Org Router", () => {
         .where(eq(schema.orgs.id, org.id));
 
       expect(storedOrg?.lastAnnualReview).toBe("2025-01-01");
+
+      await client.org.crupdate({
+        ...input,
+        id: org.id,
+        lastAnnualReview: null,
+      });
+
+      const [clearedOrg] = await db
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, org.id));
+
+      expect(clearedOrg?.lastAnnualReview).toBeNull();
+
+      await client.org.crupdate({ ...input, id: org.id });
+
       for (const [lastAnnualReview, message] of [
         ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
         ["0000-01-01", "Last annual review year must be 0001 or later"],

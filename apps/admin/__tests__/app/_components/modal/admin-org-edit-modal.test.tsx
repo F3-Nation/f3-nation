@@ -1659,6 +1659,21 @@ describe("Nation exceptions", () => {
       expect(mocks.success).toHaveBeenCalledWith("Successfully updated nation"),
     );
   });
+  it("shows a server-side future review error without the submit error toast", async () => {
+    mocks.save.mockRejectedValueOnce(
+      new ORPCError("BAD_REQUEST", { message: FUTURE_REVIEW_MESSAGE }),
+    );
+    mount("nation", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    fireEvent.change(
+      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review"),
+      { target: { value: "2025-06-01" } },
+    );
+    save();
+    expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.error).not.toHaveBeenCalled();
+  });
 });
 
 describe.each(["nation", "region", "ao"] as const)(

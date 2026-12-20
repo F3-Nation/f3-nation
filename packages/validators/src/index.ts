@@ -52,14 +52,15 @@ export const EmailAuthSchema = UserInsertSchema.pick({
   email: z.email({ error: "Invalid email format" }),
 });
 
-// A stored review date can be moved to a new date but never cleared; this is
-// the message for any attempt to clear one.
+// The message for an attempt to clear a review date on a schema that rejects
+// null.
 export const LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE =
   "A review date can't be removed. Pick a new date instead.";
 
-// The `last_annual_review` date on location and event inputs: a save may set
-// it or leave it out, never clear it. Added with `.extend()`, because a
-// drizzle-zod refinement of a nullable column also accepts null.
+// ISO `last_annual_review` date validator that allows setting or omitting the
+// field but rejects null. Added with `.extend()`, because a drizzle-zod
+// refinement of a nullable column also accepts null; schemas that allow
+// clearing chain `.nullable()`.
 const lastAnnualReview = () =>
   z.iso
     .date({
@@ -340,7 +341,11 @@ export const NationInsertSchema = createInsertSchema(orgs, {
   facebook: facebookUrlSchema.nullable(),
   instagram: instagramUrlSchema.nullable(),
   parentId: z.null({ error: "Must not have a parent" }).optional(),
-}).omit({ orgType: true });
+})
+  .omit({ orgType: true })
+  .extend({
+    lastAnnualReview: lastAnnualReview().nullable(),
+  });
 export const NationSelectSchema = createSelectSchema(orgs);
 
 // SECTOR SCHEMA
