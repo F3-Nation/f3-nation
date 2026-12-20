@@ -13,12 +13,14 @@ import { cn } from "@acme/ui";
 import { getQueryClient, orpc } from "~/orpc/react";
 import { mapStore } from "~/utils/store/map";
 import { selectedItemStore } from "~/utils/store/selected-item";
+import { useFilteredMapResults } from "./filtered-map-results-provider";
 import { SelectedItem } from "./selected-item";
 import { useSelectedItem } from "./use-selected-item";
 
 const SelectedItemWrapper = () => {
   const hideSelectedItem = selectedItemStore.use.hideSelectedItem();
   const mapEvent = mapStore.use.event();
+  const { filteredLocationMarkers } = useFilteredMapResults();
   const selectedItem = useSelectedItem();
 
   const [debouncedSelectedItem, setDebouncedSelectedItem] = useState<
@@ -78,6 +80,11 @@ const SelectedItemWrapper = () => {
     return null;
   }
 
+  const { selectedLocation, selectedEvent } = debouncedSelectedItem;
+  const sameDay = filteredLocationMarkers
+    ?.find((marker) => marker.id === selectedLocation.id)
+    ?.events.filter((event) => event.dayOfWeek === selectedEvent.dayOfWeek);
+
   return (
     <div
       className={cn("absolute hidden md:block", {
@@ -92,8 +99,13 @@ const SelectedItemWrapper = () => {
     >
       <SelectedItem
         device="desktop"
-        selectedLocation={debouncedSelectedItem.selectedLocation}
-        selectedEvent={debouncedSelectedItem.selectedEvent}
+        selectedLocation={selectedLocation}
+        selectedEvent={selectedEvent}
+        additionalWorkouts={
+          sameDay?.some((event) => event.id === selectedEvent.id)
+            ? sameDay.length - 1
+            : 0
+        }
         nextException={debouncedSelectedItem.nextException}
         hideCloseButton
       />
