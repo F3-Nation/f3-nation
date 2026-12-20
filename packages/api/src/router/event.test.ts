@@ -24,6 +24,8 @@ vi.mock("../lib/first-event-service", () => ({
   maybeNotifyRegionInABox: mockMaybeNotifyRegionInABox,
 }));
 
+import type { AppDb } from "@acme/db/client";
+import { softDeleteFutureInstancesForOrg } from "../lib/cascade-service";
 import { eq, inArray, schema, sql } from "@acme/db";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -5837,6 +5839,88 @@ describe("Event Router", () => {
         expect(rows.get(drifted.id)?.isActive).toBe(true);
         expect(rows.get(closed.id)?.isActive).toBe(false);
       });
+
+      it.each(["shorten", "restore"])(
+        "does not wait on a concurrent host AO shutdown during %s",
+        async (action) => {
+          const {
+            instances: { plain, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          await db
+            .update(schema.eventInstances)
+            .set({ orgId: host.id })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          const edit = (endDate: string) =>
+            createTestClient().event.crupdate({ ...unchangedInput, endDate });
+          const restoring = action === "restore";
+          if (restoring) {
+            await mockAuthWithSession(await createAdminSession());
+            await edit(plain.startDate);
+          } else {
+            await mockAuthWithSession(
+              createEditorSession({
+                orgId: unchangedInput.aoId,
+                orgName: "Series AO",
+              }),
+            );
+          }
+          const before = await rowsById();
+          await db.transaction(async (tx) => {
+            const [blocker] = await tx
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, host.id))
+              .returning({ pid: sql<number>`pg_backend_pid()` });
+            if (!blocker) throw new Error("Missing host");
+            let finished = false;
+            const result = Promise.allSettled([
+              edit(restoring ? drifted.startDate : plain.startDate),
+            ]).finally(() => {
+              finished = true;
+            });
+            await vi.waitFor(
+              async () => {
+                const waiting = await db.execute(
+                  sql`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}=ANY(pg_blocking_pids(pid))`,
+                );
+                expect(finished || waiting.length > 0).toBe(true);
+              },
+              { timeout: 3000 },
+            );
+            await softDeleteFutureInstancesForOrg(
+              tx as unknown as AppDb,
+              host.id,
+            );
+            expect(finished).toBe(true);
+            expect((await result)[0]).toMatchObject({
+              status: "rejected",
+              reason: restoring
+                ? {
+                    code: "BAD_REQUEST",
+                    message:
+                      "A workout AO is being updated. Retry the series edit.",
+                  }
+                : {
+                    code: "UNAUTHORIZED",
+                    message: `Editor access is required to change workouts at ${host.name} (${drifted.startDate}).`,
+                  },
+            });
+          });
+          const after = await rowsById();
+          expect(after.get(drifted.id)?.isActive).toBe(false);
+          expect(after.get(plain.id)).toEqual(before.get(plain.id));
+          expect(
+            await db
+              .select({ endDate: schema.events.endDate })
+              .from(schema.events)
+              .where(eq(schema.events.id, unchangedInput.id)),
+          ).toEqual([{ endDate: restoring ? plain.startDate : null }]);
+        },
+      );
 
       it("checks the host AO on deferred series cutoff reactivation", async () => {
         const {

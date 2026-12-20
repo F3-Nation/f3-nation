@@ -721,7 +721,7 @@ async function changeSeriesStatus(
   });
   const denied = otherOrgs.filter((_, index) => !access[index]?.success);
   if (denied.length || active) {
-    const hosts = await db
+    const hostQuery = db
       .select({
         id: schema.orgs.id,
         name: schema.orgs.name,
@@ -729,8 +729,17 @@ async function changeSeriesStatus(
       })
       .from(schema.orgs)
       .where(inArray(schema.orgs.id, denied.length ? denied : hostIds))
-      .orderBy(asc(schema.orgs.id))
-      .for("share");
+      .orderBy(asc(schema.orgs.id));
+    // AO shutdown locks the host before its workouts. Never wait on that
+    // lock while holding workout locks. Denials only need display names.
+    const hosts = denied.length
+      ? await hostQuery
+      : await hostQuery.for("share", { skipLocked: true });
+    if (!denied.length && hosts.length !== hostIds.length) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "A workout AO is being updated. Retry the series edit.",
+      });
+    }
     const blocked = denied.length
       ? hosts
       : hosts.filter((host) => !host.active);
