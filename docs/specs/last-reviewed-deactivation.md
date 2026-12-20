@@ -211,6 +211,7 @@ and `inInactiveBranch`.
 | Open the `/last-reviewed` page                                                 | Anyone, signed in or not                                      | No one                                                             |
 | Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all` return | Anyone, signed in or not                                      | No one                                                             |
 | Set `lastAnnualReview` on an org, location or event                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
+| Clear a stored `lastAnnualReview` on an org (emptying the field saves null)    | Whoever that org's existing update permission check allows    | An editor whose grants don't cover the org (`UNAUTHORIZED`)        |
 | Clear a stored `lastAnnualReview` on a location or event                       | No one                                                        | Everyone (`BAD_REQUEST`)                                           |
 
 ## 6. Out of scope / non-goals
