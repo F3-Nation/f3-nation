@@ -12,6 +12,7 @@ import { cn } from "@acme/ui";
 import { toast } from "@acme/ui/toast";
 
 import { orpc, useQuery } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import type { RouterOutputs } from "~/orpc/types";
 import { dateToDayOfWeek, sortUpcomingInstancesByDate } from "~/utils/date";
 import {
@@ -126,12 +127,12 @@ export const WorkoutDetailsContent = ({
   locationId,
   providedEventId,
 }: WorkoutDetailsContentProps) => {
-  const { data: results, isLoading } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId },
-      enabled: locationId >= 0,
-    }),
-  );
+  // A failed lookup reaches the "Location not found or unavailable" warning
+  // below instead of throwing into the error boundary.
+  const { data: results, isLoading } = useLocationWorkout({
+    locationId,
+    enabled: locationId >= 0,
+  });
 
   const {
     instances: upcomingInstancesData,

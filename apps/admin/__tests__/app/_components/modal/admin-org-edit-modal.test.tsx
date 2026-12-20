@@ -85,6 +85,7 @@ vi.mock("@acme/ui/virtualized-combobox", () => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
   usePathname: () => "/territories",
+  useSearchParams: () => new URLSearchParams(),
   notFound: () => {
     throw new Error("NOT_FOUND");
   },
@@ -414,6 +415,7 @@ describe.each([
     const { logoUrl, ...common } = record;
     expect(payload).toEqual({
       ...common,
+      lastAnnualReview: undefined,
       name: "Renamed Org",
       orgType: type,
       ...(type === "area" ? { logoUrl } : {}),
@@ -1465,12 +1467,15 @@ describe("Region Area or Territory parent selection", () => {
       save();
 
       await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
-      expect(mocks.save.mock.calls[0]![0]).toMatchObject({
-        ...record,
+      const { lastAnnualReview: _review, ...stored } = record;
+      const sent = mocks.save.mock.calls[0]![0];
+      expect(sent).toMatchObject({
+        ...stored,
         orgType: "region",
         name: "Renamed Region",
         website: "https://renamed.example.com",
       });
+      expect(sent).not.toHaveProperty("lastAnnualReview");
     },
   );
 
@@ -1508,6 +1513,7 @@ describe("Nation exceptions", () => {
     const { parentId: _parent, logoUrl: _logo, ...common } = record;
     expect(mocks.save.mock.calls[0]![0]).toEqual({
       ...common,
+      lastAnnualReview: undefined,
       parentId: undefined,
       orgType: "nation",
     });
@@ -2303,6 +2309,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     );
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...record,
+      lastAnnualReview: undefined,
       name: "New name",
       badImage: false,
       orgType: type,
@@ -2366,6 +2373,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     });
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...record,
+      lastAnnualReview: undefined,
       name: "Unsaved name",
       isActive: false,
       logoUrl: "https://example.com/new-logo.png",
@@ -2468,6 +2476,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
         ...other,
+        lastAnnualReview: undefined,
         orgType: type,
         badImage: false,
       }),
@@ -2937,6 +2946,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
     await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
       ...stored,
+      lastAnnualReview: undefined,
       name: "Renamed during upload",
       logoUrl: "https://example.com/new-logo.png",
       badImage: false,
@@ -3231,5 +3241,107 @@ it("retains AO loaded schema fields beyond the visible controls", async () => {
   expect(mocks.save.mock.calls[0]![0]).toMatchObject({
     created: "2026-01-01T12:00:00Z",
     updated: "2026-02-01T12:00:00Z",
+  });
+});
+
+describe("Annual review confirmation", () => {
+  const reviewBox = () =>
+    screen.getByRole("checkbox", { name: "Is everything accurate?" });
+  const loadArea = async () => {
+    mount("area", record.id);
+    await waitFor(() => expect(parentSelect().value).toBe("2"));
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("starts unchecked and shows the stored review date", async () => {
+    await loadArea();
+
+    expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen.getByText(
+        `Last reviewed: ${new Date(2026, 7, 1).toLocaleDateString()}`,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says an org was never reviewed", async () => {
+    mocks.byId.mockResolvedValue({
+      org: { ...record, lastAnnualReview: null },
+    });
+    await loadArea();
+
+    expect(screen.getByText("Never reviewed")).toBeTruthy();
+  });
+
+  it("doesn't carry a checked box over to another org shown in the same window", async () => {
+    mocks.byId.mockImplementation((input) => {
+      const id = (input as { id: number }).id;
+      return Promise.resolve({
+        org: { ...record, id, name: id === 40 ? "Example Org" : "Other Org" },
+      });
+    });
+    const client = createTestQueryClient();
+    const show = (id: number) => (
+      <QueryClientProvider client={client}>
+        <AdminOrgEditModal orgType="area" id={id} isProd />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(show(40));
+    await waitFor(() => expect(field("Name").value).toBe("Example Org"));
+    fireEvent.click(reviewBox());
+    expect(reviewBox().getAttribute("aria-checked")).toBe("true");
+
+    rerender(show(41));
+    await waitFor(() => expect(field("Name").value).toBe("Other Org"));
+    expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+    save();
+
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({ id: 41 });
+    expect(mocks.save.mock.calls[0]![0]).not.toHaveProperty("lastAnnualReview");
+  });
+
+  it("saves the admin's local date when checked", async () => {
+    // Late evening west of UTC, when the UTC date is already tomorrow.
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const lateEvening = new Date(2026, 10, 3, 23, 30);
+    expect(lateEvening.toISOString().slice(0, 10)).toBe("2026-11-04");
+    vi.setSystemTime(lateEvening);
+    await loadArea();
+
+    fireEvent.click(reviewBox());
+    save();
+
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: record.id,
+      lastAnnualReview: "2026-11-03",
+    });
+  });
+
+  it("leaves the review date out of the save when unchecked", async () => {
+    await loadArea();
+
+    fireEvent.change(field("Name"), { target: { value: "Renamed Org" } });
+    save();
+
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    const sent = mocks.save.mock.calls[0]![0];
+    expect(sent).toMatchObject({ id: record.id, name: "Renamed Org" });
+    expect(sent).not.toHaveProperty("lastAnnualReview");
+  });
+
+  it("isn't offered when adding an org", async () => {
+    mount("area");
+    await screen.findByRole("button", { name: "Save Changes" });
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Is everything accurate?" }),
+    ).toBeNull();
   });
 });

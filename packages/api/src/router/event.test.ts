@@ -946,6 +946,54 @@ describe("Event Router", () => {
       expect(rovingEvent?.location).toBeNull();
     });
 
+    it("returns each event's review date and sorts by it", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const reviews = ["2025-03-01", null, "2024-06-01"];
+      const events = await db
+        .insert(schema.events)
+        .values(
+          reviews.map((lastAnnualReview) => ({
+            name: `Review Sort ${uniqueId()}`,
+            orgId: ao.id,
+            isActive: true,
+            highlight: false,
+            startDate: "2026-01-01",
+            lastAnnualReview,
+          })),
+        )
+        .returning({ id: schema.events.id });
+      createdEventIds.push(...events.map((event) => event.id));
+      const [march, never, june] = events.map((event) => event.id);
+
+      const list = (desc: boolean) =>
+        createTestClient().map.event.all({
+          aoIds: [ao.id],
+          statuses: ["active"],
+          pageIndex: 0,
+          pageSize: 10,
+          sorting: [{ id: "lastAnnualReview", desc }],
+        });
+      const ascending = await list(false);
+      const descending = await list(true);
+
+      expect(
+        ascending.events.map((event) => [event.id, event.lastAnnualReview]),
+      ).toEqual([
+        [june, "2024-06-01"],
+        [march, "2025-03-01"],
+        [never, null],
+      ]);
+      expect(descending.events.map((event) => event.id)).toEqual([
+        never,
+        march,
+        june,
+      ]);
+    });
+
     it("should return response shape without pre-existing data", async () => {
       const client = createTestClient();
       const result = await client.map.event.all({
@@ -1678,6 +1726,90 @@ describe("Event Router", () => {
         });
 
         expect(await storedReview(input.id)).toBe("2026-06-01");
+      });
+
+      it("rejects future review dates on create and update", async () => {
+        const input = await createEditableSeries();
+        const client = createTestClient();
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        const name = `Future review event ${uniqueId()}`;
+
+        const reviewInput = {
+          ...input,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        };
+
+        const before = await db
+          .select()
+          .from(schema.events)
+          .where(eq(schema.events.id, input.id));
+
+        await expect(
+          client.event.crupdate({
+            ...reviewInput,
+            id: undefined,
+            name,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.events)
+            .where(eq(schema.events.name, name)),
+        ).toHaveLength(0);
+
+        await expect(client.event.crupdate(reviewInput)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.events)
+            .where(eq(schema.events.id, input.id)),
+        ).toEqual(before);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(Date.parse("2026-01-01T10:00:00Z"));
+
+        try {
+          const boundaryInput = {
+            ...input,
+            lastAnnualReview: "2026-01-02",
+          };
+
+          await expect(
+            client.event.crupdate({
+              ...boundaryInput,
+              reviewUtcOffsetMinutes: 0,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: "Last annual review can't be in the future.",
+          });
+
+          expect(await storedReview(input.id)).toBe("2025-01-01");
+
+          await client.event.crupdate({
+            ...boundaryInput,
+            reviewUtcOffsetMinutes: 840,
+          });
+
+          expect(await storedReview(input.id)).toBe("2026-01-02");
+        } finally {
+          clock.mockRestore();
+        }
       });
 
       it.each([
@@ -3354,6 +3486,16 @@ describe("Event Router", () => {
       if (result.event) {
         createdEventIds.push(result.event.id);
       }
+      // A new event counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({
+          lastAnnualReview: schema.events.lastAnnualReview,
+          created: schema.events.created,
+        })
+        .from(schema.events)
+        .where(eq(schema.events.id, result.event?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBeTruthy();
+      expect(stored?.lastAnnualReview).toBe(stored?.created.slice(0, 10));
     });
 
     it("should persist event tags and expose them in event reads", async () => {

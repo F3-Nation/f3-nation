@@ -395,6 +395,52 @@ describe("Location Router", () => {
       );
     });
 
+    it("returns each location's review date and sorts by it", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("test region not created");
+      const reviews = ["2025-03-01", null, "2024-06-01"];
+      const locations = await db
+        .insert(schema.locations)
+        .values(
+          reviews.map((lastAnnualReview) => ({
+            name: `Review Sort ${uniqueId()}`,
+            orgId: region.id,
+            isActive: true,
+            lastAnnualReview,
+          })),
+        )
+        .returning({ id: schema.locations.id });
+      createdLocationIds.push(...locations.map((location) => location.id));
+      const [march, never, june] = locations.map((location) => location.id);
+
+      const list = (desc: boolean) =>
+        createTestClient().location.all({
+          regionIds: [region.id],
+          pageIndex: 0,
+          pageSize: 10,
+          sorting: [{ id: "lastAnnualReview", desc }],
+        });
+      const ascending = await list(false);
+      const descending = await list(true);
+
+      expect(
+        ascending.locations.map((location) => [
+          location.id,
+          location.lastAnnualReview,
+        ]),
+      ).toEqual([
+        [june, "2024-06-01"],
+        [march, "2025-03-01"],
+        [never, null],
+      ]);
+      expect(descending.locations.map((location) => location.id)).toEqual([
+        never,
+        march,
+        june,
+      ]);
+    });
+
     it("should hide a location whose only workout is private from anonymous callers, but not from a signed-in caller", async () => {
       // The test harness defaults to a signed-in admin session; a prior
       // test case may have left the auth mock on a specific session too,
@@ -571,6 +617,16 @@ describe("Location Router", () => {
       if (result.location) {
         createdLocationIds.push(result.location.id);
       }
+      // A new location counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({
+          lastAnnualReview: schema.locations.lastAnnualReview,
+          created: schema.locations.created,
+        })
+        .from(schema.locations)
+        .where(eq(schema.locations.id, result.location?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBeTruthy();
+      expect(stored?.lastAnnualReview).toBe(stored?.created.slice(0, 10));
     });
 
     it("should require orgId", async () => {
@@ -680,6 +736,103 @@ describe("Location Router", () => {
 
         expect(await storedReview(location.id)).toBe("2026-06-01");
       });
+
+      it("rejects future review dates on create and update", async () => {
+        const location = await createEditableLocation();
+        const client = createTestClient();
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        const name = "Future review location " + uniqueId();
+
+        const input = {
+          name,
+          orgId: location.orgId,
+          isActive: true,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        };
+
+        await expect(client.location.crupdate(input)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.locations)
+            .where(eq(schema.locations.name, name)),
+        ).toHaveLength(0);
+
+        await expect(
+          client.location.crupdate({
+            ...input,
+            id: location.id,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(await storedReview(location.id)).toBe("2025-01-01");
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(Date.parse("2026-01-01T10:00:00Z"));
+
+        try {
+          const boundaryInput = {
+            ...input,
+            id: location.id,
+            lastAnnualReview: "2026-01-02",
+          };
+
+          await expect(
+            client.location.crupdate({
+              ...boundaryInput,
+              reviewUtcOffsetMinutes: 0,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: "Last annual review can't be in the future.",
+          });
+
+          expect(await storedReview(location.id)).toBe("2025-01-01");
+
+          await client.location.crupdate({
+            ...boundaryInput,
+            reviewUtcOffsetMinutes: 840,
+          });
+
+          expect(await storedReview(location.id)).toBe("2026-01-02");
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it.each([841, -721, 60.5])(
+        "rejects invalid review UTC offset %s",
+        async (reviewUtcOffsetMinutes) => {
+          const location = await createEditableLocation();
+          const client = createTestClient();
+
+          await expect(
+            client.location.crupdate({
+              id: location.id,
+              name: location.name,
+              orgId: location.orgId,
+              isActive: true,
+              lastAnnualReview: "2025-06-01",
+              reviewUtcOffsetMinutes,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+          });
+
+          expect(await storedReview(location.id)).toBe("2025-01-01");
+        },
+      );
 
       it.each([
         ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],

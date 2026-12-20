@@ -6,6 +6,8 @@ import type { router } from "@acme/api";
 import { isUpstreamFailureResponse } from "@acme/shared/common/api-availability";
 import { API_PREFIX_V1 } from "@acme/shared/app/constants";
 
+import { API_UNAVAILABLE_MESSAGE } from "./api-unavailable";
+
 declare global {
   var $client: RouterClient<typeof router> | undefined;
 }
@@ -25,7 +27,7 @@ const timeoutReason = () =>
 const unavailable = (cause: unknown) =>
   new ORPCError("SERVICE_UNAVAILABLE", {
     status: 503,
-    message: "Could not reach the F3 Nation API",
+    message: API_UNAVAILABLE_MESSAGE,
     cause,
   });
 
