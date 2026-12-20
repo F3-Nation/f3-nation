@@ -1008,9 +1008,11 @@ class BlockView:
             else:
                 res = client.views_update(view_id=view_id, view=view)
         except SlackApiError as exc:
-            logging.getLogger(__name__).error(
+            error = exc.response.get("error")
+            logging.getLogger(__name__).log(
+                logging.WARNING if error == "hash_conflict" else logging.ERROR,
                 "slack.modal.update_failed error=%s pointers=%s",
-                exc.response.get("error"),
+                error,
                 _slack_error_pointers(exc.response),
             )
             if raise_on_error:

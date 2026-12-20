@@ -5312,7 +5312,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "End date seen by the editor; null expects an ongoing series. Omit to skip the conflict check."
+                    "description": "On edits only, end date seen by the editor; null expects an ongoing series. Omit to skip the conflict check."
                   },
                   "highlight": {
                     "type": "boolean"
@@ -5434,6 +5434,10 @@
                   },
                   "regionId": {
                     "type": "number"
+                  },
+                  "requireRegionMatch": {
+                    "description": "Require both current and selected AOs to be active in regionId at save time.",
+                    "type": "boolean"
                   },
                   "reviewUtcOffsetMinutes": {
                     "maximum": 840,

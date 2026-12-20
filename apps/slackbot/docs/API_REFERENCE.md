@@ -84,6 +84,9 @@ general save error otherwise.
 
 ### Recurring workout end dates
 
+For Add and Edit Series, the bot sends `requireRegionMatch` so the API
+checks the active AOs against the workspace region under lock.
+
 The bot omits an unchanged end date when editing a series. To set or clear
 one, it also sends the original value, including when the date was blank.
 The API checks that value while holding the event row lock. If the dates

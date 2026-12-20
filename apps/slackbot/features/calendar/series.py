@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from logging import Logger
 
 from f3_data_models.models import Day_Of_Week, Event_Cadence
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from application.ao.service import AoService
@@ -140,7 +141,12 @@ def update_series_dates(body: dict, client: WebClient, logger: Logger, context: 
         blocks.append(block)
         if key == actions.SERIES_SET_END_DATE:
             blocks.extend(b.as_form_field() for b in _date_blocks(enabled, day, original))
-    client.views_update(view_id=view["id"], hash=view["hash"], view={**updated, "blocks": blocks})
+    try:
+        client.views_update(view_id=view["id"], hash=view["hash"], view={**updated, "blocks": blocks})
+    except SlackApiError as exc:
+        if exc.response.get("error") != "hash_conflict":
+            raise
+        logger.warning("slack.series.date_refresh_conflict")
 
 
 def build_series_add_form(
@@ -307,6 +313,9 @@ def build_series_add_form(
 
 def series_date_errors(body: dict) -> dict[str, str]:
     data = SERIES_FORM.get_selected_values(body)
+    values = body["view"]["state"]["values"]
+    if actions.SERIES_SET_END_DATE not in values:
+        return {actions.CALENDAR_ADD_SERIES_AO: "Reopen Manage Series to use the current form."}
     if "set" not in data[actions.SERIES_SET_END_DATE]:
         return {}
     metadata = _parse_view_private_metadata(body)
@@ -326,6 +335,8 @@ def series_date_errors(body: dict) -> dict[str, str]:
     key = _confirmation_id(day)
     confirmed = safe_get(body, "view", "state", "values", key, key, "selected_options", 0, "value")
     if day != metadata.get("original_end") and confirmed != day:
+        if key not in values:
+            return {picker: "Reselect the end date to refresh the confirmation, then confirm it before saving."}
         return {picker: "Confirm the selected end date before saving."}
     return {}
 
@@ -335,11 +346,12 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
     form_data = SERIES_FORM.get_selected_values(body)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
+    if not region_record.org_id or not region_record.team_id:
+        raise RuntimeError("Missing region settings for series submission.")
+
     # Settings can stay open after a role or Slack account link changes.
     if not constants.ALL_USERS_ARE_ADMINS and not (
         slack_user_id
-        and region_record.team_id
-        and region_record.org_id
         and any(
             identity and identity.slack_id == slack_user_id
             for _, identity in get_admin_users(region_record.org_id, region_record.team_id)
@@ -410,7 +422,6 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             or existing_series.id != series_id
             or not existing_series.is_active
             or existing_series.org_id not in region_aos
-            or existing_series.region_id != region_record.org_id
         ):
             raise SeriesEditError("Series unavailable in this region. Reopen Manage Series.")
         toggle = actions.SERIES_SET_END_DATE

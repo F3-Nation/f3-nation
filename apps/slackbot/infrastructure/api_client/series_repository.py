@@ -111,6 +111,7 @@ def _build_crupdate_payload(
     payload: dict = {
         "name": name,
         "regionId": region_id,
+        "requireRegionMatch": True,
         "aoId": ao_id,
         "isActive": is_active,
         "highlight": highlight,

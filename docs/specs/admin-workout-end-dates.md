@@ -33,7 +33,7 @@ require confirmation before saving a new or changed end date.
 - **AC-5** — Unchecking hides the input. Saving clears the date without
   confirmation. Cancelling the form leaves the stored date unchanged.
 - **AC-6** — In Slack, Add and Edit Series show a confirmation checkbox for
-  the selected end date and explain when the workout leaves the map. Changing
+  a new or changed end date and explain when the workout leaves the map. Changing
   the date requires fresh confirmation. An unchecked duration option ignores
   any stale picker value.
 - **AC-7** — Admin edits and Slack end date changes include the date the
@@ -51,7 +51,9 @@ Slackbot checks the current workspace identity against the region’s admins
 when saving Add or Edit Series, not just when opening settings. The existing
 all-users-as-admins setting applies to both checks.
 At submission, Slackbot also verifies that the selected AO and, for edits,
-the original AO are active in the workspace’s region.
+the original AO are active in the workspace’s region. Slackbot sets
+`requireRegionMatch` so the API repeats this check with both AO rows locked.
+Forms without the duration control must be reopened before saving.
 
 ## 6. Out of scope
 

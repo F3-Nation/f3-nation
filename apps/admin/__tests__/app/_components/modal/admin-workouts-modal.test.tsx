@@ -19,8 +19,10 @@ import {
   vi,
 } from "vitest";
 
+import { Z_INDEX } from "@acme/shared/app/constants";
 import { toast } from "@acme/ui/toast";
 
+import { invalidateQueries, ORPCError } from "~/orpc/react";
 import AdminWorkoutsModal from "~/app/_components/modal/admin-workouts-modal";
 import type * as ModalStore from "~/utils/store/modal";
 
@@ -106,7 +108,7 @@ vi.mock("~/orpc/client", () => ({
 }));
 
 const clients: QueryClient[] = [];
-function mount(id: number) {
+function mount(id?: number) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -363,6 +365,30 @@ describe("AdminWorkoutsModal", () => {
     const toggleEnd = () =>
       screen.getByRole("checkbox", { name: "Set an end date" });
 
+    it("refreshes cached events and explains how to recover from a conflict", async () => {
+      await loadEvent(null);
+      mocks.save.mockRejectedValueOnce(new ORPCError("CONFLICT"));
+      save();
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          "This event changed. Reopen it and try again.",
+        ),
+      );
+      expect(invalidateQueries).toHaveBeenCalledWith("event");
+    });
+
+    it("blocks a second save while the first request is pending", async () => {
+      await loadEvent(null);
+      mocks.save.mockReturnValueOnce(new Promise(() => undefined));
+      save();
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      expect(
+        screen.getByRole("button", { name: /sav/i }).hasAttribute("disabled"),
+      ).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: /sav/i }));
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+    });
+
     it("keeps an ongoing workout open-ended on unrelated edits", async () => {
       await loadEvent(null);
       expect(toggleEnd().getAttribute("aria-checked")).toBe("false");
@@ -405,6 +431,13 @@ describe("AdminWorkoutsModal", () => {
       save();
       const dialog = await screen.findByRole("alertdialog");
       expect(dialog.textContent).toContain("December 7, 2026");
+      const overlay = dialog.previousElementSibling as HTMLElement;
+      expect(Number(overlay.style.zIndex)).toBeGreaterThan(
+        Z_INDEX.HOW_TO_JOIN_MODAL,
+      );
+      expect(Number(dialog.style.zIndex)).toBeGreaterThan(
+        Number(overlay.style.zIndex),
+      );
       expect(mocks.save).not.toHaveBeenCalled();
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Keep editing" }),
@@ -582,7 +615,7 @@ describe("AdminWorkoutsModal", () => {
               startTime: "0530",
               endTime: "0615",
               startDate: "2026-01-05",
-              endDate: null,
+              endDate: id === 12 ? "2027-01-01" : null,
               dayOfWeek: "monday",
               isActive: true,
               highlight: false,
@@ -612,14 +645,22 @@ describe("AdminWorkoutsModal", () => {
         fireEvent.click(reviewBox());
         expect(reviewBox().getAttribute("aria-checked")).toBe("true");
 
+        fireEvent.change(screen.getByLabelText("End Date"), {
+          target: { value: "2027-03-01" },
+        });
         rerender(show(14));
         await waitFor(() => expect(idField().value).toBe("14"));
+        expect(screen.queryByLabelText("End Date")).toBeNull();
         expect(reviewBox().getAttribute("aria-checked")).toBe("false");
         save();
 
         await waitFor(() => expect(mocks.save).toHaveBeenCalled());
         const sent = mocks.save.mock.calls[0]?.[0];
-        expect(sent).toMatchObject({ id: 14 });
+        expect(sent).toMatchObject({
+          id: 14,
+          endDate: null,
+          expectedEndDate: null,
+        });
         expect(sent).not.toHaveProperty("lastAnnualReview");
       });
 
@@ -637,6 +678,15 @@ describe("AdminWorkoutsModal", () => {
         expect(sent).not.toHaveProperty("lastAnnualReview");
       });
     });
+  });
+
+  it("starts an ID-less workout with no end date and no existing event lookup", async () => {
+    mount();
+    await screen.findByText("Add Event");
+    expect(mocks.byId).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("End Date")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Set an end date" }));
+    expect(screen.getByLabelText<HTMLInputElement>("End Date").value).toBe("");
   });
 
   it("doesn't offer the review checkbox when adding a workout", async () => {
@@ -704,5 +754,6 @@ describe("AdminWorkoutsModal", () => {
         expect.anything(),
       ),
     );
+    expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty("expectedEndDate");
   });
 });

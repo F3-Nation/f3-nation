@@ -232,7 +232,11 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 client=client,
                 error=get_user_facing_error_message(exc, request_id),
             )
-            if isinstance(exc, F3ApiError):
+            if isinstance(exc, (SeriesAccessError, SeriesEditError)) or (
+                request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409
+            ):
+                logger.warning("slack.series.save_rejected reason=%s", type(exc).__name__)
+            elif isinstance(exc, F3ApiError):
                 handler_name = getattr(run_function, "__name__", type(run_function).__name__)
                 status = str(exc.status_code)
                 # One ERROR record per failure: F3ApiError's own text is only the

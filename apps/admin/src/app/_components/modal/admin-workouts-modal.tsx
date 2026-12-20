@@ -107,6 +107,10 @@ export default function AdminWorkoutsModal({
 }: {
   data: DataType[ModalType.ADMIN_EVENTS];
 }) {
+  return <WorkoutForm key={data.id ?? "new"} data={data} />;
+}
+
+function WorkoutForm({ data }: { data: DataType[ModalType.ADMIN_EVENTS] }) {
   const { data: regionOrgs } = useFetchAllPages({
     path: ["org", "all"],
     queryKey: ["org.all.everyRegion", "adminWorkoutsModal"],
@@ -244,11 +248,13 @@ export default function AdminWorkoutsModal({
         router.refresh();
         setIsSubmitting(false);
       },
-      onError: (err) => {
+      onError: async (err) => {
+        const conflict = err instanceof ORPCError && err.code === "CONFLICT";
+        if (conflict) await invalidateQueries("event");
         toast.error(
           err instanceof ORPCError && err.code === "UNAUTHORIZED"
             ? `You are not authorized to ${actionText} this event`
-            : err instanceof ORPCError && err.code === "CONFLICT"
+            : conflict
               ? "This event changed. Reopen it and try again."
               : `Failed to ${fallbackActionText} event`,
         );
@@ -868,7 +874,10 @@ export default function AdminWorkoutsModal({
           if (!open) setPendingEndDate(null);
         }}
       >
-        <AlertDialogContent style={{ zIndex: Z_INDEX.DIALOG_OVERLAY + 1 }}>
+        <AlertDialogContent
+          overlayZIndex={Z_INDEX.HOW_TO_JOIN_MODAL + 1}
+          style={{ zIndex: Z_INDEX.HOW_TO_JOIN_MODAL + 2 }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>End recurring workout?</AlertDialogTitle>
             <AlertDialogDescription>

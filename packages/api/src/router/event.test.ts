@@ -3592,7 +3592,12 @@ describe("Event Router", () => {
         eventTypeIds: [eventType.id],
         email: null,
       };
-      const created = await client.event.crupdate({ ...input, endDate: null });
+      const created = await client.event.crupdate({
+        ...input,
+        endDate: null,
+        expectedEndDate: null,
+        requireRegionMatch: true,
+      });
       const id = created.event!.id;
       createdEventIds.push(id);
       const update = { ...input, id };
@@ -4187,7 +4192,7 @@ describe("Event Router", () => {
       );
     });
 
-    it("does not notify for same-region moves or unrelated updates", async () => {
+    it("rejects stale regional moves and does not notify for same-region moves or unrelated updates", async () => {
       await mockAuthWithSession(await createAdminSession());
       const region = await createTestRegion();
       if (!region) return;
@@ -4230,7 +4235,51 @@ describe("Event Router", () => {
         email: null,
       };
 
-      await client.event.crupdate({ ...input, aoId: aoB.id });
+      const other = await createTestRegion();
+      if (!other) throw new Error("Missing second region");
+      const scoped = { ...input, aoId: aoB.id, requireRegionMatch: true };
+      for (const [moved, change] of [
+        [aoA, { parentId: other.id }],
+        [aoB, { parentId: other.id }],
+        [aoA, { isActive: false }],
+        [aoB, { orgType: "region" }],
+      ] as const) {
+        await db
+          .update(schema.orgs)
+          .set(change)
+          .where(eq(schema.orgs.id, moved.id));
+        await expect(client.event.crupdate(scoped)).rejects.toMatchObject({
+          code: "CONFLICT",
+          message:
+            "The workout region changed. Reopen the series and try again.",
+        });
+        expect(
+          await db
+            .select({ orgId: schema.events.orgId })
+            .from(schema.events)
+            .where(eq(schema.events.id, event.id)),
+        ).toEqual([{ orgId: aoA.id }]);
+        await db
+          .update(schema.orgs)
+          .set({ parentId: region.id, isActive: true, orgType: "ao" })
+          .where(eq(schema.orgs.id, moved.id));
+      }
+      const rejectedName = `Out of region ${uniqueId()}`;
+      await expect(
+        client.event.crupdate({
+          ...scoped,
+          id: undefined,
+          name: rejectedName,
+          regionId: other.id,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(
+        await db
+          .select({ id: schema.events.id })
+          .from(schema.events)
+          .where(eq(schema.events.name, rejectedName)),
+      ).toEqual([]);
+      await client.event.crupdate(scoped);
       await waitForEventRegionNotificationTasks();
       await client.event.crupdate({
         ...input,

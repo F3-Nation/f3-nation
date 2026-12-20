@@ -356,6 +356,21 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 handle_series_add(body, client, MagicMock(), {}, _make_region_record())
             svc.update_series.assert_not_called()
 
+            picker = actions.CALENDAR_ADD_SERIES_END_DATE
+            values = body["view"]["state"]["values"]
+            values[toggle][toggle]["selected_options"] = [{"value": "set"}]
+            values[picker] = {picker: {"type": "datepicker", "selected_date": None}}
+            build_series_add_form(body, client, MagicMock(), {}, _make_region_record())
+            blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+            self.assertNotIn("initial_date", next(b for b in blocks if b["block_id"] == picker)["element"])
+
+    def test_missing_region_is_not_a_role_denial(self):
+        region = _make_region_record()
+        region.org_id = None
+        with self.assertRaisesRegex(RuntimeError, "region"):
+            handle_series_add(self._make_body(), MagicMock(), MagicMock(), {}, region)
+        self.admins.assert_not_called()
+
     def test_submission_explains_access_and_conflict_errors(self):
         from infrastructure.api_client.exceptions import F3ApiError
         from main import main_response
@@ -388,7 +403,10 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                     return_value=[] if reason == "role" else self.admins.return_value,
                 ),
             ):
-                main_response(body, MagicMock(), client, MagicMock(), {})
+                logger = MagicMock()
+                main_response(body, logger, client, MagicMock(), {})
+            logger.error.assert_not_called()
+            logger.warning.assert_called()
             text = client.chat_postMessage.call_args.kwargs["text"]
             self.assertIn(message, text)
             self.assertNotIn("internal detail", text)
@@ -494,6 +512,14 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         values[toggle][toggle]["selected_options"] = []
         self.assertEqual(dispatch(toggle), [{"block_id": toggle}, {"block_id": "other"}])
 
+        from slack_sdk.errors import SlackApiError
+
+        client.views_update.side_effect = SlackApiError("stale", {"error": "hash_conflict"})
+        dispatch(toggle)
+        client.views_update.side_effect = SlackApiError("invalid", {"error": "invalid_arguments"})
+        with self.assertRaises(SlackApiError):
+            dispatch(toggle)
+
     def test_submit_rejects_invalid_or_unconfirmed_dates_before_writing(self):
         from main import main_response
 
@@ -513,7 +539,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             (None, "Choose an end date or uncheck"),
             ("2027-02-30", "Choose"),
             ("2024-12-31", "before"),
-            ("2027-02-01", "Confirm"),
+            ("2027-02-01", "Reselect"),
         ]:
             values[picker] = {picker: {"type": "datepicker", "selected_date": day}}
             ack = MagicMock()
@@ -522,6 +548,32 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 region.assert_not_called()
             self.assertEqual(ack.call_args.kwargs["response_action"], "errors")
             self.assertIn(reason, ack.call_args.kwargs["errors"][picker])
+
+        body["view"]["private_metadata"] = "{}"
+        start = actions.CALENDAR_ADD_SERIES_START_DATE
+        values[start] = {start: {"type": "datepicker", "selected_date": "2027-01-10"}}
+        values[picker][picker]["selected_date"] = "2027-01-09"
+        ack = MagicMock()
+        main_response(body, MagicMock(), MagicMock(), ack, {})
+        ack.assert_called_once_with(
+            response_action="errors", errors={picker: "End date cannot be before the start date."}
+        )
+        del values[picker]
+        ack = MagicMock()
+        main_response(body, MagicMock(), MagicMock(), ack, {})
+        ack.assert_called_once_with(
+            response_action="errors",
+            errors={toggle: "Choose an end date or uncheck Set an end date to keep the series ongoing."},
+        )
+
+    def test_legacy_add_form_cannot_silently_drop_a_date(self):
+        from features.calendar.series import series_date_errors
+
+        body = self._make_body()
+        body["view"]["private_metadata"] = "{}"
+        picker = actions.CALENDAR_ADD_SERIES_END_DATE
+        body["view"]["state"]["values"][picker] = {picker: {"type": "datepicker", "selected_date": "2027-01-01"}}
+        self.assertIn("Reopen", series_date_errors(body)[actions.CALENDAR_ADD_SERIES_AO])
 
     def test_add_and_edit_save_only_the_intended_date(self):
         from main import main_response
@@ -554,7 +606,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 (actions.CALENDAR_ADD_SERIES_END_DATE, day or original),
             ]:
                 values[key] = {key: {"type": "datepicker", "selected_date": value}}
-            svc = _make_series_service(by_id=_make_series(end_date=original))
+            svc = _make_series_service(by_id=_make_series(end_date=original, region_id=6))
             with (
                 patch("main.get_region_record", return_value=_make_region_record()),
                 patch("features.calendar.series._build_series_service", return_value=svc),
@@ -574,14 +626,15 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                     self.assertEqual(write.call_args.kwargs["clear_end_date"], day is None)
 
     def test_edit_rejects_unavailable_and_stale_series(self):
-        inactive = _make_series()
+        original = "2100-12-22"
+        inactive = _make_series(end_date=original)
         inactive.is_active = False
-        for event in (
-            None,
-            inactive,
-            _make_series(id=2),
-            _make_series(region_id=6),
-            _make_series(end_date="2027-01-01"),
+        for event, message in (
+            (None, "Series unavailable"),
+            (inactive, "Series unavailable"),
+            (_make_series(id=2, end_date=original), "Series unavailable"),
+            (_make_series(org_id=99, end_date=original), "Series unavailable"),
+            (_make_series(end_date="2027-01-01"), "end date changed"),
         ):
             svc = _make_series_service(by_id=event)
             body = self._make_body()
@@ -591,7 +644,8 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             with (
                 patch("features.calendar.series._build_series_service", return_value=svc),
                 patch("features.calendar.series._build_event_type_service"),
-                self.assertRaisesRegex(ValueError, "Series unavailable|end date changed"),
+                self.subTest(event=event),
+                self.assertRaisesRegex(ValueError, message),
             ):
                 handle_series_add(body, MagicMock(), MagicMock(), {}, _make_region_record())
             svc.update_series.assert_not_called()
