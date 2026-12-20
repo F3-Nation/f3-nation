@@ -168,7 +168,7 @@ describe("audit history migration (#664)", () => {
     expect(writes).toHaveLength(0);
   });
 
-  it("removes audit schema grants inherited from default privileges", async () => {
+  it("removes inherited grants on the audit schema and review function", async () => {
     const { env } = await import("@acme/env");
     const { drizzle } = await import("drizzle-orm/postgres-js");
     const { migrate } = await import("drizzle-orm/postgres-js/migrator");
@@ -190,15 +190,17 @@ describe("audit history migration (#664)", () => {
       databaseCreated = true;
       client = postgres(targetUrl.toString(), { max: 1, prepare: false });
       await client`ALTER DEFAULT PRIVILEGES GRANT USAGE, CREATE ON SCHEMAS TO ${client(role)}`;
+      await client`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO ${client(role)}`;
       await migrate(drizzle(client), {
         migrationsFolder: resolve(import.meta.dirname, "../../../db/drizzle"),
         migrationsTable: "__drizzle_migrations_acl_probe",
       });
       const [grants] = await client<
-        { usage: boolean; create: boolean }[]
+        { usage: boolean; create: boolean; execute: boolean }[]
       >`SELECT has_schema_privilege(${role}, 'audit', 'USAGE') AS usage,
-        has_schema_privilege(${role}, 'audit', 'CREATE') AS create`;
-      expect(grants).toEqual({ usage: false, create: false });
+        has_schema_privilege(${role}, 'audit', 'CREATE') AS create,
+        has_function_privilege(${role}, 'public.review_activity(integer[],date,timestamptz,timestamptz)', 'EXECUTE') AS execute`;
+      expect(grants).toEqual({ usage: false, create: false, execute: false });
     } finally {
       try {
         await client?.end({ timeout: 5 });

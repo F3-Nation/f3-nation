@@ -1,6 +1,6 @@
 /**
- * Dates for the annual review cycle, as `YYYY-MM-DD`. Each review cycle, a PR
- * moves both dates forward.
+ * For each review cycle, set both calendar dates (`YYYY-MM-DD`) and the
+ * campaignStart instant (UTC) together.
  *
  * - `thresholdDate`: an active org, location or event is due for review when
  *   it has no review date or one earlier than this date.
