@@ -8,15 +8,19 @@ export const useUpdateLocSearchParams = () => {
   const zoom = mapStore.use.zoom();
   const panelLocationId = selectedItemStore.use.panelLocationId();
   const panelEventId = selectedItemStore.use.panelEventId();
-  const lastView = useRef({ center, zoom });
+  const lastView = useRef<{ center: typeof center; zoom: number } | null>({
+    center,
+    zoom,
+  });
 
   useEffect(() => {
     if (panelLocationId != null || panelEventId != null) {
+      lastView.current = null;
       return;
     }
 
     if (
-      center.lat === lastView.current.center.lat &&
+      center.lat === lastView.current?.center.lat &&
       center.lng === lastView.current.center.lng &&
       zoom === lastView.current.zoom
     ) {

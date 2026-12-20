@@ -35,6 +35,9 @@ it("updates a zoom-only change in place without adding a history entry", () => {
   state.zoom = 15;
   rerender();
   expect(location.search).toBe("?lat=0.000000&lng=0.000000&zoom=15&embed=1");
+  state.zoom = 14;
+  rerender();
+  expect(location.search).toBe("?lat=0.000000&lng=0.000000&zoom=14&embed=1");
   expect(location.hash).toBe("#map");
   expect(history.length).toBe(length);
 });
@@ -53,4 +56,16 @@ it("leaves an open workout link alone, then shares the latest view on close", ()
   state.event = null;
   rerender();
   expect(location.search).toBe("?lat=12.000000&lng=-50.000000&zoom=14");
+});
+
+it("clears a workout link when the panel closes without moving the map", () => {
+  history.replaceState(null, "", "/?locationId=1&eventId=2");
+  state.panel = 1;
+  state.event = 2;
+  const { rerender } = renderHook(useUpdateLocSearchParams);
+  expect(location.search).toBe("?locationId=1&eventId=2");
+  state.panel = null;
+  state.event = null;
+  rerender();
+  expect(location.search).toBe("?lat=0.000000&lng=0.000000&zoom=14");
 });
