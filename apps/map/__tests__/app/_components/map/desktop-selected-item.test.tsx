@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SELECTED_ITEM_DEBOUNCE_TIME_MS } from "@acme/shared/app/constants";
 
+import type { DayOfWeek } from "@acme/shared/app/enums";
+
 const h = vi.hoisted(() => ({
   query: vi.fn<(options: unknown) => Promise<unknown>>(),
   setSelectedItem: vi.fn(),
-  events: [{ id: 3, dayOfWeek: "friday" }],
+  events: Array<{ id: number; dayOfWeek: DayOfWeek | null }>(),
   mapEvent: { current: "idle" },
   selectedItem: {
     current: {},
@@ -107,6 +109,27 @@ describe("SelectedItemWrapper (desktop)", () => {
     ];
     render(<SelectedItemWrapper />);
     expect(screen.getByText("River Run")).toBeVisible();
+    expect(screen.queryByText("Click to see all")).toBeNull();
+  });
+
+  it("keeps the preview without a hint when both workouts lack a weekday", () => {
+    h.events = [
+      { id: 3, dayOfWeek: null },
+      { id: 4, dayOfWeek: null },
+    ];
+    h.selectedItem.current = {
+      selectedLocation: { id: 7 },
+      selectedEvent: {
+        id: 3,
+        name: "River Run",
+        dayOfWeek: null,
+        eventTypes: [],
+      },
+    };
+
+    render(<SelectedItemWrapper />);
+    expect(screen.getByText("River Run")).toBeVisible();
+    expect(screen.queryByText("+1")).toBeNull();
     expect(screen.queryByText("Click to see all")).toBeNull();
   });
 
