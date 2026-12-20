@@ -14,7 +14,6 @@ describe("parseViewState", () => {
     expect(parseViewState("")).toEqual({
       orgId: null,
       includeDescendants: true,
-      hideInactiveBranches: false,
       sortBy: "lastReviewed",
       sortDir: "asc",
       page: 1,
@@ -22,18 +21,15 @@ describe("parseViewState", () => {
   });
 
   it("reads every parameter", () => {
-    expect(
-      parseViewState(
-        "?org=42&subs=0&hideInactive=1&sort=owner&dir=desc&page=3",
-      ),
-    ).toEqual({
-      orgId: 42,
-      includeDescendants: false,
-      hideInactiveBranches: true,
-      sortBy: "owner",
-      sortDir: "desc",
-      page: 3,
-    });
+    expect(parseViewState("?org=42&subs=0&sort=owner&dir=desc&page=3")).toEqual(
+      {
+        orgId: 42,
+        includeDescendants: false,
+        sortBy: "owner",
+        sortDir: "desc",
+        page: 3,
+      },
+    );
   });
 
   it.each([
@@ -43,7 +39,6 @@ describe("parseViewState", () => {
     ["org=abc", "orgId"],
     ["org=2147483648", "orgId"],
     ["subs=maybe", "includeDescendants"],
-    ["hideInactive=yes", "hideInactiveBranches"],
     ["sort=created", "sortBy"],
     ["dir=up", "sortDir"],
     ["page=0", "page"],
@@ -53,6 +48,17 @@ describe("parseViewState", () => {
     ["page=9007199254740991", "page"],
   ] as const)("falls back to the default for %s", (query, key) => {
     expect(parseViewState(`?${query}`)[key]).toBe(DEFAULT_VIEW[key]);
+  });
+
+  it("reads subs=1 as including sub-orgs", () => {
+    expect(parseViewState("?subs=1").includeDescendants).toBe(true);
+  });
+
+  it("ignores a hideInactive parameter", () => {
+    expect(parseViewState("?hideInactive=1&org=5")).toEqual({
+      ...DEFAULT_VIEW,
+      orgId: 5,
+    });
   });
 
   it("accepts the largest org id the API accepts", () => {
@@ -82,7 +88,6 @@ describe("viewStateQuery", () => {
     const state: ViewState = {
       orgId: 9,
       includeDescendants: false,
-      hideInactiveBranches: true,
       sortBy: "type",
       sortDir: "desc",
       page: 4,

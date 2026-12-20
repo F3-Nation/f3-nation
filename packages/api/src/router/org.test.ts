@@ -702,6 +702,151 @@ describe("Org Router", () => {
   });
 
   describe("crupdate", () => {
+    it("rejects future review dates on create and update", async () => {
+      const tree = createOrgTree();
+      const nation = await getOrCreateF3NationOrg();
+
+      const region = await tree.create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+
+      createdOrgIds.push(region.id);
+
+      await mockAuthWithSession(await createAdminSession());
+
+      const client = createTestClient();
+
+      const input = {
+        name: `Review AO ${uniqueId()}`,
+        orgType: "ao" as const,
+        parentId: region.id,
+        isActive: true,
+        description: null,
+        email: null,
+        website: "",
+        phone: "",
+        twitter: "",
+        facebook: "",
+        instagram: "",
+        lastAnnualReview: "2025-01-01",
+      };
+
+      const { org } = await client.org.crupdate(input);
+
+      if (!org) throw new Error("Failed to create AO");
+
+      createdOrgIds.push(org.id);
+
+      const futureDate = new Date(Date.now() + 7 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+
+      const name = `Future review AO ${uniqueId()}`;
+
+      await expect(
+        client.org.crupdate({
+          ...input,
+          name,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Last annual review can't be in the future.",
+      });
+
+      expect(
+        await db.select().from(schema.orgs).where(eq(schema.orgs.name, name)),
+      ).toHaveLength(0);
+
+      await expect(
+        client.org.crupdate({
+          ...input,
+          id: org.id,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Last annual review can't be in the future.",
+      });
+
+      const [storedOrg] = await db
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, org.id));
+
+      expect(storedOrg?.lastAnnualReview).toBe("2025-01-01");
+
+      await client.org.crupdate({
+        ...input,
+        id: org.id,
+        lastAnnualReview: null,
+      });
+
+      const [clearedOrg] = await db
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, org.id));
+
+      expect(clearedOrg?.lastAnnualReview).toBeNull();
+
+      await client.org.crupdate({ ...input, id: org.id });
+
+      for (const [lastAnnualReview, message] of [
+        ["next week", "Last annual review must be in ISO format (YYYY-MM-DD)"],
+        ["0000-01-01", "Last annual review year must be 0001 or later"],
+      ] as const) {
+        await expect(
+          client.org.crupdate({
+            ...input,
+            id: org.id,
+            lastAnnualReview,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          cause: {
+            issues: [expect.objectContaining({ message })],
+          },
+        });
+      }
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.parse("2026-01-01T10:00:00Z"));
+
+      try {
+        const boundaryInput = {
+          ...input,
+          id: org.id,
+          lastAnnualReview: "2026-01-02",
+        };
+
+        await expect(
+          client.org.crupdate({
+            ...boundaryInput,
+            reviewUtcOffsetMinutes: 0,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        await client.org.crupdate({
+          ...boundaryInput,
+          reviewUtcOffsetMinutes: 840,
+        });
+
+        const [updatedOrg] = await db
+          .select()
+          .from(schema.orgs)
+          .where(eq(schema.orgs.id, org.id));
+
+        expect(updatedOrg?.lastAnnualReview).toBe("2026-01-02");
+      } finally {
+        clock.mockRestore();
+      }
+    });
     it.each([
       ["wrong organization type", "BAD_REQUEST"],
       ["missing parent", "BAD_REQUEST"],
@@ -861,6 +1006,16 @@ describe("Org Router", () => {
       if (result.org) {
         createdOrgIds.push(result.org.id);
       }
+      // A new org counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({
+          lastAnnualReview: schema.orgs.lastAnnualReview,
+          created: schema.orgs.created,
+        })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, result.org?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBeTruthy();
+      expect(stored?.lastAnnualReview).toBe(stored?.created.slice(0, 10));
     });
 
     it("strips the server-owned notification marker from new region metadata", async () => {

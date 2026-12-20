@@ -41,10 +41,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@acme/ui/tooltip";
-import {
-  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-  LocationInsertSchema,
-} from "@acme/validators";
+import { LocationInsertSchema } from "@acme/validators";
 
 import gte from "lodash/gte";
 import { client } from "~/orpc/client";
@@ -55,6 +52,7 @@ import {
   useMutation,
   useQuery,
 } from "~/orpc/react";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import type { DataType } from "~/utils/store/modal";
 import {
@@ -64,6 +62,7 @@ import {
   openModal,
 } from "~/utils/store/modal";
 import { GoogleMapSimple } from "../map/google-map-simple";
+import { AnnualReviewField } from "./annual-review-field";
 import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 export default function AdminLocationsModal({
@@ -96,6 +95,13 @@ export default function AdminLocationsModal({
   });
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Holds the id of the record the box was checked for, so a checked box
+  // never carries over to another record shown in the same window.
+  const [reviewConfirmedId, setReviewConfirmedId] = useState<number | null>(
+    null,
+  );
+  const reviewConfirmed =
+    reviewConfirmedId != null && reviewConfirmedId === location?.id;
 
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
@@ -170,7 +176,6 @@ export default function AdminLocationsModal({
         addressState: location?.addressState ?? null,
         addressZip: location?.addressZip ?? null,
         addressCountry: location?.addressCountry ?? null,
-        lastAnnualReview: location?.lastAnnualReview ?? undefined,
         // meta: location?.meta ?? null,
       },
       { keepDirtyValues: true },
@@ -239,21 +244,13 @@ export default function AdminLocationsModal({
                     setIsSubmitting(false);
                     return;
                   }
-                  if (location?.lastAnnualReview && !data.lastAnnualReview) {
-                    form.setError("lastAnnualReview", {
-                      message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-                    });
-                    toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
-                    setIsSubmitting(false);
-                    return;
-                  }
-                  const { lastAnnualReview, ...locationFields } = data;
+                  const { lastAnnualReview: _, ...locationFields } = data;
                   await crupdateLocation.mutateAsync({
                     ...locationFields,
-                    // Sent only when edited, so saving other fields never
+                    // Sent only when confirmed, so saving other fields never
                     // writes back a review date someone else has since moved.
-                    ...(lastAnnualReview !== location?.lastAnnualReview && {
-                      lastAnnualReview,
+                    ...(reviewConfirmed && {
+                      lastAnnualReview: todayLocalIsoDate(),
                     }),
                     orgId: data.regionId,
                     latitude: safeParseFloat(data.latitude),
@@ -588,30 +585,6 @@ export default function AdminLocationsModal({
                     />
                   </div>
 
-                  <div className="mb-4 w-full px-2 sm:w-1/2">
-                    <FormField
-                      control={form.control}
-                      name="lastAnnualReview"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Last Annual Review</FormLabel>
-                          <FormControl>
-                            <Input
-                              placeholder="Last Annual Review"
-                              type="date"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(e) =>
-                                field.onChange(e.target.value || undefined)
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-
                   <div className="mb-4 w-full px-2">
                     <FormField
                       control={form.control}
@@ -631,6 +604,17 @@ export default function AdminLocationsModal({
                       )}
                     />
                   </div>
+                  {isEditing && (
+                    <div className="mb-4 w-full px-2">
+                      <AnnualReviewField
+                        checked={reviewConfirmed}
+                        onCheckedChange={(checked) =>
+                          setReviewConfirmedId(checked ? location.id : null)
+                        }
+                        lastAnnualReview={location.lastAnnualReview}
+                      />
+                    </div>
+                  )}
                   <div className="w-full px-2">
                     <div className="flex flex-col space-y-2 pt-4 sm:flex-row sm:space-y-0 sm:space-x-4">
                       <Button
