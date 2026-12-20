@@ -1507,6 +1507,57 @@ describe("Event Instance Router", () => {
       expect(result.isActive).toBe(true);
     });
 
+    it("serializes preblast replacements and keeps the live pointer on a stale edit", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("Missing region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Missing AO");
+      const instance = await createTestEventInstance(ao.id);
+      if (!instance) throw new Error("Missing instance");
+      const client = createTestClient();
+      const save = (channelId: string, ts: string) =>
+        client.slack.savePreblast({
+          eventInstanceId: instance.id,
+          channelId,
+          ts,
+        });
+      const results = await Promise.all([
+        save("CONE", "1700000000.000100"),
+        save("CTWO", "1700000001.000200"),
+      ]);
+      const first = results[0].previousTs === null ? 0 : 1;
+      expect(results[first]).toEqual({
+        previousTs: null,
+        previousChannel: null,
+      });
+      expect(results[1 - first]).toEqual(
+        first === 0
+          ? { previousTs: 1700000000.0001, previousChannel: "CONE" }
+          : { previousTs: 1700000001.0002, previousChannel: "CTWO" },
+      );
+      const edited = await client.eventInstance.crupdate({
+        id: instance.id,
+        orgId: ao.id,
+        startDate: instance.startDate,
+        meta: { note: "keep", preblast_post_channel_id: "COLD" },
+      });
+      expect(edited.preblastTs).toBe(
+        first === 0 ? 1700000001.0002 : 1700000000.0001,
+      );
+      expect(edited.meta).toEqual({
+        note: "keep",
+        preblast_post_channel_id: first === 0 ? "CTWO" : "CONE",
+      });
+      await expect(
+        client.slack.savePreblast({
+          eventInstanceId: 2147483647,
+          channelId: "CONE",
+          ts: "1700000000.000100",
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
     it("should preserve highlight when updating without sending highlight", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
@@ -2560,6 +2611,13 @@ describe("Event Instance Router", () => {
           startDate: instance.startDate,
         }),
       ).rejects.toThrow(/not authorized to update/i);
+      await expect(
+        client.slack.savePreblast({
+          eventInstanceId: instance.id,
+          channelId: "COTHER",
+          ts: "1700000000.000100",
+        }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     });
 
     it("should reject move when editor lacks role on destination org", async () => {

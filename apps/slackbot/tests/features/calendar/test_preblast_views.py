@@ -830,7 +830,7 @@ def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
     preblast_info = SimpleNamespace(
         attendance_records=[],
         preblast_blocks=[],
-        event_record=SimpleNamespace(meta={}, preblast_ts=1700000000.0001),
+        event_record=SimpleNamespace(meta={"preblast_post_channel_id": "C_PREBLAST"}, preblast_ts=1700000000.0001),
     )
 
     with (
@@ -892,7 +892,7 @@ def test_hc_un_hc_button_still_un_hcs_a_non_q_attendee(cached_attendees):
     preblast_info = SimpleNamespace(
         attendance_records=[],
         preblast_blocks=[],
-        event_record=SimpleNamespace(meta={}, preblast_ts=1700000000.0001),
+        event_record=SimpleNamespace(meta={"preblast_post_channel_id": "C_PREBLAST"}, preblast_ts=1700000000.0001),
     )
 
     with (
@@ -921,7 +921,7 @@ def test_hc_un_hc_button_hcs_a_non_q_non_attendee(cached_attendees):
     preblast_info = SimpleNamespace(
         attendance_records=[],
         preblast_blocks=[],
-        event_record=SimpleNamespace(meta={}, preblast_ts=1700000000.0001),
+        event_record=SimpleNamespace(meta={"preblast_post_channel_id": "C_PREBLAST"}, preblast_ts=1700000000.0001),
     )
 
     with (
@@ -950,7 +950,9 @@ def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():
     body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42}'}
     body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_HC
     info = SimpleNamespace(
-        attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}, preblast_ts=1700000000.0001)
+        attendance_records=[],
+        preblast_blocks=[],
+        event_record=SimpleNamespace(meta={"preblast_post_channel_id": "C_PREBLAST"}, preblast_ts=1700000000.0001),
     )
 
     with (
@@ -1027,7 +1029,9 @@ def test_preblast_action_renders_requesting_workspace_identity(monkeypatch, in_m
         }
         body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_HC
     info = SimpleNamespace(
-        attendance_records=[], preblast_blocks=[], event_record=SimpleNamespace(meta={}, preblast_ts=1700000000.0001)
+        attendance_records=[],
+        preblast_blocks=[],
+        event_record=SimpleNamespace(meta={"preblast_post_channel_id": "C_PREBLAST"}, preblast_ts=1700000000.0001),
     )
     client = MagicMock()
     with (
@@ -1884,3 +1888,128 @@ def test_refresh_after_repost_during_attendance_lookup(current_preblast, fails):
         assert "Could not refresh" in client.chat_postEphemeral.call_args.kwargs["text"]
     else:
         client.chat_postEphemeral.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["late", "missing", "unposted", "unstable"])
+def test_refresh_rechecks_the_destination_after_writing(current_preblast, change):
+    client, logger = MagicMock(), MagicMock()
+    old = current_preblast.get_by_id.return_value
+    new = SimpleNamespace(preblast_ts=1700000001.0002, meta={"preblast_post_channel_id": "C_NEW"})
+    current_preblast.get_by_id.return_value = {
+        "late": old,
+        "missing": None,
+        "unposted": SimpleNamespace(preblast_ts=None),
+        "unstable": new,
+    }[change]
+
+    def write(**kwargs):
+        current_preblast.get_by_id.return_value = new
+
+    client.chat_update.side_effect = write
+
+    def build(*args):
+        event = new if change == "late" and client.chat_update.called else old
+        return SimpleNamespace(event_record=event, attendance_records=[], preblast_blocks=[])
+
+    with (
+        patch.object(event_preblast, "build_preblast_info", side_effect=build) as rebuild,
+        patch.object(event_preblast, "get_user_names", return_value=(["Actor"], [])),
+        patch.object(event_preblast, "retire_preblast") as retire,
+        patch.object(event_preblast, "post_hc_thread_reply") as thread,
+    ):
+        event_preblast._refresh_posted_preblast(
+            {"view": {"id": "V", "private_metadata": '{"preblast_ts":"1.0"}'}},
+            client,
+            logger,
+            {},
+            MagicMock(team_id="T"),
+            42,
+            "U",
+            True,
+        )
+    if change == "late":
+        assert [c.kwargs["channel"] for c in client.chat_update.call_args_list] == ["C_PREBLAST", "C_NEW"]
+        assert retire.call_args.args[3:5] == ("C_PREBLAST", "1700000000.000100")
+        assert thread.call_args.args[3:5] == ("C_NEW", "1700000001.000200")
+    else:
+        assert rebuild.call_count == (2 if change == "unstable" else 1)
+        client.chat_update.assert_not_called()
+        thread.assert_not_called()
+        assert client.chat_postMessage.call_args.kwargs["channel"] == "U"
+        assert "not announced" in client.chat_postMessage.call_args.kwargs["text"]
+        assert ("retry_limit" if change == "unstable" else "destination_missing") in str(logger.warning.call_args)
+
+
+def test_legacy_timestamp_without_a_saved_channel_accepts_a_real_channel(current_preblast):
+    current_preblast.get_by_id.return_value.meta = {}
+    with (
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=8)),
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
+        patch.object(event_preblast, "_build_preblast_service") as service,
+        patch.object(event_preblast, "_refresh_posted_preblast"),
+    ):
+        attendance.return_value.get_planned_for_event_instance.return_value = []
+        handle_event_preblast_action(_hc_un_hc_body(), MagicMock(), MagicMock(), {}, MagicMock())
+    service.return_value.add_hc.assert_called_once_with(42, 8, acting_user_id=8)
+
+
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize("status", ["allowed", "denied", "stale"])
+def test_edit_reuses_the_loading_modal(current_preblast, direct, status):
+    body = _hc_un_hc_body()
+    body["actions"] = [
+        {
+            "action_id": actions.EVENT_PREBLAST_EDIT if direct else actions.PREBLAST_OVERFLOW_ACTION,
+            "selected_option": {"value": f"{actions.EVENT_PREBLAST_EDIT}_42"},
+        }
+    ]
+    if status == "stale":
+        current_preblast.get_by_id.return_value.preblast_ts += 1
+    with (
+        patch.object(event_preblast.constants, "ALL_USERS_ARE_ADMINS", False),
+        patch.object(event_preblast, "add_loading_form", return_value="V") as load,
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=8 if status == "denied" else 7)),
+        patch.object(event_preblast, "get_admin_users", return_value=[]),
+        patch.object(event_preblast, "get_aoq_users", return_value=[]),
+        patch.object(event_preblast, "build_event_preblast_form") as edit,
+        patch.object(event_preblast, "update_submission_wait_view") as alert,
+    ):
+        handler = handle_event_preblast_action if direct else event_preblast.route_preblast_overflow_action
+        handler(body, MagicMock(), MagicMock(), {}, MagicMock())
+    load.assert_called_once()
+    if status == "allowed":
+        assert edit.call_args.kwargs == {"event_instance_id": 42, "update_view_id": "V"}
+        alert.assert_not_called()
+    else:
+        edit.assert_not_called()
+        assert alert.call_args.kwargs["view_id"] == "V"
+        assert alert.call_args.args[2] == ("Cannot edit preblast" if status == "denied" else "Preblast unavailable")
+
+
+@pytest.mark.parametrize("posted", [True, False])
+def test_editor_opened_before_first_post_uses_live_destination(current_preblast, posted):
+    client = MagicMock()
+    event = current_preblast.get_by_id.return_value
+    if not posted:
+        event.preblast_ts = None
+    body = {
+        "view": {"id": "V", "private_metadata": '{"event_instance_id":42,"preblast_ts":"None"}'},
+        "user": {"id": "U"},
+        "actions": [{"action_id": actions.EVENT_PREBLAST_HC}],
+    }
+    with (
+        patch.object(event_preblast, "get_user", return_value=SimpleNamespace(user_id=8)),
+        patch.object(event_preblast, "get_user_names", return_value=([], [])),
+        patch.object(event_preblast, "_build_preblast_service"),
+        patch.object(event_preblast, "build_event_preblast_form"),
+        patch.object(event_preblast, "post_hc_thread_reply") as thread,
+        patch.object(
+            event_preblast,
+            "build_preblast_info",
+            return_value=SimpleNamespace(event_record=event, attendance_records=[], preblast_blocks=[]),
+        ),
+    ):
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+    assert client.chat_update.called is posted
+    assert thread.called is posted
+    client.chat_postMessage.assert_not_called()

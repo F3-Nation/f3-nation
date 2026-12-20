@@ -494,6 +494,7 @@ def _send(meta, mode, warning=None, preblast_ts=None, client=None, channel="C_AO
         action_blocks=[],
     )
     svc = MagicMock()
+    svc.persist_posted_preblast.return_value.previous_preblast_ts = None
     svc.decide_post_mode.return_value = PreblastPostDecision(
         mode=mode, desired_channel_id="C_AO", posted_channel_id="C_AO", existing_preblast_ts=preblast_ts
     )
@@ -855,6 +856,11 @@ def test_send_preblast_uses_workspace_name_and_avatar(monkeypatch):
 def test_editor_replaces_the_post_only_on_repost(mode, api_client, wired_services, wait_view):
     event = _raw_instance({**EXISTING_META, "preblast_post_channel_id": "C_AO"})
     event["preblastTs"] = 1761800000.0001
+    api_client.post.side_effect = lambda path, json: (
+        {"previousTs": 1761800000.0001, "previousChannel": "C_AO"}
+        if path == "/v1/slack/preblast"
+        else {"eventInstance": event}
+    )
     api_client.get.return_value = {"eventInstance": event}
     body = _submission_body()
     body["view"]["private_metadata"] = json.dumps({"event_instance_id": EVENT_ID, "preblast_ts": "1761800000.000100"})
@@ -887,7 +893,7 @@ def test_editor_replaces_the_post_only_on_repost(mode, api_client, wired_service
     update = client.chat_update.call_args.kwargs
     assert update["ts"] == "1761800000.000100"
     if mode == "Repost preblast":
-        assert api_client.post.call_args.kwargs["json"]["preblastTs"] == 1761800001.0002
+        assert api_client.post.call_args.kwargs["json"]["ts"] == "1761800001.000200"
         assert update["blocks"] == []
         assert "1761800001.000200" in update["text"]
         assert _image_blocks(client.chat_postMessage.call_args.kwargs["blocks"])

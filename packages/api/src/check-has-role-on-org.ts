@@ -50,7 +50,7 @@ interface RoleMatch {
  * bind-parameter limit.
  */
 export const getAncestorIdsByOrg = async (
-  db: Context["db"],
+  db: Pick<Context["db"], "execute">,
   orgIds: number[],
 ): Promise<Map<number, Set<number>>> => {
   // org id -> ids of the org itself and every ancestor within the depth guard
@@ -146,7 +146,7 @@ const findMatchingRoles = async ({
 }: {
   session: Session;
   checks: RoleMatcher[];
-  db: Context["db"];
+  db: Pick<Context["db"], "execute">;
 }): Promise<(RoleMatch | undefined)[]> => {
   const directMatches: (RoleMatch | undefined)[] = checks.map(
     ({ orgId, matches }) => {
@@ -198,7 +198,7 @@ export const checkHasRolesOnOrgs = async ({
 }: {
   session: Session | null;
   checks: RoleCheckRequest[];
-  db: Context["db"];
+  db: Pick<Context["db"], "execute">;
 }): Promise<RoleCheckOutcome[]> => {
   if (!session) {
     return checks.map(() => ({
@@ -252,7 +252,7 @@ export const checkHasRoleOnOrg = async ({
   session: Session | null;
   roleName: UserRole;
   orgId: number;
-  db: Context["db"];
+  db: Pick<Context["db"], "execute">;
 }): Promise<RoleCheckOutcome> => {
   const [outcome] = await checkHasRolesOnOrgs({
     session,
@@ -272,7 +272,7 @@ export const checkHasRoleOnAnyOrg = async ({
 }: {
   session: Session | null;
   orgIds: number[];
-  db: Context["db"];
+  db: Pick<Context["db"], "execute">;
   roleName: UserRole;
 }): Promise<boolean> => {
   // A direct role on any requested org already answers yes, with no query,
@@ -306,7 +306,7 @@ export const checkHasRoleOnAllOrgs = async ({
 }: {
   session: Session | null;
   orgIds: number[];
-  db: Context["db"];
+  db: Pick<Context["db"], "execute">;
   roleName: UserRole;
 }): Promise<boolean> => {
   const outcomes = await checkHasRolesOnOrgs({
@@ -333,7 +333,7 @@ export const checkHasPermissionsOnOrg = async ({
   session: Session | null;
   permissions: readonly [Permission, ...Permission[]];
   orgId: number;
-  db: Context["db"];
+  db: Pick<Context["db"], "execute">;
 }): Promise<boolean> => {
   if (!session) return false;
   // An empty list would otherwise pass for any signed-in caller.

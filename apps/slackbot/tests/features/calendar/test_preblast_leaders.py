@@ -64,6 +64,7 @@ def test_send_preblast_posts_as_the_q_and_records_the_leaders(members, qs, sent_
     client = MagicMock()
     client.chat_postMessage.return_value = {"ts": "1761800000.000100"}
     svc = MagicMock()
+    svc.persist_posted_preblast.return_value.previous_preblast_ts = None
     svc.decide_post_mode.return_value = PreblastPostDecision(
         mode=PostMode.POST_NEW, desired_channel_id="C_AO", posted_channel_id="C_AO", existing_preblast_ts=None
     )
@@ -220,17 +221,23 @@ def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
         ]
     }
     client.chat_postMessage.side_effect = [{"ts": "1761800001.000200"}, {"ts": "1761800002.000300"}]
-    service = PreblastService(event_instance_service=MagicMock())
+    events = MagicMock()
+    events.persist_posted_preblast.side_effect = [
+        SimpleNamespace(id=EVENT_ID, previous_preblast_ts=ts, previous_preblast_channel="C_FIRST")
+        for ts in (1761800000.0001, 1761800001.0002)
+    ]
+    service = PreblastService(event_instance_service=events)
     with (
         patch.object(event_preblast, "build_preblast_info", return_value=info),
         patch.object(event_preblast, "_build_preblast_service", return_value=service),
         patch.object(event_preblast, "get_preblast_channel", return_value="C_FIRST"),
-        patch.object(event_preblast, "post_bot_log"),
+        patch.object(event_preblast, "post_bot_log") as bot_log,
     ):
         for _ in range(2):
             event_preblast.send_preblast(
                 client=client, region_record=MagicMock(team_id="T1"), event_instance_id=EVENT_ID, repost=True
             )
+    assert "ts=1761800001.000200" in bot_log.call_args_list[0].kwargs["text"]
     assert len(client.chat_update.call_args_list) == 2
     for call, old, new in zip(
         client.chat_update.call_args_list,
@@ -261,6 +268,9 @@ def test_failed_repost_preserves_the_last_saved_post_and_warns_the_editor(failur
         ]
     }
     client.chat_postMessage.return_value = {"ts": "1761800001.000200"}
+    events.persist_posted_preblast.return_value = SimpleNamespace(
+        id=EVENT_ID, previous_preblast_ts=1761800000.0001, previous_preblast_channel="C_OLD"
+    )
     operation = {"post": client.chat_postMessage, "save": events.persist_posted_preblast, "retire": client.chat_update}
     operation[failure].side_effect = RuntimeError("private detail")
     with (
@@ -268,7 +278,7 @@ def test_failed_repost_preserves_the_last_saved_post_and_warns_the_editor(failur
         patch.object(event_preblast, "_build_preblast_service", return_value=PreblastService(events)),
         patch.object(event_preblast, "get_preblast_channel", return_value="C_NEW"),
         patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
-        patch.object(event_preblast, "post_bot_log"),
+        patch.object(event_preblast, "post_bot_log") as bot_log,
         patch.object(event_preblast, "update_submission_wait_view") as result,
     ):
         event_preblast.send_preblast(
@@ -278,7 +288,12 @@ def test_failed_repost_preserves_the_last_saved_post_and_warns_the_editor(failur
             event_instance_id=EVENT_ID,
             repost=True,
         )
-    assert result.call_args.kwargs["title"] != "Complete!"
+    assert result.call_args.kwargs["title"] == ("Old post not updated" if failure == "retire" else "Error")
+    if failure == "save":
+        assert "slack://" not in bot_log.call_args.kwargs["text"]
+        assert "buttons cannot be used" in result.call_args.kwargs["text"]
+    if failure == "retire":
+        assert "id=C_NEW&ts=1761800001.000200" in bot_log.call_args.kwargs["text"]
     if failure == "retire":
         assert client.chat_update.call_args.kwargs["channel"] == "C_OLD"
         assert "id=C_NEW&ts=1761800001.000200" in client.chat_update.call_args.kwargs["text"]
@@ -302,3 +317,61 @@ def test_retirement_rejects_unrelated_messages(event_id, ts, kind):
         client, MagicMock(), EVENT_ID, "C_OLD", "1.000100", "T1", "C_NEW", "2.000200"
     )
     client.chat_update.assert_not_called()
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_empty_exact_history_requires_a_known_channel(known):
+    client = MagicMock()
+    client.conversations_history.return_value = {"messages": []}
+    assert (
+        event_preblast.retire_preblast(
+            client, MagicMock(), EVENT_ID, "COLD", "1.000100", "T", "CNEW", "2.000200", known_channel=known
+        )
+        is known
+    )
+    client.conversations_history.assert_called_once_with(
+        channel="COLD", oldest="1.000100", latest="1.000100", inclusive=True, limit=1, include_all_metadata=True
+    )
+    client.chat_update.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["private", "shared", "unknown", "untrusted", "public"])
+def test_nonmember_joins_only_a_configured_local_public_channel(case):
+    client, logger = MagicMock(), MagicMock()
+    info = {
+        "id": "COLD",
+        "is_channel": True,
+        "is_private": case == "private",
+        "is_shared": case == "shared",
+        "is_ext_shared": False,
+    }
+    client.conversations_info.return_value = {"channel": {} if case == "unknown" else info}
+    client.conversations_history.side_effect = [
+        event_preblast.SlackApiError("private detail", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1.000100",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+                }
+            ]
+        },
+    ]
+    client.chat_update.side_effect = [TimeoutError(), {}]
+    event = _info([]).event_record
+    event.meta = {"preblast_channel_id": "COLD"}
+    settings = SimpleNamespace(team_id="T", preblast_destination_channel="COTHER" if case == "untrusted" else "COLD")
+    saved = SimpleNamespace(id=EVENT_ID, previous_preblast_ts=1.0001, previous_preblast_channel="COLD")
+    assert event_preblast.retire_previous_post(client, logger, settings, event, saved, "COLD", "CNEW", "2.000200") is (
+        case == "public"
+    )
+    if case == "public":
+        client.conversations_join.assert_called_once_with(channel="COLD")
+        assert client.chat_update.call_count == 2
+    else:
+        client.conversations_join.assert_not_called()
+        client.chat_update.assert_not_called()
+    if case == "untrusted":
+        fields = logger.log.call_args.kwargs["extra"]["json_fields"]
+        assert fields["event_instance_id"] == EVENT_ID and fields["slack_error"] == "not_in_channel"
+        assert "private detail" not in str(logger.log.call_args)

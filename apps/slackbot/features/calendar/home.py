@@ -29,14 +29,18 @@ from features.backblast import build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     _build_attendance_service,
+    _build_event_instance_service,
     _build_preblast_service,
+    _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
     build_event_preblast_form,
     build_preblast_info,
     get_preblast_channel,
+    post_hc_ephemeral,
     post_hc_thread_reply,
-    retire_preblast,
+    reconcile_post,
+    retire_previous_post,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
 from features.calendar.other_region_preblast import (
@@ -1187,6 +1191,8 @@ def _update_preblast_post(
     hc_action: bool | None,
     user_label: str | None = None,
     repost: bool = True,
+    context: dict | None = None,
+    retry: bool = True,
 ) -> None:
     """Redraw a posted preblast after its attendance changed, and announce an HC or Un-HC in its thread.
 
@@ -1243,48 +1249,83 @@ def _update_preblast_post(
         )
         thread_channel, thread_ts = safe_get(response, "channel") or new_channel, safe_get(response, "ts")
         try:
-            # No existing_event: the repository reads the event again, so edits made since it was loaded survive.
-            _build_preblast_service().persist_posted_preblast(
+            saved = _build_preblast_service().persist_posted_preblast(
                 instance_id=event_instance_id,
                 preblast_ts=float(thread_ts),
                 channel_id=thread_channel,
             )
         except Exception as persist_error:
-            logger.error(
-                f"Error persisting the replacement preblast {thread_channel}/{thread_ts} of event instance "
-                f"{event_instance_id}: {type(persist_error).__name__}: {persist_error}",
-                exc_info=True,
+            log_error_event(
+                logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
             )
-            try:
-                client.chat_postEphemeral(
-                    channel=thread_channel,
-                    user=slack_user_id,
-                    text=(
-                        "The preblast was posted again but couldn't be linked to the event, "
-                        "so a later update may post another copy."
-                    ),
-                )
-            except Exception as notice_error:
-                logger.error(f"Error telling {slack_user_id} the replacement preblast wasn't saved: {notice_error}")
-        else:
-            if not retire_preblast(
+            post_hc_ephemeral(
+                {},
                 client,
                 logger,
-                event_instance_id,
+                {"preblast_channel_id": thread_channel},
+                slack_user_id,
+                "This post couldn't be linked to the event. Use the calendar instead of its buttons.",
+            )
+        else:
+            if not retire_previous_post(
+                client,
+                logger,
+                region_record,
+                preblast_info.event_record,
+                saved,
                 posted_channel,
-                preblast_ts,
-                region_record.team_id,
                 thread_channel,
                 thread_ts,
             ):
-                try:
-                    client.chat_postEphemeral(
-                        channel=thread_channel,
-                        user=slack_user_id,
-                        text="The previous preblast could not be updated. Use the new post.",
+                post_hc_ephemeral(
+                    {},
+                    client,
+                    logger,
+                    {"preblast_channel_id": thread_channel},
+                    slack_user_id,
+                    "The previous preblast could not be updated. Use the new post.",
+                )
+    else:
+        try:
+            latest = _build_event_instance_service().get_by_id(event_instance_id)
+            if not latest or not latest.preblast_ts:
+                logger.warning("slack.preblast.destination_missing event_instance_id=%s", event_instance_id)
+                return
+            if _destination(latest) != _destination(preblast_info.event_record):
+                if (
+                    not reconcile_post(
+                        client, logger, region_record, event_instance_id, posted_channel, preblast_ts, latest
                     )
-                except Exception:
-                    logger.warning("slack.preblast.retirement_notice_failed")
+                    and repost
+                ):
+                    post_hc_ephemeral(
+                        {},
+                        client,
+                        logger,
+                        {"preblast_channel_id": posted_channel},
+                        slack_user_id,
+                        "The previous preblast could not be updated. Use the new post.",
+                    )
+                if not retry:
+                    logger.warning("slack.preblast.retry_limit event_instance_id=%s", event_instance_id)
+                    return
+                fresh = build_preblast_info(None, client, logger, context or {}, region_record, event_instance_id)
+                return _update_preblast_post(
+                    client,
+                    logger,
+                    region_record,
+                    fresh,
+                    event_instance_id,
+                    slack_user_id,
+                    hc_action,
+                    user_label=user_label,
+                    repost=repost,
+                    context=context,
+                    retry=False,
+                )
+        except Exception as error:
+            log_error_event(logger, "slack.preblast.destination_failed", error, event_instance_id=event_instance_id)
+            return
     if hc_action is not None:
         post_hc_thread_reply(
             client,
@@ -1368,7 +1409,14 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
     if update_post:
         preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
         _update_preblast_post(
-            client, logger, region_record, preblast_info, event_instance_id, safe_get(body, "user", "id"), hc_action
+            client,
+            logger,
+            region_record,
+            preblast_info,
+            event_instance_id,
+            safe_get(body, "user", "id"),
+            hc_action,
+            context=context,
         )
 
 
@@ -1517,6 +1565,7 @@ def update_other_region_preblast_post(
             hc_action,
             user_label=user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
             repost=False,
+            context=context,
         )
     except Exception as e:
         logger.error(

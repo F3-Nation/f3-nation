@@ -5,8 +5,13 @@ import { and, eq, schema } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { Permission } from "@acme/shared/app/permissions";
 
+import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { logError } from "../logger";
-import { permissionProcedure, protectedProcedure } from "../shared";
+import {
+  editorProcedure,
+  permissionProcedure,
+  protectedProcedure,
+} from "../shared";
 import type { Context } from "../shared";
 
 type JsonValue =
@@ -466,6 +471,85 @@ export const callSlackWebApi = async ({
 };
 
 export const slackRouter = {
+  savePreblast: editorProcedure
+    .input(
+      z.object({
+        eventInstanceId: z
+          .number()
+          .int()
+          .positive()
+          .describe("Event the message belongs to"),
+        channelId: z
+          .string()
+          .regex(/^[CGD][A-Z0-9_]+$/)
+          .describe("Channel where Slack posted the message"),
+        ts: slackTimestampSchema.describe("Timestamp returned by Slack"),
+      }),
+    )
+    .output(
+      z.object({
+        previousTs: z
+          .number()
+          .nullable()
+          .describe(
+            "Timestamp of the superseded post, or null for a first post",
+          ),
+        previousChannel: z
+          .string()
+          .nullable()
+          .describe("Channel of the superseded post, if recorded"),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/preblast",
+      tags: ["slack"],
+      summary: "Record a posted preblast and return its predecessor",
+    })
+    .handler(async ({ context: ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        // Overlapping reposts must retire consecutive messages, not the same original.
+        const [event] = await tx
+          .select({
+            orgId: schema.eventInstances.orgId,
+            preblastTs: schema.eventInstances.preblastTs,
+            meta: schema.eventInstances.meta,
+          })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, input.eventInstanceId))
+          .for("update");
+        if (!event)
+          throw new ORPCError("NOT_FOUND", {
+            message: "Event instance not found",
+          });
+        const auth = await checkHasRoleOnOrg({
+          orgId: event.orgId,
+          session: ctx.session,
+          db: tx,
+          roleName: "editor",
+        });
+        if (!auth.success)
+          throw new ORPCError("UNAUTHORIZED", {
+            message: "You are not authorized to update this event instance",
+          });
+        const meta =
+          z.record(z.string(), z.unknown()).safeParse(event.meta).data ?? {};
+        const previousChannel = meta.preblast_post_channel_id;
+        await tx
+          .update(schema.eventInstances)
+          .set({
+            preblastTs: Number(input.ts),
+            meta: { ...meta, preblast_post_channel_id: input.channelId },
+          })
+          .where(eq(schema.eventInstances.id, input.eventInstanceId));
+        return {
+          previousTs: event.preblastTs,
+          previousChannel:
+            typeof previousChannel === "string" ? previousChannel : null,
+        };
+      }),
+    ),
+
   // Open to every authenticated caller, with no per-org check: the mapping is
   // not personal information, and a caller must already know the workspace and
   // member IDs. An API key with no role grants resolves to no session, so it is

@@ -263,6 +263,7 @@ def _send_across(*, q_slack_id: str | None, mode=None, preblast_ts=None, name="T
         attendance_slack_dict={42: q_slack_id} if q_slack_id else {},
     )
     svc = MagicMock()
+    svc.persist_posted_preblast.return_value.previous_preblast_ts = None
     svc.decide_post_mode.return_value = PreblastPostDecision(
         mode=mode, desired_channel_id="C_BROOK", posted_channel_id="C_BROOK", existing_preblast_ts=preblast_ts
     )
@@ -930,6 +931,7 @@ def test_a_post_in_the_submitters_own_workspace_keeps_its_link_whichever_setting
         event_record=_event(), attendance_records=[], preblast_blocks=[], action_blocks=[], attendance_slack_dict={}
     )
     svc = MagicMock()
+    svc.persist_posted_preblast.return_value.previous_preblast_ts = None
     svc.decide_post_mode.return_value = PreblastPostDecision(
         mode=PostMode.POST_NEW, desired_channel_id="C_HOME", posted_channel_id="C_HOME", existing_preblast_ts=None
     )
