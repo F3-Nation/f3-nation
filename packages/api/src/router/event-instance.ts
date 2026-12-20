@@ -1066,7 +1066,10 @@ export const eventInstanceRouter = {
         }
         if (moved && target != null) {
           const [occupied] = await tx
-            .select({ id: instance.id })
+            .select({
+              active: instance.isActive,
+              slot: instance.seriesSlotDate,
+            })
             .from(instance)
             .where(
               and(
@@ -1081,7 +1084,11 @@ export const eventInstanceRouter = {
             .limit(1);
           if (occupied)
             throw new ORPCError("CONFLICT", {
-              message: "This series already has a workout for that date.",
+              message: !occupied.active
+                ? "An inactive workout reserves this date. Edit that workout or choose another date."
+                : occupied.slot === input.startDate
+                  ? "A moved workout reserves this date. Edit that workout or choose another date."
+                  : "This series already has a workout for that date. Choose another date.",
             });
         }
         // Create or update the event instance

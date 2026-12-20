@@ -28,7 +28,7 @@ import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
 
 import type { Context } from "../shared";
-import { checkHasRoleOnAllOrgs } from "../check-has-role-on-org";
+import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 
 export type { SeriesSchedule } from "@acme/shared/app/series-schedule";
 export { seriesScheduleDates };
@@ -56,7 +56,8 @@ export interface SeriesData {
   eventTagIds?: number[];
 }
 
-// Schedule fields cannot change during a series status transition.
+// Fields that define a series' dates. syncExistingSeries regenerates future
+// instances when any of them other than endDate changes.
 const STRUCTURAL_FIELDS = [
   "dayOfWeek",
   "recurrencePattern",
@@ -150,27 +151,23 @@ export async function softDeleteFutureInstancesForOrg(
  * Soft delete future event instances for a series (starting from today or specified date)
  */
 export async function softDeleteFutureInstancesForSeries(
-  db: Pick<AppDb, "update">,
-  seriesId: number,
+  db: AppDb,
+  series: Pick<SeriesData, "id" | "orgId">,
+  session: Context["session"],
   startDate?: string,
 ): Promise<number> {
-  const fromDate = startDate ?? getCurrentDate();
-
-  const result = await db
-    .update(schema.eventInstances)
-    // A later cutoff can hide these dates while the series is inactive.
-    // Only dates active at shutdown are eligible for restoration on extension.
-    .set({ isActive: false, deactivatedBySeriesEnd: true })
-    .where(
-      and(
-        eq(schema.eventInstances.seriesId, seriesId),
-        eq(schema.eventInstances.isActive, true),
-        gte(schema.eventInstances.startDate, fromDate),
-      ),
-    )
-    .returning({ id: schema.eventInstances.id });
-
-  return result.length;
+  const instance = schema.eventInstances;
+  return changeSeriesStatus(
+    db,
+    series,
+    session,
+    and(
+      eq(instance.seriesId, series.id),
+      eq(instance.isActive, true),
+      gte(instance.startDate, startDate ?? getCurrentDate()),
+    )!,
+    false,
+  );
 }
 
 /**
@@ -697,47 +694,67 @@ export async function syncExistingSeries(
 // does not authorize changes at every host AO.
 async function changeSeriesStatus(
   db: AppDb,
-  series: SeriesData,
+  series: Pick<SeriesData, "orgId">,
   session: Context["session"],
   range: SQL,
   active: boolean,
 ) {
   const instance = schema.eventInstances;
   const affected = await db
-    .select({ id: instance.id, orgId: instance.orgId })
+    .select({
+      id: instance.id,
+      orgId: instance.orgId,
+      date: instance.startDate,
+      isPrivate: instance.isPrivate,
+    })
     .from(instance)
     .where(range)
     .orderBy(asc(instance.id))
     .for("no key update");
   if (!affected.length) return 0;
-  const otherOrgs = affected
-    .map((row) => row.orgId)
-    .filter((id) => id !== series.orgId);
-  if (
-    otherOrgs.length &&
-    !(await checkHasRoleOnAllOrgs({
-      session,
-      db,
-      orgIds: otherOrgs,
-      roleName: "editor",
-    }))
-  ) {
-    throw new ORPCError("UNAUTHORIZED", {
-      message: "Editor access is required on every affected workout AO",
-    });
-  }
-  if (active) {
+  const hostIds = [...new Set(affected.map((row) => row.orgId))];
+  const otherOrgs = hostIds.filter((id) => id !== series.orgId);
+  const access = await checkHasRolesOnOrgs({
+    session,
+    db,
+    checks: otherOrgs.map((orgId) => ({ orgId, roleName: "editor" })),
+  });
+  const denied = otherOrgs.filter((_, index) => !access[index]?.success);
+  if (denied.length || active) {
     const hosts = await db
-      .select({ active: schema.orgs.isActive })
+      .select({
+        id: schema.orgs.id,
+        name: schema.orgs.name,
+        active: schema.orgs.isActive,
+      })
       .from(schema.orgs)
-      .where(
-        inArray(schema.orgs.id, [...new Set(affected.map((row) => row.orgId))]),
-      )
+      .where(inArray(schema.orgs.id, denied.length ? denied : hostIds))
       .orderBy(asc(schema.orgs.id))
       .for("share");
-    if (hosts.some((host) => !host.active)) {
+    const blocked = denied.length
+      ? hosts
+      : hosts.filter((host) => !host.active);
+    if (denied.length || blocked.length) {
+      const details =
+        blocked
+          .map((host) => {
+            const dates = affected
+              .filter(
+                (row) =>
+                  row.orgId === host.id && (!denied.length || !row.isPrivate),
+              )
+              .map((row) => row.date)
+              .sort();
+            if (!dates.length) return "a restricted workout AO";
+            return `${host.name} (${dates.slice(0, 3).join(", ")}${dates.length > 3 ? ", …" : ""})`;
+          })
+          .join("; ") || "a restricted workout AO";
+      if (denied.length)
+        throw new ORPCError("UNAUTHORIZED", {
+          message: `Editor access is required to change workouts at ${details}.`,
+        });
       throw new ORPCError("BAD_REQUEST", {
-        message: "Reactivate the host AO before restoring its workouts",
+        message: `Reactivate ${details} before restoring these workouts.`,
       });
     }
   }

@@ -16,6 +16,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ORPCError } from "~/orpc/react";
 import type * as ModalStore from "~/utils/store/modal";
 import { closeModal } from "~/utils/store/modal";
 import AdminEventInstancesModal, {
@@ -159,12 +160,24 @@ vi.mock("~/orpc/react", () => ({
     }
     return { data: undefined, isLoading: false };
   },
-  useMutation: () => ({ mutateAsync: crupdateMutateAsync }),
+  useMutation: ({ onError }: { onError: (err: unknown) => void }) => ({
+    mutateAsync: async (input: unknown) => {
+      try {
+        await crupdateMutateAsync(input);
+      } catch (err) {
+        onError(err);
+        throw err;
+      }
+    },
+  }),
   orpc: {
     eventInstance: {
       byId: { queryOptions: () => ({ queryKey: ["eventInstance.byId"] }) },
       crupdate: {
-        mutationOptions: () => ({ mutationKey: ["eventInstance.crupdate"] }),
+        mutationOptions: (options: object) => ({
+          ...options,
+          mutationKey: ["eventInstance.crupdate"],
+        }),
       },
     },
   },
@@ -532,6 +545,27 @@ describe("AdminEventInstancesModal", () => {
       });
       save();
       expect(await saved()).toMatchObject({ orgId: 42, isActive: true });
+    });
+
+    it.each([
+      [
+        "CONFLICT",
+        "This series already has a workout for that date. Choose another date.",
+      ],
+      ["CONFLICT", "Workout changed. Reload before saving."],
+      ["INTERNAL_SERVER_ERROR", "Unexpected internal details"],
+    ] as const)("handles %s on save: %s", async (code, message) => {
+      renderEditing();
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      crupdateMutateAsync.mockRejectedValueOnce(
+        new ORPCError(code, { message }),
+      );
+      save();
+      await waitFor(() =>
+        expect(toastMock.error).toHaveBeenCalledWith(
+          code === "CONFLICT" ? message : "Failed to save event instance",
+        ),
+      );
     });
 
     it("explicitly cancels a hidden series workout in one save", async () => {

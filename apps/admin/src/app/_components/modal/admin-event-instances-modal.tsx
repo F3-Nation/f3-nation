@@ -424,6 +424,10 @@ export default function AdminEventInstancesModal({
           toast.error(err.message);
           return;
         }
+        if (err instanceof ORPCError && err.code === "CONFLICT") {
+          toast.error(err.message);
+          return;
+        }
         toast.error("Failed to save event instance");
       },
     }),

@@ -8,6 +8,7 @@
 import { and, asc, eq, gte, inArray, lt, or, schema, sql } from "@acme/db";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createAdminSession } from "../testing";
 import type { Context } from "../shared";
 import { db, getOrCreateF3NationOrg, uniqueId } from "../__tests__/test-utils";
 import {
@@ -694,13 +695,30 @@ describe("approved delete requests", () => {
       .set({ orgId: other.ao.id })
       .where(eq(schema.eventInstances.id, movedDate!.id));
 
-    await handleDeleteAO(ctx, {
+    const request = {
       id: crypto.randomUUID(),
-      requestType: "delete_ao",
+      requestType: "delete_ao" as const,
       submittedBy: "editor@example.com",
       originalRegionId: region.id,
       originalAoId: ao.id,
+    };
+    await expect(handleDeleteAO(ctx, request)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
     });
+    expect(
+      await db
+        .select({ active: schema.orgs.isActive })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, ao.id)),
+    ).toEqual([{ active: true }]);
+    expect((await futureInstances(series.id)).every((i) => i.isActive)).toBe(
+      true,
+    );
+
+    await handleDeleteAO(
+      { ...ctx, session: await createAdminSession() },
+      request,
+    );
 
     const [movedAfter] = await db
       .select({ isActive: schema.eventInstances.isActive })

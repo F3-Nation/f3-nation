@@ -1289,7 +1289,8 @@ export const eventRouter = {
             ) {
               await softDeleteFutureInstancesForSeries(
                 transactionDb,
-                result.id,
+                seriesData,
+                ctx.session,
               );
             } else if (!isDeactivationTransition && result.dayOfWeek) {
               if (!transactionExistingEvent.dayOfWeek) {
@@ -1545,7 +1546,11 @@ export const eventRouter = {
 
         const { softDeleteFutureInstancesForSeries } =
           await import("../lib/cascade-service");
-        await softDeleteFutureInstancesForSeries(tx, input.id);
+        await softDeleteFutureInstancesForSeries(
+          tx as unknown as AppDb,
+          event,
+          ctx.session,
+        );
       });
 
       // Notify webhooks and invalidate cache about the event deletion

@@ -5458,6 +5458,227 @@ describe("Event Router", () => {
         };
       };
 
+      const racePlacements = async (
+        seriesId: number,
+        operations: readonly (() => Promise<unknown>)[],
+      ) => {
+        const pending: Promise<unknown>[] = [];
+        let results: PromiseSettledResult<unknown>[];
+        try {
+          await db.transaction(async (tx) => {
+            const [blocker] = await tx
+              .select({ pid: sql<number>`pg_backend_pid()` })
+              .from(schema.events)
+              .where(eq(schema.events.id, seriesId))
+              .for("update");
+            if (!blocker) throw new Error("Missing series");
+            const blockers = [blocker.pid];
+            for (const operation of operations) {
+              pending.push(operation());
+              await vi.waitFor(
+                async () => {
+                  const waiting = await db.execute<{
+                    pid: number;
+                  }>(sql`SELECT pid FROM pg_stat_activity
+                  WHERE datname=current_database() AND wait_event_type='Lock'
+                  AND pg_blocking_pids(pid) && ARRAY[${sql.join(
+                    blockers.map((pid) => sql`${pid}`),
+                    sql`, `,
+                  )}]::int[]`);
+                  expect(waiting).toHaveLength(pending.length);
+                  if (waiting[0]) blockers.push(waiting[0].pid);
+                },
+                { timeout: 3000 },
+              );
+            }
+          });
+        } finally {
+          results = await Promise.allSettled(pending);
+        }
+        return results;
+      };
+
+      it.each(["date", "host"])(
+        "rejects a stale workout save after a concurrent %s change",
+        async (change) => {
+          const {
+            instances: { drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          await mockAuthWithSession(await createAdminSession());
+          const client = createTestClient();
+          const move = (startDate: string) =>
+            client.eventInstance.crupdate({
+              id: drifted.id,
+              orgId: unchangedInput.aoId,
+              startDate,
+            });
+          if (change === "date") {
+            const results = await racePlacements(unchangedInput.id, [
+              () => move(nextFutureMonday(6)),
+              () => move(nextFutureMonday(7)),
+            ]);
+            expect(results[0]?.status).toBe("fulfilled");
+            expect(results[1]).toMatchObject({
+              status: "rejected",
+              reason: {
+                code: "CONFLICT",
+                message: "Workout changed. Reload before saving.",
+              },
+            });
+            expect((await rowsById()).get(drifted.id)).toMatchObject({
+              startDate: nextFutureMonday(6),
+              seriesSlotDate: drifted.startDate,
+            });
+          } else {
+            const pending: Promise<unknown>[] = [];
+            try {
+              await db.transaction(async (tx) => {
+                const [blocker] = await tx
+                  .update(schema.eventInstances)
+                  .set({ orgId: host.id })
+                  .where(eq(schema.eventInstances.id, drifted.id))
+                  .returning({ pid: sql<number>`pg_backend_pid()` });
+                if (!blocker) throw new Error("Missing workout");
+                pending.push(move(nextFutureMonday(7)));
+                await vi.waitFor(
+                  async () => {
+                    const waiting = await db.execute(
+                      sql`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}=ANY(pg_blocking_pids(pid))`,
+                    );
+                    expect(waiting).toHaveLength(1);
+                  },
+                  { timeout: 3000 },
+                );
+              });
+            } finally {
+              await Promise.allSettled(pending);
+            }
+            await expect(pending[0]).rejects.toMatchObject({
+              code: "CONFLICT",
+              message: "Workout changed. Reload before saving.",
+            });
+            expect((await rowsById()).get(drifted.id)).toMatchObject({
+              orgId: host.id,
+              startDate: drifted.startDate,
+              seriesSlotDate: null,
+            });
+          }
+        },
+      );
+
+      it("does not disclose a private workout in a host access error", async () => {
+        const {
+          instances: { drifted, plain },
+          unchangedInput,
+        } = await setUpSeriesForInPlaceEdit();
+        const host = await createTestAO(unchangedInput.regionId);
+        if (!host) throw new Error("Missing host");
+        await db
+          .update(schema.eventInstances)
+          .set({ orgId: host.id, isPrivate: true })
+          .where(eq(schema.eventInstances.id, drifted.id));
+        await expect(
+          createTestClient().event.crupdate({
+            ...unchangedInput,
+            endDate: plain.startDate,
+          }),
+        ).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+          message:
+            "Editor access is required to change workouts at a restricted workout AO.",
+        });
+      });
+
+      it.each(["delete", "deactivate"])(
+        "requires host access for series %s even for a home admin",
+        async (action) => {
+          const {
+            instances: { drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          await db
+            .update(schema.eventInstances)
+            .set({ orgId: host.id })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          const before = await rowsById();
+          const session = await createAdminSession();
+          const roles = [
+            {
+              orgId: unchangedInput.aoId,
+              orgName: "Home",
+              roleName: "admin" as const,
+            },
+          ];
+          await mockAuthWithSession({
+            ...session,
+            roles,
+            user: { ...session.user, roles },
+          });
+          const disable = () =>
+            action === "delete"
+              ? createTestClient().event.delete({ id: unchangedInput.id })
+              : createTestClient().event.crupdate({
+                  ...unchangedInput,
+                  isActive: false,
+                });
+          await expect(disable()).rejects.toMatchObject({
+            code: "UNAUTHORIZED",
+            message: `Editor access is required to change workouts at ${host.name} (${drifted.startDate}).`,
+          });
+          expect(await rowsById()).toEqual(before);
+          expect(
+            await db
+              .select({ active: schema.events.isActive })
+              .from(schema.events)
+              .where(eq(schema.events.id, unchangedInput.id)),
+          ).toEqual([{ active: true }]);
+          await mockAuthWithSession(session);
+          await disable();
+          expect((await rowsById()).get(drifted.id)).toMatchObject({
+            isActive: false,
+            deactivatedBySeriesEnd: true,
+          });
+        },
+      );
+
+      it("keeps a canceled date reserved through series reactivation", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: drifted.id });
+        await expect(
+          client.eventInstance.crupdate({
+            id: plain.id,
+            orgId: unchangedInput.aoId,
+            startDate: drifted.startDate,
+          }),
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message:
+            "An inactive workout reserves this date. Edit that workout or choose another date.",
+        });
+        await client.event.crupdate({ ...unchangedInput, isActive: false });
+        await client.event.crupdate(unchangedInput);
+        expect(
+          [...(await rowsById()).values()]
+            .filter(
+              (row) => row.startDate === drifted.startDate && row.isActive,
+            )
+            .map((row) => row.id),
+        ).toEqual([drifted.id]);
+      });
+
       it.each(["move", "extend"])(
         "serializes a series cutoff race when %s locks first",
         async (first) => {
@@ -5484,39 +5705,7 @@ describe("Event Router", () => {
             first === "move"
               ? ([move, extend] as const)
               : ([extend, move] as const);
-          const pending: Promise<unknown>[] = [];
-          let results: PromiseSettledResult<unknown>[];
-          try {
-            await db.transaction(async (tx) => {
-              const [blocker] = await tx
-                .select({ pid: sql<number>`pg_backend_pid()` })
-                .from(schema.events)
-                .where(eq(schema.events.id, unchangedInput.id))
-                .for("update");
-              if (!blocker) throw new Error("Missing series");
-              const blockers = [blocker.pid];
-              for (const operation of operations) {
-                pending.push(operation());
-                await vi.waitFor(
-                  async () => {
-                    const waiting = await db.execute<{
-                      pid: number;
-                    }>(sql`SELECT pid FROM pg_stat_activity
-                  WHERE datname=current_database() AND wait_event_type='Lock'
-                  AND pg_blocking_pids(pid) && ARRAY[${sql.join(
-                    blockers.map((pid) => sql`${pid}`),
-                    sql`, `,
-                  )}]::int[]`);
-                    expect(waiting).toHaveLength(pending.length);
-                    if (waiting[0]) blockers.push(waiting[0].pid);
-                  },
-                  { timeout: 3000 },
-                );
-              }
-            });
-          } finally {
-            results = await Promise.allSettled(pending);
-          }
+          const results = await racePlacements(unchangedInput.id, operations);
           expect(results[0]?.status).toBe("fulfilled");
           if (first === "extend")
             expect(results[1]).toMatchObject({
@@ -5565,7 +5754,11 @@ describe("Event Router", () => {
             orgId: unchangedInput.aoId,
             startDate: drifted.startDate,
           }),
-        ).rejects.toMatchObject({ code: "CONFLICT" });
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message:
+            "A moved workout reserves this date. Edit that workout or choose another date.",
+        });
         const edit = (endDate: string) =>
           client.event.crupdate({ ...unchangedInput, endDate });
         await edit(plain.startDate);
@@ -5676,6 +5869,7 @@ describe("Event Router", () => {
         );
         await expect(edit(true, drifted.startDate)).rejects.toMatchObject({
           code: "UNAUTHORIZED",
+          message: `Editor access is required to change workouts at ${host.name} (${drifted.startDate}).`,
         });
         expect(await rowsById()).toEqual(hidden);
         await mockAuthWithSession(await createAdminSession());
@@ -5687,6 +5881,7 @@ describe("Event Router", () => {
         await setHost(false);
         await expect(edit(true, drifted.startDate)).rejects.toMatchObject({
           code: "BAD_REQUEST",
+          message: `Reactivate ${host.name} (${drifted.startDate}) before restoring these workouts.`,
         });
         expect(await rowsById()).toEqual(hidden);
         await setHost(true);
@@ -5834,6 +6029,7 @@ describe("Event Router", () => {
           createTestClient().event.crupdate({ ...unchangedInput, endDate });
         await expect(edit(plain.startDate)).rejects.toMatchObject({
           code: "UNAUTHORIZED",
+          message: `Editor access is required to change workouts at ${sibling.name} (${drifted.startDate}).`,
         });
         expect(await rowsById()).toEqual(before);
         await mockAuthWithSession(await createAdminSession());
@@ -5848,6 +6044,7 @@ describe("Event Router", () => {
         );
         await expect(edit(drifted.startDate)).rejects.toMatchObject({
           code: "UNAUTHORIZED",
+          message: `Editor access is required to change workouts at ${sibling.name} (${drifted.startDate}).`,
         });
         expect(await rowsById()).toEqual(hidden);
         await mockAuthWithSession(await createAdminSession());

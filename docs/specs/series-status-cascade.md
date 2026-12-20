@@ -119,26 +119,29 @@ hard-deleting or regenerating instances.
   explicitly cancel a hidden workout without activating it first.
 - **AC-18** — WHEN a cutoff changes visibility for a workout hosted by
   another AO THEN require editor access on that AO or reject the whole edit.
-  This also applies to deferred restoration during series reactivation.
+  This also applies when deactivating, deleting or reactivating a series.
   Reject restoration if any affected host AO is inactive.
 - **AC-19** — WHEN a linked workout moves THEN reserve its original scheduled
   date and its actual date during extension, including after repeated moves.
   Returning to the original date or leaving the series clears the reservation.
   A move and an extension serialize on the series; reject a placement that
-  would duplicate an occupied date. Do not infer unrecorded historical slots.
+  would duplicate an occupied date. Individually canceled dates stay reserved:
+  extending the cutoff skips them, but reactivating the series can restore them.
+  Do not infer unrecorded historical slots.
 
 ## 5. Roles & authorization (RBAC)
 
-The active-event and active-AO deactivation admin gates are new in this change;
-they require admin permission scoped to the event/AO's resource. Other existing
-event authorization is unchanged.
+Changing workout visibility through a series requires editor access at each
+affected host AO in addition to permission on the series. A failed check
+rolls back the entire edit. Only restoration requires active hosts.
 
-| Action                                              | Allowed                                        | Explicitly denied                                  |
-| --------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
-| Reactivate a series                                 | Existing resource-scoped event editor or admin | Callers without editor permission on the event org |
-| Deactivate an active event through `event.crupdate` | Resource-scoped admin (new in this change)     | Editor without admin permission                    |
-| Deactivate an active AO through `org.crupdate`      | Resource-scoped admin (new in this change)     | Editor without admin permission                    |
-| Reactivate an AO                                    | Existing resource-scoped AO editor or admin    | Callers without editor permission on the AO        |
+| Action                                                                | Allowed                                                            | Explicitly denied                                                            |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Reactivate a series                                                   | Series editor or admin with editor access at each affected host AO | Missing series or host access; restoring at an inactive host (`BAD_REQUEST`) |
+| Change a series' end date                                             | Series editor or admin with editor access at each affected host AO | Missing series or host access; restoring at an inactive host (`BAD_REQUEST`) |
+| Deactivate an active event through `event.crupdate` or `event.delete` | Event admin with editor access at each affected host AO            | Missing event admin or host editor access                                    |
+| Deactivate an active AO through `org.crupdate`                        | AO admin                                                           | Editor without admin permission                                              |
+| Reactivate an AO                                                      | Existing resource-scoped AO editor or admin                        | Callers without editor permission on the AO                                  |
 
 ## 6. Out of scope / non-goals
 
