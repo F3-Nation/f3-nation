@@ -19,12 +19,6 @@ import {
   vi,
 } from "vitest";
 
-import { ORPCError } from "@orpc/client";
-import { FUTURE_REVIEW_MESSAGE } from "@acme/validators/review-date";
-
-import { toast } from "@acme/ui/toast";
-import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
-
 import AdminWorkoutsModal from "~/app/_components/modal/admin-workouts-modal";
 import type * as ModalStore from "~/utils/store/modal";
 
@@ -330,8 +324,6 @@ describe("AdminWorkoutsModal", () => {
   });
 
   describe("saving an existing event", () => {
-    const reviewInput = () =>
-      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
     const loadEvent = async (
       lastAnnualReview: string | null,
       meta: Record<string, unknown> | null = null,
@@ -365,87 +357,6 @@ describe("AdminWorkoutsModal", () => {
     const save = () =>
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
-    it("displays a server-side future review error and allows retry", async () => {
-      await loadEvent("2025-01-01");
-
-      mocks.save.mockRejectedValueOnce(
-        new ORPCError("BAD_REQUEST", {
-          message: FUTURE_REVIEW_MESSAGE,
-        }),
-      );
-
-      fireEvent.change(reviewInput(), {
-        target: { value: "2025-02-01" },
-      });
-      save();
-
-      expect(await screen.findByText(FUTURE_REVIEW_MESSAGE)).toBeTruthy();
-      expect(mocks.save).toHaveBeenCalledTimes(1);
-      expect(toast.error).not.toHaveBeenCalled();
-
-      fireEvent.change(reviewInput(), {
-        target: { value: "2025-01-15" },
-      });
-
-      await waitFor(() =>
-        expect(screen.queryByText(FUTURE_REVIEW_MESSAGE)).toBeNull(),
-      );
-
-      save();
-
-      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
-      expect(mocks.save.mock.calls[1]![0]).toMatchObject({
-        lastAnnualReview: "2025-01-15",
-      });
-    });
-
-    it.each(["submit", "invalid"] as const)(
-      "blocks future review dates through %s",
-      async (trigger) => {
-        await loadEvent("2025-01-01");
-
-        const input = reviewInput();
-        const futureDate = new Date(Date.now() + 7 * 86_400_000)
-          .toISOString()
-          .slice(0, 10);
-
-        fireEvent.change(input, {
-          target: { value: futureDate },
-        });
-
-        expect(input.validity.rangeOverflow).toBe(true);
-
-        if (trigger === "invalid") {
-          fireEvent.invalid(input);
-        } else {
-          fireEvent.submit(input.closest("form")!);
-        }
-
-        expect(
-          await screen.findByText("Last annual review can't be in the future."),
-        ).toBeTruthy();
-
-        expect(mocks.save).not.toHaveBeenCalled();
-        fireEvent.change(input, {
-          target: { value: "2025-06-01" },
-        });
-
-        await waitFor(() =>
-          expect(
-            screen.queryByText("Last annual review can't be in the future."),
-          ).toBeNull(),
-        );
-
-        fireEvent.submit(input.closest("form")!);
-
-        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-
-        expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
-          lastAnnualReview: "2025-06-01",
-        });
-      },
-    );
-
     it("leaves stored metadata out of a workout rename", async () => {
       await loadEvent(null, { mapSeed: true, note: "keep" });
 
@@ -460,18 +371,42 @@ describe("AdminWorkoutsModal", () => {
       expect(sent).not.toHaveProperty("meta");
     });
 
-    it("shows the stored date and saves a new one", async () => {
-      const offsetSpy = vi
-        .spyOn(Date.prototype, "getTimezoneOffset")
-        .mockReturnValue(300);
+    describe("Is everything accurate?", () => {
+      const reviewBox = () =>
+        screen.getByRole("checkbox", { name: "Is everything accurate?" });
 
-      try {
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+      });
+
+      it("starts unchecked and shows the stored review date", async () => {
         await loadEvent("2025-01-01");
-        expect(reviewInput().value).toBe("2025-01-01");
 
-        fireEvent.change(reviewInput(), {
-          target: { value: "2026-06-01" },
-        });
+        expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+        expect(
+          screen.getByText(
+            `Last reviewed: ${new Date(2025, 0, 1).toLocaleDateString()}`,
+          ),
+        ).toBeTruthy();
+      });
+
+      it("says a workout was never reviewed", async () => {
+        await loadEvent(null);
+
+        expect(screen.getByText("Never reviewed")).toBeTruthy();
+      });
+
+      it("saves the admin's local date when checked", async () => {
+        // Late evening west of UTC, when the UTC date is already tomorrow.
+        vi.stubEnv("TZ", "America/Los_Angeles");
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const lateEvening = new Date(2026, 5, 1, 23, 30);
+        expect(lateEvening.toISOString().slice(0, 10)).toBe("2026-06-02");
+        vi.setSystemTime(lateEvening);
+        await loadEvent("2025-01-01");
+
+        fireEvent.click(reviewBox());
         save();
 
         await waitFor(() =>
@@ -479,21 +414,67 @@ describe("AdminWorkoutsModal", () => {
             expect.objectContaining({
               id: 12,
               lastAnnualReview: "2026-06-01",
-              reviewUtcOffsetMinutes: -300,
             }),
             expect.anything(),
           ),
         );
-      } finally {
-        offsetSpy.mockRestore();
-      }
-    });
+      });
 
-    it.each(["2025-01-01", "9999-01-01"])(
-      "leaves an untouched stored date %s out of the save",
-      async (storedDate) => {
-        await loadEvent(storedDate);
-        expect(reviewInput().validity.rangeOverflow).toBe(false);
+      it("doesn't carry a checked box over to another workout shown in the same window", async () => {
+        mocks.byId.mockImplementation((input) => {
+          const id = (input as { id: number }).id;
+          return Promise.resolve({
+            event: {
+              id,
+              name: id === 12 ? "The Grind" : "The Forge",
+              locationId: null,
+              email: null,
+              startTime: "0530",
+              endTime: "0615",
+              startDate: "2026-01-05",
+              endDate: null,
+              dayOfWeek: "monday",
+              isActive: true,
+              highlight: false,
+              isPrivate: false,
+              description: null,
+              regions: [{ regionId: 5 }],
+              aos: [{ aoId: 8 }],
+              eventTypes: [{ eventTypeId: 3 }],
+              meta: null,
+              lastAnnualReview: "2025-01-01",
+            },
+          });
+        });
+        const client = new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        });
+        clients.push(client);
+        const show = (id: number) => (
+          <QueryClientProvider client={client}>
+            <AdminWorkoutsModal data={{ id }} />
+          </QueryClientProvider>
+        );
+        const idField = () =>
+          screen.getByPlaceholderText<HTMLInputElement>("ID");
+        const { rerender } = render(show(12));
+        await waitFor(() => expect(idField().value).toBe("12"));
+        fireEvent.click(reviewBox());
+        expect(reviewBox().getAttribute("aria-checked")).toBe("true");
+
+        rerender(show(14));
+        await waitFor(() => expect(idField().value).toBe("14"));
+        expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+        save();
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 14 });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+      });
+
+      it("leaves the review date out of the save when unchecked", async () => {
+        await loadEvent("2025-01-01");
 
         fireEvent.change(screen.getByPlaceholderText("Name"), {
           target: { value: "The Grind North" },
@@ -504,42 +485,17 @@ describe("AdminWorkoutsModal", () => {
         const sent = mocks.save.mock.calls[0]?.[0];
         expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
         expect(sent).not.toHaveProperty("lastAnnualReview");
-        expect(sent).not.toHaveProperty("reviewUtcOffsetMinutes");
-      },
-    );
-
-    it("refuses to save an emptied stored date", async () => {
-      await loadEvent("2025-01-01");
-
-      fireEvent.change(reviewInput(), { target: { value: "" } });
-      save();
-
-      expect(
-        await screen.findByText(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE),
-      ).toBeTruthy();
-      expect(toast.error).toHaveBeenCalledWith(
-        LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-      );
-      expect(mocks.save).not.toHaveBeenCalled();
-    });
-
-    it("saves a never-reviewed event without a date", async () => {
-      await loadEvent(null);
-      expect(reviewInput().value).toBe("");
-
-      save();
-
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
-        id: 12,
       });
-      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
-        "lastAnnualReview",
-      );
-      expect(mocks.save.mock.calls[0]?.[0]).not.toHaveProperty(
-        "reviewUtcOffsetMinutes",
-      );
     });
+  });
+
+  it("doesn't offer the review checkbox when adding a workout", async () => {
+    mount(-1);
+    await screen.findByText("Add Event");
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Is everything accurate?" }),
+    ).toBeNull();
   });
 
   it("keeps the default map seed value for a new workout", async () => {

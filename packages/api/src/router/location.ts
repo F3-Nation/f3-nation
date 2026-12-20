@@ -53,7 +53,7 @@ export const locationRouter = {
             ),
           ...paginationFields("locations"),
           sorting: parseSorting().describe(
-            "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, created.",
+            "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, lastAnnualReview, created.",
           ),
           statuses: arrayOrSingle(z.enum(IsActiveStatus))
             .optional()
@@ -120,6 +120,10 @@ export const locationRouter = {
               .record(z.string(), z.unknown())
               .nullable()
               .describe("Location metadata"),
+            lastAnnualReview: z
+              .string()
+              .nullable()
+              .describe("Last annual review date"),
             created: z.string().describe("Location creation date"),
           }),
         ),
@@ -231,6 +235,7 @@ export const locationRouter = {
           addressState: schema.locations.addressState,
           addressZip: schema.locations.addressZip,
           addressCountry: schema.locations.addressCountry,
+          lastAnnualReview: schema.locations.lastAnnualReview,
           created: schema.locations.created,
         },
         "id",
@@ -253,6 +258,7 @@ export const locationRouter = {
         addressZip: schema.locations.addressZip,
         addressCountry: schema.locations.addressCountry,
         meta: schema.locations.meta,
+        lastAnnualReview: schema.locations.lastAnnualReview,
         created: schema.locations.created,
       };
 

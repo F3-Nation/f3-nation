@@ -12,7 +12,7 @@ for what counts as due, who may do what, and the acceptance criteria.
 
 The homepage is a static export (`output: "export"`). This route's shell is
 prerendered, and the list is fetched in the browser on every visit, so it
-reflects current data without a redeploy. The view (org, toggles, sort and
+reflects current data without a redeploy. The view (org, sub-org toggle, sort and
 page) lives in the URL: `_lib/use-view-state.ts` reads it with
 `useSyncExternalStore` and writes it with `history.replaceState`.
 
@@ -35,7 +35,7 @@ local dev, else `https://api.f3nation.com`. Row links go to admin
 last-reviewed/
 ├── page.tsx                    # Route entry: metadata + <LastReviewedPage/>
 ├── _components/
-│   ├── last-reviewed-page.tsx  # Heading, toggles, table and paging
+│   ├── last-reviewed-page.tsx  # Heading, filters, table and paging
 │   └── org-picker.tsx          # Debounced org search, as a combobox
 └── _lib/
     ├── api.ts                  # Browser fetch helpers

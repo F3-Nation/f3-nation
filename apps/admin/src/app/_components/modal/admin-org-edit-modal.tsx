@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
 import { IsActiveStatus } from "@acme/shared/app/enums";
@@ -14,10 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@acme/ui/dialog";
-import {
-  FUTURE_REVIEW_MESSAGE,
-  validLocalReviewDate,
-} from "@acme/validators/review-date";
 import {
   Form,
   FormControl,
@@ -48,9 +43,10 @@ import { uploadLogo } from "~/utils/image/upload-logo";
 import { DebouncedImage } from "../debounced-image";
 import gte from "lodash/gte";
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
-import { OrgInsertSchema } from "@acme/validators";
 import { orgEditorConfig, orgEditorSchema } from "./org-editor-config";
 import { PasswordVaultField } from "./password-vault-field";
+import { AnnualReviewField } from "./annual-review-field";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import type { EditableOrgType } from "./org-editor-config";
 import {
   invalidateQueries,
@@ -81,7 +77,6 @@ export default function AdminOrgEditModal(props: AdminOrgEditModalProps) {
 }
 
 function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
-  const reviewToday = useLocalReviewToday();
   const config = orgEditorConfig[orgType];
   const label = orgTypeDisplay[orgType].label;
   const { parentTypes } = config;
@@ -92,6 +87,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   const parentLabel = parentTypes
     .map((parentType) => orgTypeDisplay[parentType].label)
     .join(" or ");
+  const schema = useMemo(() => orgEditorSchema(config), [config]);
   const fieldClass = config.compactLayout
     ? "mb-4 w-1/2 px-2"
     : "mb-4 w-full px-2 sm:w-1/2";
@@ -112,17 +108,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   // heading or Deactivate action.
   const recordMismatch = loadedOrg != null && loadedOrg.id !== id;
   const org = recordMismatch ? undefined : loadedOrg;
-  const storedReview = org?.lastAnnualReview ?? null;
-  const schema = useMemo(
-    () =>
-      orgEditorSchema(config).extend({
-        lastAnnualReview: OrgInsertSchema.shape.lastAnnualReview.refine(
-          (value) => value === storedReview || validLocalReviewDate(value),
-          { error: FUTURE_REVIEW_MESSAGE },
-        ),
-      }),
-    [config, storedReview],
-  );
   const {
     data: sourceAccess,
     isPending: sourceAccessPending,
@@ -248,6 +233,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [saveCompleted, setSaveCompleted] = useState(false);
   const submittingRef = useRef(false);
   const createdOrgId = useRef<number | "unknown" | null>(null);
@@ -279,7 +265,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       twitter: org?.twitter ?? null,
       facebook: org?.facebook ?? null,
       instagram: org?.instagram ?? null,
-      lastAnnualReview: org?.lastAnnualReview ?? null,
       meta:
         org?.meta ?? (isRegionEditor ? {} : config.defaultMetaNull ? null : {}),
       ...(config.logoPosition ? { badImage: false } : {}),
@@ -313,7 +298,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
         twitter: org?.twitter ?? null,
         facebook: org?.facebook ?? null,
         instagram: org?.instagram ?? null,
-        lastAnnualReview: org?.lastAnnualReview ?? null,
         meta: org?.meta ?? (isRegionEditor ? {} : null),
       },
       { keepDirtyValues: true, keepIsSubmitted: true },
@@ -358,20 +342,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       : error instanceof ORPCError && error.code === "UNAUTHORIZED"
         ? `You are not authorized to ${action} this ${orgType}`
         : `Failed to ${action} ${orgType}`;
-  const isFutureReviewError = (error: unknown) =>
-    error instanceof ORPCError &&
-    error.code === "BAD_REQUEST" &&
-    error.message === FUTURE_REVIEW_MESSAGE;
-  const onError = (error: unknown) => {
-    if (isFutureReviewError(error)) {
-      form.setError("lastAnnualReview", {
-        type: "server",
-        message: FUTURE_REVIEW_MESSAGE,
-      });
-    } else {
-      toast.error(errorDetail(error));
-    }
-  };
+  const onError = (error: unknown) => toast.error(errorDetail(error));
   const partialSaveMessage = (step: "upload" | "update") =>
     `This ${label} was created, but ${step === "upload" ? "uploading its logo" : "saving its remaining changes"} failed.`;
   const savedRecoveryMessage = `This ${label} was saved, but the screen could not finish updating. Close this form, reload the page, and check the organization list before making more changes.`;
@@ -507,17 +478,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   let saved = false;
                   let step: "upload" | "update" = "update";
                   try {
-                    const { lastAnnualReview, ...orgFields } = data;
+                    // The stored review date is never sent back, so saving
+                    // other fields can't undo a review recorded since.
+                    const { lastAnnualReview: _, ...fields } = data;
                     const payload = {
-                      ...orgFields,
-                      ...(lastAnnualReview !== undefined &&
-                        lastAnnualReview !== storedReview && {
-                          lastAnnualReview,
-                          ...(lastAnnualReview !== null && {
-                            reviewUtcOffsetMinutes:
-                              -new Date().getTimezoneOffset(),
-                          }),
-                        }),
+                      ...fields,
+                      ...(reviewConfirmed && {
+                        lastAnnualReview: todayLocalIsoDate(),
+                      }),
                       // Empty metadata is sent as null without saved Region metadata,
                       // including on create.
                       ...(isRegionEditor &&
@@ -569,26 +537,21 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                       await crupdateOrg.mutateAsync(payload);
                     }
                   } catch (error) {
-                    const futureReviewError =
-                      !saved && step === "update" && isFutureReviewError(error);
                     if (config.logoPosition) {
-                      if (futureReviewError) onError(error);
                       if (saved) {
                         setSaveRecovery("saved");
                         toast.error(savedRecoveryMessage);
                       } else if (typeof createdOrgId.current === "number") {
-                        const detail = futureReviewError
-                          ? FUTURE_REVIEW_MESSAGE
-                          : errorDetail(error, "update");
+                        const detail = errorDetail(error, "update");
                         toast.error(`${partialSaveMessage(step)} ${detail}`);
                         setSaveRecovery({
                           step,
                           detail,
                           orgId: createdOrgId.current,
                         });
-                      } else if (!futureReviewError) onError(error);
+                      } else onError(error);
                     }
-                    if (config.submitErrorToast && !futureReviewError)
+                    if (config.submitErrorToast)
                       toast.error(`Failed to update ${orgType}`);
                   } finally {
                     setIsUploadingLogo(false);
@@ -870,50 +833,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   )}
                 />
               </div>
-              <div className={fieldClass}>
-                <FormField
-                  control={form.control}
-                  name="lastAnnualReview"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Last Annual Review</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Last Annual Review"
-                          type="date"
-                          max={
-                            field.value === storedReview &&
-                            !validLocalReviewDate(field.value)
-                              ? undefined
-                              : reviewToday
-                          }
-                          onInvalid={(event) => {
-                            if (event.currentTarget.validity.rangeOverflow) {
-                              form.setError("lastAnnualReview", {
-                                type: "validate",
-                                message: FUTURE_REVIEW_MESSAGE,
-                              });
-                            }
-                          }}
-                          {...field}
-                          value={field.value ?? ""}
-                          onChange={(event) => {
-                            field.onChange(event.target.value || null);
-
-                            if (
-                              form.getFieldState("lastAnnualReview").error
-                                ?.message === FUTURE_REVIEW_MESSAGE
-                            ) {
-                              void form.trigger("lastAnnualReview");
-                            }
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
               {config.locationDescription && (
                 <div className={fieldClass}>
                   <FormField
@@ -1012,6 +931,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   )}
                 />
               </div>
+              {isEditing && (
+                <div className="mb-4 w-full px-2">
+                  <AnnualReviewField
+                    checked={reviewConfirmed}
+                    onCheckedChange={setReviewConfirmed}
+                    lastAnnualReview={org.lastAnnualReview}
+                  />
+                </div>
+              )}
               <div
                 className={
                   config.devFakeData
@@ -1094,7 +1022,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           "instagram",
                           `https://instagram.com/fake${orgType}`,
                         );
-                        form.setValue("lastAnnualReview", "2024-01-01");
                         form.setValue("isActive", true);
                         form.setValue(
                           "description",

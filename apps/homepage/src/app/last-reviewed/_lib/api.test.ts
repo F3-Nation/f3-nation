@@ -42,7 +42,6 @@ describe("fetchDueRows", () => {
     );
     expect(Object.fromEntries(url.searchParams)).toEqual({
       includeDescendants: "true",
-      hideInactiveBranches: "false",
       sortBy: "lastReviewed",
       sortDir: "asc",
       limit: String(PAGE_SIZE),
@@ -50,12 +49,11 @@ describe("fetchDueRows", () => {
     });
   });
 
-  it("sends the org, both toggles, the sort and the page's offset", async () => {
+  it("sends the org, the sub-org toggle, the sort and the page's offset", async () => {
     const fetchMock = mockFetch(200, response);
     await fetchDueRows({
       orgId: 42,
       includeDescendants: false,
-      hideInactiveBranches: true,
       sortBy: "owner",
       sortDir: "desc",
       page: 3,
@@ -63,7 +61,6 @@ describe("fetchDueRows", () => {
     expect(Object.fromEntries(requestedUrl(fetchMock).searchParams)).toEqual({
       orgId: "42",
       includeDescendants: "false",
-      hideInactiveBranches: "true",
       sortBy: "owner",
       sortDir: "desc",
       limit: "100",

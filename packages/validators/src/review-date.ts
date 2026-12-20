@@ -16,11 +16,3 @@ export function validReviewDate({
     !lastAnnualReview || lastAnnualReview <= reviewToday(reviewUtcOffsetMinutes)
   );
 }
-
-export function localReviewToday(): string {
-  return reviewToday(-new Date().getTimezoneOffset());
-}
-
-export function validLocalReviewDate(value?: string | null): boolean {
-  return !value || value <= localReviewToday();
-}

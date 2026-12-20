@@ -60,7 +60,6 @@ export function fetchDueRows(
   const params = new URLSearchParams();
   if (view.orgId != null) params.set("orgId", String(view.orgId));
   params.set("includeDescendants", String(view.includeDescendants));
-  params.set("hideInactiveBranches", String(view.hideInactiveBranches));
   params.set("sortBy", view.sortBy);
   params.set("sortDir", view.sortDir);
   params.set("limit", String(PAGE_SIZE));

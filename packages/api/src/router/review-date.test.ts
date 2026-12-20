@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FUTURE_REVIEW_MESSAGE,
   validReviewDate,
-  validLocalReviewDate,
 } from "@acme/validators/review-date";
 
 import { validateReviewInput } from "./review-date";
@@ -66,15 +65,6 @@ describe("Last annual review validation", () => {
       id: 1,
       lastAnnualReview: "2026-01-01",
     });
-  });
-
-  it("accepts the editor's local today after midnight in India", () => {
-    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-01T20:00:00Z"));
-
-    vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-330);
-
-    expect(validLocalReviewDate("2026-01-02")).toBe(true);
-    expect(validLocalReviewDate("2026-01-03")).toBe(false);
   });
 
   it("rejects dates beyond the UTC+14 fallback boundary", () => {

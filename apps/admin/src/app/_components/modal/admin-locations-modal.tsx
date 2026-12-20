@@ -3,13 +3,8 @@
 import { CircleQuestionMark } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocalReviewToday } from "~/utils/hooks/use-local-review-today";
 import { z } from "zod";
 
-import {
-  FUTURE_REVIEW_MESSAGE,
-  validLocalReviewDate,
-} from "@acme/validators/review-date";
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 import { cn } from "@acme/ui";
@@ -46,10 +41,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@acme/ui/tooltip";
-import {
-  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-  LocationInsertSchema,
-} from "@acme/validators";
+import { LocationInsertSchema } from "@acme/validators";
 
 import gte from "lodash/gte";
 import { client } from "~/orpc/client";
@@ -60,6 +52,7 @@ import {
   useMutation,
   useQuery,
 } from "~/orpc/react";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import type { DataType } from "~/utils/store/modal";
 import {
@@ -69,6 +62,7 @@ import {
   openModal,
 } from "~/utils/store/modal";
 import { GoogleMapSimple } from "../map/google-map-simple";
+import { AnnualReviewField } from "./annual-review-field";
 import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 export default function AdminLocationsModal({
@@ -80,7 +74,6 @@ export default function AdminLocationsModal({
   googleApiKey: string;
   isProd: boolean;
 }) {
-  const reviewToday = useLocalReviewToday();
   const { data: locationResponse } = useQuery(
     orpc.location.byId.queryOptions({
       input: { id: data.id ?? -1 },
@@ -102,15 +95,16 @@ export default function AdminLocationsModal({
   });
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Holds the id of the record the box was checked for, so a checked box
+  // never carries over to another record shown in the same window.
+  const [reviewConfirmedId, setReviewConfirmedId] = useState<number | null>(
+    null,
+  );
+  const reviewConfirmed =
+    reviewConfirmedId != null && reviewConfirmedId === location?.id;
 
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
-      lastAnnualReview: LocationInsertSchema.shape.lastAnnualReview.refine(
-        (value) =>
-          value === (location?.lastAnnualReview ?? undefined) ||
-          validLocalReviewDate(value),
-        { error: FUTURE_REVIEW_MESSAGE },
-      ),
       regionId: z.number(),
       longitude: z.string(),
       latitude: z.string(),
@@ -182,7 +176,6 @@ export default function AdminLocationsModal({
         addressState: location?.addressState ?? null,
         addressZip: location?.addressZip ?? null,
         addressCountry: location?.addressCountry ?? null,
-        lastAnnualReview: location?.lastAnnualReview ?? undefined,
         // meta: location?.meta ?? null,
       },
       { keepDirtyValues: true },
@@ -210,23 +203,11 @@ export default function AdminLocationsModal({
         setIsSubmitting(false);
       },
       onError: (err) => {
-        if (
-          err instanceof ORPCError &&
-          err.code === "BAD_REQUEST" &&
-          err.message === FUTURE_REVIEW_MESSAGE
-        ) {
-          form.setError("lastAnnualReview", {
-            type: "server",
-            message: FUTURE_REVIEW_MESSAGE,
-          });
-        } else {
-          toast.error(
-            err instanceof ORPCError && err.code === "UNAUTHORIZED"
-              ? `You are not authorized to ${actionText} this location`
-              : `Failed to ${actionText} location`,
-          );
-        }
-
+        toast.error(
+          err instanceof ORPCError && err.code === "UNAUTHORIZED"
+            ? `You are not authorized to ${actionText} this location`
+            : `Failed to ${actionText} location`,
+        );
         setIsSubmitting(false);
       },
     }),
@@ -263,32 +244,18 @@ export default function AdminLocationsModal({
                     setIsSubmitting(false);
                     return;
                   }
-                  if (location?.lastAnnualReview && !data.lastAnnualReview) {
-                    form.setError("lastAnnualReview", {
-                      message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-                    });
-                    toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
-                    setIsSubmitting(false);
-                    return;
-                  }
-                  const { lastAnnualReview, ...locationFields } = data;
-                  await crupdateLocation
-                    .mutateAsync({
-                      ...locationFields,
-                      // Sent only when edited, so saving other fields never
-                      // writes back a review date someone else has since moved.
-                      ...(lastAnnualReview !==
-                        (location?.lastAnnualReview ?? undefined) && {
-                        lastAnnualReview,
-                        reviewUtcOffsetMinutes: -new Date().getTimezoneOffset(),
-                      }),
-                      orgId: data.regionId,
-                      latitude: safeParseFloat(data.latitude),
-                      longitude: safeParseFloat(data.longitude),
-                    })
-                    .catch(() => {
-                      // Mutation errors are handled by onError.
-                    });
+                  const { lastAnnualReview: _, ...locationFields } = data;
+                  await crupdateLocation.mutateAsync({
+                    ...locationFields,
+                    // Sent only when confirmed, so saving other fields never
+                    // writes back a review date someone else has since moved.
+                    ...(reviewConfirmed && {
+                      lastAnnualReview: todayLocalIsoDate(),
+                    }),
+                    orgId: data.regionId,
+                    latitude: safeParseFloat(data.latitude),
+                    longitude: safeParseFloat(data.longitude),
+                  });
                 })}
                 className="space-y-4"
               >
@@ -618,53 +585,6 @@ export default function AdminLocationsModal({
                     />
                   </div>
 
-                  <div className="mb-4 w-full px-2 sm:w-1/2">
-                    <FormField
-                      control={form.control}
-                      name="lastAnnualReview"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Last Annual Review</FormLabel>
-                          <FormControl>
-                            <Input
-                              placeholder="Last Annual Review"
-                              type="date"
-                              max={
-                                field.value === location?.lastAnnualReview &&
-                                !validLocalReviewDate(field.value)
-                                  ? undefined
-                                  : reviewToday
-                              }
-                              onInvalid={(event) => {
-                                if (
-                                  event.currentTarget.validity.rangeOverflow
-                                ) {
-                                  form.setError("lastAnnualReview", {
-                                    type: "validate",
-                                    message: FUTURE_REVIEW_MESSAGE,
-                                  });
-                                }
-                              }}
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(event) => {
-                                field.onChange(event.target.value || undefined);
-
-                                if (
-                                  form.getFieldState("lastAnnualReview").error
-                                    ?.message === FUTURE_REVIEW_MESSAGE
-                                ) {
-                                  void form.trigger("lastAnnualReview");
-                                }
-                              }}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-
                   <div className="mb-4 w-full px-2">
                     <FormField
                       control={form.control}
@@ -684,6 +604,17 @@ export default function AdminLocationsModal({
                       )}
                     />
                   </div>
+                  {isEditing && (
+                    <div className="mb-4 w-full px-2">
+                      <AnnualReviewField
+                        checked={reviewConfirmed}
+                        onCheckedChange={(checked) =>
+                          setReviewConfirmedId(checked ? location.id : null)
+                        }
+                        lastAnnualReview={location.lastAnnualReview}
+                      />
+                    </div>
+                  )}
                   <div className="w-full px-2">
                     <div className="flex flex-col space-y-2 pt-4 sm:flex-row sm:space-y-0 sm:space-x-4">
                       <Button

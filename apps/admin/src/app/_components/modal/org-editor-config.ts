@@ -2,10 +2,6 @@ import { z } from "zod";
 import type { OrgType } from "@acme/shared/app/enums";
 import { TestId } from "@acme/shared/common/enums";
 import { NationInsertSchema, SectorInsertSchema } from "@acme/validators";
-import {
-  FUTURE_REVIEW_MESSAGE,
-  validLocalReviewDate,
-} from "@acme/validators/review-date";
 
 interface OrgEditorConfig {
   /** Types offered in the parent selector; empty when the type has no parent. */
@@ -101,10 +97,6 @@ export type EditableOrgType = keyof typeof orgEditorConfig;
  */
 export function orgEditorSchema(config: OrgEditorConfig) {
   return SectorInsertSchema.extend({
-    lastAnnualReview: SectorInsertSchema.shape.lastAnnualReview.refine(
-      validLocalReviewDate,
-      { error: FUTURE_REVIEW_MESSAGE },
-    ),
     parentId:
       config.parentTypes.length > 0
         ? SectorInsertSchema.shape.parentId
