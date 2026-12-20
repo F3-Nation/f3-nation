@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import type { SQL } from "drizzle-orm";
 import { z } from "zod";
+import { reviewOffset, validateReviewInput } from "./review-date";
 
 import {
   aliasedTable,
@@ -922,7 +923,7 @@ export const eventRouter = {
       };
     }),
   crupdate: editorProcedure
-    .input(EventCrupdateSchema)
+    .input(EventCrupdateSchema.safeExtend(reviewOffset))
     .route({
       method: "POST",
       path: "/",
@@ -973,7 +974,8 @@ export const eventRouter = {
           .describe("The created or updated event"),
       }),
     )
-    .handler(async ({ context: ctx, input }) => {
+    .handler(async ({ context: ctx, input: request }) => {
+      const input = validateReviewInput(request);
       const [existingEvent] = input.id
         ? await ctx.db
             .select()

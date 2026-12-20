@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/server";
 import type { SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { reviewOffset, validateReviewInput } from "./review-date";
 
 import {
   aliasedTable,
@@ -763,7 +764,12 @@ export const orgRouter = {
     }),
 
   crupdate: editorProcedure
-    .input(OrgInsertSchema.partial({ id: true, parentId: true }))
+    .input(
+      OrgInsertSchema.partial({
+        id: true,
+        parentId: true,
+      }).safeExtend(reviewOffset),
+    )
     .route({
       method: "POST",
       path: "/",
@@ -832,7 +838,8 @@ export const orgRouter = {
           .describe("The created or updated organization"),
       }),
     )
-    .handler(async ({ context: ctx, input }) => {
+    .handler(async ({ context: ctx, input: request }) => {
+      const input = validateReviewInput(request);
       const orgIdToCheck = input.id ?? input.parentId;
       if (!orgIdToCheck) {
         throw new ORPCError("BAD_REQUEST", {

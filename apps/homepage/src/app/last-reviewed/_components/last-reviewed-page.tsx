@@ -210,14 +210,6 @@ export function LastReviewedPage() {
           />
           Include sub-orgs
         </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={view.hideInactiveBranches}
-            onChange={(e) => update({ hideInactiveBranches: e.target.checked })}
-          />
-          Hide inactive branches
-        </label>
       </div>
 
       <div className="overflow-x-auto rounded-md border">
@@ -269,11 +261,6 @@ export function LastReviewedPage() {
                   {r.isPrivate && (
                     <Badge variant="outline" className="ml-2">
                       Private
-                    </Badge>
-                  )}
-                  {r.inInactiveBranch && (
-                    <Badge variant="secondary" className="ml-2">
-                      Inactive branch
                     </Badge>
                   )}
                 </th>

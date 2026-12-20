@@ -16,7 +16,6 @@ export interface DueRow {
   ownerOrgId: number | null;
   ownerOrgName: string | null;
   lastAnnualReview: string | null;
-  inInactiveBranch: boolean;
   isPrivate: boolean;
 }
 

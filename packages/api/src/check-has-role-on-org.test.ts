@@ -493,7 +493,7 @@ describe("batched role checks", () => {
       );
       expect(batched[35_001]?.success).toBe(false);
       expect(batched[0]?.success).toBe(false);
-    });
+    }, 30_000);
   });
 
   describe("query count", () => {

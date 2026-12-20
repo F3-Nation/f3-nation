@@ -38,6 +38,8 @@ describe.runIf(target.sharesDatabase)("last-reviewed over REST", () => {
         orgType: "region",
         parentId: nation.id,
         isActive: true,
+        // New rows default to reviewed today; never reviewed makes them due.
+        lastAnnualReview: null,
       })
       .returning({ id: schema.orgs.id });
     regionId = region!.id;
@@ -50,6 +52,7 @@ describe.runIf(target.sharesDatabase)("last-reviewed over REST", () => {
           orgType: "ao" as const,
           parentId: regionId,
           isActive: true,
+          lastAnnualReview: null,
         })),
       )
       .returning({ id: schema.orgs.id });

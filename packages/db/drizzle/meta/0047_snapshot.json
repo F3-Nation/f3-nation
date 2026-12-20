@@ -1,5 +1,5 @@
 {
-  "id": "923e0e69-c6c0-4bf7-ad5e-15e64d40cfd4",
+  "id": "0d164ebc-0898-466e-a39b-18eaa7cf590c",
   "prevId": "7ab8ff46-5a55-498b-951e-1407ae456dd3",
   "version": "7",
   "dialect": "postgresql",
@@ -2666,13 +2666,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "deactivated_by_series_end": {
-          "name": "deactivated_by_series_end",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "meta": {
           "name": "meta",
           "type": "jsonb",
@@ -3306,7 +3299,8 @@
           "name": "last_annual_review",
           "type": "date",
           "primaryKey": false,
-          "notNull": false
+          "notNull": false,
+          "default": "(timezone('utc'::text, now()))::date"
         }
       },
       "indexes": {
@@ -4082,7 +4076,8 @@
           "name": "last_annual_review",
           "type": "date",
           "primaryKey": false,
-          "notNull": false
+          "notNull": false,
+          "default": "(timezone('utc'::text, now()))::date"
         }
       },
       "indexes": {
@@ -4589,7 +4584,8 @@
           "name": "last_annual_review",
           "type": "date",
           "primaryKey": false,
-          "notNull": false
+          "notNull": false,
+          "default": "(timezone('utc'::text, now()))::date"
         },
         "ao_count": {
           "name": "ao_count",

@@ -227,6 +227,10 @@ export const mapEventRouter = {
             endTime: z.string().nullable().describe("Event end time"),
             email: z.string().nullable().describe("Event contact email"),
             created: z.string().describe("Date the event was created"),
+            lastAnnualReview: z
+              .string()
+              .nullable()
+              .describe("Last annual review date"),
             locationName: z.string().nullable().describe("Location name"),
             locationAddress: z
               .string()
@@ -318,6 +322,8 @@ export const mapEventRouter = {
             return direction(schema.events.endDate);
           case "created":
             return direction(schema.events.created);
+          case "lastAnnualReview":
+            return direction(schema.events.lastAnnualReview);
           case "location":
             return direction(schema.locations.name);
           default:
@@ -343,6 +349,7 @@ export const mapEventRouter = {
         endTime: schema.events.endTime,
         email: schema.events.email,
         created: schema.events.created,
+        lastAnnualReview: schema.events.lastAnnualReview,
         locationName: schema.locations.name,
         locationAddress: schema.locations.addressStreet,
         locationAddress2: schema.locations.addressStreet2,

@@ -234,7 +234,6 @@ describe("Last Reviewed Router", () => {
             orgType: "nation",
             ownerOrgId: null,
             ownerOrgName: null,
-            inInactiveBranch: false,
           }),
         );
       } finally {
@@ -315,77 +314,51 @@ describe("Last Reviewed Router", () => {
   });
 
   describe("inactive branches", () => {
-    it("flags rows under an inactive org and hides them on request", async () => {
+    it("never returns a row under an inactive org", async () => {
       const inactiveRegion = await addRegion({ isActive: false });
-      const directLocation = await addLocation(inactiveRegion.id, null);
-      const directEvent = await addEvent(inactiveRegion.id, null);
+      await addLocation(inactiveRegion.id, null);
+      await addEvent(inactiveRegion.id, null);
       const orphanAo = await addOrg("ao", inactiveRegion.id, { review: null });
-      const orphanLocation = await addLocation(orphanAo.id, null);
-      const orphanEvent = await addEvent(orphanAo.id, null);
+      await addLocation(orphanAo.id, null);
+      await addEvent(orphanAo.id, null);
+      const inactiveAo = await addOrg("ao", orphanAo.id, { isActive: false });
+      await addOrg("ao", inactiveAo.id, { review: null });
 
-      const flagged = await list({ orgId: inactiveRegion.id });
-      const hidden = await list({
-        orgId: inactiveRegion.id,
-        hideInactiveBranches: true,
-      });
+      const result = await list({ orgId: inactiveRegion.id });
 
-      expect(
-        Object.fromEntries(
-          flagged.rows.map((row) => [
-            `${row.entityType}:${row.id}`,
-            row.inInactiveBranch,
-          ]),
-        ),
-      ).toEqual({
-        [`location:${directLocation.id}`]: true,
-        [`event:${directEvent.id}`]: true,
-        [`org:${orphanAo.id}`]: true,
-        [`location:${orphanLocation.id}`]: true,
-        [`event:${orphanEvent.id}`]: true,
-      });
-      expect(flagged.total).toBe(5);
-      expect(hidden.rows).toEqual([]);
-      expect(hidden.total).toBe(0);
+      expect(result.rows).toEqual([]);
+      expect(result.total).toBe(0);
     });
 
-    it("returns a row under nested inactive orgs once", async () => {
-      const inactiveRegion = await addRegion({ isActive: false });
-      const inactiveAo = await addOrg("ao", inactiveRegion.id, {
-        isActive: false,
-      });
-      const childAo = await addOrg("ao", inactiveAo.id, { review: null });
-      const location = await addLocation(inactiveAo.id, null);
+    it("leaves out an inactive branch below an active org", async () => {
+      const region = await addRegion();
+      const activeAo = await addOrg("ao", region.id, { review: null });
+      const event = await addEvent(activeAo.id, null);
+      const inactiveAo = await addOrg("ao", region.id, { isActive: false });
+      await addOrg("ao", inactiveAo.id, { review: null });
+      await addLocation(inactiveAo.id, null);
+      await addEvent(inactiveAo.id, null);
 
-      const { rows, total } = await list({ orgId: inactiveRegion.id });
+      const { rows, total } = await list({ orgId: region.id });
 
       expect(keysOf(rows).sort()).toEqual(
-        [`org:${childAo.id}`, `location:${location.id}`].sort(),
+        [`org:${activeAo.id}`, `event:${event.id}`].sort(),
       );
       expect(total).toBe(2);
-      expect(rows.every((row) => row.inInactiveBranch)).toBe(true);
     });
 
-    it("doesn't flag rows whose owners are all active", async () => {
+    it("ignores a hideInactiveBranches parameter", async () => {
       const region = await addRegion();
       const ao = await addOrg("ao", region.id, { review: null });
-      const event = await addEvent(ao.id, null);
+      const inactiveAo = await addOrg("ao", region.id, { isActive: false });
+      await addEvent(inactiveAo.id, null);
 
       const { rows } = await list({
         orgId: region.id,
-        hideInactiveBranches: true,
-      });
+        hideInactiveBranches: false,
+      } as Input);
 
-      expect(
-        rows.map((row) => [
-          `${row.entityType}:${row.id}`,
-          row.inInactiveBranch,
-        ]),
-      ).toEqual(
-        expect.arrayContaining([
-          [`org:${ao.id}`, false],
-          [`event:${event.id}`, false],
-        ]),
-      );
+      expect(keysOf(rows)).toEqual([`org:${ao.id}`]);
     });
   });
 
@@ -570,7 +543,6 @@ describe("Last Reviewed Router", () => {
       const result = await list({
         orgId: String(region.id),
         includeDescendants: "false",
-        hideInactiveBranches: "true",
         limit: "1",
         offset: "0",
       } as unknown as Input);
@@ -621,7 +593,6 @@ describe("Last Reviewed Router", () => {
         expect(Object.keys(row).sort()).toEqual([
           "entityType",
           "id",
-          "inInactiveBranch",
           "isPrivate",
           "lastAnnualReview",
           "name",
@@ -638,7 +609,6 @@ describe("Last Reviewed Router", () => {
         ownerOrgId: region.id,
         ownerOrgName: region.name,
         lastAnnualReview: DAY_BEFORE_THRESHOLD,
-        inInactiveBranch: false,
         isPrivate: false,
       });
     });

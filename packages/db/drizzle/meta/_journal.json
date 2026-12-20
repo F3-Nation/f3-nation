@@ -334,8 +334,15 @@
     {
       "idx": 47,
       "version": "7",
-      "when": 1797649431220,
-      "tag": "0047_track_series_end_deactivation",
+      "when": 1797719810167,
+      "tag": "0047_default_last_annual_review_to_today",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797785266684,
+      "tag": "0048_track_series_end_deactivation",
       "breakpoints": true
     }
   ]
