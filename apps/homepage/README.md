@@ -64,6 +64,10 @@ pnpm build --filter f3-homepage
 
 Output is written to `apps/homepage/out/`. This is what gets deployed to GitHub Pages.
 
+The build also generates `robots.txt` and `sitemap.xml`. Their URLs use the
+deployment domain in [public/CNAME](public/CNAME). See the
+[crawl metadata spec](../../docs/specs/homepage-crawl-metadata.md) for the indexed pages.
+
 ## Environment Variables
 
 All variables are `NEXT_PUBLIC_*`, so they are **inlined into the static bundle
