@@ -24,7 +24,6 @@ function row(overrides: Partial<DueRow>): DueRow {
     ownerOrgId: null,
     ownerOrgName: null,
     lastAnnualReview: null,
-    inInactiveBranch: false,
     isPrivate: false,
     ...overrides,
   };
@@ -168,6 +167,12 @@ describe("adminHref", () => {
         base,
       ),
     ).toBe(`${base}/locations?id=52584`);
+  });
+
+  it("sends an org with no type to the admin home page", () => {
+    expect(adminHref(row({ entityType: "org", orgType: null }), base)).toBe(
+      `${base}/`,
+    );
   });
 
   it("sends an org of an unknown type to the admin home page", () => {
