@@ -81,15 +81,17 @@ def _confirmation_id(day: str) -> str:
     return f"{actions.SERIES_CONFIRM_END_DATE}:{day}"
 
 
-def _date_blocks(enabled: bool, day: str | None, original: str | None) -> list[orm.InputBlock]:
+def _date_blocks(
+    enabled: bool, day: str | None, original: str | None, *, initial_date: str | None = None
+) -> list[orm.InputBlock]:
     if not enabled:
         return []
     blocks = [
         orm.InputBlock(
             label="End Date",
             action=actions.CALENDAR_ADD_SERIES_END_DATE,
-            element=orm.DatepickerElement(placeholder="Enter the end date", initial_value=day),
-            # Allow native Clear while editing; series_date_errors validates the date on submit.
+            element=orm.DatepickerElement(placeholder="Enter the end date", initial_value=initial_date),
+            # Slack on iPhone can clear the picker without dispatching an action. Validate both fields on submit.
             optional=True,
             hint="Choose a date or uncheck Set an end date to keep the series ongoing.",
             dispatch_action=True,
@@ -100,9 +102,11 @@ def _date_blocks(enabled: bool, day: str | None, original: str | None) -> list[o
             orm.InputBlock(
                 label="Confirm end date",
                 action=_confirmation_id(day),
-                element=orm.CheckboxInputElement(options=orm.as_selector_options([f"End this series on {day}"], [day])),
-                hint="The workout will no longer appear on the map after this date.",
-                optional=False,
+                element=orm.CheckboxInputElement(
+                    options=orm.as_selector_options(["End this series on the date above"], [day])
+                ),
+                hint="Required for a new or changed date. The workout leaves the map after that date.",
+                optional=True,
             )
         )
     return blocks
@@ -241,14 +245,18 @@ def build_series_add_form(
 
     original = parent_metadata.get("original_end")
     enabled, day = bool(original), original
-    if actions.SERIES_SET_END_DATE in (safe_get(body, "view", "state", "values") or {}):
+    editing_draft = actions.SERIES_SET_END_DATE in (safe_get(body, "view", "state", "values") or {})
+    if editing_draft:
         draft = SERIES_FORM.get_selected_values(body)
         enabled = "set" in draft[actions.SERIES_SET_END_DATE]
         day = draft[actions.CALENDAR_ADD_SERIES_END_DATE]
     if enabled:
         initial_values[actions.SERIES_SET_END_DATE] = ["set"]
     index = next(i for i, block in enumerate(form.blocks) if block.action == actions.CALENDAR_ADD_SERIES_END_DATE)
-    form.blocks[index : index + 1] = _date_blocks(enabled, day, original)
+    # Slack retains the draft by block and action ID. Reapplying it as a default undoes native Clear on iPhone.
+    form.blocks[index : index + 1] = _date_blocks(
+        enabled, day, original, initial_date=None if editing_draft else original
+    )
     initial_values = {key: value for key, value in initial_values.items() if value is not None}
 
     # Triggered when the AO is selected - defaults are loaded for the location
