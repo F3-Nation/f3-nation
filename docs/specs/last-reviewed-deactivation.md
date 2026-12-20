@@ -230,9 +230,12 @@ suggest trying again; a rate-limited one does, and isn't reported.
   `GET /v1/last-reviewed/activity`. Both use the due list's current geography,
   including its sub-org option, private records and active-branch rules,
   but include qualifying records too. Activity follows the record if it
-  moves. Sorting and paging never narrow a summary. Cache each panel by
+  moves. Each summary reads membership and counts from one database
+  snapshot. Omit unused filters; empty values are invalid. Sorting and paging never narrow a summary. Cache each panel by
   cycle and geography for five minutes per API instance, and show its
-  snapshot time with a time zone.
+  snapshot time with a time zone. Each response identifies its threshold
+  and deadline. Refresh the list on a cycle mismatch and hide figures
+  that belong to a different cycle.
 - **AC-26** — Progress shows total active, qualifying, due and percent
   qualifying overall and by region, AO, other org, location and workout.
   Creation credits count through the stored review date, not a separate
@@ -255,7 +258,8 @@ suggest trying again; a rate-limited one does, and isn't reported.
 - **AC-29** — When any source lacks an enabled audit trigger or evidence
   of capture by the start of a period, mark that period unavailable rather
   than showing zero. Do not average incomplete weeks. A failed activity
-  request leaves progress and the due list usable. Use keyboard-accessible
+  request leaves progress and the due list usable. If a refresh fails,
+  mark prior figures for the same scope and cycle as stale. Use keyboard-accessible
   controls and readable counts alongside the charts on mobile and desktop.
 
 ## 5. Roles & authorization (RBAC)

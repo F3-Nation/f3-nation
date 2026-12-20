@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { Badge } from "@acme/ui/badge";
 
 import { captureException } from "@acme/observability/browser";
@@ -71,6 +71,7 @@ export function LastReviewedPage() {
   // view but fetch nothing.
   const view = urlView ?? DEFAULT_VIEW;
   const query = urlView ? viewStateQuery(urlView) : null;
+  const [revision, refreshList] = useReducer((n: number) => n + 1, 0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // The deadline keeps the last good answer while another view loads or after
   // one fails. The page bar keeps it only while the filter is unchanged, since
@@ -107,7 +108,7 @@ export function LastReviewedPage() {
     return () => controller.abort();
     // `query` changes exactly when `urlView` does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
+  }, [query, revision]);
 
   const current = query != null && loaded?.query === query ? loaded : null;
   const data = current?.status === "ok" ? current.data : null;
@@ -256,7 +257,8 @@ export function LastReviewedPage() {
       )}
       {urlView && (
         <ReviewDashboard
-          thresholdDate={lastAnswer?.data.thresholdDate}
+          cycle={lastAnswer?.data}
+          refreshList={refreshList}
           key={`${orgId}:${view.includeDescendants}`}
           orgId={orgId}
           includeDescendants={view.includeDescendants}

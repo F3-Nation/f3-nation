@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 
 import { captureException } from "@acme/observability/browser";
 
-import type { ReviewProgress, ReviewActivity } from "../_lib/types";
+import type {
+  ReviewProgress,
+  ReviewActivity,
+  ReviewCycle,
+} from "../_lib/types";
 import type { ViewState } from "../_lib/url-state";
 import { formatReviewDate } from "../_lib/display";
 import { ApiError, fetchProgress, fetchActivity } from "../_lib/api";
@@ -140,7 +144,8 @@ function Progress({ groups, asOf }: ReviewProgress) {
         <p className={caption}>No active records in this scope.</p>
       )}
       <p className="text-xs text-slate-600 sm:text-sm">
-        Records credited by creation date count toward completion.
+        The stored review date includes creation-date credits. Meeting the
+        requirement does not prove manual verification.
       </p>
     </>
   );
@@ -318,9 +323,17 @@ function Campaign({
           </p>
           <p>
             <strong>Reviews with edits:</strong> The share of newly qualifying
-            records where the same save changed other data. We count
-            blank-to-filled email addresses and changes to latitude, longitude,
-            street address, start time, location ID or day of week.
+            records where the same save changed other data, such as a name or
+            description.
+          </p>
+          <p>
+            <strong>Email addresses added:</strong> The qualifying save filled a
+            blank email address.
+          </p>
+          <p>
+            <strong>Location or schedule edits:</strong> The qualifying save
+            changed latitude, longitude, street address, start time, location ID
+            or day of week.
           </p>
           <p>
             <strong>Weekly activity:</strong> Each edited record counts once per
@@ -335,27 +348,57 @@ function Campaign({
   );
 }
 
+interface Summary<T> {
+  data: T | null;
+  stale: boolean;
+}
+
+function matchesCycle(summary: ReviewCycle, cycle: ReviewCycle) {
+  return (
+    summary.thresholdDate === cycle.thresholdDate &&
+    summary.deactivationDate === cycle.deactivationDate
+  );
+}
+
 export function ReviewDashboard({
   orgId,
   includeDescendants,
-  thresholdDate,
-}: Scope & { thresholdDate?: string }) {
-  const [progress, setProgress] = useState<ReviewProgress | null>();
-  const [activity, setActivity] = useState<ReviewActivity | null>();
+  cycle,
+  refreshList,
+}: Scope & { cycle?: ReviewCycle; refreshList: () => void }) {
+  const [progressState, setProgress] = useState<Summary<ReviewProgress>>();
+  const [activityState, setActivity] = useState<Summary<ReviewActivity>>();
+  const totals = progressState?.data;
+  const history = activityState?.data;
+  const reference = cycle ?? totals ?? history;
+  const progress =
+    totals && reference && !matchesCycle(totals, reference) ? null : totals;
+  const activity =
+    history && reference && !matchesCycle(history, reference) ? null : history;
+  const mismatch = !!cycle && (progress !== totals || activity !== history);
+  // Retry on fresh summary data, not on the list response: two API versions
+  // can coexist during rollout and a mismatched retry must not loop.
+  useEffect(() => {
+    if (mismatch) refreshList();
+  }, [mismatch, totals, history, refreshList]);
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     const scope = { orgId, includeDescendants };
     async function load<T>(
       request: Promise<T>,
-      show: (value: T | null) => void,
+      show: React.Dispatch<React.SetStateAction<Summary<T> | undefined>>,
     ) {
       try {
         const data = await request;
-        if (!signal.aborted) show(data);
+        if (!signal.aborted) show({ data, stale: false });
       } catch (err) {
         if (signal.aborted) return;
-        show(null);
+        show((previous) => ({
+          data: previous?.data ?? null,
+          stale: !!previous?.data,
+        }));
         if (!(err instanceof ApiError && err.status === 429))
           captureException(err);
       }
@@ -374,6 +417,11 @@ export function ReviewDashboard({
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <section aria-labelledby="progress" className={card}>
+        {progress && progressState?.stale && (
+          <p role="status">
+            Progress refresh failed. Showing the last available figures.
+          </p>
+        )}
         {progress ? (
           <Progress {...progress} />
         ) : (
@@ -393,6 +441,12 @@ export function ReviewDashboard({
         <h2 id="weekly" className={heading}>
           Records edited per week
         </h2>
+        {activity && activityState?.stale && (
+          <p role="status">
+            Activity refresh failed. Weekly and campaign figures are from the
+            last successful update.
+          </p>
+        )}
         {activity ? (
           <Weekly {...activity} />
         ) : (
@@ -403,7 +457,7 @@ export function ReviewDashboard({
           </p>
         )}
       </section>
-      <Campaign activity={activity} thresholdDate={thresholdDate} />
+      <Campaign activity={activity} thresholdDate={reference?.thresholdDate} />
     </div>
   );
 }

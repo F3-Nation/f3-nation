@@ -46,8 +46,10 @@ function dueResponse(
 type DueAnswer = DueRowsResponse | number;
 
 const asOf = new Date(2026, 11, 19, 16).toISOString();
-const emptyProgress = { asOf, groups: [] };
+const cycle = { thresholdDate: "2026-01-01", deactivationDate: "2027-03-01" };
+const emptyProgress = { ...cycle, asOf, groups: [] };
 const activity = {
+  ...cycle,
   asOf,
   campaignStart: "2026-12-19T04:39:19Z",
   campaign: { qualifying: 393, withEdits: 89, emailAdded: 63, logistics: 3 },
@@ -846,6 +848,7 @@ describe("Review progress", () => {
   it("reports the entire scope and switches between totals and type breakdowns without fetching a page", async () => {
     setUrl("?org=5&subs=0&sort=name&page=2");
     const progress = vi.fn(() => ({
+      ...cycle,
       asOf,
       groups: [
         { type: "region", total: 1, qualifying: 1 },
@@ -867,7 +870,9 @@ describe("Review progress", () => {
     expect(await card.findByText("33.0%")).toBeTruthy();
     for (const n of ["330", "670", "1,000"])
       expect(card.getByText(n)).toBeTruthy();
-    expect(card.getByText(/credited by creation date/)).toBeTruthy();
+    expect(card.getByText(/stored review date/).textContent).toMatch(
+      /manual verification/,
+    );
     const url = fetchMock.mock.calls
       .map(([input]) => new URL(String(input)))
       .find((u) => u.pathname.endsWith("/progress"));
@@ -950,7 +955,9 @@ describe("Review activity", () => {
     const explain = campaign.getByText("How we count");
     fireEvent.click(explain);
     expect(explain.closest("details")?.open).toBe(true);
-    expect(campaign.getByText(/same save/)).toBeTruthy();
+    expect(campaign.getByText(/same save/).textContent).toMatch(
+      /name or description/,
+    );
     expect(campaign.getByText(/not necessarily corrections/)).toBeTruthy();
     expect(campaign.getByText(/January 1, 2026/)).toBeTruthy();
   });
@@ -978,9 +985,66 @@ describe("Independent dashboard requests", () => {
     expect(screen.queryByText(/0.0%/)).toBeNull();
   });
 
+  it("refreshes the list and hides mismatched figures across a cycle change", async () => {
+    vi.useFakeTimers();
+    const next = {
+      thresholdDate: "2027-01-01",
+      deactivationDate: "2028-03-01",
+    };
+    const dueRows = vi
+      .fn()
+      .mockResolvedValueOnce(dueResponse())
+      .mockResolvedValue(dueResponse(next));
+    mockApi({
+      dueRows,
+      progress: vi
+        .fn()
+        .mockResolvedValueOnce(emptyProgress)
+        .mockResolvedValue({
+          ...emptyProgress,
+          ...next,
+          groups: [{ type: "ao", total: 2, qualifying: 1 }],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("2026 review cycle")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(dueRows).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("2027 review cycle")).toBeTruthy();
+    expect(screen.getByText("50.0%")).toBeTruthy();
+    expect(screen.queryByText("393")).toBeNull();
+  });
+
+  it("keeps figures marked stale after refresh failure until recovery", async () => {
+    vi.useFakeTimers();
+    mockApi({
+      progress: vi
+        .fn()
+        .mockResolvedValueOnce(emptyProgress)
+        .mockResolvedValueOnce(429)
+        .mockResolvedValue(emptyProgress),
+      activity: vi
+        .fn()
+        .mockResolvedValueOnce(activity)
+        .mockResolvedValueOnce(500)
+        .mockResolvedValue(activity),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(screen.getByText("393")).toBeTruthy();
+    expect(screen.getByText("No active records in this scope.")).toBeTruthy();
+    expect(screen.getAllByText(/refresh failed/i)).toHaveLength(2);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(screen.queryByText(/refresh failed/i)).toBeNull();
+  });
+
   it("refreshes both cards without waiting for history or blocking records", async () => {
     vi.useFakeTimers();
     const progress = vi.fn(() => ({
+      ...cycle,
       asOf,
       groups: [{ type: "ao", total: 8, qualifying: 5 }],
     }));
@@ -1046,6 +1110,7 @@ describe("Independent dashboard requests", () => {
     await screen.findByText("22.6%");
     slowActivity.resolve(500);
     slowProgress.resolve({
+      ...cycle,
       asOf,
       groups: [{ type: "ao", total: 8, qualifying: 5 }],
     });

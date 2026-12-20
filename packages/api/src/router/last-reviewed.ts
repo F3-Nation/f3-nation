@@ -180,8 +180,9 @@ const geography = z.object({
 });
 type Geography = z.infer<typeof geography>;
 
-async function reviewScope(db: AppDb, input: Geography) {
-  void logIfOrgTreeExceedsMaxDepth(db);
+type Reader = Pick<AppDb, "execute">;
+
+async function reviewScope(db: Reader, input: Geography) {
   if (input.orgId === undefined) return null;
   return input.includeDescendants
     ? getDescendantOrgIds(db, [input.orgId])
@@ -204,6 +205,14 @@ const groupSchema = z.object({
   total: z.number().describe("Active records in this group"),
   qualifying: z.number().describe("Records meeting the review threshold"),
 });
+const cycleFields = {
+  thresholdDate: z
+    .string()
+    .describe("Rows not reviewed since this date are due (YYYY-MM-DD)"),
+  deactivationDate: z
+    .string()
+    .describe("Date rows still due are to be deactivated (YYYY-MM-DD)"),
+};
 const asOf = z.iso
   .datetime()
   .describe("UTC time at which the counts were requested");
@@ -211,7 +220,7 @@ const asOf = z.iso
 // Each panel has its own per-instance cache. Share concurrent requests, but
 // bound memory even when callers send arbitrary org ids.
 function cachedSummary<T>(
-  load: (db: AppDb, scope: number[] | null, asOf: string) => Promise<T>,
+  load: (db: Reader, scope: number[] | null, asOf: string) => Promise<T>,
 ) {
   const entries = new Map<string, { expires: number; result: Promise<T> }>();
   return ({ context, input }: { context: { db: AppDb }; input: Geography }) => {
@@ -226,9 +235,17 @@ function cachedSummary<T>(
     const hit = entries.get(key);
     if (hit && now < hit.expires) return hit.result;
     if (entries.size >= 512) entries.delete(entries.keys().next().value!);
-    const result = reviewScope(context.db, input).then((scope) =>
-      load(context.db, scope, new Date(now).toISOString()),
-    );
+    void logIfOrgTreeExceedsMaxDepth(context.db);
+    // A concurrent org move must not mix old membership with newer records.
+    const read = async (db: Reader) =>
+      load(db, await reviewScope(db, input), new Date(now).toISOString());
+    const result =
+      input.orgId !== undefined && input.includeDescendants
+        ? context.db.transaction(read, {
+            isolationLevel: "repeatable read",
+            accessMode: "read only",
+          })
+        : read(context.db);
     entries.set(key, { expires: now + 300_000, result });
     void result.catch(() => {
       if (entries.get(key)?.result === result) entries.delete(key);
@@ -266,6 +283,7 @@ export const lastReviewedRouter = {
     })
     .output(
       z.object({
+        ...cycleFields,
         asOf,
         groups: z
           .array(groupSchema)
@@ -291,7 +309,7 @@ export const lastReviewedRouter = {
           (count(*) FILTER (WHERE last_annual_review >= ${thresholdDate}))::int AS qualifying
         FROM records GROUP BY type ORDER BY type
       `);
-        return { asOf, groups: [...groups] };
+        return { thresholdDate, deactivationDate, asOf, groups: [...groups] };
       }),
     ),
   activity: publicReadProcedure
@@ -304,6 +322,7 @@ export const lastReviewedRouter = {
     })
     .output(
       z.object({
+        ...cycleFields,
         asOf,
         campaignStart: z.iso
           .datetime()
@@ -340,6 +359,8 @@ export const lastReviewedRouter = {
         )
       `);
         return {
+          thresholdDate,
+          deactivationDate,
           asOf,
           campaignStart,
           campaign: counts!.campaign,
@@ -386,15 +407,11 @@ export const lastReviewedRouter = {
         total: z
           .number()
           .describe("Rows matching the filters, across all pages"),
-        thresholdDate: z
-          .string()
-          .describe("Rows not reviewed since this date are due (YYYY-MM-DD)"),
-        deactivationDate: z
-          .string()
-          .describe("Date rows still due are to be deactivated (YYYY-MM-DD)"),
+        ...cycleFields,
       }),
     )
     .handler(async ({ context: ctx, input }) => {
+      void logIfOrgTreeExceedsMaxDepth(ctx.db);
       const due = dueRows(await reviewScope(ctx.db, input));
 
       const [rows, total] = await Promise.all([

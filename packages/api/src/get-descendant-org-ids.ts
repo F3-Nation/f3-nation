@@ -13,7 +13,7 @@ import type { Context } from "./shared";
  * @returns Array of descendant org IDs, including existing parent orgs, within the configured depth bound; order is unspecified
  */
 export const getDescendantOrgIds = async (
-  db: Context["db"],
+  db: Pick<Context["db"], "execute">,
   parentOrgIds: number[],
 ): Promise<number[]> => {
   if (parentOrgIds.length === 0) {

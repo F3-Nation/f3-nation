@@ -19,11 +19,14 @@ export interface DueRow {
   isPrivate: boolean;
 }
 
-export interface DueRowsResponse {
-  rows: DueRow[];
-  total: number;
+export interface ReviewCycle {
   thresholdDate: string;
   deactivationDate: string;
+}
+
+export interface DueRowsResponse extends ReviewCycle {
+  rows: DueRow[];
+  total: number;
 }
 
 /** An org the picker can choose. */
@@ -33,7 +36,7 @@ export interface OrgOption {
   orgType: OrgType;
 }
 
-export interface ReviewProgress {
+export interface ReviewProgress extends ReviewCycle {
   asOf: string;
   groups: {
     type: "region" | "ao" | "location" | "event" | "other";
@@ -42,7 +45,7 @@ export interface ReviewProgress {
   }[];
 }
 
-export interface ReviewActivity {
+export interface ReviewActivity extends ReviewCycle {
   asOf: string;
   campaignStart: string;
   campaign: {

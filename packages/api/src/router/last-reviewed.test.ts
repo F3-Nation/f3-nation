@@ -191,6 +191,8 @@ describe("Last Reviewed Router", () => {
     const client = createTestClient().lastReviewed;
     const progress = await client.progress({ orgId: region.id });
     expect(progress).toEqual({
+      thresholdDate,
+      deactivationDate,
       asOf: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/) as unknown,
       groups: [
         { type: "ao", total: 1, qualifying: 0 },
@@ -204,6 +206,31 @@ describe("Last Reviewed Router", () => {
         .groups,
     ).toEqual([{ type: "region", total: 1, qualifying: 1 }]);
     expect((await client.progress({ orgId: hidden.id })).groups).toEqual([]);
+  });
+
+  it("uses the same snapshot for scope and progress during a concurrent edit", async () => {
+    const region = await addRegion();
+    const ao = await addOrg("ao", region.id, { review: null });
+    const original = descendants.getDescendantOrgIds;
+    const lookup = vi
+      .spyOn(descendants, "getDescendantOrgIds")
+      .mockImplementationOnce(async (tx, ids) => {
+        const scope = await original(tx, ids);
+        await setOrg(ao.id, { lastAnnualReview: thresholdDate });
+        return scope;
+      });
+    try {
+      const client = createTestClient().lastReviewed;
+      const result = await client.progress({ orgId: region.id });
+      expect(result.groups).toContainEqual({
+        type: "ao",
+        total: 1,
+        qualifying: 0,
+      });
+      expect((await list({ orgId: region.id })).total).toBe(0);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   it("includes all active regions nationally but not inactive branches", async () => {
@@ -318,6 +345,8 @@ describe("Last Reviewed Router", () => {
       expect(
         await createTestClient().lastReviewed.activity({ orgId: region.id }),
       ).toEqual({
+        thresholdDate,
+        deactivationDate,
         asOf: "2000-01-01T00:00:00.000Z",
         campaignStart,
         campaign: null,
@@ -349,6 +378,8 @@ describe("Last Reviewed Router", () => {
         jsonb_build_object('is_active',true,'last_annual_review',${thresholdDate}::text,'email','test@example.invalid'))`);
       const client = createTestClient().lastReviewed;
       const expected = {
+        thresholdDate,
+        deactivationDate,
         asOf: new Date(end).toISOString(),
         campaignStart,
         campaign: { qualifying: 1, withEdits: 1, emailAdded: 1, logistics: 0 },

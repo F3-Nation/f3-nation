@@ -9900,7 +9900,7 @@
             "$ref": "#/components/parameters/ClientHeader"
           },
           {
-            "allowEmptyValue": true,
+            "allowEmptyValue": false,
             "allowReserved": true,
             "in": "query",
             "name": "orgId",
@@ -9912,7 +9912,7 @@
             }
           },
           {
-            "allowEmptyValue": true,
+            "allowEmptyValue": false,
             "allowReserved": true,
             "in": "query",
             "name": "includeDescendants",
@@ -9987,6 +9987,14 @@
                       "format": "date-time",
                       "type": "string"
                     },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    },
                     "weeks": {
                       "description": "Distinct records edited per trailing seven days, oldest first; null for incomplete periods",
                       "items": {
@@ -10005,6 +10013,8 @@
                     }
                   },
                   "required": [
+                    "thresholdDate",
+                    "deactivationDate",
                     "asOf",
                     "campaignStart",
                     "campaign",
@@ -10037,7 +10047,7 @@
             "$ref": "#/components/parameters/ClientHeader"
           },
           {
-            "allowEmptyValue": true,
+            "allowEmptyValue": false,
             "allowReserved": true,
             "in": "query",
             "name": "orgId",
@@ -10049,7 +10059,7 @@
             }
           },
           {
-            "allowEmptyValue": true,
+            "allowEmptyValue": false,
             "allowReserved": true,
             "in": "query",
             "name": "includeDescendants",
@@ -10084,6 +10094,10 @@
                       "format": "date-time",
                       "type": "string"
                     },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
                     "groups": {
                       "description": "Nonempty groups across all pages",
                       "items": {
@@ -10116,9 +10130,15 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
                     }
                   },
                   "required": [
+                    "thresholdDate",
+                    "deactivationDate",
                     "asOf",
                     "groups"
                   ],
