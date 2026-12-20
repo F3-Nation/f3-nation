@@ -484,6 +484,13 @@ export const slackRouter = {
           .regex(/^[CGD][A-Z0-9_]+$/)
           .describe("Channel where Slack posted the message"),
         ts: slackTimestampSchema.describe("Timestamp returned by Slack"),
+        expected: z
+          .object({
+            ts: slackTimestampSchema,
+            channel: z.string().nullable(),
+          })
+          .optional()
+          .describe("Only replace the post whose redraw failed"),
       }),
     )
     .output(
@@ -535,6 +542,15 @@ export const slackRouter = {
         const meta =
           z.record(z.string(), z.unknown()).safeParse(event.meta).data ?? {};
         const previousChannel = meta.preblast_post_channel_id;
+        if (
+          input.expected &&
+          (Number(input.expected.ts) !== event.preblastTs ||
+            input.expected.channel !== (previousChannel ?? null))
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message: "The posted preblast changed",
+          });
+        }
         await tx
           .update(schema.eventInstances)
           .set({

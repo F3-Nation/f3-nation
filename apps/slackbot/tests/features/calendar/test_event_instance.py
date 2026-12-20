@@ -11,6 +11,7 @@ from f3_data_models.models import Attendance_Type
 
 from application.event_instance import EventInstanceData
 from application.event_instance.service import EventInstanceService
+from application.preblast.service import PreblastService
 from application.series import SeriesData
 from features.calendar.event_instance import (
     CALENDAR_ADD_EVENT_INSTANCE_AO,
@@ -177,6 +178,7 @@ class EventInstanceServiceTest(unittest.TestCase):
             5,
             preblast_ts=1234567890,
             preblast_post_channel_id="C123",
+            expected=None,
             existing_instance=None,
         )
         self.assertEqual(result.preblast_ts, 1234567890)
@@ -576,6 +578,17 @@ class ApiEventInstanceRepositoryTest(unittest.TestCase):
         self.assertEqual(result.previous_preblast_channel, "CMIDDLE")
         self.assertEqual(result.event_type_ids, [5, 8])
         self.assertEqual(result.meta, {"keep": "yes", "preblast_post_channel_id": "CPOST"})
+
+    def test_fallback_sends_the_failed_destination_not_the_newly_loaded_pointer(self):
+        self.client.get.return_value = {"eventInstance": self._raw_instance(id=11)}
+        self.client.post.return_value = {"previousTs": 1700000000.0001, "previousChannel": None}
+        service = PreblastService(event_instance_service=EventInstanceService(repository=self.repo))
+        service.persist_posted_preblast(
+            instance_id=11, preblast_ts=1700000002.0003, channel_id="CPOST", expected=(1700000000.0001, None)
+        )
+        self.assertEqual(
+            self.client.post.call_args.kwargs["json"]["expected"], {"ts": "1700000000.000100", "channel": None}
+        )
 
     def test_save_without_a_snapshot_loads_the_event(self):
         self.client.get.return_value = {"eventInstance": self._raw_instance(id=11)}

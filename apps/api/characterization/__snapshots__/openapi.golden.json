@@ -24435,6 +24435,30 @@
                     "minimum": -9007199254740991,
                     "type": "integer"
                   },
+                  "expected": {
+                    "description": "Only replace the post whose redraw failed",
+                    "properties": {
+                      "channel": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ts": {
+                        "pattern": "^\\d{10}\\.\\d{6}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ts",
+                      "channel"
+                    ],
+                    "type": "object"
+                  },
                   "ts": {
                     "description": "Timestamp returned by Slack",
                     "pattern": "^\\d{10}\\.\\d{6}$",

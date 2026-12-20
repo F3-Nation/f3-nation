@@ -273,6 +273,11 @@ def _send_across(*, q_slack_id: str | None, mode=None, preblast_ts=None, name="T
     ):
         mp.setattr(event_preblast, "build_preblast_info", calls.build_preblast_info)
         mp.setattr(event_preblast, "_build_preblast_service", lambda: svc)
+        mp.setattr(
+            event_preblast,
+            "_build_event_instance_service",
+            lambda: MagicMock(get_by_id=MagicMock(return_value=info.event_record)),
+        )
         mp.setattr(event_preblast, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
         calls.get_user_names = MagicMock(return_value=(["Pickle"], ["https://img/pickle.png"]))
         mp.setattr(event_preblast, "get_user_names", calls.get_user_names)
@@ -326,10 +331,11 @@ def test_a_q_with_no_account_in_that_workspace_names_the_post_from_their_own():
 def test_an_update_from_another_workspace_edits_the_post_there():
     from application.preblast.service import PostMode
 
-    viewer_client, target_client, _calls = _send_across(
+    viewer_client, target_client, calls = _send_across(
         q_slack_id="U_THERE", mode=PostMode.UPDATE_EXISTING, preblast_ts=1700000000.0001
     )
 
+    assert calls.wait_view.call_args.kwargs["title"] == "Complete!"
     update = target_client.chat_update.call_args.kwargs
     assert (update["channel"], update["ts"]) == ("C_BROOK", "1700000000.000100")
     viewer_client.chat_update.assert_not_called()

@@ -849,15 +849,15 @@ def test_hc_un_hc_button_un_hcs_former_q_still_in_message_qs():
 
 
 @pytest.mark.usefixtures("current_preblast")
-def test_hc_un_hc_button_announces_nothing_when_the_user_became_q_after_the_check():
+@pytest.mark.parametrize("role", [Attendance_Type.q, Attendance_Type.pax])
+def test_un_hc_does_not_announce_removal_of_a_retained_member(role):
     attendance_service = MagicMock()
     attendance_service.get_planned_for_event_instance.return_value = [
         AttendanceData(id=2, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.pax)
     ]
-    # The user became a Q between the Q check and the Un-HC, so the API client kept their record.
     preblast_service = MagicMock()
     preblast_service.remove_hc.return_value = AttendanceData(
-        id=2, event_instance_id=42, user_id=8, attendance_type=Attendance_Type.q
+        id=2, event_instance_id=42, user_id=8, attendance_type=role
     )
     body = _hc_un_hc_body()
     body["message"]["metadata"]["event_payload"]["attendees"] = [7, 8]
@@ -874,7 +874,11 @@ def test_hc_un_hc_button_announces_nothing_when_the_user_became_q_after_the_chec
     preblast_service.remove_hc.assert_called_once_with(42, 8)
     thread_reply.assert_not_called()
     client.chat_update.assert_not_called()
-    assert client.chat_postEphemeral.call_args.kwargs["text"] == event_preblast.Q_UN_HC_TEXT
+    text = client.chat_postEphemeral.call_args.kwargs["text"]
+    if role == Attendance_Type.q:
+        assert text == event_preblast.Q_UN_HC_TEXT
+    else:
+        assert "try again" in text
 
 
 @pytest.mark.parametrize("cached_attendees", [[7], [7, 8]])

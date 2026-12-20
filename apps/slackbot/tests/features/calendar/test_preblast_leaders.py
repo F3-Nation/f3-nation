@@ -358,11 +358,15 @@ def test_nonmember_joins_only_a_configured_local_public_channel(case):
         },
     ]
     client.chat_update.side_effect = [TimeoutError(), {}]
-    event = _info([]).event_record
-    event.meta = {"preblast_channel_id": "COLD"}
     settings = SimpleNamespace(team_id="T", preblast_destination_channel="COTHER" if case == "untrusted" else "COLD")
-    saved = SimpleNamespace(id=EVENT_ID, previous_preblast_ts=1.0001, previous_preblast_channel="COLD")
-    assert event_preblast.retire_previous_post(client, logger, settings, event, saved, "COLD", "CNEW", "2.000200") is (
+    saved = SimpleNamespace(
+        id=EVENT_ID,
+        previous_preblast_ts=1.0001,
+        previous_preblast_channel="COLD",
+        meta={"preblast_channel_id": "COLD"},
+        org_meta={"slack_channel_id": "COLD"},
+    )
+    assert event_preblast.retire_previous_post(client, logger, settings, saved, "COLD", "CNEW", "2.000200") is (
         case == "public"
     )
     if case == "public":
@@ -375,3 +379,14 @@ def test_nonmember_joins_only_a_configured_local_public_channel(case):
         fields = logger.log.call_args.kwargs["extra"]["json_fields"]
         assert fields["event_instance_id"] == EVENT_ID and fields["slack_error"] == "not_in_channel"
         assert "private detail" not in str(logger.log.call_args)
+
+
+def test_channel_backfill_does_not_retire_the_live_message():
+    client = MagicMock()
+    latest = _info([], 1761800000.0001).event_record
+    latest.meta = {"preblast_post_channel_id": "COLD"}
+    assert event_preblast.reconcile_post(
+        client, MagicMock(), MagicMock(), EVENT_ID, "COLD", "1761800000.000100", latest
+    )
+    client.conversations_history.assert_not_called()
+    client.chat_update.assert_not_called()

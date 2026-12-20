@@ -509,12 +509,17 @@ class ApiEventInstanceRepository:
         preblast_ts: int | float,
         preblast_post_channel_id: str,
         existing_instance: EventInstanceData | None = None,
+        expected: tuple[float, str | None] | None = None,
     ) -> EventInstanceData:
         existing = _resolve_and_validate_existing(self, instance_id, existing_instance)
-        result = self._client.post(
-            "/v1/slack/preblast",
-            json={"eventInstanceId": instance_id, "channelId": preblast_post_channel_id, "ts": f"{preblast_ts:.6f}"},
-        )
+        payload: dict[str, Any] = {
+            "eventInstanceId": instance_id,
+            "channelId": preblast_post_channel_id,
+            "ts": f"{preblast_ts:.6f}",
+        }
+        if expected is not None:
+            payload["expected"] = {"ts": f"{expected[0]:.6f}", "channel": expected[1]}
+        result = self._client.post("/v1/slack/preblast", json=payload)
         return existing.model_copy(
             update={
                 "meta": _merged_meta(existing.meta, {PREBLAST_POST_CHANNEL_META_KEY: preblast_post_channel_id}),

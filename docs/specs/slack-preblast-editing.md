@@ -71,7 +71,11 @@ attendance while respecting Slack's presentation limits.
   leaves the previous message untouched. A post already gone from its recorded
   channel needs no edit. If the bot cannot verify or edit the old message,
   the submitter sees a warning and the old roster and buttons may remain visible.
-  For a configured public, unshared channel the bot may join to verify the post.
+  The bot may join the workspace's configured public, unshared preblast channel
+  to verify a post. An AO channel alone does not grant permission to join.
+  A failed Home redraw can replace only the post it tried to update. If another
+  post won the race, Home retires its redundant copy and refreshes the winner.
+  If Home cannot verify where to announce an HC, it warns the member privately.
   Overlapping saves retire consecutive posts. A late attendance refresh checks
   the saved destination after writing and retries once if the post moved.
 - **AC-14** — GIVEN a superseded message WHEN someone tries to HC, take Q,

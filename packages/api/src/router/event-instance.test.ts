@@ -1507,6 +1507,35 @@ describe("Event Instance Router", () => {
       expect(result.isActive).toBe(true);
     });
 
+    it("guards Home replacements of legacy posts with no recorded channel", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("Missing region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Missing AO");
+      const instance = await createTestEventInstance(ao.id);
+      if (!instance) throw new Error("Missing instance");
+      await db
+        .update(schema.eventInstances)
+        .set({ preblastTs: 1700000000.0001, meta: {} })
+        .where(eq(schema.eventInstances.id, instance.id));
+      const client = createTestClient();
+      const fallback = (channel: string | null) =>
+        client.slack.savePreblast({
+          eventInstanceId: instance.id,
+          channelId: "CNEW",
+          ts: "1700000001.000200",
+          expected: { ts: "1700000000.000100", channel },
+        });
+      await expect(fallback("COLD")).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      await expect(fallback(null)).resolves.toEqual({
+        previousTs: 1700000000.0001,
+        previousChannel: null,
+      });
+    });
+
     it("serializes preblast replacements and keeps the live pointer on a stale edit", async () => {
       await mockAuthWithSession(await createAdminSession());
       const region = await createTestRegion();
@@ -1536,6 +1565,23 @@ describe("Event Instance Router", () => {
           ? { previousTs: 1700000000.0001, previousChannel: "CONE" }
           : { previousTs: 1700000001.0002, previousChannel: "CTWO" },
       );
+      const current =
+        first === 0
+          ? { ts: "1700000001.000200", channel: "CTWO" }
+          : { ts: "1700000000.000100", channel: "CONE" };
+      const fallback = (expected: typeof current) =>
+        client.slack.savePreblast({
+          eventInstanceId: instance.id,
+          channelId: "CFALLBACK",
+          ts: "1700000002.000300",
+          expected,
+        });
+      await expect(
+        fallback({ ...current, channel: "COLD" }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        fallback({ ...current, ts: "1700000003.000400" }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
       const edited = await client.eventInstance.crupdate({
         id: instance.id,
         orgId: ao.id,
@@ -1548,6 +1594,10 @@ describe("Event Instance Router", () => {
       expect(edited.meta).toEqual({
         note: "keep",
         preblast_post_channel_id: first === 0 ? "CTWO" : "CONE",
+      });
+      await expect(fallback(current)).resolves.toEqual({
+        previousTs: Number(current.ts),
+        previousChannel: current.channel,
       });
       await expect(
         client.slack.savePreblast({
@@ -2611,6 +2661,16 @@ describe("Event Instance Router", () => {
           startDate: instance.startDate,
         }),
       ).rejects.toThrow(/not authorized to update/i);
+      const pointer = () =>
+        db
+          .select({
+            preblastTs: schema.eventInstances.preblastTs,
+            meta: schema.eventInstances.meta,
+          })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, instance.id));
+      const before = await pointer();
+      expect(before).toHaveLength(1);
       await expect(
         client.slack.savePreblast({
           eventInstanceId: instance.id,
@@ -2618,6 +2678,7 @@ describe("Event Instance Router", () => {
           ts: "1700000000.000100",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(await pointer()).toEqual(before);
     });
 
     it("should reject move when editor lacks role on destination org", async () => {

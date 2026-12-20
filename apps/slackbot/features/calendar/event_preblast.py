@@ -1003,11 +1003,9 @@ def _valid_channel(channel: object) -> bool:
     return isinstance(channel, str) and re.fullmatch(r"[CGD][A-Z0-9_]+", channel) is not None
 
 
-def _configured_channel(settings: SlackSettings, event: EventInstanceData, channel: str) -> bool:
-    # A channel in editable event metadata alone must never trigger a join.
-    return channel == getattr(settings, "preblast_destination_channel", None) or channel == (
-        getattr(event, "org_meta", None) or {}
-    ).get("slack_channel_id")
+def _configured_channel(settings: SlackSettings, channel: str) -> bool:
+    # Editor-controlled AO and event metadata cannot authorize a channel join.
+    return channel == getattr(settings, "preblast_destination_channel", None)
 
 
 def retire_preblast(
@@ -1086,7 +1084,7 @@ def retire_preblast(
         return False
 
 
-def retire_previous_post(client, logger, settings, event, saved, fallback_channel, new_channel, new_ts):
+def retire_previous_post(client, logger, settings, saved, fallback_channel, new_channel, new_ts):
     if not saved.previous_preblast_ts:
         return True
     channel = saved.previous_preblast_channel or fallback_channel
@@ -1103,8 +1101,28 @@ def retire_previous_post(client, logger, settings, event, saved, fallback_channe
         new_channel,
         new_ts,
         known_channel=bool(saved.previous_preblast_channel),
-        allow_join=_configured_channel(settings, event, channel),
+        allow_join=_configured_channel(settings, channel),
     )
+
+
+def _editor_content(preblast_info: PreblastInfo, event_instance_id: int):
+    q_list = [r for r in preblast_info.attendance_records if r.get("attendance_type") in LEADER_ATTENDANCE_TYPES]
+
+    blocks = list(preblast_info.preblast_blocks)
+    blocks.extend(
+        b.as_form_field()
+        for b in get_preblast_action_blocks(has_q=len(q_list) > 0, event_instance_id=event_instance_id)
+    )
+
+    _insert_preblast_image(blocks, preblast_info.event_record.meta)
+
+    metadata_dict = {
+        "event_instance_id": event_instance_id,
+        "attendees": [r.get("user_id") for r in preblast_info.attendance_records],
+        "qs": [r.get("user_id") for r in q_list],
+    }
+
+    return blocks, metadata_dict
 
 
 def send_preblast(
@@ -1153,21 +1171,7 @@ def send_preblast(
     q_slack_id = None
     if q_attendance and preblast_info.attendance_slack_dict:
         q_slack_id = preblast_info.attendance_slack_dict.get(q_attendance["user_id"])
-    q_list = [r for r in preblast_info.attendance_records if r.get("attendance_type") in LEADER_ATTENDANCE_TYPES]
-
-    blocks = list(preblast_info.preblast_blocks)
-    blocks.extend(
-        b.as_form_field()
-        for b in get_preblast_action_blocks(has_q=len(q_list) > 0, event_instance_id=event_instance_id)
-    )
-
-    _insert_preblast_image(blocks, preblast_info.event_record.meta)
-
-    metadata_dict = {
-        "event_instance_id": event_instance_id,
-        "attendees": [r.get("user_id") for r in preblast_info.attendance_records],
-        "qs": [r.get("user_id") for r in q_list],
-    }
+    blocks, metadata_dict = _editor_content(preblast_info, event_instance_id)
 
     # Username / icon
     if body:
@@ -1250,7 +1254,6 @@ def send_preblast(
                     post_client,
                     logger,
                     post_settings,
-                    event,
                     saved,
                     decision.posted_channel_id or desired_channel,
                     desired_channel,
@@ -1259,20 +1262,53 @@ def send_preblast(
     elif mode == PostMode.UPDATE_EXISTING:
         posted_channel = decision.posted_channel_id or desired_channel
         try:
-            _, photo_omitted = _send_preblast_blocks(
-                post_client.chat_update,
-                blocks,
-                logger,
-                channel=posted_channel,
-                ts=f"{decision.existing_preblast_ts:.6f}",
-                text="Event Preblast",
-                metadata={"event_type": "preblast", "event_payload": metadata_dict},
-                username=username,
-                icon_url=icon_url,
-            )
-            action_text = "updated"
+            posted_ts = f"{decision.existing_preblast_ts:.6f}"
+            service = _build_event_instance_service()
+            for attempt in range(2):
+                _, photo_omitted = _send_preblast_blocks(
+                    post_client.chat_update,
+                    blocks,
+                    logger,
+                    channel=posted_channel,
+                    ts=posted_ts,
+                    text="Event Preblast",
+                    metadata={"event_type": "preblast", "event_payload": metadata_dict},
+                    username=username,
+                    icon_url=icon_url,
+                )
+                latest = service.get_by_id(event_instance_id)
+                if not latest or not latest.preblast_ts:
+                    logger.warning("slack.preblast.destination_missing event_instance_id=%s", event_instance_id)
+                    action_text = "could not be verified. Check the calendar."
+                    outcome = "error"
+                    break
+                current_channel = (latest.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or posted_channel
+                if (current_channel, f"{latest.preblast_ts:.6f}") == (posted_channel, posted_ts):
+                    action_text = "updated"
+                    event = latest
+                    desired_channel = current_channel
+                    break
+                if not reconcile_post(
+                    post_client, logger, post_settings, event_instance_id, posted_channel, posted_ts, latest
+                ):
+                    retirement_failed = True
+                if attempt:
+                    logger.warning("slack.preblast.retry_limit event_instance_id=%s", event_instance_id)
+                    action_text = "moved again during the edit. Check the calendar."
+                    outcome = "error"
+                    break
+                fresh = build_preblast_info(
+                    body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
+                )
+                if not fresh.event_record.preblast_ts:
+                    action_text = "could not be verified. Check the calendar."
+                    outcome = "error"
+                    break
+                posted_channel = (fresh.event_record.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or current_channel
+                posted_ts = f"{fresh.event_record.preblast_ts:.6f}"
+                blocks, metadata_dict = _editor_content(fresh, event_instance_id)
         except Exception as e:
-            logger.error(f"Error updating preblast for event {event_instance_id}: {e}")
+            log_error_event(logger, "slack.preblast.update_failed", e, event_instance_id=event_instance_id)
             action_text = "update failed"
             outcome = "error"
 
@@ -1629,6 +1665,8 @@ def _destination(event):
 def reconcile_post(client, logger, settings, event_id, channel, ts, latest):
     """Repair a delayed Slack write that restored a superseded message's controls."""
     new_channel = (latest.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or channel
+    if (new_channel, f"{latest.preblast_ts:.6f}") == (channel, ts):
+        return True
     return retire_preblast(
         client,
         logger,
@@ -1638,7 +1676,7 @@ def reconcile_post(client, logger, settings, event_id, channel, ts, latest):
         settings.team_id,
         new_channel,
         f"{latest.preblast_ts:.6f}",
-        allow_join=_configured_channel(settings, latest, channel),
+        allow_join=_configured_channel(settings, channel),
     )
 
 
@@ -1884,9 +1922,13 @@ def handle_event_preblast_action(
                         "Sorry, we couldn't update your HC — please try again.",
                     )
                     return
-                # A user who became the Q or a Co-Q since the check above keeps their record.
                 if kept is not None:
-                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, Q_UN_HC_TEXT)
+                    text = (
+                        Q_UN_HC_TEXT
+                        if kept.attendance_type in LEADER_ATTENDANCE_TYPES
+                        else "Your HC changed. Please try again."
+                    )
+                    post_hc_ephemeral(body, client, logger, metadata, slack_user_id, text)
                     return
             else:
                 try:

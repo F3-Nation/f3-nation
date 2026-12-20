@@ -1222,6 +1222,20 @@ def _update_preblast_post(
         preblast_info.event_record, get_preblast_channel(region_record, preblast_info)
     )
     thread_channel, thread_ts = posted_channel, preblast_ts
+
+    def warn_unannounced():
+        if hc_action is not None and repost:
+            post_hc_ephemeral(
+                {},
+                client,
+                logger,
+                {"preblast_channel_id": thread_channel},
+                slack_user_id,
+                "Your attendance was saved, but we couldn't announce it. Check the calendar.",
+            )
+
+    check_destination = True
+    conflict = False
     try:
         _send_preblast_blocks(
             client.chat_update,
@@ -1253,25 +1267,29 @@ def _update_preblast_post(
                 instance_id=event_instance_id,
                 preblast_ts=float(thread_ts),
                 channel_id=thread_channel,
+                expected=_destination(preblast_info.event_record),
             )
         except Exception as persist_error:
-            log_error_event(
-                logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
-            )
-            post_hc_ephemeral(
-                {},
-                client,
-                logger,
-                {"preblast_channel_id": thread_channel},
-                slack_user_id,
-                "This post couldn't be linked to the event. Use the calendar instead of its buttons.",
-            )
+            conflict = isinstance(persist_error, F3ApiError) and persist_error.status_code == 409
+            check_destination = conflict
+            if not conflict:
+                log_error_event(
+                    logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
+                )
+                post_hc_ephemeral(
+                    {},
+                    client,
+                    logger,
+                    {"preblast_channel_id": thread_channel},
+                    slack_user_id,
+                    "This post couldn't be linked to the event. Use the calendar instead of its buttons.",
+                )
         else:
+            check_destination = False
             if not retire_previous_post(
                 client,
                 logger,
                 region_record,
-                preblast_info.event_record,
                 saved,
                 posted_channel,
                 thread_channel,
@@ -1285,16 +1303,17 @@ def _update_preblast_post(
                     slack_user_id,
                     "The previous preblast could not be updated. Use the new post.",
                 )
-    else:
+    if check_destination:
         try:
             latest = _build_event_instance_service().get_by_id(event_instance_id)
             if not latest or not latest.preblast_ts:
                 logger.warning("slack.preblast.destination_missing event_instance_id=%s", event_instance_id)
+                warn_unannounced()
                 return
-            if _destination(latest) != _destination(preblast_info.event_record):
+            if conflict or _destination(latest) != _destination(preblast_info.event_record):
                 if (
                     not reconcile_post(
-                        client, logger, region_record, event_instance_id, posted_channel, preblast_ts, latest
+                        client, logger, region_record, event_instance_id, thread_channel, thread_ts, latest
                     )
                     and repost
                 ):
@@ -1302,12 +1321,13 @@ def _update_preblast_post(
                         {},
                         client,
                         logger,
-                        {"preblast_channel_id": posted_channel},
+                        {"preblast_channel_id": thread_channel},
                         slack_user_id,
                         "The previous preblast could not be updated. Use the new post.",
                     )
                 if not retry:
                     logger.warning("slack.preblast.retry_limit event_instance_id=%s", event_instance_id)
+                    warn_unannounced()
                     return
                 fresh = build_preblast_info(None, client, logger, context or {}, region_record, event_instance_id)
                 return _update_preblast_post(
@@ -1325,6 +1345,7 @@ def _update_preblast_post(
                 )
         except Exception as error:
             log_error_event(logger, "slack.preblast.destination_failed", error, event_instance_id=event_instance_id)
+            warn_unannounced()
             return
     if hc_action is not None:
         post_hc_thread_reply(

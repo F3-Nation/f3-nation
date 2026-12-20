@@ -1857,6 +1857,7 @@ def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypat
         instance_id=7,
         preblast_ts=1800000000.0001,
         channel_id="C_NEW",
+        expected=(1700000000.0001, None),
     )
 
 
@@ -2645,5 +2646,32 @@ def test_home_repairs_a_late_update_and_announces_on_the_repost(brook_event, mon
     monkeypatch.setattr(home, "reconcile_post", repair)
     home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
     assert repair.call_args.args[5] == "1700000000.000100"
+    assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_home_warns_when_the_destination_check_fails(brook_event):
+    client = MagicMock()
+    home._build_event_instance_service.return_value.get_by_id.side_effect = TimeoutError()
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    client.chat_update.assert_called_once()
+    home.post_hc_thread_reply.assert_not_called()
+    assert "saved" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
+def test_home_fallback_lost_to_an_editor(brook_event, monkeypatch):
+    client = MagicMock()
+    client.chat_update.side_effect = [TimeoutError(), {}]
+    client.chat_postMessage.return_value = {"channel": "C_COPY", "ts": "1800000002.000300"}
+    home._build_preblast_service.return_value.persist_posted_preblast.side_effect = home.F3ApiError(409, "conflict")
+    fresh = SimpleNamespace(preblast_ts=1800000000.0001, meta={"preblast_post_channel_id": "C_NEW"})
+    home._build_event_instance_service.return_value.get_by_id.return_value = fresh
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=fresh, attendance_records=[], preblast_blocks=[]
+    )
+    repair = MagicMock()
+    monkeypatch.setattr(home, "reconcile_post", repair)
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    assert repair.call_args.args[4:] == ("C_COPY", "1800000002.000300", fresh)
     assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
     assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
