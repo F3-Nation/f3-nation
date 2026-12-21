@@ -51,8 +51,7 @@ Relevant files:
 
 - `apps/me/src/lib/auth/constants.ts`
 - `apps/me/src/lib/auth/server.ts`
-- `apps/me/src/lib/auth/tokens.ts`
-- `apps/me/middleware.ts`
+- `apps/me/src/proxy.ts`
 
 Cookie set:
 
@@ -60,24 +59,24 @@ Cookie set:
 - `refresh_token`: longer-lived token used only for server-side refresh
 - `oauth_csrf`, `oauth_code_verifier`: short-lived login-flow cookies
 
-The access and refresh tokens are never exposed to client-side JavaScript. They are only read in route handlers, server components, and middleware.
+The access and refresh tokens are never exposed to client-side JavaScript. They are only read in route handlers, server components, and the proxy.
 
-### Middleware Refresh
+### Proxy Refresh
 
 Relevant file:
 
-- `apps/me/middleware.ts`
+- `apps/me/src/proxy.ts`
 
-Middleware protects non-public routes and handles token refresh:
+The proxy protects non-public routes and handles token refresh:
 
-1. Allow public routes and static assets.
+1. Allow public routes, `/api/auth/*` and static assets.
 2. Read `access_token` and `refresh_token` cookies.
-3. If the access token is still usable, continue.
-4. If the access token is missing or expired but a refresh token exists, request a fresh token set from the auth provider.
+3. If the access token's signature verifies against the auth provider's JWKS, continue. If the JWKS can't be fetched, also continue, so an auth-server outage doesn't log users out.
+4. If the access token is missing or invalid but a refresh token exists, request a fresh token set from the auth provider.
 5. Rotate cookies on success.
-6. Clear auth cookies and redirect to `/` on failure.
+6. When refresh fails on a navigation request, clear auth cookies and redirect to `/`. Other requests get a 401 and keep their cookies, because concurrent requests race to redeem the same refresh token and only one wins.
 
-Middleware uses lightweight JWT payload inspection only to determine whether refresh is needed. Final identity validation still happens server-side through the provider `userinfo` endpoint.
+Server components verify the access token again through `requireAuth()`, so a protected page is not reachable with a forged or expired token even if the proxy is bypassed.
 
 ### Server-Side User Resolution
 
@@ -85,11 +84,11 @@ Relevant file:
 
 - `apps/me/src/lib/auth/server.ts`
 
-`getSessionUser()` and `requireAuth()` now work by:
+`getSessionUser()` and `requireAuth()` work by:
 
 1. Reading the `access_token` cookie.
-2. Calling the auth provider `userinfo` endpoint.
-3. Mapping that response into the app's `SessionPayload` shape.
+2. Verifying its signature against the auth provider's JWKS with `verifyAccessToken` from `@f3nation/sso-next`.
+3. Checking the `sub` and `email` claims and mapping them into the app's `SessionPayload` shape.
 
 If the token is missing or invalid, `requireAuth()` redirects to `/`.
 
@@ -150,18 +149,16 @@ The API still has its own auth and secret requirements, but apps/me no longer de
 
 The OAuth flow cookies are cleared immediately after callback handling. Auth cookies are cleared on logout and when refresh fails.
 
-## Middleware & Route Protection
+## Proxy & Route Protection
 
 Public routes:
 
 - `/`
-- `/api/auth/login`
-- `/api/auth/callback`
-- `/api/auth/logout`
-- `/api/auth/me`
+- `/health`
+- every route under `/api/auth/`
 - static assets and framework internals
 
-Protected routes require a valid token path. Missing or stale tokens lead to either a middleware refresh or a redirect back to the login page.
+Protected routes require a valid token path. Missing or stale tokens lead to either a refresh in the proxy or a redirect back to the login page.
 
 ## Known Risks & Watch Points
 
@@ -223,5 +220,5 @@ Mitigation: keep provider identity data and F3 records aligned.
 ### Changing Cookie Behavior
 
 1. Update `apps/me/src/lib/auth/constants.ts`.
-2. Confirm callback, middleware, and logout all still agree on cookie names and TTLs.
+2. Confirm callback, proxy, and logout all still agree on cookie names and TTLs.
 3. Re-run app tests and typecheck.
