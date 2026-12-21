@@ -39,7 +39,7 @@ from utilities.helper_functions import (
     update_local_region_records,
 )
 from utilities.routing import MAIN_MAPPER
-from utilities.slack.actions import LOADING_ID
+from utilities.slack.actions import EVENT_PREBLAST_HC_UN_HC, LOADING_ID
 from utilities.slack_tokens.crypto import check_encryption_key
 
 
@@ -161,7 +161,7 @@ if not LOCAL_DEVELOPMENT:
             return Response(f"Invalid path: {request.path}", status=404)
 
 
-def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ack, context: dict):
+def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ack, context: dict, req=None):
     request_type, request_id = get_request_type(body)
 
     logger.info("slack.request.received type=%s", request_type)
@@ -174,6 +174,9 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
         run_function, add_loading, has_submission_ack = lookup
         if request_type not in ("block_suggestion", "view_submission"):
             ack()
+            # Replaying a toggle can reverse the first delivery's attendance change.
+            if request_id == EVENT_PREBLAST_HC_UN_HC and req and req.headers.get("x-slack-retry-num"):
+                return
 
         if ENABLE_DEBUGGING and request_type != "view_submission":
             body[LOADING_ID] = add_debug_form(body=body, client=client)

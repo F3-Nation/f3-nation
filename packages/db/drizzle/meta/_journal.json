@@ -337,6 +337,13 @@
       "when": 1797719810167,
       "tag": "0047_default_last_annual_review_to_today",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797795422395,
+      "tag": "0048_review_activity",
+      "breakpoints": true
     }
   ]
 }

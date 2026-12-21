@@ -10,14 +10,15 @@ in admin by confirming that an edit window is accurate, and anyone, signed in
 or not, can list the active rows in active branches that haven't been
 reviewed since the current cycle's threshold date, so regions can see which
 of their orgs, locations and events are due for review before the
-deactivation date. The homepage's `/last-reviewed` page shows that list.
+deactivation date. The homepage's `/last-reviewed` page shows progress and editing activity above that list.
 
 ## 2. Context & links
 
 - App(s) affected: api, admin, db, shared, homepage
 - Key code:
   - `packages/shared/src/app/annual-review.ts` (the cycle's dates)
-  - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
+  - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`, `/progress` and `/activity`)
+  - `packages/db/drizzle/0048_review_activity.sql` (activity counts and reload boundary)
   - `packages/validators/src/index.ts` (`lastAnnualReview` on org, location and
     event inputs)
   - `packages/validators/src/review-date.ts` (the future-date check)
@@ -29,13 +30,15 @@ deactivation date. The homepage's `/last-reviewed` page shows that list.
     `apps/admin/src/app/workouts/workouts-table.tsx` (the Last Annual Review
     column, alongside the org tables')
   - `packages/api/src/router/org.ts` (`SENSITIVE_ORG_FIELD_MASK`)
-  - `apps/homepage/src/app/last-reviewed/` (the page)
+  - `apps/homepage/src/app/last-reviewed/` (the page and
+    `_components/review-dashboard.tsx` for the summaries)
 
 ### Review cycle
 
-`packages/shared/src/app/annual-review.ts` exports two `YYYY-MM-DD` dates:
-`thresholdDate` and `deactivationDate`. Each review cycle, a PR moves both.
-There is no other setting.
+`packages/shared/src/app/annual-review.ts` defines the calendar dates
+`thresholdDate` and `deactivationDate` and the inclusive UTC launch instant
+`campaignStart`. The threshold sets the review year; the launch instant
+separates campaign activity from earlier maintenance.
 
 ### Terms
 
@@ -194,10 +197,12 @@ public org for says so, in place of "nothing due". A failed load is reported
 to PostHog, and a request the API rejects (a 4xx other than 429) doesn't
 suggest trying again; a rate-limited one does, and isn't reported.
 
-- **AC-19** — GIVEN the API's `thresholdDate` and `deactivationDate` WHEN the
-  page loads THEN its heading reads "Not reviewed since <threshold>: due for
-  deactivation on <deactivation date>" up to and on the deactivation date, in
-  the viewer's local time, and "…were due for deactivation on…" after it.
+- **AC-19** — The “Annual data review” heading shows the threshold year,
+  review guide and a jump link to Records due. A prominent deadline shows
+  the deactivation date and “Unreviewed items will be deactivated. SectorQs
+  make the final decision.” After that date in the viewer's time zone,
+  say the deadline has passed without claiming that deactivation occurred.
+  The page never deactivates records.
 - **AC-20** — GIVEN a picked region WHEN "Include sub-orgs" is off THEN the
   page asks for `includeDescendants=false` and shows only the region's own
   rows; turning it on asks for its AOs' rows too.
@@ -221,7 +226,56 @@ suggest trying again; a rate-limited one does, and isn't reported.
   `id` that isn't a positive integer is ignored. The modal loads the item
   with the editor's own permissions; the link grants no access.
 
+### Progress and maintenance
+
+- **AC-25** — Anyone can read `GET /v1/last-reviewed/progress` and
+  `GET /v1/last-reviewed/activity`. Both use the due list's current geography,
+  including its sub-org option, private records and active-branch rules,
+  but include qualifying records too. Activity follows the record if it
+  moves. Each summary reads membership and counts from one database
+  snapshot. Omit unused filters; empty values are invalid. Sorting and paging never narrow a summary. Cache each panel by
+  cycle and geography for five minutes per API instance, and show its
+  snapshot time with a time zone. Each response identifies its threshold
+  and deadline. Refresh the list on a cycle mismatch and hide figures
+  that belong to a different cycle. If the list refresh fails, keep the
+  previous rows with a warning only for the exact same query.
+- **AC-26** — Progress shows total active, qualifying, due and percent
+  qualifying overall and by region, AO, other org, location and workout.
+  Creation credits count through the stored review date, not a separate
+  creation-date test. Round progress down to tenths so only complete
+  groups reach 100%. A zero denominator yields no percentage.
+- **AC-27** — Count distinct (kind, id) pairs updated from launch up to
+  but excluding the snapshot time. To qualify, the record must have been
+  active immediately before an update that moved its review date from
+  missing or below threshold to the threshold or later. Inserts do not count.
+  Show the count and share with another edit in that same update. Also count
+  blank-to-present email changes and changes to latitude, longitude,
+  `address_street`, `start_time`, `location_id` or `day_of_week` in qualifying
+  updates. The groups overlap. Explain the rules without describing edits
+  as corrections or proof of manual review.
+- **AC-28** — Each of seven consecutive 168-hour windows ending at the
+  snapshot counts distinct records edited, with or without a review, even
+  before launch. Include the start and exclude the end. Compare the latest
+  count to the mean of the six earlier counts. Both panels ignore whitespace
+  and blank-only differences and changes solely to `updated`,
+  `last_annual_review`, `meta`, `ao_count` or `is_active`.
+- **AC-29** — When any source lacks an enabled audit trigger or evidence
+  of capture by the start of a period, mark that period unavailable rather
+  than showing zero. A staging reload truncates orgs but retains history.
+  The truncate trigger records a cutoff in `audit.review_activity_boundary`.
+  Periods starting before that cutoff are unavailable because IDs can be
+  reused. Do not average incomplete weeks. A failed activity
+  request leaves progress and the due list usable. If a refresh fails,
+  mark prior figures for the same scope and cycle as stale. Use keyboard-accessible
+  controls and readable counts alongside the charts on mobile and desktop.
+
 ## 5. Roles & authorization (RBAC)
+
+The summaries expose counts and dates, never history rows, contact details or
+editor identities. The API needs execution of `public.review_activity`, not
+read grants on audit tables. The shared owner of orgs, locations and events
+owns the function and must be able to read their history. The API supplies only active org IDs in
+the requested area.
 
 `GET /v1/last-reviewed` uses `publicReadProcedure`. It returns names, ids,
 review dates and flags only: no email, phone, `meta`, description, address or
@@ -232,6 +286,7 @@ branches.
 | Action                                                                                         | Allowed                                                       | Explicitly denied                                                  |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------ |
 | List rows due for review                                                                       | Anyone, signed in or not                                      | No one                                                             |
+| Read progress and activity summaries                                                           | Anyone, signed in or not                                      | No one                                                             |
 | Open the `/last-reviewed` page                                                                 | Anyone, signed in or not                                      | No one                                                             |
 | Read `lastAnnualReview` on entities `event.byId`, `org.byId`, `org.all`, `location.all` return | Anyone, signed in or not                                      | No one                                                             |
 | Set `lastAnnualReview` on an org, location or event                                            | Whoever that entity's existing update permission check allows | An editor whose grants don't cover the owning org (`UNAUTHORIZED`) |
@@ -263,5 +318,6 @@ branches.
 
 - The endpoint calls the throttled `logIfOrgTreeExceedsMaxDepth` scan, and a
   descendant lookup past the depth limit logs
-  `api.org_tree.depth_limit_reached`, as other org-tree reads do. It emits no
-  events of its own.
+  `api.org_tree.depth_limit_reached`, as other org-tree reads do.
+- Activity logs `api.last_reviewed.activity_capture_missing` when a source
+  lacks an enabled audit trigger. Empty history alone does not trigger it.

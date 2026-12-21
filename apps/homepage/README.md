@@ -35,10 +35,15 @@ apps/homepage/
 │   ├── favicon.ico
 │   └── f3_logo.png
 └── src/
+    ├── lib/
+    │   └── site-url.ts           # Site origin read from public/CNAME
     └── app/
         ├── layout.tsx            # Root layout (Inter font, CSS vars)
         ├── globals.css           # Tailwind directives + CSS custom properties
         ├── page.tsx              # Landing page (Next.js App Router entry)
+        ├── robots.ts             # Static crawl rules
+        ├── sitemap.ts            # Static sitemap
+        ├── status/               # Service status
         ├── org/                  # Interactive geographic org directory (see org/README.md)
         └── last-reviewed/        # Rows due for annual review (see last-reviewed/README.md)
 ```
@@ -66,7 +71,7 @@ Output is written to `apps/homepage/out/`. This is what gets deployed to GitHub 
 
 The build also generates `robots.txt` and `sitemap.xml`. Their URLs use the
 deployment domain in [public/CNAME](public/CNAME). See the
-[crawl metadata spec](../../docs/specs/homepage-crawl-metadata.md) for the indexed pages.
+[crawl metadata spec](../../docs/specs/homepage-crawl-metadata.md) for the pages the sitemap lists.
 
 ## Environment Variables
 

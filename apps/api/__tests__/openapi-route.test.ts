@@ -129,6 +129,53 @@ describe("docs openapi route", () => {
     expect(spec.servers[0]!.url).toBe("https://api.example.com");
   });
 
+  it.each(["progress", "activity"])(
+    "disallows empty %s geography query values only",
+    async (panel) => {
+      const path = `/v1/last-reviewed/${panel}`;
+      const header = { name: "orgId", in: "header", allowEmptyValue: true };
+      const other = { name: "other", in: "query", allowEmptyValue: true };
+      generateMock.mockResolvedValueOnce({
+        servers: [],
+        paths: {
+          [path]: {
+            get: {
+              parameters: [
+                header,
+                other,
+                { name: "orgId", in: "query", allowEmptyValue: true },
+                {
+                  name: "includeDescendants",
+                  in: "query",
+                  allowEmptyValue: true,
+                },
+              ],
+            },
+          },
+        },
+      } as never);
+      const { openApiJson } = await import("../src/docs");
+      const response = await openApiJson(
+        new Request("https://api.example.com/docs/openapi.json"),
+      );
+      expect(await response.json()).toMatchObject({
+        paths: {
+          [path]: {
+            get: {
+              parameters: [
+                { $ref: "#/components/parameters/ClientHeader" },
+                header,
+                other,
+                { name: "orgId", allowEmptyValue: false },
+                { name: "includeDescendants", allowEmptyValue: false },
+              ],
+            },
+          },
+        },
+      });
+    },
+  );
+
   it("handles generated specs without paths", async () => {
     omitGeneratedPaths = true;
 
