@@ -1,8 +1,8 @@
-# `/last-reviewed` — rows due for annual review
+# `/last-reviewed` — annual data review
 
-Lists the active orgs, locations and events that haven't been reviewed since
-the current cycle's threshold date, with the date they're due to be
-deactivated. Anyone can open it; there is no sign-in.
+Shows progress toward the review deadline, weekly maintenance activity and
+changes made during review above the list of active records due. Anyone can
+open it; there is no sign-in.
 
 See
 [`docs/specs/last-reviewed-deactivation.md`](../../../../../docs/specs/last-reviewed-deactivation.md)
@@ -18,12 +18,18 @@ page) lives in the URL: `_lib/use-view-state.ts` reads it with
 
 ## Data
 
-`_lib/api.ts` makes three public reads, with no credential:
+`_lib/api.ts` makes public reads, with no credential:
 
 - `GET /v1/last-reviewed`: one page of due rows for the view in the URL
+- `GET /v1/last-reviewed/progress`: active and qualifying counts by type
+- `GET /v1/last-reviewed/activity`: weekly edits and campaign counts
 - `GET /v1/org?searchTerm=…`: the org picker's search. Signed-out, it returns
   only active orgs in active branches, so only those can be picked.
 - `GET /v1/org/id/{id}`: the name of the org a shared link names
+
+The dashboard refreshes independently of the list so unavailable history
+does not block review. Both summaries follow the org and sub-org selection,
+not the current page or sort. Missing history is not counted as zero.
 
 The API base comes from `NEXT_PUBLIC_API_URL`, falling back to localhost in
 local dev, else `https://api.f3nation.com`. Row links go to admin
@@ -36,10 +42,11 @@ last-reviewed/
 ├── page.tsx                    # Route entry: metadata + <LastReviewedPage/>
 ├── _components/
 │   ├── last-reviewed-page.tsx  # Heading, filters, table and paging
+│   ├── review-dashboard.tsx    # Progress, weekly activity and campaign figures
 │   └── org-picker.tsx          # Debounced org search, as a combobox
 └── _lib/
     ├── api.ts                  # Browser fetch helpers
-    ├── display.ts              # Heading text, dates, type labels, admin links
+    ├── display.ts              # Deadline, dates, type labels, admin links
     ├── types.ts                # Response shapes
     ├── url-state.ts            # Parse and write the URL's view
     └── use-view-state.ts       # The URL's view as React state
