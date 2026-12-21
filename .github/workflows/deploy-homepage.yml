@@ -103,9 +103,6 @@ jobs:
   build-homepage:
     needs: ci-check
     runs-on: ubuntu-latest
-    # Scope to github-pages so the build can read that environment's variables
-    # (NEXT_PUBLIC_ORG_MAP_API_KEY is baked into the static bundle at build time).
-    environment: github-pages
     permissions:
       contents: read
       pages: write
@@ -119,7 +116,6 @@ jobs:
 
       - name: Build static export
         env:
-          NEXT_PUBLIC_ORG_MAP_API_KEY: ${{ vars.NEXT_PUBLIC_ORG_MAP_API_KEY }}
           # Inlined into the static bundle for browser error reporting (#1223).
           NEXT_PUBLIC_POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
         run: pnpm build --filter f3-homepage
@@ -133,6 +129,8 @@ jobs:
           path: apps/homepage/out
 
   # ── Deploy to GitHub Pages ──
+  # github-pages is Homepage's production environment: its required reviewers
+  # approve this job before anything is published.
   deploy:
     needs: build-homepage
     runs-on: ubuntu-latest

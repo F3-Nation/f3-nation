@@ -11,7 +11,7 @@
 
 <!-- OPTIONAL (Staging only, when Homepage is in the release): -->
 
-**Homepage has no Staging.** Merging the release PR published the Homepage straight to **production** (apps.f3nation.com).
+**Homepage has no Staging.** apps.f3nation.com keeps the previous release until its deploy is approved in the Production release plan.
 
 Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step except the Staging refresh re-grant.
 

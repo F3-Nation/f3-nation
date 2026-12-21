@@ -53,9 +53,8 @@ stops the release before anything changes:
   anything:
   `curl -fsS -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" -H 'Content-Type: application/json' -d '{"permissions":["run.services.update"]}' https://cloudresourcemanager.googleapis.com/v1/projects/<project>:testIamPermissions | jq -e '.permissions // [] | index("run.services.update") != null' >/dev/null && echo "<project> can update services: true" || echo "<project> can update services: false"`.
 - For a Production plan, the Release lead is a required reviewer of the
-  `<app>-production` environment of each released app whose deploy workflow
-  names one (Homepage deploys through `github-pages` and gets no reviewer
-  check):
+  production environment of each released app: `<app>-production`, or
+  `github-pages` for Homepage:
   `test "$(gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null')" = true && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
 - With a migration, the migration login's secret is readable
   (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
@@ -368,8 +367,8 @@ variable doesn't count) and in the scopes the job reading it can see:
   to a reusable workflow: the repository's and the organization's lists only.
 - **Read by a job with an `environment:`:** those lists and that
   environment's own. Take `<env>` from the job, not the app's name: most
-  Production jobs run in `<app>-production`, but Homepage's build reads its
-  inputs in `github-pages`.
+  Production jobs run in `<app>-production`, but Homepage's build job has no
+  `environment:`.
 
 Listing them needs admin access to the repository; it never reads a value.
 Every list must load, or the block prints `false`:

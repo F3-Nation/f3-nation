@@ -3,15 +3,14 @@
   OPTIONAL block that does not apply, then delete all HTML comments.
 -->
 
-| App                         | Staging URL                          |
-| --------------------------- | ------------------------------------ |
-| Map                         | https://staging.map.f3nation.com     |
-| Admin                       | https://staging.admin.f3nation.com   |
-| Auth                        | https://staging.auth2.f3nation.com   |
-| API                         | https://staging.api.f3nation.com     |
-| Me                          | https://staging.me.f3nation.com      |
-| Region Pages                | https://staging.regions.f3nation.com |
-| Homepage (live, no Staging) | https://apps.f3nation.com            |
+| App          | Staging URL                          |
+| ------------ | ------------------------------------ |
+| Map          | https://staging.map.f3nation.com     |
+| Admin        | https://staging.admin.f3nation.com   |
+| Auth         | https://staging.auth2.f3nation.com   |
+| API          | https://staging.api.f3nation.com     |
+| Me           | https://staging.me.f3nation.com      |
+| Region Pages | https://staging.regions.f3nation.com |
 
 <!-- Keep only rows for apps in this release. -->
 

@@ -34,6 +34,15 @@ locals {
         TOFU_APPLY_SA = "tofu-me-production@f3-github.iam.gserviceaccount.com"
       }
     }
+    # Homepage's production environment: its deploy job publishes to GitHub
+    # Pages once a reviewer approves.
+    "github-pages" = {
+      reviewers         = ["BigGillyStyle", "evanpetzoldt", "michaeldpotter", "taterhead247"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["homepage@*"]
+      variables         = {}
+    }
     # The daily drift run plans as this environment's account, and reads the
     # "F3 Nation Tofu Plan" app's private key and the Cloudflare read token
     # from secrets set by hand (infra/README.md).
@@ -55,7 +64,7 @@ locals {
   unmanaged_environments = [
     "admin-production", "admin-staging", "analytics-nonprod", "analytics-production",
     "api-production", "api-staging", "auth-production", "auth-staging",
-    "auth3-production", "auth3-staging", "copilot", "github-pages",
+    "auth3-production", "auth3-staging", "copilot",
     "map-production", "map-staging", "posthog-production", "region-pages-production", "region-pages-staging",
     "release-plan", "release-please", "slackbot-production", "slackbot-staging",
     "staging-refresh",

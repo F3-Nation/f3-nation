@@ -2,18 +2,20 @@
 # of failing to create them. Variables added after adoption have no import.
 
 import {
-  for_each = toset(["me-staging", "me-production", "tofu-plan"])
+  for_each = toset(["me-staging", "me-production", "tofu-plan", "github-pages"])
   to       = module.environments.github_repository_environment.this[each.key]
   id       = "${local.repository}:${each.key}"
 }
 
 locals {
   adopted_deployment_rules = {
-    "me-staging/branch/main"    = 66274333
-    "me-staging/tag/me@*"       = 66274334
-    "me-production/branch/main" = 67483893
-    "me-production/tag/me@*"    = 67483896
-    "tofu-plan/branch/main"     = 70051834
+    "me-staging/branch/main"      = 66274333
+    "me-staging/tag/me@*"         = 66274334
+    "me-production/branch/main"   = 67483893
+    "me-production/tag/me@*"      = 67483896
+    "tofu-plan/branch/main"       = 70051834
+    "github-pages/branch/main"    = 50730877
+    "github-pages/tag/homepage@*" = 50740002
   }
   adopted_variables = ["me-staging/WIF_SA", "me-production/WIF_SA", "tofu-plan/TOFU_PLAN_SA", "tofu-plan/GH_APP_ID"]
 }

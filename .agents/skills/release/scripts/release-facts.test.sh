@@ -50,7 +50,6 @@ case "$1 $2" in
     ;;
   "run list")
     case "$*" in
-      *deploy-homepage.yml*) cat "$FAKE_DIR/homepage-runs.json" ;;
       *"--status in_progress"*) cat "$FAKE_DIR/in-progress-runs.json" ;;
       *)
         [ -z "${FAIL_WAITING:-}" ] || exit 1
@@ -224,7 +223,8 @@ cat >"$FAKE_DIR/waiting-runs.json" <<JSON
 [{"databaseId":11,"workflowName":"Deploy API","headBranch":"api@1.0.0","headSha":"$release"},
  {"databaseId":12,"workflowName":"Deploy API","headBranch":"api@0.9.0","headSha":"$first_release"},
  {"databaseId":15,"workflowName":"Deploy API","headBranch":"api@1.0.0","headSha":"$feature"},
- {"databaseId":16,"workflowName":"Deploy Admin","headBranch":"admin@1.0.0","headSha":"$release"}]
+ {"databaseId":16,"workflowName":"Deploy Admin","headBranch":"admin@1.0.0","headSha":"$release"},
+ {"databaseId":17,"workflowName":"Deploy Homepage","headBranch":"homepage@1.0.0","headSha":"$release"}]
 JSON
 # Slackbot's run is in_progress while one of its two deploy jobs waits; Me's
 # is still deploying to Staging, with nothing waiting yet.
@@ -237,7 +237,7 @@ echo '[{"environment":{"name":"api-production"}}]' >"$FAKE_DIR/pending-15.json"
 echo '[{"environment":{"name":"admin-production"}}]' >"$FAKE_DIR/pending-16.json"
 echo '[{"environment":{"name":"slackbot-production"}}]' >"$FAKE_DIR/pending-13.json"
 echo '[]' >"$FAKE_DIR/pending-14.json"
-echo '[{"status":"completed","conclusion":"success"}]' >"$FAKE_DIR/homepage-runs.json"
+echo '[{"environment":{"name":"github-pages"}}]' >"$FAKE_DIR/pending-17.json"
 
 run_facts() {
   : >"$CALL_LOG"
@@ -267,11 +267,10 @@ assert_eq "PRs with release steps or a missing or empty section, oldest first; N
   '[{"pr":2,"title":"feat(api): add a setting","state":"steps","text":"Set X=1 on the API before approving it."},{"pr":3,"title":"feat(db): add things","state":"section_missing","text":""},{"pr":12,"title":"docs(repo): note","state":"section_missing","text":""},{"pr":13,"title":"feat(api): stacked change","state":"steps","text":"Restart the API job."}]' \
   "$(jq -c '.release_steps' <<<"$out")"
 assert_eq "runs of the release commit with a deployment waiting: in_progress and tag dispatches included, other commits not" \
-  '[{"run_id":11,"workflow":"Deploy API","tag":"api@1.0.0","environments":["api-production"]},{"run_id":13,"workflow":"Deploy Slackbot","tag":"slackbot@1.0.0","environments":["slackbot-production"]},{"run_id":16,"workflow":"Deploy Admin","tag":"admin@1.0.0","environments":["admin-production"]}]' \
+  '[{"run_id":11,"workflow":"Deploy API","tag":"api@1.0.0","environments":["api-production"]},{"run_id":13,"workflow":"Deploy Slackbot","tag":"slackbot@1.0.0","environments":["slackbot-production"]},{"run_id":16,"workflow":"Deploy Admin","tag":"admin@1.0.0","environments":["admin-production"]},{"run_id":17,"workflow":"Deploy Homepage","tag":"homepage@1.0.0","environments":["github-pages"]}]' \
   "$(jq -c '.pending_deploys' <<<"$out")"
-assert_eq "an app tag with no deployment waiting is reported; packages, tailwind-config, Homepage and Analytics aren't" \
+assert_eq "an app tag with no deployment waiting is reported; packages, tailwind-config and Analytics aren't" \
   '["me@1.0.0"]' "$(jq -c '.tags_without_waiting_run' <<<"$out")"
-assert_eq "Homepage deploy state" "success" "$(jq -r '.homepage_deploy' <<<"$out")"
 assert_eq "never writes to GitHub" "0" "$(grep -cE -- '-X|--method|(POST|PATCH|PUT|DELETE)|issue create|pr (edit|create|merge)' "$CALL_LOG")"
 
 run_facts --no-fetch
@@ -283,12 +282,11 @@ assert_eq "run from a subdirectory succeeds" "0" "$status"
 assert_eq "and finds the same migrations" "$root_migrations" "$(jq -c '.migrations' <<<"$out")"
 assert_eq "and the same tags without a waiting run" '["me@1.0.0"]' "$(jq -c '.tags_without_waiting_run' <<<"$out")"
 
-echo '[]' >"$FAKE_DIR/homepage-runs.json"
+echo '[]' >"$FAKE_DIR/pending-17.json"
 run_facts --pr 4 --no-fetch
-assert_eq "no Homepage run is reported as missing" "missing" "$(jq -r '.homepage_deploy' <<<"$out")"
-echo '[{"status":"in_progress","conclusion":""}]' >"$FAKE_DIR/homepage-runs.json"
-run_facts --pr 4 --no-fetch
-assert_eq "an unfinished Homepage run is reported as pending" "pending" "$(jq -r '.homepage_deploy' <<<"$out")"
+assert_eq "a Homepage tag with no deployment waiting is reported like any app's" \
+  '["homepage@1.0.0","me@1.0.0"]' "$(jq -c '.tags_without_waiting_run' <<<"$out")"
+echo '[{"environment":{"name":"github-pages"}}]' >"$FAKE_DIR/pending-17.json"
 
 run_facts --pr 6 --no-fetch
 assert_eq "an open release PR is refused" "1" "$status"

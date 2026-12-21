@@ -176,8 +176,10 @@ separate manual deployment, preserving the service's other settings and passing
 correct project and region. The empty value clears the service's existing liveness
 probe; otherwise the missing route repeatedly restarts the image.
 
-The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes
-directly to GitHub Pages. Its emitted check names must stay distinct from the CI
+The [Homepage workflow](../.github/workflows/deploy-homepage.yml) builds the
+static site, then its `deploy` job waits for a required reviewer of the
+`github-pages` environment to approve it before publishing to GitHub Pages.
+Homepage has no staging site. Its emitted check names must stay distinct from the CI
 checks its gate waits on; see
 [Deploy pipeline (per app)](CI_PIPELINE.md#deploy-pipeline-per-app).
 
@@ -239,7 +241,8 @@ deploy behind reviewed code and a second person:
   commit already on `main`, including a `workflow_dispatch` re-deploy. The
   gate runs before staging, so a tag cut from an unmerged branch can't deploy,
   even to staging.
-- **Production environments.** Each `*-production` environment accepts deploys
+- **Production environments.** Each `*-production` environment, and
+  Homepage's `github-pages`, accepts deploys
   only from its app's release tags (`api@*` for `api-production`) or `main`,
   where `workflow_dispatch` re-deploys run. Admins can't bypass it, and a
   required reviewer can't approve a deploy they started, so give each one at
@@ -253,8 +256,9 @@ an admin moves the app key into the `release-please` environment by hand. It
 also stops with an error, before touching the production environments, if the
 `release-please` environment has required reviewers or a wait timer; an admin
 removes them and re-runs it. When you add a production environment, add it to
-the script's `PROD_ENVIRONMENTS` list too; its test fails while the list and
-the deploy workflows' `prod_environment` inputs disagree.
+the script's `PROD_ENVIRONMENTS` list too; its test fails while the list
+disagrees with the deploy workflows' `prod_environment` inputs and the
+environment of Homepage's `deploy` job.
 
 ---
 
