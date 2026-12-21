@@ -69,3 +69,13 @@ it("clears a workout link when the panel closes without moving the map", () => {
   rerender();
   expect(location.search).toBe("?lat=0.000000&lng=0.000000&zoom=14");
 });
+
+it("updates a pan at the same zoom", () => {
+  const { rerender } = renderHook(useUpdateLocSearchParams);
+  state.center = { lat: 0, lng: 5 };
+  rerender();
+  expect(location.search).toBe("?lat=0.000000&lng=5.000000&zoom=14&embed=1");
+  state.center = { lat: 3, lng: 5 };
+  rerender();
+  expect(location.search).toBe("?lat=3.000000&lng=5.000000&zoom=14&embed=1");
+});

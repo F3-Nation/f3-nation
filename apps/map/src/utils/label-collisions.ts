@@ -24,7 +24,7 @@ export interface LabelCandidate {
   raised?: boolean;
 }
 
-/** Day label size in CSS pixels: 27px per segment, 24px pill + 8px tail. */
+/** Approximate pill-and-tail bounds used for label collisions. */
 const LABEL_SEGMENT_WIDTH = 27;
 const LABEL_HEIGHT = 32;
 /** Space kept between two labels so their edges don't touch. */
@@ -75,6 +75,7 @@ export function pickLabeledPins(
   }));
   const boxes = pixels.map(({ x, y }) => ({
     x,
+    plain: true,
     halfWidth: 9,
     top: y - 24,
     bottom: y,
@@ -93,6 +94,7 @@ export function pickLabeledPins(
     const centerY = y - LABEL_HEIGHT / 2 - (raised ? RAISED_LIFT : 0);
     const box = {
       x,
+      plain: false,
       halfWidth,
       top: centerY - halfHeight,
       bottom: centerY + halfHeight,
@@ -108,7 +110,13 @@ export function pickLabeledPins(
         return false;
       }
       const dx = Math.abs(x - other.x);
-      return Math.min(dx, world - dx) < halfWidth + other.halfWidth + GAP;
+      const distanceX = Math.min(dx, world - dx);
+      // Plain pins at the same pixel already overlap. Allow one label there,
+      // but never ignore the label that won that spot.
+      if (other.plain && distanceX < 1 && Math.abs(y - other.bottom) < 1) {
+        return false;
+      }
+      return distanceX < halfWidth + other.halfWidth + GAP;
     });
     // The highest-ranked selection must stay labeled even in a dense group.
     if (hits && !(index === 0 && pin.pinRank != null)) continue;

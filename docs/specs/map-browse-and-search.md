@@ -59,8 +59,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   label fits without covering another shows its workout days once each in
   week order ("Tu Th Sa"), a day in its status color when it has one, and the
   location open in the panel is outlined and raised. The open location (or
-  the hovered one if none is open) gets its label first. Other labels must
-  leave room for both placed labels and plain pins. For example, a
+  the hovered one if none is open) always shows its label, even when it
+  covers a nearby pin. Other labels must leave room for placed labels and
+  plain pins at distinct pixels. Pins sharing a pixel can show one label,
+  preferring more workout days, then the lower location ID when none is
+  selected. For example, a
   [short Friday label can fit beside a plain pin](images/map-nearby-pins.png)
   where the other location’s five-day label would cover Friday.
   Clustering runs through zoom 11, so locations come apart into their own

@@ -50,8 +50,8 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
   const panelLocationId = selectedItemStore.use.panelLocationId();
   const { isTouchDevice } = useTouchDevice();
 
-  // Pins whose day label fits without covering another label. The rest stay
-  // plain pins until the map is zoomed in far enough.
+  // The selected label takes priority. Other labels avoid placed labels
+  // and leave room for plain pins at distinct pixels.
   const labeledPins = useMemo(() => {
     return labeledPinIds({
       clusters,

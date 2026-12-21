@@ -7,6 +7,28 @@ import { labeledPinIds, pickLabeledPins } from "~/utils/label-collisions";
 const PX = 360 / (256 * 2 ** 12);
 
 describe("pickLabeledPins", () => {
+  it("shows one label at a shared point, preferring more days then the lower id", () => {
+    const point = { lat: 33, lng: -80 };
+    const pins = [
+      { ...point, id: 1, segments: 1 },
+      { ...point, id: 3, segments: 2 },
+      { ...point, id: 2, segments: 2 },
+    ];
+    expect([...pickLabeledPins(pins, 14)]).toEqual([2]);
+  });
+
+  it("reserves distinct pins but permits subpixel overlap across the map seam", () => {
+    const pins = [
+      { id: 1, lat: 0, lng: 180 - PX / 4, segments: 1 },
+      { id: 2, lat: 0, lng: -180 + PX / 4, segments: 1 },
+    ] as const;
+    expect([...pickLabeledPins(pins, 12)]).toEqual([1]);
+    expect([...pickLabeledPins(pins, 13)]).toEqual([]);
+    expect([
+      ...pickLabeledPins([{ ...pins[0], lat: PX * 2 }, pins[1]], 12),
+    ]).toEqual([]);
+  });
+
   it("keeps a long label off a nearby pin until both labels fit", () => {
     const pins = [
       { id: 1, lat: 33, lng: -80, segments: 6 },
