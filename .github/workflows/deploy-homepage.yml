@@ -130,8 +130,8 @@ jobs:
   # approve this job before anything is published.
   # Single GitHub Pages site: deploys of any tag run one at a time. The group is
   # on this job only, so a newer tag still builds while an older deploy waits
-  # for approval; its deploy waits behind that one until it is approved or
-  # rejected. (cancel-in-progress: false lets an in-flight deploy finish.)
+  # for approval. One deploy waits behind it, and a newer tag's deploy replaces
+  # that waiting one. (cancel-in-progress: false lets an in-flight deploy finish.)
   deploy:
     needs: build-homepage
     concurrency:

@@ -215,8 +215,9 @@ The [Homepage workflow](../.github/workflows/deploy-homepage.yml) has no
 reusable deploy job. Every release tag publishes the same GitHub Pages site, so
 its `deploy` job, for any tag, sits in the one group `deploy-homepage` with
 `cancel-in-progress: false`; its build isn't serialized. The limits above apply
-to it as well: while one Homepage deploy waits for approval, a newer tag's
-deploy waits behind it.
+to it as well: while one Homepage deploy waits for approval, the next tag's
+deploy waits behind it, and a still newer tag's deploy replaces that waiting
+one.
 
 #### Who can release and approve
 

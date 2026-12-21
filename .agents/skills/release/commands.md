@@ -366,9 +366,8 @@ variable doesn't count) and in the scopes the job reading it can see:
 - **Read by a job with no `environment:`**, such as a caller passing a secret
   to a reusable workflow: the repository's and the organization's lists only.
 - **Read by a job with an `environment:`:** those lists and that
-  environment's own. Take `<env>` from the job, not the app's name: most
-  Production jobs run in `<app>-production`, but Homepage's build job has no
-  `environment:`.
+  environment's own. Take `<env>` from the job, not the app's name; a job with
+  no `environment:` reads only the repository's and organization's lists.
 
 Listing them needs admin access to the repository; it never reads a value.
 Every list must load, or the block prints `false`:
