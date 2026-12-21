@@ -355,13 +355,12 @@ export function OrgTable({
         const found = aos.orgs.filter((o) => pendingAoIdsRef.current.has(o.id));
         if (found.length === 0) return;
         for (const o of found) pendingAoIdsRef.current.delete(o.id);
-        // A link AO whose own lookup failed is restored all the same.
-        setAoLookupFailed((cur) =>
-          withoutIds(
-            cur,
-            found.map((o) => o.id),
-          ),
-        );
+        // A link AO whose own lookup failed, or is still running, is restored
+        // all the same: that lookup no longer holds up loading or CSV.
+        const foundIds = found.map((o) => o.id);
+        setAoLookupFailed((cur) => withoutIds(cur, foundIds));
+        for (const id of foundIds) aoLookingUpRef.current.delete(id);
+        setAoLookingUp((cur) => withoutIds(cur, foundIds));
         const orgById = new Map(
           [...base.orgs, ...aos.orgs].map((o) => [o.id, o]),
         );

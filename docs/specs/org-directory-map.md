@@ -451,7 +451,7 @@ unpopulated tier for one branch requires no per-level code.
   per link, and that region is checked, then the AO once loaded. An id that
   isn't found, isn't an AO, or whose region isn't listed is dropped, as are
   ids past the first 5, and one whose region, or an org above it, the
-  visitor unchecked (so it isn't checked again). While a lookup runs, the count line
+  visitor unchecked (so it isn't checked again). While a lookup runs (and the AO isn't yet restored another way), the count line
   shows "· Loading AOs…", Download CSV is disabled, and Clear filters is
   offered (it drops the pending AO). If a lookup fails (not a missing AO;
   an API too old to give the AO's parent counts as a failure), the count

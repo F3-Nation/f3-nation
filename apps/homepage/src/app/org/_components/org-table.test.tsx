@@ -1888,6 +1888,46 @@ describe("OrgTable", { timeout: 20_000 }, () => {
       expect(fetchLeadershipAos).not.toHaveBeenCalled();
     });
 
+    it("stops showing a lookup as loading once the AO is restored through its region", async () => {
+      // The lookup never answers; the region's AOs restore the AO first.
+      vi.mocked(fetchOrgById).mockImplementationOnce(
+        () => new Promise(() => undefined),
+      );
+      vi.mocked(fetchLeadershipAos).mockResolvedValueOnce({
+        orgs: [org(20, "Duck Pond", "ao", 7)],
+        positions: [{ id: 5, name: "AO Q", orgType: "ao", orgId: null }],
+        leaders: [
+          {
+            orgId: 20,
+            kind: "position",
+            id: 5,
+            title: "AO Q",
+            userId: 31,
+            f3Name: "Mallard",
+            avatarUrl: null,
+            homeRegionName: "Boone",
+          },
+        ],
+      });
+      await renderWithPositions({ initialOrgIds: [20] }, { aosPending: true });
+      await waitFor(() => expect(fetchOrgById).toHaveBeenCalledWith(20));
+      await screen.findByText(/Loading AOs…/);
+
+      fireEvent.click(within(openFilter("Region")).getByLabelText("Boone"));
+      fireEvent.click(document.body);
+      await waitFor(() =>
+        expect(filterButton("AO").textContent).toContain("Duck Pond"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText(/Loading AOs…/)).toBeNull(),
+      );
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Download CSV" })
+          .disabled,
+      ).toBe(false);
+      expect(window.location.search).toBe("?view=table&orgs=2,3,5,7,20");
+    });
+
     it("clears a lookup failure once the AO is restored through its region", async () => {
       vi.mocked(fetchOrgById).mockRejectedValueOnce(
         new Error("API 500: /org-chart/20"),
