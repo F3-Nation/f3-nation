@@ -115,14 +115,6 @@ export enum EventTypes {
   // Mobility/Stretch // Mobility
 }
 
-export const FeedbackType = [
-  "bug",
-  "feature request",
-  "feedback",
-  "other",
-] as const;
-export type FeedbackType = (typeof FeedbackType)[number];
-
 export const AchievementCadence = [
   "weekly",
   "monthly",

@@ -1,9 +1,9 @@
 "use client";
 
+import { RERENDER_LOGS } from "~/map-constants";
 import type { ComponentProps } from "react";
 import { useEffect, useMemo, useRef } from "react";
 
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 import { TestId } from "@acme/shared/common/enums";
 import { cn } from "@acme/ui";
 

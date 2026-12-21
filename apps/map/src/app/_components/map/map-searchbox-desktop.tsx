@@ -1,5 +1,6 @@
 "use client";
 
+import { MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS } from "~/map-constants";
 import type { ComponentProps } from "react";
 import { useCallback, useRef, useState } from "react";
 import { useWindowWidth } from "@react-hook/window-size";
@@ -7,7 +8,6 @@ import { Search, XCircle } from "lucide-react";
 
 import {
   getSidebarWidth,
-  MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS,
   SIDEBAR_WIDTH,
   Z_INDEX,
 } from "@acme/shared/app/constants";

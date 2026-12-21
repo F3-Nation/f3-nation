@@ -1,7 +1,7 @@
+import { CLOSE_ZOOM } from "~/map-constants";
 import { describe, expect, it } from "vitest";
 
 import {
-  CLOSE_ZOOM,
   MAP_DEFAULT_THEME,
   USER_LOCATION_ZOOM,
 } from "@acme/shared/app/constants";

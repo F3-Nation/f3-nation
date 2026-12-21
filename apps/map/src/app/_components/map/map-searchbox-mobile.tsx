@@ -1,14 +1,12 @@
 "use client";
 
+import { MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS } from "~/map-constants";
 import type { ComponentProps } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { ChevronLeft, XCircle } from "lucide-react";
 
-import {
-  MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS,
-  Z_INDEX,
-} from "@acme/shared/app/constants";
+import { Z_INDEX } from "@acme/shared/app/constants";
 import { cn } from "@acme/ui";
 import { Input } from "@acme/ui/input";
 

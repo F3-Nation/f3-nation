@@ -1,4 +1,5 @@
-import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
+import { DEFAULT_ZOOM } from "~/map-constants";
+import { DEFAULT_CENTER } from "@acme/shared/app/constants";
 import { ZustandStore } from "@acme/shared/common/classes";
 
 type NearbyLocationCenterType =

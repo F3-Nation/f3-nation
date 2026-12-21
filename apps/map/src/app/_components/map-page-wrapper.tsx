@@ -1,5 +1,4 @@
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
-
+import { RERENDER_LOGS } from "~/map-constants";
 import { DesktopSidebarContainer } from "./sidebar/desktop-sidebar-container";
 import { Sidebar } from "./sidebar/sidebar";
 

@@ -1,7 +1,8 @@
 // filteredData.ts
 
+import { START_END_TIME_DB_FORMAT } from "~/map-constants";
 import type { DayOfWeek } from "@acme/shared/app/enums";
-import { START_END_TIME_DB_FORMAT } from "@acme/shared/app/constants";
+
 import { isTruthy } from "@acme/shared/common/functions";
 
 import type { FiltersType } from "./store/filter";

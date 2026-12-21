@@ -1,6 +1,6 @@
+import { type PlaceResult } from "~/map-constants";
 import { createRef } from "react";
 
-import type { PlaceResult } from "@acme/shared/app/types";
 import { ZustandStore } from "@acme/shared/common/classes";
 
 const initialState = {

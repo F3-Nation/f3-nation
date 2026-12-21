@@ -1,4 +1,4 @@
-import type { PlaceResult } from "@acme/shared/app/types";
+import { type PlaceResult } from "~/map-constants";
 import { MAX_PLACES_AUTOCOMPLETE_RADIUS } from "@acme/shared/app/constants";
 import { zoomToRadius } from "@acme/shared/app/functions";
 

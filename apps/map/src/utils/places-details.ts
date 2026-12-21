@@ -1,5 +1,4 @@
-import type { PlaceDetails } from "@acme/shared/app/types";
-
+import { type PlaceDetails } from "~/map-constants";
 import { getGoogleApiKey } from "./runtime-config";
 
 // Cache for place details (placeId -> details)
