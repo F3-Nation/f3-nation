@@ -274,7 +274,8 @@ export function FilterMultiSelect<Id extends number | string>({
           checked={selected.has(option.id)}
           onChange={() => onToggle(option.id)}
         />
-        <span className="truncate">{option.name}</span>
+        {/* Wrap, not truncate: a long name's "(Org)" suffix tells options apart. */}
+        <span className="min-w-0 [overflow-wrap:anywhere]">{option.name}</span>
       </label>
     </li>
   );
@@ -344,9 +345,11 @@ export function FilterMultiSelect<Id extends number | string>({
               ))}
             </ul>
           )}
+          {/* min-w-0: a fieldset otherwise defaults to its content's min-content
+              width and can grow past the popup's edge. */}
           <fieldset
             disabled={optionsDisabled}
-            className={optionsDisabled ? "opacity-50" : undefined}
+            className={optionsDisabled ? "min-w-0 opacity-50" : "min-w-0"}
           >
             <input
               ref={searchRef}
