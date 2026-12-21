@@ -97,7 +97,8 @@ export function initErrorReporting(options: {
 
 function initPostHog(key: string, app: string, hostname?: string): void {
   posthog.init(key, {
-    api_host: "https://us.i.posthog.com",
+    api_host: "https://paduebce.f3nation.com",
+    defaults: "2026-08-30",
     capture_exceptions: true,
     autocapture: false,
     capture_pageview: false,
