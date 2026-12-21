@@ -84,7 +84,11 @@ class ApiAttendanceRepository:
             return None
         if existing.attendance_type != Attendance_Type.pax:
             return existing
-        self._client.delete(f"/v1/attendance/event-instance/{event_instance_id}/user/{user_id}")
+        result = self._client.delete(
+            f"/v1/attendance/event-instance/{event_instance_id}/user/{user_id}", json={"expectedType": "pax"}
+        )
+        if result.get("deletedCount") == 0:
+            return self._find_planned(event_instance_id, user_id)
         return None
 
     def take_q(self, event_instance_id: int, user_id: int) -> AttendanceData:

@@ -483,7 +483,17 @@ SEND_PREBLAST_BLOCKS = [
 ]
 
 
-def _send(meta, mode, warning=None, preblast_ts=None, client=None, channel="C_AO", preblast_blocks=None, names=None):
+def _send(
+    meta,
+    mode,
+    warning=None,
+    preblast_ts=None,
+    client=None,
+    channel="C_AO",
+    preblast_blocks=None,
+    names=None,
+    latest=None,
+):
     if client is None:
         client = MagicMock()
         client.chat_postMessage.return_value = {"ts": "1761800000.000100"}
@@ -494,12 +504,30 @@ def _send(meta, mode, warning=None, preblast_ts=None, client=None, channel="C_AO
         action_blocks=[],
     )
     svc = MagicMock()
+    svc.persist_posted_preblast.return_value.previous_preblast_ts = None
     svc.decide_post_mode.return_value = PreblastPostDecision(
         mode=mode, desired_channel_id="C_AO", posted_channel_id="C_AO", existing_preblast_ts=preblast_ts
     )
     with (
-        patch.object(event_preblast, "build_preblast_info", return_value=info),
+        patch.object(
+            event_preblast,
+            "build_preblast_info",
+            return_value=info,
+            side_effect=[
+                info,
+                event_preblast.PreblastInfo(
+                    event_record=latest, attendance_records=[], preblast_blocks=SEND_PREBLAST_BLOCKS, action_blocks=[]
+                ),
+            ]
+            if latest
+            else None,
+        ),
         patch.object(event_preblast, "_build_preblast_service", return_value=svc),
+        patch.object(
+            event_preblast,
+            "_build_event_instance_service",
+            return_value=MagicMock(get_by_id=MagicMock(return_value=latest or info.event_record)),
+        ),
         patch.object(event_preblast, "get_preblast_channel", return_value=channel),
         patch.object(event_preblast, "get_user_names", side_effect=names, return_value=(["Q"], ["https://img/q.png"])),
         patch.object(event_preblast, "post_bot_log") as bot_log,
@@ -796,7 +824,12 @@ def _act(body, client):
     )
     with (
         patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=7)),
-        patch.object(event_preblast, "_user_is_q", return_value=False),
+        patch.object(
+            event_preblast,
+            "_build_event_instance_service",
+            return_value=MagicMock(get_by_id=MagicMock(return_value=info.event_record)),
+        ),
+        patch.object(event_preblast, "_build_attendance_service"),
         patch.object(event_preblast, "_build_preblast_service", return_value=MagicMock()),
         patch.object(event_preblast, "build_preblast_info", return_value=info),
         patch.object(event_preblast, "get_user_names", return_value=(["Q"], ["https://img/q.png"])),
@@ -844,3 +877,65 @@ def test_send_preblast_uses_workspace_name_and_avatar(monkeypatch):
     client, _, _ = _send({}, PostMode.POST_NEW, names=helper_functions.get_user_names)
     assert client.chat_postMessage.call_args.kwargs["username"] == "Active Q (via F3 Nation)"
     assert client.chat_postMessage.call_args.kwargs["icon_url"] == "active-avatar"
+
+
+@pytest.mark.parametrize("mode", ["Update preblast", "Repost preblast"])
+def test_editor_replaces_the_post_only_on_repost(mode, api_client, wired_services, wait_view):
+    event = _raw_instance({**EXISTING_META, "preblast_post_channel_id": "C_AO"})
+    event["preblastTs"] = 1761800000.0001
+    api_client.post.side_effect = lambda path, json: (
+        {"previousTs": 1761800000.0001, "previousChannel": "C_AO"}
+        if path == "/v1/slack/preblast"
+        else {"eventInstance": event}
+    )
+    api_client.get.return_value = {"eventInstance": event}
+    body = _submission_body()
+    body["view"]["private_metadata"] = json.dumps({"event_instance_id": EVENT_ID, "preblast_ts": "1761800000.000100"})
+    body["view"]["state"]["values"][actions.EVENT_PREBLAST_UPDATE_MODE] = {
+        actions.EVENT_PREBLAST_UPDATE_MODE: {"type": "radio_buttons", "selected_option": {"value": mode}}
+    }
+    client = MagicMock()
+    client.conversations_history.side_effect = lambda **kwargs: {
+        "messages": [
+            {
+                "ts": kwargs["latest"],
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+            }
+        ]
+    }
+    client.chat_postMessage.return_value = {"ts": "1761800001.000200"}
+    with (
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
+        patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=7)),
+        patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
+        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
+        patch.object(event_preblast, "post_bot_log"),
+    ):
+        attendance.return_value.get_planned_for_event_instance.return_value = []
+        event_preblast.handle_event_preblast_edit(
+            body, client, MagicMock(), {}, MagicMock(team_id="T1", preblast_moleskin_template=None)
+        )
+    assert wait_view.call_args.kwargs["title"] == "Complete!"
+    client.chat_update.assert_called_once()
+    update = client.chat_update.call_args.kwargs
+    assert update["ts"] == "1761800000.000100"
+    if mode == "Repost preblast":
+        assert api_client.post.call_args.kwargs["json"]["ts"] == "1761800001.000200"
+        assert update["blocks"] == []
+        assert "1761800001.000200" in update["text"]
+        assert _image_blocks(client.chat_postMessage.call_args.kwargs["blocks"])
+    else:
+        client.chat_postMessage.assert_not_called()
+        assert _image_blocks(update["blocks"])
+
+
+def test_late_editor_repairs_the_superseded_message():
+    latest = _event({"preblast_post_channel_id": "C_NEW"}, 1761800001.0002)
+    with patch.object(event_preblast, "reconcile_post") as repair:
+        client, wait, _ = _send(EXISTING_META, PostMode.UPDATE_EXISTING, preblast_ts=1761800000.0001, latest=latest)
+    assert [(call.kwargs["channel"], call.kwargs["ts"]) for call in client.chat_update.call_args_list] == [
+        ("C_AO", "1761800000.000100"),
+        ("C_NEW", "1761800001.000200"),
+    ]
+    assert repair.call_args.args[4:] == ("C_AO", "1761800000.000100", latest)
+    assert "1761800000.000100" not in str(wait.call_args)

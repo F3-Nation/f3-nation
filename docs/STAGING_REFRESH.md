@@ -701,6 +701,13 @@ URL repointed at its staging equivalent; **KEEP**: non-PII, left untouched.
 | `api_keys`                                                                                                                 | all                                                          | DELETE                     | Live API secrets; cascades `roles_x_api_keys_x_org`. Staging gets its own keys. With `--preserve-local-seed`, `local-*` keys survive                                                                                                                                                                                                                                        |
 | `permissions`, `roles`, `event_types`, `event_tags`, join tables (`*_x_*` except `orgs_x_slack_spaces`), `alembic_version` | all                                                          | KEEP                       | Reference data / integer-FK join rows, no PII                                                                                                                                                                                                                                                                                                                               |
 
+### `audit` schema
+
+`review_activity_boundary.singleton` (boolean) and `since` (reload timestamp)
+are **KEEP** in the disposable copy. Neither identifies a person or record.
+The load excludes this schema: truncating staging orgs sets staging's own
+cutoff so retained history cannot count against replacement records.
+
 ### `public_history` schema
 
 All eight columns (`id`, `row_id`, `op`, `changed_at`, `changed_by`,

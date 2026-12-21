@@ -1511,6 +1511,40 @@ describe("Attendance Router", () => {
   });
 
   describe("removePlanned", () => {
+    it.each(["q", "co_q", "pax"] as const)(
+      "guards Un-HC against a role change to %s",
+      async (attendanceType) => {
+        await mockAuthWithSession(await createAdminSession());
+        const { ao } = await createTestAO();
+        if (!ao) throw new Error("Missing AO");
+        const event = await createTestEventInstance(ao.id);
+        const user = await createTestUser();
+        if (!event || !user) throw new Error("Missing fixture");
+        const [row] = await db
+          .insert(schema.attendance)
+          .values({
+            eventInstanceId: event.id,
+            userId: user.id,
+            isPlanned: true,
+            attendanceType,
+          })
+          .returning();
+        if (!row) throw new Error("Missing attendance");
+        createdAttendanceIds.push(row.id);
+        const result = await createTestClient().attendance.removePlanned({
+          eventInstanceId: event.id,
+          userId: user.id,
+          expectedType: "pax",
+        });
+        expect(result.deletedCount).toBe(attendanceType === "pax" ? 1 : 0);
+        expect(
+          await db
+            .select()
+            .from(schema.attendance)
+            .where(eq(schema.attendance.id, row.id)),
+        ).toEqual(attendanceType === "pax" ? [] : [row]);
+      },
+    );
     it("should remove planned attendance", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);

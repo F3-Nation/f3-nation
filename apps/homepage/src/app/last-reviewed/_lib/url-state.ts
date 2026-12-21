@@ -5,7 +5,6 @@ import { PAGE_SIZE, SORT_KEYS } from "./types";
 export interface ViewState {
   orgId: number | null;
   includeDescendants: boolean;
-  hideInactiveBranches: boolean;
   sortBy: SortKey;
   sortDir: SortDir;
   /** 1-based page number. */
@@ -15,7 +14,6 @@ export interface ViewState {
 export const DEFAULT_VIEW: ViewState = {
   orgId: null,
   includeDescendants: true,
-  hideInactiveBranches: false,
   sortBy: "lastReviewed",
   sortDir: "asc",
   page: 1,
@@ -48,8 +46,6 @@ export function parseViewState(search: string): ViewState {
     orgId: positiveInt(params.get("org"), MAX_ORG_ID),
     includeDescendants:
       flag(params.get("subs")) ?? DEFAULT_VIEW.includeDescendants,
-    hideInactiveBranches:
-      flag(params.get("hideInactive")) ?? DEFAULT_VIEW.hideInactiveBranches,
     sortBy: SORT_KEYS.find((key) => key === sort) ?? DEFAULT_VIEW.sortBy,
     sortDir: dir === "asc" || dir === "desc" ? dir : DEFAULT_VIEW.sortDir,
     page: positiveInt(params.get("page"), MAX_PAGE) ?? 1,
@@ -61,7 +57,6 @@ export function viewStateQuery(state: ViewState): string {
   const params = new URLSearchParams();
   if (state.orgId != null) params.set("org", String(state.orgId));
   if (!state.includeDescendants) params.set("subs", "0");
-  if (state.hideInactiveBranches) params.set("hideInactive", "1");
   if (state.sortBy !== DEFAULT_VIEW.sortBy) params.set("sort", state.sortBy);
   if (state.sortDir !== DEFAULT_VIEW.sortDir) params.set("dir", state.sortDir);
   if (state.page !== DEFAULT_VIEW.page) params.set("page", String(state.page));

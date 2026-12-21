@@ -26,7 +26,13 @@ export const createQueryClient = () =>
         // With SSR, we usually want to set some default staleTime
         // above 0 to avoid refetching immediately on the client
         staleTime: 30 * 1000,
-        gcTime: 30 * 60 * 1000,
+        // 30 minutes in the browser only. The server builds a QueryClient per
+        // render, and a finite gcTime arms a timer per query that keeps the
+        // query's data (the whole nation map) and, through Node's async
+        // context, the render itself in memory until it fires. Infinity is
+        // TanStack's own server default: no timer, so both are freed with the
+        // request.
+        gcTime: environmentManager.isServer() ? Infinity : 30 * 60 * 1000,
         // An outage fails at once so <ApiOutageBanner /> shows without waiting
         // out three more attempts (each up to API_RESPONSE_TIMEOUT_MS); the
         // banner then does the retrying. Otherwise TanStack's default: three

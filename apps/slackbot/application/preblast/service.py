@@ -190,6 +190,7 @@ class PreblastService:
         preblast_ts: int | float,
         channel_id: str,
         existing_event: EventInstanceData | None = None,
+        expected: tuple[float, str | None] | None = None,
     ) -> EventInstanceData:
         if self._event_instance_service is None:
             raise ValueError("EventInstanceService is required to persist posted preblast data")
@@ -199,6 +200,8 @@ class PreblastService:
         }
         if existing_event is not None:
             payload["existing_instance"] = existing_event
+        if expected is not None:
+            payload["expected"] = expected
         return self._event_instance_service.persist_posted_preblast(instance_id, **payload)
 
     def add_hc(self, event_instance_id: int | str, user_id: int | str, acting_user_id: int | str | None = None):
