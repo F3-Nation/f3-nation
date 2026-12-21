@@ -18,6 +18,7 @@ from analytics.materializations import (
     ANALYTICS_NAMES,
     MATERIALIZATION_REGISTRY,
     MATERIALIZATIONS,
+    MATERIALIZATIONS_BY_PRODUCT,
     PRODUCTS,
     select_materializations,
 )
@@ -405,7 +406,11 @@ def test_release_failure_log_names_the_product(monkeypatch, tmp_path, product):
             raise RuntimeError("upload failed")
 
     monkeypatch.setattr(pipeline_module, "GcsPublisher", _ReleaseUploadFails)
-    monkeypatch.setattr(pipeline_module, "select_materializations", lambda _names, **_kwargs: MATERIALIZATIONS)
+    monkeypatch.setattr(
+        pipeline_module,
+        "select_materializations",
+        lambda _names, **kwargs: MATERIALIZATIONS_BY_PRODUCT[kwargs["product"]],
+    )
     monkeypatch.setattr(pipeline_module, "attach_postgres", lambda *_args: None)
     monkeypatch.setattr(pipeline_module, "materialize", lambda *_args: MaterializationArtifacts(Path("/tmp"), (), 1))
     monkeypatch.setattr(
@@ -416,7 +421,7 @@ def test_release_failure_log_names_the_product(monkeypatch, tmp_path, product):
         ),
     )
 
-    with pytest.raises(BatchRunError):
+    with pytest.raises(BatchRunError) as caught:
         run(
             _settings(tmp_path),
             object(),
@@ -426,6 +431,9 @@ def test_release_failure_log_names_the_product(monkeypatch, tmp_path, product):
             product=product,
         )
 
+    failure = caught.value.failures.get("batch")
+    assert isinstance(failure, RuntimeError)
+    assert str(failure) == "upload failed"
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     failed = next(record for record in records if record["event"] == "analytics.etl.release_failed")
     assert failed["context"]["product"] == product
