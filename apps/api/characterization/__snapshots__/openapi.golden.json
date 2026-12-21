@@ -6391,6 +6391,10 @@
                   "isPrivate": {
                     "type": "boolean"
                   },
+                  "keepCanceled": {
+                    "description": "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+                    "type": "boolean"
+                  },
                   "locationId": {
                     "anyOf": [
                       {

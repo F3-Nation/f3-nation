@@ -8,12 +8,15 @@
 
 import { isDeepStrictEqual } from "node:util";
 
+import { ORPCError } from "@orpc/server";
 import type { AnyColumn, SQL } from "@acme/db";
 import {
   and,
   asc,
   eq,
+  gt,
   gte,
+  lte,
   inArray,
   isNotNull,
   or,
@@ -23,6 +26,11 @@ import {
 import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
+
+import { orgAndAncestorsAreActive } from "../org-activity";
+import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
+import type { Context } from "../shared";
+import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 
 export type { SeriesSchedule } from "@acme/shared/app/series-schedule";
 export { seriesScheduleDates };
@@ -50,7 +58,8 @@ export interface SeriesData {
   eventTagIds?: number[];
 }
 
-// Structural fields that require recreating instances
+// Fields that define a series' dates. syncExistingSeries regenerates future
+// instances when any of them other than endDate changes.
 const STRUCTURAL_FIELDS = [
   "dayOfWeek",
   "recurrencePattern",
@@ -62,7 +71,7 @@ const STRUCTURAL_FIELDS = [
 
 /**
  * Check if changes between existing and updated series are structural
- * (require recreating instances vs just updating them in place)
+ * (including a change to the inclusive cutoff).
  */
 export function isStructuralChange(
   existing: Partial<SeriesData>,
@@ -124,7 +133,10 @@ export async function softDeleteFutureInstancesForOrg(
 
   const result = await db
     .update(schema.eventInstances)
-    .set({ isActive: false })
+    .set({
+      isActive: false,
+      deactivatedBySeriesEnd: sql`${schema.eventInstances.seriesId} IS NOT NULL`,
+    })
     .where(
       and(
         eq(schema.eventInstances.orgId, orgId),
@@ -141,25 +153,23 @@ export async function softDeleteFutureInstancesForOrg(
  * Soft delete future event instances for a series (starting from today or specified date)
  */
 export async function softDeleteFutureInstancesForSeries(
-  db: Pick<AppDb, "update">,
-  seriesId: number,
+  db: AppDb,
+  series: Pick<SeriesData, "id" | "orgId">,
+  session: Context["session"],
   startDate?: string,
 ): Promise<number> {
-  const fromDate = startDate ?? getCurrentDate();
-
-  const result = await db
-    .update(schema.eventInstances)
-    .set({ isActive: false })
-    .where(
-      and(
-        eq(schema.eventInstances.seriesId, seriesId),
-        eq(schema.eventInstances.isActive, true),
-        gte(schema.eventInstances.startDate, fromDate),
-      ),
-    )
-    .returning({ id: schema.eventInstances.id });
-
-  return result.length;
+  const instance = schema.eventInstances;
+  return changeSeriesStatus(
+    db,
+    series,
+    session,
+    and(
+      eq(instance.seriesId, series.id),
+      eq(instance.isActive, true),
+      gte(instance.startDate, startDate ?? getCurrentDate()),
+    )!,
+    false,
+  );
 }
 
 /**
@@ -168,24 +178,22 @@ export async function softDeleteFutureInstancesForSeries(
  */
 export async function reactivateFutureInstancesForSeries(
   db: AppDb,
-  seriesId: number,
-  startDate?: string,
+  series: SeriesData,
+  session: Context["session"],
 ): Promise<number> {
-  const fromDate = startDate ?? getCurrentDate();
-
-  const result = await db
-    .update(schema.eventInstances)
-    .set({ isActive: true })
-    .where(
-      and(
-        eq(schema.eventInstances.seriesId, seriesId),
-        eq(schema.eventInstances.isActive, false),
-        gte(schema.eventInstances.startDate, fromDate),
-      ),
-    )
-    .returning({ id: schema.eventInstances.id });
-
-  return result.length;
+  const instance = schema.eventInstances;
+  return changeSeriesStatus(
+    db,
+    series,
+    session,
+    and(
+      eq(instance.seriesId, series.id),
+      eq(instance.isActive, false),
+      gte(instance.startDate, getCurrentDate()),
+      series.endDate ? lte(instance.startDate, series.endDate) : undefined,
+    )!,
+    true,
+  );
 }
 
 /**
@@ -243,8 +251,20 @@ async function createEventInstancesForSeriesInTransaction(
   yearsAhead: number,
   fromDate?: string,
 ): Promise<number> {
+  return insertSeriesDates(
+    db,
+    series,
+    seriesScheduleDates(series, yearsAhead, fromDate),
+  );
+}
+
+async function insertSeriesDates(
+  db: AppDb,
+  series: SeriesData,
+  dates: string[],
+): Promise<number> {
   const instanceRecords: (typeof schema.eventInstances.$inferInsert)[] =
-    seriesScheduleDates(series, yearsAhead, fromDate).map((date) => ({
+    dates.map((date) => ({
       name: series.name,
       description: series.description,
       orgId: series.orgId,
@@ -254,6 +274,7 @@ async function createEventInstancesForSeriesInTransaction(
       startTime: series.startTime,
       endTime: series.endTime,
       isActive: series.isActive,
+      deactivatedBySeriesEnd: !series.isActive,
       seriesId: series.id,
       isPrivate: series.isPrivate,
       meta: series.meta,
@@ -646,18 +667,208 @@ export function changedInstanceFields(
   return fields;
 }
 
+/** The caller holds the series lock so two extensions cannot fill the same gap. */
+export async function syncExistingSeries(
+  db: AppDb,
+  before: SeriesData,
+  after: SeriesData,
+  fields: InstanceSyncField[],
+  session: Context["session"],
+): Promise<void> {
+  // Moving the schedule changes which dates exist. Moving only its boundary
+  // must preserve the instance IDs that attendance and announcements use.
+  if (isStructuralChange(before, { ...after, endDate: before.endDate })) {
+    await recreateFutureInstances(db, after);
+    return;
+  }
+  if (before.endDate !== after.endDate) {
+    await reconcileSeriesEnd(db, before.endDate, after, session);
+  }
+  if (fields.length) {
+    await updateFutureInstances(db, after, undefined, {
+      fields,
+      previous: before,
+    });
+  }
+}
+
+// Temporary moves keep the series link, so permission on the series alone
+// does not authorize changes at every host AO.
+async function changeSeriesStatus(
+  db: AppDb,
+  series: Pick<SeriesData, "orgId">,
+  session: Context["session"],
+  range: SQL,
+  active: boolean,
+) {
+  const instance = schema.eventInstances;
+  const affected = await db
+    .select({
+      id: instance.id,
+      orgId: instance.orgId,
+      date: instance.startDate,
+      isPrivate: instance.isPrivate,
+    })
+    .from(instance)
+    .where(range)
+    .orderBy(asc(instance.id))
+    .for("no key update");
+  if (!affected.length) return 0;
+  const hostIds = [...new Set(affected.map((row) => row.orgId))];
+  const otherOrgs = hostIds.filter((id) => id !== series.orgId);
+  const access = await checkHasRolesOnOrgs({
+    session,
+    db,
+    checks: otherOrgs.map((orgId) => ({ orgId, roleName: "editor" })),
+  });
+  const denied = otherOrgs.filter((_, index) => !access[index]?.success);
+  if (denied.length || active) {
+    const hostQuery = db
+      .select({
+        id: schema.orgs.id,
+        name: schema.orgs.name,
+        active: schema.orgs.isActive,
+      })
+      .from(schema.orgs)
+      .where(inArray(schema.orgs.id, denied.length ? denied : hostIds))
+      .orderBy(asc(schema.orgs.id));
+    // AO shutdown locks the host before its workouts. Never wait on that
+    // lock while holding workout locks. Denials only need display names.
+    const hosts = denied.length
+      ? await hostQuery
+      : await hostQuery.for("share", { skipLocked: true });
+    if (!denied.length && hosts.length !== hostIds.length) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "A workout AO is being updated. Retry the series edit.",
+      });
+    }
+    const blocked = denied.length
+      ? hosts
+      : hosts.filter((host) => !host.active);
+    if (denied.length || blocked.length) {
+      const details =
+        blocked
+          .map((host) => {
+            const dates = affected
+              .filter(
+                (row) =>
+                  row.orgId === host.id && (!denied.length || !row.isPrivate),
+              )
+              .map((row) => row.date)
+              .sort();
+            if (!dates.length) return "a restricted workout AO";
+            return `${host.name} (${dates.slice(0, 3).join(", ")}${dates.length > 3 ? ", …" : ""})`;
+          })
+          .join("; ") || "a restricted workout AO";
+      if (denied.length)
+        throw new ORPCError("UNAUTHORIZED", {
+          message: `Editor access is required to change workouts at ${details}.`,
+        });
+      throw new ORPCError("BAD_REQUEST", {
+        message: `Reactivate ${details} before restoring these workouts.`,
+      });
+    }
+    await logIfOrgTreeExceedsMaxDepth(db);
+    const orgIds = new Set([...hostIds, series.orgId]);
+    const eligible = await db
+      .select({ id: schema.orgs.id })
+      .from(schema.orgs)
+      .where(
+        and(
+          inArray(schema.orgs.id, [...orgIds]),
+          orgAndAncestorsAreActive(schema.orgs.id),
+        ),
+      );
+    if (eligible.length !== orgIds.size) {
+      throw new ORPCError("BAD_REQUEST", {
+        message:
+          "Reactivate the series AO, host AOs and their inactive parent organizations before restoring these workouts.",
+      });
+    }
+  }
+  await db
+    .update(instance)
+    .set({ isActive: active, deactivatedBySeriesEnd: !active })
+    .where(
+      inArray(
+        instance.id,
+        affected.map((row) => row.id),
+      ),
+    );
+  return affected.length;
+}
+
+async function reconcileSeriesEnd(
+  db: AppDb,
+  oldEnd: string | null,
+  series: SeriesData,
+  session: Context["session"],
+) {
+  const instance = schema.eventInstances;
+  const today = getCurrentDate();
+  const future = and(
+    eq(instance.seriesId, series.id),
+    gte(instance.startDate, today),
+  );
+  const end = series.endDate;
+  if (end && (!oldEnd || end < oldEnd)) {
+    await changeSeriesStatus(
+      db,
+      series,
+      session,
+      and(future, gt(instance.startDate, end), eq(instance.isActive, true))!,
+      false,
+    );
+    return;
+  }
+  if (!oldEnd) return;
+  const addedRange = and(
+    future,
+    gt(instance.startDate, oldEnd),
+    end ? lte(instance.startDate, end) : undefined,
+  );
+  if (series.isActive)
+    await changeSeriesStatus(
+      db,
+      series,
+      session,
+      and(addedRange, eq(instance.deactivatedBySeriesEnd, true))!,
+      true,
+    );
+  // A moved workout may sit outside the extension but still reserve a slot inside it.
+  const existing = await db
+    .select({ date: instance.startDate, slot: instance.seriesSlotDate })
+    .from(instance)
+    .where(
+      or(
+        addedRange,
+        and(
+          eq(instance.seriesId, series.id),
+          gte(instance.seriesSlotDate, today),
+          gt(instance.seriesSlotDate, oldEnd),
+          end ? lte(instance.seriesSlotDate, end) : undefined,
+        ),
+      ),
+    );
+  const occupied = new Set(existing.flatMap((row) => [row.date, row.slot]));
+  const missing = seriesScheduleDates(series, 4, today).filter(
+    (date) => date > oldEnd && !occupied.has(date),
+  );
+  await insertSeriesDates(db, series, missing);
+}
+
 /**
  * Bring a series' current and future instances in line with an edit written
  * outside event.crupdate, given the series as it was before the edit. A
- * schedule change regenerates the dates, as crupdate does. Any other change
- * writes only the fields that changed, as crupdate does, so a date with a
- * series exception keeps its own value for the overridable ones. A one-off that becomes a series gets dates from today
- * or its start, whichever is later. An inactive series or a one-off event has
- * no schedule to follow and is left alone.
+ * change to the recurrence or start regenerates dates; a cutoff edit keeps
+ * matching instances. Other edits respect per-date overrides. A one-off
+ * that becomes a series gets dates from today or its start, whichever is
+ * later. Inactive series and one-off events are left alone.
  */
 export async function syncFutureInstancesAfterSeriesEdit(
   db: AppDb,
   before: SeriesSnapshot,
+  session: Context["session"],
 ): Promise<void> {
   const after = await loadSeriesSnapshot(db, before.id);
   if (!after?.isActive || !after.dayOfWeek) return;
@@ -667,16 +878,11 @@ export async function syncFutureInstancesAfterSeriesEdit(
     await createEventInstancesForSeries(db, after);
     return;
   }
-  if (isStructuralChange(before, after)) {
-    await recreateFutureInstances(db, after);
-    return;
-  }
-
-  const fields = changedInstanceFields(before, after);
-  if (fields.length === 0) return;
-
-  await updateFutureInstances(db, after, undefined, {
-    fields,
-    previous: before,
-  });
+  await syncExistingSeries(
+    db,
+    before,
+    after,
+    changedInstanceFields(before, after),
+    session,
+  );
 }
