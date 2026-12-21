@@ -8,7 +8,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: new URL("/", siteUrl).href },
     { url: new URL("/org/", siteUrl).href },
-    { url: new URL("/last-reviewed/", siteUrl).href },
-    { url: new URL("/status/", siteUrl).href },
   ];
 }

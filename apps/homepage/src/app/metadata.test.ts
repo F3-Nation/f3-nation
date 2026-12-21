@@ -15,8 +15,6 @@ describe("crawl metadata", () => {
     expect(sitemap()).toEqual([
       { url: "https://apps.f3nation.com/" },
       { url: "https://apps.f3nation.com/org/" },
-      { url: "https://apps.f3nation.com/last-reviewed/" },
-      { url: "https://apps.f3nation.com/status/" },
     ]);
   });
 
@@ -30,8 +28,6 @@ describe("crawl metadata", () => {
       expect(sitemapFromCname()).toEqual([
         { url: "https://example.org/" },
         { url: "https://example.org/org/" },
-        { url: "https://example.org/last-reviewed/" },
-        { url: "https://example.org/status/" },
       ]);
     } finally {
       vi.doUnmock("node:fs");

@@ -8,8 +8,11 @@ required to read them.
 
 - The homepage build writes `robots.txt` and `sitemap.xml` into `out/`.
 - `robots.txt` allows every crawler to access all paths and links to the sitemap.
-- The sitemap lists the root, `/org/`, `/last-reviewed/` and `/status/` pages with HTTPS URLs and trailing
+- The sitemap lists the root and `/org/` pages with HTTPS URLs and trailing
   slashes, matching the site's static export configuration.
+- The sitemap focuses on the landing page and public directory. It omits the
+  review dashboard and service status pages, which serve operational workflows;
+  crawl rules still allow access to them.
 - Both files derive their origin from the deployment domain in
   [public/CNAME](../../apps/homepage/public/CNAME).
 
