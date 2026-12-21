@@ -1,7 +1,14 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { useUpdateLocSearchParams } from "~/utils/hooks/use-update-loc-search-params";
+
+import {
+  modalStore,
+  openModal,
+  closeModal,
+  ModalType,
+} from "~/utils/store/modal";
 
 const state = vi.hoisted(() => ({
   center: { lat: 0, lng: 0 },
@@ -22,6 +29,7 @@ vi.mock("~/utils/store/selected-item", () => ({
 }));
 beforeEach(() => {
   state.center = { lat: 0, lng: 0 };
+  modalStore.setState({ modals: [] });
   state.zoom = 14;
   state.panel = null;
   state.event = null;
@@ -78,4 +86,20 @@ it("updates a pan at the same zoom", () => {
   state.center = { lat: 3, lng: 5 };
   rerender();
   expect(location.search).toBe("?lat=3.000000&lng=5.000000&zoom=14&embed=1");
+});
+
+it("keeps a mobile workout link through zoom and pan until its modal closes", () => {
+  history.replaceState(null, "", "/?locationId=1&eventId=2");
+  openModal(ModalType.WORKOUT_DETAILS, { locationId: 1, eventId: 2 });
+  openModal(ModalType.INFO);
+  const { rerender, unmount } = renderHook(useUpdateLocSearchParams);
+  state.zoom = 15;
+  rerender();
+  expect(location.search).toBe("?locationId=1&eventId=2");
+  state.center = { lat: 1, lng: 5 };
+  rerender();
+  expect(location.search).toBe("?locationId=1&eventId=2");
+  act(() => closeModal(false, ModalType.WORKOUT_DETAILS));
+  expect(location.search).toBe("?lat=1.000000&lng=5.000000&zoom=15");
+  unmount();
 });
