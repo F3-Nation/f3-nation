@@ -2,6 +2,13 @@
 
 <!-- version list -->
 
+## [2.17.1](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.0...slackbot@2.17.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **slackbot:** retire superseded preblasts and check live attendance ([#2211](https://github.com/F3-Nation/f3-nation/issues/2211)) ([8112dfd](https://github.com/F3-Nation/f3-nation/commit/8112dfd08625b88a47bad982b877c6e82f5e4be2))
+
 ## [2.17.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.16.0...slackbot@2.17.0) (2026-12-17)
 
 
