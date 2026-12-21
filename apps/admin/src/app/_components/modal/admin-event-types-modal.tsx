@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { z } from "zod";
 
-import { EVENT_CATEGORY_OPTIONS, Z_INDEX } from "@acme/shared/app/constants";
+import { EVENT_CATEGORY_LABEL_MAP, Z_INDEX } from "@acme/shared/app/constants";
 import { safeParseInt } from "@acme/shared/common/functions";
 import { cn } from "@acme/ui";
 import { Button } from "@acme/ui/button";
@@ -49,6 +49,10 @@ import {
 } from "~/utils/store/modal";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
+
+const EVENT_CATEGORY_OPTIONS = Object.entries(EVENT_CATEGORY_LABEL_MAP).map(
+  ([value, label]) => ({ value, label }),
+);
 
 type EventTypeInsertFormType = z.infer<typeof EventTypeInsertSchema>;
 
