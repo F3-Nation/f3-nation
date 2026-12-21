@@ -426,7 +426,10 @@ export default function AdminEventInstancesModal({
           toast.error(err.message);
           return;
         }
-        if (err instanceof ORPCError && err.code === "NOT_FOUND") {
+        if (
+          err instanceof ORPCError &&
+          (err.code === "NOT_FOUND" || err.code === "BAD_REQUEST")
+        ) {
           toast.error(err.message);
           return;
         }

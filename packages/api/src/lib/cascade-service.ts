@@ -27,6 +27,8 @@ import type { AppDb } from "@acme/db/client";
 import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
 import { seriesScheduleDates } from "@acme/shared/app/series-schedule";
 
+import { orgAndAncestorsAreActive } from "../org-activity";
+import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import type { Context } from "../shared";
 import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 
@@ -764,6 +766,23 @@ async function changeSeriesStatus(
         });
       throw new ORPCError("BAD_REQUEST", {
         message: `Reactivate ${details} before restoring these workouts.`,
+      });
+    }
+    await logIfOrgTreeExceedsMaxDepth(db);
+    const orgIds = new Set([...hostIds, series.orgId]);
+    const eligible = await db
+      .select({ id: schema.orgs.id })
+      .from(schema.orgs)
+      .where(
+        and(
+          inArray(schema.orgs.id, [...orgIds]),
+          orgAndAncestorsAreActive(schema.orgs.id),
+        ),
+      );
+    if (eligible.length !== orgIds.size) {
+      throw new ORPCError("BAD_REQUEST", {
+        message:
+          "Reactivate the series AO, host AOs and their inactive parent organizations before restoring these workouts.",
       });
     }
   }

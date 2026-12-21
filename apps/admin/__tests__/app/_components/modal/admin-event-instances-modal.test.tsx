@@ -559,6 +559,10 @@ describe("AdminEventInstancesModal", () => {
         "This series already has a workout for that date. Choose another date.",
       ],
       ["CONFLICT", "Workout changed. Reload before saving."],
+      [
+        "BAD_REQUEST",
+        "Check the series end date and activate the series and host AO before restoring this workout.",
+      ],
       ["INTERNAL_SERVER_ERROR", "Unexpected internal details"],
     ] as const)("handles %s on save: %s", async (code, message) => {
       renderEditing();
@@ -569,7 +573,9 @@ describe("AdminEventInstancesModal", () => {
       save();
       await waitFor(() =>
         expect(toastMock.error).toHaveBeenCalledWith(
-          code === "CONFLICT" ? message : "Failed to save event instance",
+          code === "INTERNAL_SERVER_ERROR"
+            ? "Failed to save event instance"
+            : message,
         ),
       );
     });

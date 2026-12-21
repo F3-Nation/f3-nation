@@ -6103,6 +6103,63 @@ describe("Event Router", () => {
         },
       );
 
+      it.each(["host", "series"] as const)(
+        "rejects extension under an inactive region of the %s AO",
+        async (side) => {
+          const {
+            instances: { closed, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const region = await createTestRegion();
+          if (!region) throw new Error("Missing host region");
+          const host = await createTestAO(region.id);
+          if (!host) throw new Error("Missing host");
+          await db
+            .update(schema.eventInstances)
+            .set({ orgId: host.id })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          await mockAuthWithSession(await createAdminSession());
+          const edit = (endDate: string) =>
+            createTestClient().event.crupdate({ ...unchangedInput, endDate });
+          await edit(closed.startDate);
+          const hidden = await rowsById();
+          expect(hidden.get(drifted.id)).toMatchObject({
+            isActive: false,
+            deactivatedBySeriesEnd: true,
+          });
+          const setRegion = (isActive: boolean) =>
+            db
+              .update(schema.orgs)
+              .set({ isActive })
+              .where(
+                eq(
+                  schema.orgs.id,
+                  side === "host" ? region.id : unchangedInput.regionId,
+                ),
+              );
+          await setRegion(false);
+          await expect(edit(drifted.startDate)).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message:
+              "Reactivate the series AO, host AOs and their inactive parent organizations before restoring these workouts.",
+          });
+          expect(await rowsById()).toEqual(hidden);
+          expect(
+            await db
+              .select({ endDate: schema.events.endDate })
+              .from(schema.events)
+              .where(eq(schema.events.id, unchangedInput.id)),
+          ).toEqual([{ endDate: closed.startDate }]);
+          await setRegion(true);
+          await edit(drifted.startDate);
+          expect((await rowsById()).get(drifted.id)).toMatchObject({
+            isActive: true,
+            deactivatedBySeriesEnd: false,
+          });
+        },
+      );
+
       it("checks the host AO on deferred series cutoff reactivation", async () => {
         const {
           instances: { plain, drifted },
