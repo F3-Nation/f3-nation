@@ -1,6 +1,6 @@
 {
-  "id": "f70a20a7-18ef-4272-819a-a50c0b973e15",
-  "prevId": "9edb70a6-0dd7-4ffb-ad11-1f7927604d5e",
+  "id": "ab3fa495-8358-4c77-8257-37c087ffe4dd",
+  "prevId": "93349d60-4c48-48d1-b33f-0a599498befa",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2663,12 +2663,6 @@
           "name": "series_exception",
           "type": "series_exception",
           "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "series_slot_date": {
-          "name": "series_slot_date",
-          "type": "date",
           "primaryKey": false,
           "notNull": false
         },

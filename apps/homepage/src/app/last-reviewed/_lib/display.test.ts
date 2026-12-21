@@ -5,7 +5,7 @@ import {
   adminBaseUrl,
   adminHref,
   formatReviewDate,
-  headingText,
+  deadlineMessage,
   localDateString,
   orgOptionLabel,
   typeLabel,
@@ -40,17 +40,17 @@ describe("formatReviewDate", () => {
   });
 });
 
-describe("headingText", () => {
+describe("deadlineMessage", () => {
   it("reads in the future tense up to and on the deactivation date", () => {
     const text =
-      "Not reviewed since January 1, 2026: due for deactivation on March 1, 2027";
-    expect(headingText("2026-01-01", "2027-03-01", "2026-12-09")).toBe(text);
-    expect(headingText("2026-01-01", "2027-03-01", "2027-03-01")).toBe(text);
+      "Unreviewed items will be deactivated. SectorQs make the final decision.";
+    expect(deadlineMessage("2027-03-01", "2026-12-09")).toBe(text);
+    expect(deadlineMessage("2027-03-01", "2027-03-01")).toBe(text);
   });
 
   it("reads in the past tense once the deactivation date has passed", () => {
-    expect(headingText("2026-01-01", "2027-03-01", "2027-03-02")).toBe(
-      "Not reviewed since January 1, 2026: were due for deactivation on March 1, 2027",
+    expect(deadlineMessage("2027-03-01", "2027-03-02")).toBe(
+      "The review deadline has passed. SectorQs make the final decision.",
     );
   });
 });

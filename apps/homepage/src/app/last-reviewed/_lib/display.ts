@@ -24,17 +24,13 @@ export function localDateString(now: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/**
- * The page heading. It turns to the past tense once `today` (the viewer's
- * local date) is after the deactivation date.
- */
-export function headingText(
-  thresholdDate: string,
+export function deadlineMessage(
   deactivationDate: string,
   today: string,
 ): string {
-  const tense = today > deactivationDate ? "were due" : "due";
-  return `Not reviewed since ${formatReviewDate(thresholdDate)}: ${tense} for deactivation on ${formatReviewDate(deactivationDate)}`;
+  return today > deactivationDate
+    ? "The review deadline has passed. SectorQs make the final decision."
+    : "Unreviewed items will be deactivated. SectorQs make the final decision.";
 }
 
 function orgDisplay(row: DueRow) {
