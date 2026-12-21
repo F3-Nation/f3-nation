@@ -211,12 +211,12 @@ What this does not guarantee:
 The workflow-level `concurrency` in each Cloud Run `deploy-*.yml` caller is
 still keyed by tag; it only stops the same tag from building twice at once.
 
-The [Homepage workflow](../.github/workflows/deploy-homepage.yml) is the
-exception: it has no reusable deploy job, and its workflow-level group is the
-fixed name `deploy-homepage` rather than one keyed by tag. Every release tag
-publishes the same GitHub Pages site, so all Homepage runs, for any tag,
-queue in one group with `cancel-in-progress: false`. The two limits above
-apply to it as well.
+The [Homepage workflow](../.github/workflows/deploy-homepage.yml) has no
+reusable deploy job. Every release tag publishes the same GitHub Pages site, so
+its `deploy` job, for any tag, sits in the one group `deploy-homepage` with
+`cancel-in-progress: false`; its build isn't serialized. The limits above apply
+to it as well: while one Homepage deploy waits for approval, a newer tag's
+deploy waits behind it.
 
 #### Who can release and approve
 

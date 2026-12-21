@@ -11,13 +11,6 @@ on:
         required: true
         type: string
 
-# Single GitHub Pages site: serialize all deploys through one group so a slower
-# older-tag run can't publish after a newer one. (cancel-in-progress: false lets
-# an in-flight production deploy finish.)
-concurrency:
-  group: deploy-homepage
-  cancel-in-progress: false
-
 permissions:
   contents: read
   checks: read
@@ -127,12 +120,23 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: apps/homepage/out
+          # The deploy job waits for a github-pages reviewer, often for days, and
+          # publishes this artifact once approved; the action's default keeps it
+          # for one day.
+          retention-days: 30
 
   # ── Deploy to GitHub Pages ──
   # github-pages is Homepage's production environment: its required reviewers
   # approve this job before anything is published.
+  # Single GitHub Pages site: deploys of any tag run one at a time. The group is
+  # on this job only, so a newer tag still builds while an older deploy waits
+  # for approval; its deploy waits behind that one until it is approved or
+  # rejected. (cancel-in-progress: false lets an in-flight deploy finish.)
   deploy:
     needs: build-homepage
+    concurrency:
+      group: deploy-homepage
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -407,4 +407,5 @@ Production use the Production column.
 8. **Leave out:** version numbers and version arrows; paragraphs on what
    changed; tests an automated suite already covers; "not testable on
    Staging" notes; monitoring and database queries (they're in the release
-   plan); Analytics.
+   plan); Analytics; Homepage, which has no Staging (its smoke checks run in
+   the Production release plan's test step).

@@ -23,7 +23,7 @@ Every command below is a block to copy, and every check prints `true` or `false`
 | Deploy approver | Only for a deploy run the Release lead started or re-ran, in an environment that blocks approving your own deployment. Any one person listed for that app                                                                                                                                                                                                                                                              | {{EACH_APP_AND_APPROVERS}} |
 | Refresh admin   | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)        |
 
-<!-- Deploy approver: Production only; delete the row in a Staging plan. One line per released app whose <app>-production environment has prevent_self_review on, listing its reviewers other than the Release lead. -->
+<!-- Deploy approver: Production only; delete the row in a Staging plan. One line per released app whose production environment (<app>-production, or github-pages for Homepage) has prevent_self_review on, listing its reviewers other than the Release lead. -->
 <!-- Keep the Refresh admin row only when the plan has the re-grant item. -->
 
 **Slack channel:** `#monorepo`. Announce the start there.
