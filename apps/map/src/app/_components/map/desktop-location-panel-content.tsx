@@ -2,7 +2,7 @@ import { ChevronLeft } from "lucide-react";
 
 import { TestId } from "@acme/shared/common/enums";
 
-import { orpc, useQuery } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { appStore } from "~/utils/store/app";
 import { closePanel, selectedItemStore } from "~/utils/store/selected-item";
 import { WorkoutDetailsContent } from "../workout/workout-details-content";
@@ -21,12 +21,10 @@ export const DesktopLocationPanelContent = () => {
   const mode = appStore.use.mode();
 
   // Get location data including events
-  const { data: locationData } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId: panelLocationId ?? -1 },
-      enabled: panelLocationId !== null,
-    }),
-  );
+  const { data: locationData } = useLocationWorkout({
+    locationId: panelLocationId ?? -1,
+    enabled: panelLocationId !== null,
+  });
 
   const editableEventId = useEditableEventId({
     selectedEventId: panelEventId,

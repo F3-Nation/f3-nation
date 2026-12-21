@@ -127,3 +127,30 @@ checkout's. See
 previous file as `.env.bak.<timestamp>`, so copy your Slack credentials back
 from the backup afterwards. The Slack app setup itself is in the
 [bot's README](../README.md).
+
+## Planned Co-Q edits
+
+Preblast saves send explicit Co-Q additions and removals through
+`attendance.adjustCoQs`, relative to the Co-Q baseline stored in the modal's
+private metadata; a submission without a baseline uses
+`attendance.assignQAndCoQs`. `adjustCoQs` checks editor access on the event's
+org and applies the changes transactionally without replacing unrelated
+attendance or the primary Q. `assignQAndCoQs` replaces the whole Q and Co-Q
+roster, for callers that intend that. Both operations lock the event row before
+attendance to serialize roster edits and coordinate with cascading deletion.
+They return `CONFLICT` if the locked event is missing or no longer belongs to
+the originally authorized org, without partial attendance changes. Behavior
+and verification are specified in
+[preblast editing](../../../docs/specs/slack-preblast-editing.md).
+
+## Preblast messages and Un-HC
+
+After posting, the bot sends the event instance ID, channel ID and six-decimal
+Slack timestamp to `POST /v1/slack/preblast`. The API checks editor access on
+the locked event and returns the previous timestamp and channel. Only that
+previous message is a candidate for retirement. Ordinary event edits omit
+`preblastTs` so an old form cannot move the posted message reference.
+
+For Un-HC, `attendance.removePlanned` receives `expectedType: "pax"` in the
+DELETE body. If no row matched, the bot checks attendance again before
+announcing a removal: a member promoted to Q or Co-Q keeps their record.

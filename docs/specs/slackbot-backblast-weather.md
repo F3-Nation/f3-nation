@@ -10,8 +10,8 @@ temperature, a short description of conditions, and precipitation. The API's
 capture stores the reading on its own, before the save; the backblast save
 keeps that reading. The Slack app adds a weather line to the backblast. When the "feels like"
 temperature is below freezing, it also works out the **Gloom Misery Index
-(GMI)**: the whole degrees °F that it felt below 32, plus the number of PAX. The GMI gets its own line. Both are
-stored on the event instance so they can be reported on later. Weather is looked
+(GMI)**: the whole degrees °F that it felt below 32, plus the number of PAX. A region can choose to show the GMI
+on its own line, labeled with its full name. Both are stored on the event instance so they can be reported on later. Weather is looked
 up once per event, so later edits reuse the stored reading.
 
 ## 2. Context & links
@@ -45,8 +45,11 @@ up once per event, so later edits reuse the stored reading.
 - Storage:
   - The reading goes in `event_instances.meta.weather`, and the GMI in
     `event_instances.meta.gloom_misery_index`.
-  - The on/off setting is `backblast_weather_enabled` in `slack_spaces.settings`.
-    An unset value counts as on.
+  - The display settings are `backblast_weather_enabled` and
+    `backblast_gloom_index_enabled` in `slack_spaces.settings`. An unset
+    `backblast_weather_enabled` counts as on, and an unset
+    `backblast_gloom_index_enabled` counts as off. The GMI line shows only when
+    both are on.
 
 ### Stored reading
 
@@ -75,8 +78,8 @@ such as a blocked or rate-limited client (4xx), are logged as warnings.
   can see what conditions we pushed through.
 - As a PAX, I want a Gloom Misery Index on the cold mornings, so we get
   bragging rights for showing up.
-- As a region admin, I want to hide the weather lines from our backblasts
-  without losing the recorded data.
+- As a region admin, I want to hide the weather lines, or only the GMI line,
+  from our backblasts without losing the recorded data.
 - As a data analyst, I want temperature and conditions stored per event, so I
   can compare attendance with the weather.
 
@@ -112,17 +115,20 @@ such as a blocked or rate-limited client (4xx), are logged as warnings.
   them out; the reading is still stored and in the plain-text copy.
 - **AC-8 — GMI:** GIVEN a captured feels-like temperature that rounds to below
   32°F, WHEN the backblast is saved, THEN `meta.gloom_misery_index` is
-  `(32 − feels-like temperature) + PAX count`, and with the setting on, a
-  `GMI: 🥶 <n> (feels like <d>° below freezing + <count> PAX)` line follows the
-  weather line. At a feels-like of 32°F or above, neither is stored or shown,
+  `(32 − feels-like temperature) + PAX count`, and with the setting at "Yes,
+  with the Gloom Misery Index", a `GLOOM MISERY INDEX: 🥶 <n>` line follows the
+  weather line. The line shows the number alone, without how it was worked out. At a feels-like of 32°F or above, neither is stored or shown,
   even when the air temperature is below freezing.
 - **AC-9 — GMI follows the count:** GIVEN a stored reading below freezing, WHEN
   an edit changes the PAX count, THEN the GMI is recomputed from the stored
   feels-like temperature and the new count, without a new weather request.
-- **AC-10 — Setting:** GIVEN a region that has never saved the setting, WHEN
-  an admin opens Backblast & Preblast Settings, THEN "Add weather to
-  backblasts?" shows Yes. Saving No hides the weather and GMI lines, but
-  weather and GMI are still captured and stored.
+- **AC-10 — Setting:** "Add weather to backblasts?" in Backblast & Preblast
+  Settings offers "Yes, with the Gloom Misery Index", "Yes, without the Gloom
+  Misery Index" and "No". GIVEN a region that has never saved the GMI choice,
+  WHEN an admin opens the settings, THEN it shows "Yes, without the Gloom Misery
+  Index", or "No" if the region turned weather off. "Yes, without the Gloom
+  Misery Index" hides only the GMI line, and "No" hides the weather and GMI
+  lines. Weather and GMI are captured and stored with every choice.
 - **AC-11 — Unavailable:** GIVEN both sources answer without a reading, WHEN
   the backblast is saved, THEN it posts without a weather line and
   `meta.weather.status` is `unavailable`.
@@ -172,7 +178,8 @@ whole, so a caller that sends `meta` there can replace or drop the reading.
 - AC-1 with AC-7 and AC-8: a first post below freezing stores the reading and
   GMI and shows both lines.
 - AC-4 with AC-9: an edit makes no request and recomputes the GMI.
-- AC-10: the setting turned off stores the data but shows no lines.
+- AC-10: the setting turned off stores the data but shows no lines, and the
+  default shows the weather line without the GMI line.
 - AC-3 and AC-11: the fallback, and the post when both sources fail.
 - AC-12 and AC-13: a slow NWS still leaves time for Open-Meteo, and an outage
   stores nothing.

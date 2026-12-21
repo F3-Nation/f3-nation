@@ -88,7 +88,14 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
         result = self.repo.remove_hc(10, 20)
         self.assertIsNone(result)
         self.client.patch.assert_not_called()
-        self.client.delete.assert_called_once_with("/v1/attendance/event-instance/10/user/20")
+        self.client.delete.assert_called_once_with(
+            "/v1/attendance/event-instance/10/user/20", json={"expectedType": "pax"}
+        )
+
+    def test_promotion_between_read_and_delete_keeps_the_leader(self):
+        self.client.get.side_effect = [{"attendance": [_attendance(attendanceType=role)]} for role in ("pax", "co_q")]
+        self.client.delete.return_value = {"deletedCount": 0}
+        assert self.repo.remove_hc(10, 20).attendance_type == Attendance_Type.co_q
 
     def test_parse_falls_back_to_highest_linked_type_without_attendance_type(self):
         cases = [
@@ -150,3 +157,18 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_adjust_coqs_sends_only_explicit_delta():
+    client = MagicMock()
+    ApiAttendanceRepository(client).adjust_coqs(10, [30], [40])
+    client.patch.assert_called_once_with(
+        "/v1/attendance/co-qs",
+        json={
+            "eventInstanceId": 10,
+            "addUserIds": [30],
+            "removeUserIds": [40],
+        },
+    )
+    client.get.assert_not_called()
+    client.put.assert_not_called()

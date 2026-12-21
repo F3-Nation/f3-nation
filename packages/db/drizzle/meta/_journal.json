@@ -323,6 +323,27 @@
       "when": 1796844495026,
       "tag": "0045_add_strava_credentials_role",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797032246336,
+      "tag": "0046_codex_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797719810167,
+      "tag": "0047_default_last_annual_review_to_today",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797795422395,
+      "tag": "0048_review_activity",
+      "breakpoints": true
     }
   ]
 }

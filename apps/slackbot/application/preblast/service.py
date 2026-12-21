@@ -190,6 +190,7 @@ class PreblastService:
         preblast_ts: int | float,
         channel_id: str,
         existing_event: EventInstanceData | None = None,
+        expected: tuple[float, str | None] | None = None,
     ) -> EventInstanceData:
         if self._event_instance_service is None:
             raise ValueError("EventInstanceService is required to persist posted preblast data")
@@ -199,6 +200,8 @@ class PreblastService:
         }
         if existing_event is not None:
             payload["existing_instance"] = existing_event
+        if expected is not None:
+            payload["expected"] = expected
         return self._event_instance_service.persist_posted_preblast(instance_id, **payload)
 
     def add_hc(self, event_instance_id: int | str, user_id: int | str, acting_user_id: int | str | None = None):
@@ -227,6 +230,13 @@ class PreblastService:
         if self._attendance_service is None:
             raise ValueError("AttendanceService is required to update attendance")
         return self._attendance_service.assign_qs(event_instance_id, q_user_id, co_q_user_ids)
+
+    def adjust_coqs(
+        self, event_instance_id: int | str, add_user_ids: list[int | str], remove_user_ids: list[int | str]
+    ) -> None:
+        if self._attendance_service is None:
+            raise ValueError("AttendanceService is required to update attendance")
+        self._attendance_service.adjust_coqs(event_instance_id, add_user_ids, remove_user_ids)
 
     def check_and_mark_hc_announcement(self, event_instance_id: int, slack_user_id: str, *, is_hc: bool) -> bool:
         """Return True if the HC announcement should be posted (and mark it sent)."""

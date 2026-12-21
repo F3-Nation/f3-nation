@@ -50,7 +50,7 @@ jobs:
       # escape hatches are both absent, it throws in the browser on import.
       posthog_session_recording: ${{ vars.POSTHOG_SESSION_RECORDING || 'false' }}
       posthog_project_id: ${{ vars.POSTHOG_PROJECT_ID }}
-      flags: "--max-instances=15"
+      flags: "--max-instances=15 --memory=1Gi"
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}
       posthog_personal_api_key: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}

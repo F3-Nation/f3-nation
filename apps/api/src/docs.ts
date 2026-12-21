@@ -18,6 +18,7 @@ interface OpenAPIParameter {
   name: string;
   in: string;
   required?: boolean;
+  allowEmptyValue?: boolean;
   schema: { type: string; default?: string };
   description?: string;
 }
@@ -281,6 +282,27 @@ A regional admin can create keys with roles on the organizations they administer
       },
     },
   })) as OpenAPISpec;
+
+  // oRPC marks query parameters as allowing blanks, but this flag rejects them.
+  const userById = spec.paths?.["/v1/user/id/{id}"]?.get;
+  const includeSlackIds = userById?.parameters?.find(
+    (parameter) =>
+      parameter.in === "query" && parameter.name === "includeSlackIds",
+  );
+  if (includeSlackIds) includeSlackIds.allowEmptyValue = false;
+
+  for (const path of [
+    "/v1/last-reviewed/progress",
+    "/v1/last-reviewed/activity",
+  ]) {
+    for (const parameter of spec.paths?.[path]?.get?.parameters ?? []) {
+      if (
+        parameter.in === "query" &&
+        ["orgId", "includeDescendants"].includes(parameter.name)
+      )
+        parameter.allowEmptyValue = false;
+    }
+  }
 
   // Add Client header parameter to components
   const clientHeaderParam: OpenAPIParameter = {

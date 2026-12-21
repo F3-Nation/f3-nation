@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.12.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.11.0...homepage@1.12.0) (2026-12-17)
+
+
+### Features
+
+* **homepage,api:** filter the /org Table by position and role, with AOs per region ([#2054](https://github.com/F3-Nation/f3-nation/issues/2054)) ([3272e04](https://github.com/F3-Nation/f3-nation/commit/3272e04c1b26eb7b6daf4763d52f1d221d20d28d))
+
+
+### Bug Fixes
+
+* **auth,homepage,region-pages:** rename next/image priority to preload ([#2134](https://github.com/F3-Nation/f3-nation/issues/2134)) ([63a32ca](https://github.com/F3-Nation/f3-nation/commit/63a32ca1c2c3911b391544ec0acc0011e684ddc9))
+
 ## [1.11.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.10.1...homepage@1.11.0) (2026-12-12)
 
 

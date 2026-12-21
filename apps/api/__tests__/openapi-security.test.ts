@@ -121,6 +121,7 @@ describe("OpenAPI security follows each procedure's tier", () => {
     ["orgChart.all", BEARER_OPTIONAL],
     ["map.location.eventsAndLocations", BEARER_OPTIONAL],
     ["regionPages.regions", BEARER_OPTIONAL],
+    ["map.location.regionCount", BEARER_OPTIONAL],
     ["map.location.regions", BEARER_REQUIRED],
     ["status", NO_CREDENTIAL],
     ["ping", NO_CREDENTIAL],
