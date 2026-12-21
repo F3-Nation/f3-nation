@@ -15,6 +15,7 @@ from __future__ import annotations
 import atexit
 import os
 import signal
+import threading
 from types import FrameType
 from typing import Any
 
@@ -149,7 +150,12 @@ def _install_sigterm_flush() -> None:
     previous = signal.getsignal(signal.SIGTERM)
 
     def handler(signum: int, frame: FrameType | None) -> None:
-        flush_error_tracking()
+        # SIGTERM runs on the main thread. If that thread already holds the
+        # PostHog queue lock, a flush here waits on the same lock and never
+        # reaches its timeout. A daemon thread can wait; this handler cannot.
+        flusher = threading.Thread(target=flush_error_tracking, daemon=True)
+        flusher.start()
+        flusher.join(_FLUSH_TIMEOUT_SECONDS)
         if callable(previous):
             previous(signum, frame)
             return

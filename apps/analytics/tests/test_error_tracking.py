@@ -4,6 +4,7 @@ import io
 import json
 import signal
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -164,6 +165,34 @@ def test_sigterm_flushes_then_hands_over_to_an_earlier_handler(monkeypatch, clie
     handler(signal.SIGTERM, None)
     assert len(flushed) == 1
     assert seen == [signal.SIGTERM]
+
+
+def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client):
+    handler, _flushed = _installed_sigterm_handler(monkeypatch, client, signal.SIG_DFL)
+    monkeypatch.setattr("analytics.error_tracking._FLUSH_TIMEOUT_SECONDS", 0.2)
+    release = threading.Event()
+
+    def hang(*, timeout_seconds: float) -> None:
+        release.wait(30)
+
+    monkeypatch.setattr(client[0], "flush", hang)
+    outcome: list[object] = []
+
+    def run() -> None:
+        try:
+            handler(signal.SIGTERM, None)
+        except SystemExit as stopped:
+            outcome.append(stopped.code)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    worker.join(2)
+    try:
+        assert not worker.is_alive()
+        assert outcome == [128 + signal.SIGTERM]
+    finally:
+        release.set()
+        worker.join(1)
 
 
 def test_install_is_a_noop_outside_cloud_run(monkeypatch, client):
