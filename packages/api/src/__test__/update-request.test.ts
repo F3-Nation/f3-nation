@@ -855,6 +855,10 @@ describe("handleDeleteEvent - soft deletes an event", () => {
 
     // Then delete the event
     const deleteRequest = createDeleteEventRequest();
+    mockDb._mocks.mockWhere.mockReturnValueOnce({
+      returning: () =>
+        Promise.resolve([{ id: deleteRequest.originalEventId, orgId: 1 }]),
+    });
     await handleDeleteEvent(ctx, deleteRequest);
 
     // Verify db.update was called to set isActive to false

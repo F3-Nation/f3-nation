@@ -145,7 +145,6 @@ export default function AdminWorkoutsModal({
   );
   const event = eventResponse?.event;
   const isEditing = !!event;
-  const actionText = isEditing ? "update" : "create";
   const fallbackActionText = isEditing ? "update" : "add";
   const actionTextPast = isEditing ? "updated" : "added";
 
@@ -226,8 +225,9 @@ export default function AdminWorkoutsModal({
       },
       onError: (err) => {
         toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this event`
+          err instanceof ORPCError &&
+            (err.code === "UNAUTHORIZED" || err.code === "BAD_REQUEST")
+            ? err.message
             : `Failed to ${fallbackActionText} event`,
         );
         setIsSubmitting(false);
@@ -235,7 +235,7 @@ export default function AdminWorkoutsModal({
     }),
   );
 
-  const onSubmit = async (data: EventInsertFormType) => {
+  const onSubmit = (data: EventInsertFormType) => {
     // Validate times
     const eventTypeIds = data.eventTypeIds;
     if (!eventTypeIds.length) {
@@ -281,7 +281,7 @@ export default function AdminWorkoutsModal({
 
     setIsSubmitting(true);
     const { lastAnnualReview: _, ...eventFields } = data;
-    await crupdateEvent.mutateAsync({
+    crupdateEvent.mutate({
       ...eventFields,
       // The form does not edit metadata. Keep the stored value on updates.
       ...(!isEditing && { meta: { mapSeed: false } }),
