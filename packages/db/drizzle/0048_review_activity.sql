@@ -103,6 +103,9 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'public.orgs, public.locations and public.events must share one owner';
   END IF;
+  IF NOT has_schema_privilege(owner_name, 'audit', 'USAGE') THEN
+    RAISE EXCEPTION 'The public.orgs owner needs USAGE on schema audit to record review reloads';
+  END IF;
   EXECUTE format('ALTER TABLE audit.review_activity_boundary OWNER TO %I', owner_name);
   EXECUTE format('ALTER FUNCTION audit.mark_review_activity_boundary() OWNER TO %I', owner_name);
   EXECUTE format('ALTER FUNCTION public.review_activity(integer[],date,timestamptz,timestamptz) OWNER TO %I', owner_name);
@@ -122,11 +125,17 @@ BEGIN
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM %I', grant_row.signature, grant_row.rolname);
   END LOOP;
   FOR grant_row IN
-    SELECT DISTINCT r.rolname FROM pg_class c
+    SELECT r.rolname, bool_or(a.privilege_type = 'SELECT') AS can_read
+    FROM pg_class c
     CROSS JOIN LATERAL aclexplode(c.relacl) a JOIN pg_roles r ON r.oid = a.grantee
     WHERE c.oid = 'audit.review_activity_boundary'::regclass AND a.grantee <> c.relowner
+    GROUP BY r.rolname
   LOOP
     EXECUTE format('REVOKE ALL ON TABLE audit.review_activity_boundary FROM %I', grant_row.rolname);
+    -- The staging dump locks every audit table, including the cutoff.
+    IF grant_row.rolname = 'staging_refresh' AND grant_row.can_read THEN
+      GRANT SELECT ON TABLE audit.review_activity_boundary TO staging_refresh;
+    END IF;
   END LOOP;
 END
 $$;

@@ -6,7 +6,8 @@
 
 import { vi } from "vitest";
 
-import { logWarn } from "../logger";
+import { ORG_TREE_MAX_DEPTH } from "../org-tree";
+import { logError, logWarn } from "../logger";
 vi.mock("../logger", { spy: true });
 import type * as orgTree from "../org-tree";
 
@@ -180,6 +181,40 @@ describe("Last Reviewed Router", () => {
 
   const keysOf = (rows: { entityType: string; id: number }[]) =>
     rows.map((row) => `${row.entityType}:${row.id}`);
+
+  it("logs truncated descendant scopes for both summaries only beyond the cap", async () => {
+    const region = await addRegion();
+    let parent = region;
+    for (let depth = 0; depth <= ORG_TREE_MAX_DEPTH; depth++) {
+      parent = await addOrg("ao", parent.id);
+    }
+    const client = createTestClient().lastReviewed;
+    const signal = [
+      "api.org_tree.depth_limit_reached",
+      {
+        direction: "descendants",
+        maxDepth: ORG_TREE_MAX_DEPTH,
+        rootCount: 1,
+        source: "descendant_orgs",
+      },
+    ] as const;
+    for (const query of [client.progress, client.activity]) {
+      vi.mocked(logError).mockClear();
+      await query({ orgId: region.id, includeDescendants: false });
+      await query({ orgId: parent.id });
+      expect(logError).not.toHaveBeenCalledWith(...signal);
+      const result = await query({ orgId: region.id });
+      expect(logError).toHaveBeenCalledWith(...signal);
+      expect(result).not.toHaveProperty("truncated");
+      if ("groups" in result) {
+        expect(result.groups).toContainEqual({
+          type: "ao",
+          total: ORG_TREE_MAX_DEPTH,
+          qualifying: ORG_TREE_MAX_DEPTH,
+        });
+      }
+    }
+  });
 
   it("counts all active records in the selected branches, including private workouts", async () => {
     const region = await addRegion();

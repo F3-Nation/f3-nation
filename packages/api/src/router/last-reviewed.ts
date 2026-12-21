@@ -14,6 +14,7 @@ import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { logWarn } from "../logger";
 import {
   descendantDepths,
+  logDescendantDepthLimit,
   getDescendantOrgIds,
 } from "../get-descendant-org-ids";
 import { inactiveOrgAndDescendantIds } from "../org-activity";
@@ -196,21 +197,27 @@ async function reviewScope(db: Reader, input: Geography) {
 // Resolve membership inside the aggregate so a single timed statement
 // sees one snapshot, even when an AO changes region during the request.
 const activeOrgs = ({ orgId, includeDescendants }: Geography) => {
+  const depths =
+    orgId !== undefined && includeDescendants
+      ? descendantDepths([orgId])
+      : sql`SELECT NULL::integer AS id, 0 AS min_depth WHERE false`;
   const filter =
     orgId === undefined
       ? sql``
       : includeDescendants
-        ? sql`AND ${org.id} IN (SELECT id FROM (${descendantDepths([orgId])}) AS scope WHERE min_depth <= ${ORG_TREE_MAX_DEPTH})`
+        ? sql`AND ${org.id} IN (SELECT id FROM depths WHERE min_depth <= ${ORG_TREE_MAX_DEPTH})`
         : sql`AND ${org.id} = ${orgId}`;
   return sql`
-  WITH inactive AS (${inactiveOrgAndDescendantIds()})
+  WITH depths AS (${depths}), inactive AS (${inactiveOrgAndDescendantIds()}), eligible AS (
   SELECT ${org.id}, ${org.orgType}, ${org.lastAnnualReview}
   FROM ${schema.orgs} AS ${as("org")}
   LEFT JOIN inactive ON ${inactive.id} = ${org.id}
   WHERE ${org.isActive} AND ${inactive.id} IS NULL
     ${filter}
-`;
+  )`;
 };
+
+const truncated = sql`EXISTS (SELECT 1 FROM depths WHERE min_depth > ${ORG_TREE_MAX_DEPTH})`;
 
 const groupSchema = z.object({
   type: z
@@ -298,8 +305,11 @@ export const lastReviewedRouter = {
     )
     .handler(
       cachedSummary(async (db, scope, asOf) => {
-        const groups = await db.execute<z.infer<typeof groupSchema>>(sql`
-        WITH eligible AS (${activeOrgs(scope)}), records AS (
+        const [result] = await db.execute<{
+          groups: z.infer<typeof groupSchema>[];
+          truncated: boolean;
+        }>(sql`
+        ${activeOrgs(scope)}, records AS (
           SELECT CASE WHEN org_type IN ('ao', 'region') THEN org_type::text ELSE 'other' END AS type,
                  last_annual_review FROM eligible
           UNION ALL
@@ -310,12 +320,20 @@ export const lastReviewedRouter = {
           SELECT 'event', ${event.lastAnnualReview}
           FROM ${schema.events} AS ${as("event")}
           JOIN eligible ON eligible.id = ${event.orgId} WHERE ${event.isActive}
-        )
+        ), counts AS (
         SELECT type, count(*)::int AS total,
           (count(*) FILTER (WHERE last_annual_review >= ${thresholdDate}))::int AS qualifying
-        FROM records GROUP BY type ORDER BY type
+        FROM records GROUP BY type
+        )
+        SELECT ${truncated} AS truncated, coalesce(jsonb_agg(counts ORDER BY type), '[]'::jsonb) AS groups FROM counts
       `);
-        return { thresholdDate, deactivationDate, asOf, groups: [...groups] };
+        if (result!.truncated) logDescendantDepthLimit(1);
+        return {
+          thresholdDate,
+          deactivationDate,
+          asOf,
+          groups: result!.groups,
+        };
       }),
     ),
   activity: publicReadProcedure
@@ -354,9 +372,10 @@ export const lastReviewedRouter = {
           campaign: z.infer<typeof campaignSchema> | null;
           weeks: (number | null)[];
           capture_missing: boolean;
+          truncated: boolean;
         }>(sql`
-        WITH eligible AS (${activeOrgs(scope)})
-        SELECT CASE WHEN qualifying IS NOT NULL THEN jsonb_build_object(
+        ${activeOrgs(scope)}
+        SELECT ${truncated} AS truncated, CASE WHEN qualifying IS NOT NULL THEN jsonb_build_object(
           'qualifying', qualifying, 'withEdits', with_edits,
           'emailAdded', email_added, 'logistics', logistics
         ) END AS campaign, to_jsonb(weeks) AS weeks, capture_missing
@@ -365,6 +384,7 @@ export const lastReviewedRouter = {
           ${campaignStart}::timestamptz, ${asOf}::timestamptz
         )
       `);
+        if (counts!.truncated) logDescendantDepthLimit(1);
         if (counts!.capture_missing)
           logWarn("api.last_reviewed.activity_capture_missing", {});
         return {

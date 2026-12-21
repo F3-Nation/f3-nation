@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { AppDb } from "@acme/db/client";
@@ -46,6 +47,61 @@ describe("annual review activity", () => {
       WHERE pg_proc.oid='public.review_activity(integer[],date,timestamptz,timestamptz)'::regprocedure AND pg_class.oid='public.orgs'::regclass`),
     ).toEqual([{ same_owner: true }]);
   });
+  it("requires audit access for the trigger owner and preserves only the dump reader's SELECT", async () =>
+    fixture(async (tx) => {
+      const migration = readFileSync(
+        new URL(
+          "../../../db/drizzle/0048_review_activity.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      const install = async (connection: Tx) => {
+        for (const statement of migration.split("--> statement-breakpoint")) {
+          await connection.execute(sql.raw(statement));
+        }
+      };
+      await tx.execute(
+        sql`DROP FUNCTION public.review_activity(integer[],date,timestamptz,timestamptz)`,
+      );
+      await tx.execute(sql`DROP TRIGGER review_activity_reload ON public.orgs`);
+      await tx.execute(
+        sql`DROP FUNCTION audit.mark_review_activity_boundary()`,
+      );
+      await tx.execute(sql`DROP TABLE audit.review_activity_boundary`);
+      await tx.execute(sql`CREATE ROLE review_probe_owner NOLOGIN`);
+      await tx.execute(sql`DO $$ BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'staging_refresh') THEN
+          CREATE ROLE staging_refresh NOLOGIN;
+        END IF;
+      END $$`);
+      await tx.execute(
+        sql`ALTER DEFAULT PRIVILEGES IN SCHEMA audit GRANT SELECT, UPDATE ON TABLES TO staging_refresh`,
+      );
+      for (const table of ["orgs", "locations", "events"]) {
+        await tx.execute(
+          sql`ALTER TABLE public.${sql.identifier(table)} OWNER TO review_probe_owner`,
+        );
+      }
+      await expect(tx.transaction(install)).rejects.toMatchObject({
+        cause: {
+          message:
+            "The public.orgs owner needs USAGE on schema audit to record review reloads",
+        },
+      });
+      await tx.execute(
+        sql`GRANT USAGE, CREATE ON SCHEMA audit TO review_probe_owner`,
+      );
+      await install(tx);
+      await tx.execute(sql`TRUNCATE public.orgs CASCADE`);
+      expect(
+        await tx.execute(sql`SELECT
+        has_table_privilege('staging_refresh', 'audit.review_activity_boundary', 'SELECT') AS can_read,
+        has_table_privilege('staging_refresh', 'audit.review_activity_boundary', 'UPDATE') AS can_write
+        FROM audit.review_activity_boundary`),
+      ).toEqual([{ can_read: true, can_write: false }]);
+    }));
+
   it("keeps weekly counts when the campaign has not started", async () =>
     fixture(async (tx) => {
       await seed(tx);

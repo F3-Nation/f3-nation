@@ -29,6 +29,15 @@ export const descendantDepths = (parentOrgIds: number[]) => sql`
     GROUP BY id
   `;
 
+export function logDescendantDepthLimit(rootCount: number) {
+  logError("api.org_tree.depth_limit_reached", {
+    direction: "descendants",
+    maxDepth: ORG_TREE_MAX_DEPTH,
+    rootCount,
+    source: "descendant_orgs",
+  });
+}
+
 /**
  * Get all descendant organization IDs for the given parent org IDs.
  * Uses a recursive CTE to traverse the org hierarchy with a bounded depth.
@@ -51,12 +60,7 @@ export const getDescendantOrgIds = async (
   }>(descendantDepths(parentOrgIds));
 
   if (descendants.some((org) => org.min_depth > ORG_TREE_MAX_DEPTH)) {
-    logError("api.org_tree.depth_limit_reached", {
-      direction: "descendants",
-      maxDepth: ORG_TREE_MAX_DEPTH,
-      rootCount: parentOrgIds.length,
-      source: "descendant_orgs",
-    });
+    logDescendantDepthLimit(parentOrgIds.length);
   }
 
   return descendants
