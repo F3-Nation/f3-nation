@@ -163,12 +163,14 @@ class EventInstanceService:
         preblast_ts: int | float,
         preblast_post_channel_id: str,
         existing_instance: EventInstanceData | None = None,
+        expected: tuple[float, str | None] | None = None,
     ) -> EventInstanceData:
         """Persist the successful preblast post timestamp and actual channel."""
         return self._repository.persist_posted_preblast(
             instance_id,
             preblast_ts=preblast_ts,
             preblast_post_channel_id=preblast_post_channel_id,
+            expected=expected,
             existing_instance=existing_instance,
         )
 

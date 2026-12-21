@@ -1023,7 +1023,7 @@ export const orgRouter = {
         const lockedRoleCheckResult = await checkHasRoleOnOrg({
           orgId: lockedOrg.id,
           session: ctx.session,
-          db: tx as unknown as AppDb,
+          db: tx,
           roleName: "editor",
         });
         if (!lockedRoleCheckResult.success) {
@@ -1051,7 +1051,7 @@ export const orgRouter = {
           const adminRoleCheck = await checkHasRoleOnOrg({
             orgId: lockedOrg.id,
             session: ctx.session,
-            db: tx as unknown as AppDb,
+            db: tx,
             roleName: "admin",
           });
           if (!adminRoleCheck.success) {
