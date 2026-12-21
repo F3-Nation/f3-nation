@@ -427,8 +427,12 @@ class PreblastFieldsTest(unittest.TestCase):
         hidden = _instance(is_active=False)
         self.repo.update_preblast_fields(5, start_time="0730", existing_instance=hidden)
         self.assertNotIn("isActive", self._posted_payload())
-        self.repo.persist_posted_preblast(5, preblast_ts=123, preblast_post_channel_id="C123", existing_instance=hidden)
+        self.client.post.return_value = {"previousTs": None, "previousChannel": None}
+        result = self.repo.persist_posted_preblast(
+            5, preblast_ts=123, preblast_post_channel_id="C123", existing_instance=hidden
+        )
         self.assertNotIn("isActive", self._posted_payload())
+        self.assertFalse(result.is_active)
 
     def test_updating_the_time_carries_the_existing_event_type_through(self):
         """The preblast edit rebuilds the whole payload from the stored instance,

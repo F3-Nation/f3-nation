@@ -1116,6 +1116,15 @@ export const eventInstanceRouter = {
                   input.seriesId !== existingSeriesId)
                   ? false
                   : undefined,
+              // An edit without a timestamp must not move the current post to a stale channel.
+              ...(input.meta !== undefined && input.preblastTs === undefined
+                ? {
+                    meta: sql`CASE WHEN ${schema.eventInstances.preblastTs} IS NOT NULL THEN
+                  (coalesce(excluded.meta, '{}'::jsonb) - 'preblast_post_channel_id') ||
+                  jsonb_strip_nulls(jsonb_build_object('preblast_post_channel_id', ${schema.eventInstances.meta} -> 'preblast_post_channel_id'))
+                  ELSE excluded.meta END`,
+                  }
+                : {}),
             },
           })
           .returning();

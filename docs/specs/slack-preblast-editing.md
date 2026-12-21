@@ -64,6 +64,28 @@ attendance while respecting Slack's presentation limits.
   sections, separate from the short alert. An added account reported
   missing or inactive gets account-correction guidance rather than a retry
   that cannot fix that condition.
+- **AC-13** — GIVEN an existing preblast WHEN its replacement is posted and
+  saved THEN the bot verifies the previous message belongs to the event and
+  replaces its entire content with a link to its immediate replacement.
+  The thread and planned attendance remain intact. A failed post or save
+  leaves the previous message untouched. A post already gone from its recorded
+  channel needs no edit. If the bot cannot verify or edit the old message,
+  the submitter sees a warning and the old roster and buttons may remain visible.
+  The bot may join the workspace's configured public, unshared preblast channel
+  to verify a post. An AO channel alone does not grant permission to join.
+  A failed Home redraw can replace only the post it tried to update. If another
+  post won the race, Home retires its redundant copy and refreshes the winner.
+  If Home cannot verify where to announce an HC, it warns the member privately.
+  Overlapping saves retire consecutive posts. A late attendance refresh checks
+  the saved destination after writing and retries once if the post moved.
+- **AC-14** — GIVEN a superseded message WHEN someone tries to HC, take Q,
+  edit the event or fill the backblast from it THEN the bot redirects them
+  privately without acting. If the current post cannot be verified, the bot
+  asks them to use the calendar instead.
+- **AC-15** — GIVEN an HC/Un-HC tap on the current post WHEN the displayed
+  roster is stale THEN planned attendance determines the action. Qs and
+  Co-Qs stay on the roster. An editor opened before a repost refreshes the
+  saved post rather than restoring controls on the previous message.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -83,6 +105,8 @@ collision-disambiguation policy.
 
 ## 7. Critical-path test cases
 
+- [Repost tests](../../apps/slackbot/tests/features/calendar/test_preblast_leaders.py)
+  check successive replacements, attendance and failure handling.
 - [View and handler tests](../../apps/slackbot/tests/features/calendar/test_preblast_views.py)
   exercise serialization, failure recovery, metadata, raw picker state and
   save-after-step-down behavior.

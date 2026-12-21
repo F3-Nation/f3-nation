@@ -178,6 +178,7 @@ class EventInstanceApiContractTest(unittest.TestCase):
         self._assert_payload_matches_schema("update_preblast_fields")
 
     def test_persist_posted_preblast_payload_matches_the_schema(self):
+        self.client.post.return_value = {"previousTs": None, "previousChannel": None}
         self.repo.persist_posted_preblast(
             5,
             preblast_ts=1.0,
@@ -185,7 +186,11 @@ class EventInstanceApiContractTest(unittest.TestCase):
             existing_instance=_instance(),
         )
 
-        self._assert_payload_matches_schema("persist_posted_preblast")
+        with open(_GOLDEN) as source:
+            schema = json.load(source)["paths"]["/v1/slack/preblast"]["post"]["requestBody"]["content"][
+                "application/json"
+            ]["schema"]
+        self.assertEqual(set(self.client.post.call_args.kwargs["json"]), set(schema["required"]))
 
 
 if __name__ == "__main__":
