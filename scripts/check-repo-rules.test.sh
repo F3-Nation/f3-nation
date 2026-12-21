@@ -76,7 +76,7 @@ expect "local-ports.sh may name f3-postgres" 0 "scripts/lib/local-ports.sh" $'#!
 expect "FROM --platform fails" 1 "apps/x/Dockerfile" "FROM --platform=linux/amd64 node:26.13.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "--platform"
 expect "unpinned image fails" 1 "apps/x/Dockerfile" "FROM python:3.13-slim" "@sha256"
 expect "abbreviated digest fails" 1 "apps/x/Dockerfile" "FROM python:3.13-slim@sha256:abc" "64 hex"
-expect "node image off .nvmrc fails" 1 "apps/x/Dockerfile" "FROM node:24.1.0-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "differs from .nvmrc"
+expect "node image off .nvmrc fails" 1 "apps/x/Dockerfile" "FROM node:24.1.0-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24.1.0 differs"
 expect "BUILDPLATFORM fails" 1 "apps/x/Dockerfile" $'FROM scratch\nARG X=${BUILDPLATFORM}' "BUILDPLATFORM"
 expect "non-catalog dependency fails" 1 "packages/p/package.json" '{"dependencies":{"zod":"^4.0.0"}}' "catalog"
 expect "workflow node-version fails" 1 ".github/workflows/ci.yml" "        node-version: 26" "node-version-file"
@@ -145,6 +145,10 @@ else
   failures=$((failures + 1))
 fi
 expect "empty shell script still fails" 1 "scripts/empty.sh" "" "(none)"
+expect "CONCURRENTLY on the next line fails" 1 "packages/db/drizzle/0002_y.sql" $'CREATE INDEX\nCONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:1"
+expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
+expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"
+expect "commented logger import in a client module passes" 0 "apps/web/src/a.tsx" $'"use client";\n// import { logError } from "~/lib/logging";\nexport {};'
 
 if [[ "$failures" -gt 0 ]]; then
   echo "check-repo-rules.test.sh: $failures failure(s)"

@@ -63,14 +63,40 @@ function codeOf(line, isJs) {
   return line;
 }
 
+const isJsPath = (path) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
+
+// The file's text with comment-only lines blanked, so line numbers still match.
+function codeText(path) {
+  const text = read(path);
+  if (text === null) return null;
+  const isJs = isJsPath(path);
+  return text
+    .split("\n")
+    .map((line) => codeOf(line, isJs))
+    .join("\n");
+}
+
 // Yields [lineNumber, line] for each line whose code matches `pattern`.
 function* matchingLines(path, pattern) {
   const text = read(path);
   if (text === null) return;
-  const isJs = /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
+  const isJs = isJsPath(path);
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     if (pattern.test(codeOf(lines[i], isJs))) yield [i + 1, lines[i].trim()];
+  }
+}
+
+// Yields [lineNumber, line] for each match of `pattern` (which needs the `g`
+// flag) in the file's code, so a match may span line breaks. The line is the
+// one where the match starts.
+function* matchingSpans(path, pattern) {
+  const code = codeText(path);
+  if (code === null) return;
+  const lines = read(path).split("\n");
+  for (const match of code.matchAll(pattern)) {
+    const n = code.slice(0, match.index).split("\n").length;
+    yield [n, lines[n - 1].trim()];
   }
 }
 
@@ -99,8 +125,9 @@ function fail(where, message, source) {
 }
 
 function checkGrep(filter, pattern, message, source) {
+  const matches = pattern.global ? matchingSpans : matchingLines;
   for (const f of files.filter(filter)) {
-    for (const [n, line] of matchingLines(f, pattern)) {
+    for (const [n, line] of matches(f, pattern)) {
       fail(`${f}:${n}`, `${message}: ${line}`, source);
     }
   }
@@ -203,11 +230,14 @@ for (const f of files.filter(isDockerfile)) {
         "AGENTS.md",
       );
     }
-    const node = /^node:(\d+\.\d+\.\d+)/.exec(image);
-    if (node && nvmrc && node[1] !== nvmrc) {
+    // The tag's version is everything before the variant (`-alpine`), so a
+    // short tag like `node:24-alpine` is compared as `24`.
+    const node = /^node(?::([^@]*))?(?:@|$)/.exec(image);
+    const version = node ? (node[1] ?? "").split("-")[0] : null;
+    if (node && nvmrc && version !== nvmrc) {
       fail(
         `${f}:${n}`,
-        `node image ${node[1]} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
+        `node image tag ${version || "(none)"} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
         "AGENTS.md",
       );
     }
@@ -269,7 +299,7 @@ checkGrep(
 
 checkGrep(
   (f) => /^packages\/db\/drizzle\/[^/]+\.sql$/.test(f),
-  /\bINDEX\s+CONCURRENTLY\b/i,
+  /\bINDEX\s+CONCURRENTLY\b/gi,
   "migrations run in a transaction, so CREATE INDEX CONCURRENTLY fails",
   "packages/db/AGENTS.md",
 );
@@ -302,7 +332,7 @@ for (const f of files.filter((f) => isSource(f) && !isTest(f))) {
   if (text === null) continue;
   if (
     isClientModule(text) &&
-    /from\s+["'](@acme\/logger|[^"']*\/lib\/logging)["']/.test(text)
+    /from\s+["'](@acme\/logger|[^"']*\/lib\/logging)["']/.test(codeText(f))
   ) {
     fail(
       f,
