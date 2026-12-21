@@ -24,8 +24,7 @@ route is nonetheless a **Client Component**, for two reasons specific to it:
 ## Data fetching & auth
 
 `_lib/api.ts` calls the org-chart endpoints, which are `publicReadProcedure`
-reads that need no credential. Requests carry a `client` header, plus a Bearer
-key only when `NEXT_PUBLIC_ORG_MAP_API_KEY` is set at build time. The main ones:
+reads that need no credential. Requests carry only a `client` header. The main ones:
 
 - `GET /v1/org-chart` — the Map's directory: orgs with active locations
   (`fetchOrgChart`)
