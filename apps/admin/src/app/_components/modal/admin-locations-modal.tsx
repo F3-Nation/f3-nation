@@ -2,7 +2,7 @@
 
 import { CircleQuestionMark } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
 import { COUNTRIES, DEFAULT_CENTER, Z_INDEX } from "@acme/shared/app/constants";
@@ -41,10 +41,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@acme/ui/tooltip";
-import {
-  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-  LocationInsertSchema,
-} from "@acme/validators";
+import { LocationInsertSchema } from "@acme/validators";
 
 import gte from "lodash/gte";
 import { client } from "~/orpc/client";
@@ -55,6 +52,7 @@ import {
   useMutation,
   useQuery,
 } from "~/orpc/react";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import type { DataType } from "~/utils/store/modal";
 import {
@@ -64,6 +62,7 @@ import {
   openModal,
 } from "~/utils/store/modal";
 import { GoogleMapSimple } from "../map/google-map-simple";
+import { AnnualReviewField } from "./annual-review-field";
 import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 export default function AdminLocationsModal({
@@ -96,6 +95,13 @@ export default function AdminLocationsModal({
   });
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Holds the id of the record the box was checked for, so a checked box
+  // never carries over to another record shown in the same window.
+  const [reviewConfirmedId, setReviewConfirmedId] = useState<number | null>(
+    null,
+  );
+  const reviewConfirmed =
+    reviewConfirmedId != null && reviewConfirmedId === location?.id;
 
   const form = useForm({
     schema: LocationInsertSchema.omit({ orgId: true }).extend({
@@ -107,29 +113,79 @@ export default function AdminLocationsModal({
   const formLatitude = form.watch("latitude");
   const formLongitude = form.watch("longitude");
 
+  // A dragged pin is one edit: lat and lng stay together across refetches, even
+  // when the drag only changed one of them. The drag owns both axes until the
+  // admin types into one; that axis is then set to null and left to the form's
+  // own dirty tracking, whatever value it holds.
+  const draggedPin = useRef<{
+    locationId: number | undefined;
+    latitude: string | null;
+    longitude: string | null;
+  } | null>(null);
+  const moveMarker = (center: { lat: number; lng: number }) => {
+    const latitude = center.lat.toString();
+    const longitude = center.lng.toString();
+    draggedPin.current = { locationId: location?.id, latitude, longitude };
+    form.setValue("latitude", latitude, { shouldDirty: true });
+    form.setValue("longitude", longitude, { shouldDirty: true });
+  };
+  const typeCoordinate = (axis: "latitude" | "longitude") => {
+    if (draggedPin.current) draggedPin.current[axis] = null;
+  };
+
+  // A background refetch hands back a new `location`; keep fields the admin
+  // has edited and refresh only the untouched ones.
   useEffect(() => {
-    form.reset({
-      id: location?.id ?? undefined,
-      name: location?.locationName ?? "",
-      email: location?.email ?? "",
-      description: location?.description ?? "",
-      isActive: location?.isActive ?? true,
-      regionId: location?.regionId ?? undefined,
-      latitude: location?.latitude
-        ? location.latitude.toString()
-        : DEFAULT_CENTER[0].toString(),
-      longitude: location?.longitude
-        ? location.longitude.toString()
-        : DEFAULT_CENTER[1].toString(),
-      addressStreet: location?.addressStreet ?? null,
-      addressStreet2: location?.addressStreet2 ?? null,
-      addressCity: location?.addressCity ?? null,
-      addressState: location?.addressState ?? null,
-      addressZip: location?.addressZip ?? null,
-      addressCountry: location?.addressCountry ?? null,
-      lastAnnualReview: location?.lastAnnualReview ?? undefined,
-      // meta: location?.meta ?? null,
-    });
+    // Honor the pin only while the drag still owns both axes; once the admin
+    // types into a coordinate, that edit wins and clean fields refresh as usual.
+    const dragged = draggedPin.current;
+    let pin: { latitude: string; longitude: string } | null = null;
+    if (dragged) {
+      const { latitude, longitude } = dragged;
+      if (
+        dragged.locationId === location?.id &&
+        latitude !== null &&
+        longitude !== null
+      ) {
+        pin = { latitude, longitude };
+      } else {
+        // Drop the drag as a whole: an axis it still owns goes back to the
+        // server's, while a typed axis stays as the admin left it.
+        if (latitude !== null) form.resetField("latitude");
+        if (longitude !== null) form.resetField("longitude");
+      }
+    }
+    draggedPin.current = pin && { locationId: location?.id, ...pin };
+    form.reset(
+      {
+        id: location?.id ?? undefined,
+        name: location?.locationName ?? "",
+        email: location?.email ?? "",
+        description: location?.description ?? "",
+        isActive: location?.isActive ?? true,
+        regionId: location?.regionId ?? undefined,
+        latitude: location?.latitude
+          ? location.latitude.toString()
+          : DEFAULT_CENTER[0].toString(),
+        longitude: location?.longitude
+          ? location.longitude.toString()
+          : DEFAULT_CENTER[1].toString(),
+        addressStreet: location?.addressStreet ?? null,
+        addressStreet2: location?.addressStreet2 ?? null,
+        addressCity: location?.addressCity ?? null,
+        addressState: location?.addressState ?? null,
+        addressZip: location?.addressZip ?? null,
+        addressCountry: location?.addressCountry ?? null,
+        // meta: location?.meta ?? null,
+      },
+      { keepDirtyValues: true },
+    );
+    // Reapply the pin on top of the server's coordinates instead of making it
+    // the defaults, so typing the saved position back counts as clean again.
+    if (pin) {
+      form.setValue("latitude", pin.latitude, { shouldDirty: true });
+      form.setValue("longitude", pin.longitude, { shouldDirty: true });
+    }
   }, [form, location]);
 
   const isEditing = !!location?.id;
@@ -188,21 +244,13 @@ export default function AdminLocationsModal({
                     setIsSubmitting(false);
                     return;
                   }
-                  if (location?.lastAnnualReview && !data.lastAnnualReview) {
-                    form.setError("lastAnnualReview", {
-                      message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-                    });
-                    toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
-                    setIsSubmitting(false);
-                    return;
-                  }
-                  const { lastAnnualReview, ...locationFields } = data;
+                  const { lastAnnualReview: _, ...locationFields } = data;
                   await crupdateLocation.mutateAsync({
                     ...locationFields,
-                    // Sent only when edited, so saving other fields never
+                    // Sent only when confirmed, so saving other fields never
                     // writes back a review date someone else has since moved.
-                    ...(lastAnnualReview !== location?.lastAnnualReview && {
-                      lastAnnualReview,
+                    ...(reviewConfirmed && {
+                      lastAnnualReview: todayLocalIsoDate(),
                     }),
                     orgId: data.regionId,
                     latitude: safeParseFloat(data.latitude),
@@ -332,6 +380,10 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Latitude"
                               {...field}
+                              onChange={(e) => {
+                                typeCoordinate("latitude");
+                                field.onChange(e);
+                              }}
                               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- react-hook-form values are undefined until reset() fills them
                               value={field.value ?? ""}
                               type="number"
@@ -353,6 +405,10 @@ export default function AdminLocationsModal({
                             <Input
                               placeholder="Longitude"
                               {...field}
+                              onChange={(e) => {
+                                typeCoordinate("longitude");
+                                field.onChange(e);
+                              }}
                               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- react-hook-form values are undefined until reset() fills them
                               value={field.value ?? ""}
                               type="number"
@@ -367,10 +423,7 @@ export default function AdminLocationsModal({
                   <div className="mb-4 h-[250px] w-full px-2 md:hidden">
                     <GoogleMapSimple
                       apiKey={googleApiKey}
-                      onCenterChanged={(center) => {
-                        form.setValue("latitude", center.lat.toString());
-                        form.setValue("longitude", center.lng.toString());
-                      }}
+                      onCenterChanged={moveMarker}
                       latitude={safeParseFloat(formLatitude)}
                       longitude={safeParseFloat(formLongitude)}
                     />
@@ -532,30 +585,6 @@ export default function AdminLocationsModal({
                     />
                   </div>
 
-                  <div className="mb-4 w-full px-2 sm:w-1/2">
-                    <FormField
-                      control={form.control}
-                      name="lastAnnualReview"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Last Annual Review</FormLabel>
-                          <FormControl>
-                            <Input
-                              placeholder="Last Annual Review"
-                              type="date"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(e) =>
-                                field.onChange(e.target.value || undefined)
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-
                   <div className="mb-4 w-full px-2">
                     <FormField
                       control={form.control}
@@ -575,6 +604,17 @@ export default function AdminLocationsModal({
                       )}
                     />
                   </div>
+                  {isEditing && (
+                    <div className="mb-4 w-full px-2">
+                      <AnnualReviewField
+                        checked={reviewConfirmed}
+                        onCheckedChange={(checked) =>
+                          setReviewConfirmedId(checked ? location.id : null)
+                        }
+                        lastAnnualReview={location.lastAnnualReview}
+                      />
+                    </div>
+                  )}
                   <div className="w-full px-2">
                     <div className="flex flex-col space-y-2 pt-4 sm:flex-row sm:space-y-0 sm:space-x-4">
                       <Button
@@ -647,10 +687,7 @@ export default function AdminLocationsModal({
           <div className="hidden md:block md:w-1/2">
             <GoogleMapSimple
               apiKey={googleApiKey}
-              onCenterChanged={(center) => {
-                form.setValue("latitude", center.lat.toString());
-                form.setValue("longitude", center.lng.toString());
-              }}
+              onCenterChanged={moveMarker}
               latitude={safeParseFloat(formLatitude)}
               longitude={safeParseFloat(formLongitude)}
             />

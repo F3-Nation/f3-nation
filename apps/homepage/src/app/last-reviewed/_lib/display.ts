@@ -24,17 +24,13 @@ export function localDateString(now: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/**
- * The page heading. It turns to the past tense once `today` (the viewer's
- * local date) is after the deactivation date.
- */
-export function headingText(
-  thresholdDate: string,
+export function deadlineMessage(
   deactivationDate: string,
   today: string,
 ): string {
-  const tense = today > deactivationDate ? "were due" : "due";
-  return `Not reviewed since ${formatReviewDate(thresholdDate)}: ${tense} for deactivation on ${formatReviewDate(deactivationDate)}`;
+  return today > deactivationDate
+    ? "The review deadline has passed. SectorQs make the final decision."
+    : "Unreviewed items will be deactivated. SectorQs make the final decision.";
 }
 
 function orgDisplay(row: DueRow) {
@@ -62,13 +58,28 @@ export function adminBaseUrl(): string {
 }
 
 /**
- * The admin list page where the row can be edited. An org of a type this page
- * doesn't know goes to the admin home page.
+ * The row's admin list page, opened on the row itself: `id` opens its edit
+ * modal and `search` filters the list to its name, so the editor lands on
+ * the item to review rather than a list of every item of its type. The list
+ * page already matches the type, which keeps an AO and an event of the same
+ * name apart. An org of a type this page doesn't know goes to the admin home
+ * page.
  */
 export function adminHref(row: DueRow, base: string): string {
-  if (row.entityType === "location")
-    return `${base}${routes.admin.locations.__path}`;
-  if (row.entityType === "event")
-    return `${base}${routes.admin.workouts.__path}`;
-  return `${base}/${orgDisplay(row)?.routeSegment ?? ""}`;
+  const path =
+    row.entityType === "location"
+      ? routes.admin.locations.__path
+      : row.entityType === "event"
+        ? routes.admin.workouts.__path
+        : orgListPath(row);
+  if (path == null) return `${base}/`;
+  const query = new URLSearchParams({ id: String(row.id) });
+  const name = row.name.trim();
+  if (name) query.set("search", name);
+  return `${base}${path}?${query.toString()}`;
+}
+
+function orgListPath(row: DueRow): string | null {
+  const segment = orgDisplay(row)?.routeSegment;
+  return segment ? `/${segment}` : null;
 }

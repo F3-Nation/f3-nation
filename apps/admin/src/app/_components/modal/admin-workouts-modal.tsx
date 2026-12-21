@@ -46,7 +46,6 @@ import {
   EVENT_DATE_ORDER_MESSAGE,
   EventInsertSchema,
   isEndDateBeforeStartDate,
-  LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
 } from "@acme/validators";
 
 import gte from "lodash/gte";
@@ -59,7 +58,9 @@ import {
   useQuery,
 } from "~/orpc/react";
 import type { DataType } from "~/utils/store/modal";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
+import { AnnualReviewField } from "./annual-review-field";
 import {
   closeModal,
   DeleteType,
@@ -152,6 +153,13 @@ export default function AdminWorkoutsModal({
   const router = useRouter();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Holds the id of the record the box was checked for, so a checked box
+  // never carries over to another record shown in the same window.
+  const [reviewConfirmedId, setReviewConfirmedId] = useState<number | null>(
+    null,
+  );
+  const reviewConfirmed =
+    reviewConfirmedId != null && reviewConfirmedId === event?.id;
   const form = useForm({
     schema: EventInsertForm,
   });
@@ -180,26 +188,30 @@ export default function AdminWorkoutsModal({
     },
   });
 
+  // A background refetch hands back a new `event`; keep fields the admin has
+  // edited and refresh only the untouched ones.
   useEffect(() => {
-    form.reset({
-      id: event?.id,
-      name: event?.name ?? "",
-      locationId: event?.locationId ?? null,
-      email: event?.email, // must keep undefined as "" is broken email
-      startTime: convertHHmmToHH_mm(event?.startTime ?? ""),
-      endTime: convertHHmmToHH_mm(event?.endTime ?? ""),
-      startDate: event?.startDate ?? "",
-      endDate: event?.endDate ?? null,
-      dayOfWeek: event?.dayOfWeek ?? undefined,
-      isActive: event?.isActive ?? true,
-      highlight: event?.highlight ?? false,
-      regionId: event?.regions[0]?.regionId ?? undefined,
-      aoId: event?.aos[0]?.aoId ?? undefined,
-      eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
-      description: event?.description ?? "",
-      isPrivate: event?.isPrivate ?? false,
-      lastAnnualReview: event?.lastAnnualReview ?? undefined,
-    });
+    form.reset(
+      {
+        id: event?.id,
+        name: event?.name ?? "",
+        locationId: event?.locationId ?? null,
+        email: event?.email, // must keep undefined as "" is broken email
+        startTime: convertHHmmToHH_mm(event?.startTime ?? ""),
+        endTime: convertHHmmToHH_mm(event?.endTime ?? ""),
+        startDate: event?.startDate ?? "",
+        endDate: event?.endDate ?? null,
+        dayOfWeek: event?.dayOfWeek ?? undefined,
+        isActive: event?.isActive ?? true,
+        highlight: event?.highlight ?? false,
+        regionId: event?.regions[0]?.regionId ?? undefined,
+        aoId: event?.aos[0]?.aoId ?? undefined,
+        eventTypeIds: event?.eventTypes.map((et) => et.eventTypeId),
+        description: event?.description ?? "",
+        isPrivate: event?.isPrivate ?? false,
+      },
+      { keepDirtyValues: true },
+    );
   }, [form, event]);
 
   const crupdateEvent = useMutation(
@@ -253,14 +265,6 @@ export default function AdminWorkoutsModal({
       return;
     }
 
-    if (event?.lastAnnualReview && !data.lastAnnualReview) {
-      form.setError("lastAnnualReview", {
-        message: LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-      });
-      toast.error(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE);
-      return;
-    }
-
     // Validate day of week
     // if (!data.dayOfWeek) {
     //   form.setError("dayOfWeek", { message: "Day of week is required" });
@@ -276,16 +280,14 @@ export default function AdminWorkoutsModal({
     // }
 
     setIsSubmitting(true);
-    const { lastAnnualReview, ...eventFields } = data;
+    const { lastAnnualReview: _, ...eventFields } = data;
     await crupdateEvent.mutateAsync({
       ...eventFields,
       // The form does not edit metadata. Keep the stored value on updates.
       ...(!isEditing && { meta: { mapSeed: false } }),
-      // Sent only when edited, so saving other fields never writes back a
+      // Sent only when confirmed, so saving other fields never writes back a
       // review date someone else has since moved.
-      ...(lastAnnualReview !== event?.lastAnnualReview && {
-        lastAnnualReview,
-      }),
+      ...(reviewConfirmed && { lastAnnualReview: todayLocalIsoDate() }),
       startTime: convertHH_mmToHHmm(startTime),
       endTime: convertHH_mmToHHmm(endTime),
     });
@@ -416,7 +418,9 @@ export default function AdminWorkoutsModal({
                                 return;
                               }
                               if (selectedAO.parentId != null) {
-                                form.setValue("regionId", selectedAO.parentId);
+                                form.setValue("regionId", selectedAO.parentId, {
+                                  shouldDirty: true,
+                                });
                               }
 
                               const regionId = form.getValues("regionId");
@@ -436,6 +440,7 @@ export default function AdminWorkoutsModal({
                                 form.setValue(
                                   "locationId",
                                   regionLocations?.[0]?.id ?? null,
+                                  { shouldDirty: true },
                                 );
                               }
                             }}
@@ -506,6 +511,7 @@ export default function AdminWorkoutsModal({
                                 form.setValue(
                                   "regionId",
                                   selectedLocation.regionId,
+                                  { shouldDirty: true },
                                 );
                               }
                             }}
@@ -729,29 +735,6 @@ export default function AdminWorkoutsModal({
                     )}
                   />
                 </div>
-                <div className="mb-4 w-1/2 px-2">
-                  <FormField
-                    control={form.control}
-                    name="lastAnnualReview"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Last Annual Review</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder="Last Annual Review"
-                            type="date"
-                            {...field}
-                            value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(e.target.value || undefined)
-                            }
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
                 <div className="mb-4 w-full px-2">
                   <FormField
                     control={form.control}
@@ -769,6 +752,17 @@ export default function AdminWorkoutsModal({
                     )}
                   />
                 </div>
+                {isEditing && (
+                  <div className="mb-4 w-full px-2">
+                    <AnnualReviewField
+                      checked={reviewConfirmed}
+                      onCheckedChange={(checked) =>
+                        setReviewConfirmedId(checked ? event.id : null)
+                      }
+                      lastAnnualReview={event.lastAnnualReview}
+                    />
+                  </div>
+                )}
                 <div className="mb-4 w-full px-2">
                   <div className="flex space-x-4 pt-4">
                     <Button

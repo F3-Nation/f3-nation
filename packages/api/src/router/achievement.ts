@@ -163,86 +163,176 @@ const assertImageUrl = (
   }
 };
 
+type FilterKind = "include" | "exclude";
+
+/**
+ * A clause as a comparable string: keys sorted, and a true/false F indicator
+ * read as the 1/0 the API takes, so a stored clause matches its resubmission.
+ */
+const clauseKey = (clause: Record<string, unknown>) =>
+  JSON.stringify(
+    Object.keys(clause)
+      .sort()
+      .map((key) => {
+        const value = clause[key];
+        return [key, typeof value === "boolean" ? Number(value) : value];
+      }),
+  );
+
+/** The stored filters' clauses on one list, as clause keys. */
+const storedClauseKeys = (
+  storedFilters: unknown,
+  kind: FilterKind,
+): Set<string> => {
+  if (!storedFilters || typeof storedFilters !== "object") return new Set();
+  const list = (storedFilters as Record<string, unknown>)[kind];
+  if (!Array.isArray(list)) return new Set();
+  return new Set(
+    (list as unknown[])
+      .filter(
+        (clause): clause is Record<string, unknown> =>
+          !!clause && typeof clause === "object" && !Array.isArray(clause),
+      )
+      .map(clauseKey),
+  );
+};
+
+type FilterClause = NonNullable<AutoFilters[FilterKind]>[number];
+
+/** A submitted clause allowed only because it is already stored on its list. */
+interface StoredClauseUse {
+  kind: FilterKind;
+  clause: FilterClause;
+}
+
+const inactiveAoMessage = "A filter names an AO this achievement can't use";
+
 /**
  * Event types and tags must be active and nation-wide or the achievement's
  * region's own; an AO must be active and, for a region's achievement, somewhere
- * below that region. A nation-wide achievement may use only nation-wide types and tags.
+ * below that region. A nation-wide achievement may use only nation-wide types
+ * and tags. A clause already stored on the same list may be resubmitted
+ * unchanged while a type, tag or AO it names is inactive, so unrelated edits
+ * remain possible after one is deactivated; each must still be in range.
+ * Returns the clauses that relied on that exception, to check again against
+ * the locked row.
  */
 const assertFilterReferences = async (
   ctx: Context,
   filters: AutoFilters,
   orgId: number | null,
-) => {
+  storedFilters: unknown,
+): Promise<StoredClauseUse[]> => {
   const clauses = [...(filters.include ?? []), ...(filters.exclude ?? [])];
   const typeIds = [...new Set(clauses.flatMap((c) => c.event_type_id ?? []))];
   const tagIds = [...new Set(clauses.flatMap((c) => c.event_tag_id ?? []))];
   const aoIds = [
     ...new Set(clauses.flatMap((c) => (c.ao_org_id ? [c.ao_org_id] : []))),
   ];
-  const usableBy = (specificOrgId: number | null, isActive: boolean) =>
-    isActive && (specificOrgId === null || specificOrgId === orgId);
-
-  if (typeIds.length) {
-    const rows = await ctx.db
-      .select({
-        id: schema.eventTypes.id,
-        specificOrgId: schema.eventTypes.specificOrgId,
-        isActive: schema.eventTypes.isActive,
-      })
-      .from(schema.eventTypes)
-      .where(inArray(schema.eventTypes.id, typeIds));
-    const usable = new Set(
+  // Each in-range id mapped to whether it is active.
+  const inRange = (
+    rows: { id: number; specificOrgId: number | null; isActive: boolean }[],
+  ) =>
+    new Map(
       rows
-        .filter((r) => usableBy(r.specificOrgId, r.isActive))
-        .map((r) => r.id),
+        .filter((r) => r.specificOrgId === null || r.specificOrgId === orgId)
+        .map((r) => [r.id, r.isActive]),
     );
-    if (typeIds.some((id) => !usable.has(id))) {
-      throw badRequest(
-        "A filter names an event type this achievement can't use",
-      );
-    }
-  }
 
-  if (tagIds.length) {
-    const rows = await ctx.db
-      .select({
-        id: schema.eventTags.id,
-        specificOrgId: schema.eventTags.specificOrgId,
-        isActive: schema.eventTags.isActive,
-      })
-      .from(schema.eventTags)
-      .where(inArray(schema.eventTags.id, tagIds));
-    const usable = new Set(
-      rows
-        .filter((r) => usableBy(r.specificOrgId, r.isActive))
-        .map((r) => r.id),
-    );
-    if (tagIds.some((id) => !usable.has(id))) {
-      throw badRequest(
-        "A filter names an event tag this achievement can't use",
-      );
-    }
-  }
+  const typeRange = typeIds.length
+    ? inRange(
+        await ctx.db
+          .select({
+            id: schema.eventTypes.id,
+            specificOrgId: schema.eventTypes.specificOrgId,
+            isActive: schema.eventTypes.isActive,
+          })
+          .from(schema.eventTypes)
+          .where(inArray(schema.eventTypes.id, typeIds)),
+      )
+    : new Map<number, boolean>();
 
+  const tagRange = tagIds.length
+    ? inRange(
+        await ctx.db
+          .select({
+            id: schema.eventTags.id,
+            specificOrgId: schema.eventTags.specificOrgId,
+            isActive: schema.eventTags.isActive,
+          })
+          .from(schema.eventTags)
+          .where(inArray(schema.eventTags.id, tagIds)),
+      )
+    : new Map<number, boolean>();
+
+  let aoRange = new Map<number, boolean>();
   if (aoIds.length) {
     const regionOrgIds =
       orgId === null ? null : await getDescendantOrgIds(ctx.db, [orgId]);
     const rows = await ctx.db
-      .select({ id: schema.orgs.id })
+      .select({ id: schema.orgs.id, isActive: schema.orgs.isActive })
       .from(schema.orgs)
       .where(
         and(
           inArray(schema.orgs.id, aoIds),
           eq(schema.orgs.orgType, "ao"),
-          eq(schema.orgs.isActive, true),
           regionOrgIds === null
             ? undefined
             : inArray(schema.orgs.id, regionOrgIds),
         ),
       );
-    const usable = new Set(rows.map((r) => r.id));
-    if (aoIds.some((id) => !usable.has(id))) {
-      throw badRequest("A filter names an AO this achievement can't use");
+    aoRange = new Map(rows.map((r) => [r.id, r.isActive]));
+  }
+
+  const checks = [
+    {
+      range: typeRange,
+      ids: (c: FilterClause) => c.event_type_id ?? [],
+      message: "A filter names an event type this achievement can't use",
+    },
+    {
+      range: tagRange,
+      ids: (c: FilterClause) => c.event_tag_id ?? [],
+      message: "A filter names an event tag this achievement can't use",
+    },
+    {
+      range: aoRange,
+      ids: (c: FilterClause) => (c.ao_org_id ? [c.ao_org_id] : []),
+      message: inactiveAoMessage,
+    },
+  ];
+  const storedUses = new Map<FilterClause, StoredClauseUse>();
+  for (const { range, ids, message } of checks) {
+    for (const kind of ["include", "exclude"] as const) {
+      const storedKeys = storedClauseKeys(storedFilters, kind);
+      for (const clause of filters[kind] ?? []) {
+        for (const id of ids(clause)) {
+          const isActive = range.get(id);
+          if (
+            isActive === undefined ||
+            (!isActive && !storedKeys.has(clauseKey(clause)))
+          ) {
+            throw badRequest(message);
+          }
+          if (!isActive) storedUses.set(clause, { kind, clause });
+        }
+      }
+    }
+  }
+  return [...storedUses.values()];
+};
+
+/** Each clause must still be stored on its list in the locked row. */
+const assertClausesStillStored = (
+  storedUses: StoredClauseUse[],
+  storedFilters: unknown,
+) => {
+  for (const { kind, clause } of storedUses) {
+    if (!storedClauseKeys(storedFilters, kind).has(clauseKey(clause))) {
+      throw new ORPCError("CONFLICT", {
+        message:
+          "This achievement's filters changed while saving. Reopen it and try again.",
+      });
     }
   }
 };
@@ -387,11 +477,16 @@ export const achievementRouter = {
 
       // Permission and filter checks query outside the transaction below, so a
       // save never waits for a second pool connection while holding one. They
-      // need no lock: an achievement's org can't change.
+      // need no lock: an achievement's org can't change, and a filter clause
+      // allowed only because it is stored is checked again on the locked row.
       let orgId: number | null;
+      let storedFilters: unknown = null;
       if (id) {
         const [stored] = await ctx.db
-          .select({ specificOrgId: schema.achievements.specificOrgId })
+          .select({
+            specificOrgId: schema.achievements.specificOrgId,
+            autoFilters: schema.achievements.autoFilters,
+          })
           .from(schema.achievements)
           .where(eq(schema.achievements.id, id));
         if (!stored) {
@@ -400,6 +495,7 @@ export const achievementRouter = {
           });
         }
         orgId = stored.specificOrgId;
+        storedFilters = stored.autoFilters;
         if (specificOrgId !== undefined && specificOrgId !== orgId) {
           throw badRequest("An achievement's org can't be changed");
         }
@@ -422,8 +518,14 @@ export const achievementRouter = {
           throw badRequest("Name is required");
         }
       }
+      let storedUses: StoredClauseUse[] = [];
       if (fields.autoFilters) {
-        await assertFilterReferences(ctx, fields.autoFilters, orgId);
+        storedUses = await assertFilterReferences(
+          ctx,
+          fields.autoFilters,
+          orgId,
+          storedFilters,
+        );
       }
 
       // The achievement row (or, for a create, its region) stays locked until
@@ -481,6 +583,9 @@ export const achievementRouter = {
         }
 
         assertImageUrl(fields.imageUrl, existing?.imageUrl);
+        // The stored-clause exception was checked before the lock; a save
+        // committed since may have removed the clause.
+        assertClausesStillStored(storedUses, existing?.autoFilters);
 
         const [saved] = existing
           ? await tx

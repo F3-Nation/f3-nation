@@ -31,6 +31,26 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
+/**
+ * Allows one API-key usage log for a rejected crupdate and forbids every
+ * other info log. `asKey` always uses key id 1.
+ */
+function expectUsageLogOnly(apiKey: boolean) {
+  if (!apiKey) {
+    expect(mockLogInfo).not.toHaveBeenCalled();
+    return;
+  }
+  expect(mockLogInfo).toHaveBeenCalledTimes(1);
+  expect(mockLogInfo).toHaveBeenCalledWith(
+    "api.auth.api_key_usage",
+    expect.objectContaining({
+      apiKeyId: 1,
+      procedure: "user.crupdate",
+      status: 401,
+    }),
+  );
+}
+
 import type { Session } from "@acme/auth";
 import { eq, schema, sql } from "@acme/db";
 import { mail } from "@acme/mail";
@@ -484,7 +504,7 @@ describe("user.crupdate org scoping", () => {
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
       expect((await readUser(target.id))?.homeRegionId).toBe(regionA.id);
-      expect(mockLogInfo).not.toHaveBeenCalled();
+      expectUsageLogOnly(apiKey);
     },
   );
 
@@ -522,7 +542,7 @@ describe("user.crupdate org scoping", () => {
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect((await readUser(target.id))?.homeRegionId).toBe(regionA.id);
-    expect(mockLogInfo).not.toHaveBeenCalled();
+    expectUsageLogOnly(true);
   });
 
   it("does not give an unrelated administrator the correction exception", async () => {

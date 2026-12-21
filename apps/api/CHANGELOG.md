@@ -1,5 +1,27 @@
 # Changelog
 
+## [7.1.0](https://github.com/F3-Nation/f3-nation/compare/api@7.0.0...api@7.1.0) (2026-12-17)
+
+
+### Features
+
+* **api:** add optional Slack IDs to user.byId ([#2162](https://github.com/F3-Nation/f3-nation/issues/2162)) ([e7ef86a](https://github.com/F3-Nation/f3-nation/commit/e7ef86a808215cad45b84cb0512835d884537966))
+* **api:** make the map region count public ([#2177](https://github.com/F3-Nation/f3-nation/issues/2177)) ([c059f69](https://github.com/F3-Nation/f3-nation/commit/c059f698b2f6e3fec942458df65c055f5a93094a))
+* **homepage,api:** filter the /org Table by position and role, with AOs per region ([#2054](https://github.com/F3-Nation/f3-nation/issues/2054)) ([3272e04](https://github.com/F3-Nation/f3-nation/commit/3272e04c1b26eb7b6daf4763d52f1d221d20d28d))
+
+
+### Bug Fixes
+
+* **slackbot:** fit preblast dropdown labels within Slack limits ([#2104](https://github.com/F3-Nation/f3-nation/issues/2104)) ([01e3f6a](https://github.com/F3-Nation/f3-nation/commit/01e3f6a5677954fba46b32284d8d3ada3ec63375))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.1.0
+    * @acme/db bumped to 0.15.0
+
 ## [7.0.0](https://github.com/F3-Nation/f3-nation/compare/api@6.15.1...api@7.0.0) (2026-12-12)
 
 

@@ -6,7 +6,7 @@ import { TestId } from "@acme/shared/common/enums";
 import { Button } from "@acme/ui/button";
 import { toast } from "@acme/ui/toast";
 
-import { orpc, useQuery } from "~/orpc/react";
+import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { openRequestModal } from "~/utils/open-request-modal";
 import { appStore } from "~/utils/store/app";
 import { mapStore } from "~/utils/store/map";
@@ -17,12 +17,12 @@ export const UpdatePane = () => {
   const { locationOrderedLocationMarkers } = useFilteredMapResults();
   const mode = appStore.use.mode();
 
-  const { data: workoutInfo } = useQuery(
-    orpc.map.location.locationWorkout.queryOptions({
-      input: { locationId: locationOrderedLocationMarkers?.[0]?.id ?? -1 },
-      enabled: mode === "edit" && !!locationOrderedLocationMarkers?.[0]?.id,
-    }),
-  );
+  // A failed lookup only drops the original region/AO/location prefill from the
+  // request modal.
+  const { data: workoutInfo } = useLocationWorkout({
+    locationId: locationOrderedLocationMarkers?.[0]?.id ?? -1,
+    enabled: mode === "edit" && !!locationOrderedLocationMarkers?.[0]?.id,
+  });
 
   // Function to clear the update location pin
   const clearUpdateLocation = (e: { stopPropagation: () => void }) => {

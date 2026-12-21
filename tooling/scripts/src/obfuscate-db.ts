@@ -690,6 +690,8 @@ const str = (v: unknown): string | null =>
  * run, not leak.
  */
 const KEPT_TABLES = new Set([
+  // A singleton flag and reload time only. Staging keeps its own cutoff.
+  "audit.review_activity_boundary",
   "public.achievements_x_users",
   "public.alembic_version",
   "public.event_instances_x_event_types",

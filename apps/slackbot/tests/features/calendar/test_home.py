@@ -229,6 +229,10 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
+    home._build_preblast_service.return_value.persist_posted_preblast.return_value = SimpleNamespace(
+        id=7, previous_preblast_ts=1700000000.0001, previous_preblast_channel=None
+    )
+    monkeypatch.setattr(home, "_build_event_instance_service", MagicMock())
     monkeypatch.setattr(
         home, "selections_in_scope", lambda _scope, aos, locations, types, *_grouped: (aos, locations, types)
     )
@@ -1052,6 +1056,7 @@ def _patch_home_event(monkeypatch, home, preblast_info=None):
     info = preblast_info or SimpleNamespace(
         event_record=SimpleNamespace(preblast_ts=None), attendance_records=[], preblast_blocks=[]
     )
+    home._build_event_instance_service.return_value.get_by_id.return_value = info.event_record
     monkeypatch.setattr(home, "build_preblast_info", lambda *_a, **_k: info)
 
 
@@ -1627,6 +1632,7 @@ def brook_event(monkeypatch):
         attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
         preblast_blocks=[PREBLAST_SUMMARY],
     )
+    home._build_event_instance_service.return_value.get_by_id.return_value = state.preblast_info.event_record
     state.build_preblast_info = MagicMock(side_effect=lambda *_a, **_k: state.preblast_info)
     monkeypatch.setattr(home, "build_preblast_info", state.build_preblast_info)
     state.database = MagicMock()
@@ -1837,6 +1843,7 @@ def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(b
 
 def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypatch):
     service = MagicMock()
+    service.persist_posted_preblast.return_value.previous_preblast_ts = None
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
     client = MagicMock()
     client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
@@ -1850,6 +1857,7 @@ def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypat
         instance_id=7,
         preblast_ts=1800000000.0001,
         channel_id="C_NEW",
+        expected=(1700000000.0001, None),
     )
 
 
@@ -1867,8 +1875,9 @@ def test_hc_reply_still_goes_to_the_replacement_post_when_saving_it_fails(brook_
     )
 
     assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
-    assert "event instance 7" in logger.error.call_args_list[-1].args[0]
-    assert "RuntimeError" in logger.error.call_args_list[-1].args[0]
+    fields = logger.log.call_args.kwargs["extra"]["json_fields"]
+    assert fields["event_instance_id"] == 7 and fields["error_type"] == "RuntimeError"
+    assert "api down" not in str(logger.log.call_args)
     notice = client.chat_postEphemeral.call_args.kwargs
     assert (notice["channel"], notice["user"]) == ("C_NEW", "U_ACTOR")
     assert "couldn't be linked to the event" in notice["text"]
@@ -1892,6 +1901,7 @@ def test_hc_reply_still_goes_out_when_the_not_saved_notice_fails(brook_event, mo
 
 def test_replacement_post_is_not_saved_when_the_update_works(brook_event, monkeypatch):
     service = MagicMock()
+    service.persist_posted_preblast.return_value.previous_preblast_ts = None
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
 
     home._update_preblast_post(
@@ -2584,3 +2594,84 @@ def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch
 def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(monkeypatch):
     # The reader closed the view before the update reached it.
     _images_then_failed_update(monkeypatch, "not_found")
+
+
+def test_home_retires_verified_previous_post_after_transient_failure(brook_event):
+    client = MagicMock()
+    client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
+    client.chat_postMessage.return_value = {"channel": "C_NEW", "ts": "1800000000.000100"}
+    client.conversations_history.return_value = {
+        "messages": [
+            {
+                "ts": "1700000000.000100",
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+            }
+        ]
+    }
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+    assert client.chat_update.call_count == 2
+    retired = client.chat_update.call_args.kwargs
+    assert retired["ts"] == "1700000000.000100"
+    assert retired["blocks"] == []
+    assert "C_NEW&ts=1800000000.000100" in retired["text"]
+
+
+@pytest.mark.parametrize("notice_fails", [False, True])
+def test_failed_retirement_notice_does_not_interrupt_the_new_thread(brook_event, notice_fails):
+    client = MagicMock()
+    client.chat_update.side_effect = RuntimeError("temporary")
+    client.chat_postMessage.side_effect = [{"channel": "C_NEW", "ts": "1800000000.000100"}, RuntimeError("DM disabled")]
+    client.conversations_history.return_value = {"messages": []}
+    if notice_fails:
+        client.chat_postEphemeral.side_effect = RuntimeError("not a member")
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    notice = client.chat_postEphemeral.call_args.kwargs
+    assert (notice["channel"], notice["user"]) == ("C_NEW", "U_ACTOR")
+    assert "previous preblast" in notice["text"]
+    if notice_fails:
+        assert client.chat_postMessage.call_args.kwargs == {"channel": "U_ACTOR", "text": notice["text"]}
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_home_repairs_a_late_update_and_announces_on_the_repost(brook_event, monkeypatch):
+    client = MagicMock()
+    fresh = SimpleNamespace(preblast_ts=1800000000.0001, meta={"preblast_post_channel_id": "C_NEW"})
+    home._build_event_instance_service.return_value.get_by_id.return_value = fresh
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=fresh, attendance_records=[], preblast_blocks=[]
+    )
+    repair = MagicMock()
+    monkeypatch.setattr(home, "reconcile_post", repair)
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    assert repair.call_args.args[5] == "1700000000.000100"
+    assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_home_warns_when_the_destination_check_fails(brook_event):
+    client = MagicMock()
+    home._build_event_instance_service.return_value.get_by_id.side_effect = TimeoutError()
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    client.chat_update.assert_called_once()
+    home.post_hc_thread_reply.assert_not_called()
+    assert "saved" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
+def test_home_fallback_lost_to_an_editor(brook_event, monkeypatch):
+    client = MagicMock()
+    client.chat_update.side_effect = [TimeoutError(), {}]
+    client.chat_postMessage.return_value = {"channel": "C_COPY", "ts": "1800000002.000300"}
+    home._build_preblast_service.return_value.persist_posted_preblast.side_effect = home.F3ApiError(409, "conflict")
+    fresh = SimpleNamespace(preblast_ts=1800000000.0001, meta={"preblast_post_channel_id": "C_NEW"})
+    home._build_event_instance_service.return_value.get_by_id.return_value = fresh
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=fresh, attendance_records=[], preblast_blocks=[]
+    )
+    repair = MagicMock()
+    monkeypatch.setattr(home, "reconcile_post", repair)
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    assert repair.call_args.args[4:] == ("C_COPY", "1800000002.000300", fresh)
+    assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")

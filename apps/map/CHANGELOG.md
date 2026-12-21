@@ -1,5 +1,16 @@
 # Changelog
 
+## [7.13.1](https://github.com/F3-Nation/f3-nation/compare/map@7.13.0...map@7.13.1) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.1.0
+    * @acme/auth bumped to 0.3.4
+    * @acme/validators bumped to 0.7.1
+
 ## [7.13.0](https://github.com/F3-Nation/f3-nation/compare/map@7.12.1...map@7.13.0) (2026-12-12)
 
 

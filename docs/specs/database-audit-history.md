@@ -236,7 +236,9 @@ Audit disablement is an operator action, not a routine write-path bypass.
 
 ## 5. Roles & authorization (RBAC)
 
-No new API endpoint or UI exists, so database privileges are the access boundary.
+Database privileges control access to raw snapshots. The
+[annual review dashboard](last-reviewed-deactivation.md) uses a restricted
+function to count edits without giving callers access to snapshots.
 Existing application authorization for source-table writes remains unchanged.
 Existing oRPC procedure tiers and per-resource checks continue to authorize API
 mutations; no new procedure tier or history-read endpoint is introduced.

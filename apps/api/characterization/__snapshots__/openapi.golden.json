@@ -4466,17 +4466,47 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "expectedType": {
+                    "description": "Only remove attendance still matching this role",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "deletedCount": {
+                      "description": "Number of matching planned records removed",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "True when the request completed",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "deletedCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -5422,6 +5452,11 @@
                   },
                   "regionId": {
                     "type": "number"
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
+                    "type": "integer"
                   },
                   "seriesId": {
                     "anyOf": [
@@ -9650,7 +9685,7 @@
     },
     "/v1/last-reviewed": {
       "get": {
-        "description": "Return the active orgs, locations and events not reviewed since the threshold date, with the review cycle's dates.",
+        "description": "Return the active orgs, locations and events not reviewed since the threshold date, leaving out any whose owning org or an org above it is inactive, with the review cycle's dates.",
         "operationId": "lastReviewed.all",
         "parameters": [
           {
@@ -9690,30 +9725,6 @@
               ],
               "default": true,
               "description": "Also include every org below orgId and what they own"
-            }
-          },
-          {
-            "allowEmptyValue": true,
-            "allowReserved": true,
-            "in": "query",
-            "name": "hideInactiveBranches",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "enum": [
-                    "0",
-                    "1",
-                    "true",
-                    "false"
-                  ],
-                  "type": "string"
-                }
-              ],
-              "default": false,
-              "description": "Leave out rows whose owning org or any org above it is inactive"
             }
           },
           {
@@ -9786,7 +9797,7 @@
                       "type": "string"
                     },
                     "rows": {
-                      "description": "Active rows due for annual review",
+                      "description": "Active rows in active branches due for annual review",
                       "items": {
                         "properties": {
                           "entityType": {
@@ -9801,10 +9812,6 @@
                           "id": {
                             "description": "ID of the org, location or event",
                             "type": "number"
-                          },
-                          "inInactiveBranch": {
-                            "description": "True when the owning org or any org above it is inactive",
-                            "type": "boolean"
                           },
                           "isPrivate": {
                             "description": "True for a private event, or a location with no active public event in an active branch; always false for orgs",
@@ -9875,7 +9882,6 @@
                           "ownerOrgId",
                           "ownerOrgName",
                           "lastAnnualReview",
-                          "inInactiveBranch",
                           "isPrivate"
                         ],
                         "type": "object"
@@ -9911,6 +9917,275 @@
           }
         ],
         "summary": "List rows due for annual review",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
+    "/v1/last-reviewed/activity": {
+      "get": {
+        "operationId": "lastReviewed.activity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asOf": {
+                      "description": "UTC time the counts were computed; cached responses repeat it",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "campaign": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "emailAdded": {
+                              "description": "Qualifying records gaining an email in that update",
+                              "type": "number"
+                            },
+                            "logistics": {
+                              "description": "Qualifying records with location or schedule changes in that update",
+                              "type": "number"
+                            },
+                            "qualifying": {
+                              "description": "Distinct active records crossing the threshold since launch",
+                              "type": "number"
+                            },
+                            "withEdits": {
+                              "description": "Qualifying records edited in the same update",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "qualifying",
+                            "withEdits",
+                            "emailAdded",
+                            "logistics"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Overlapping counts, or null without complete campaign history"
+                    },
+                    "campaignStart": {
+                      "description": "Inclusive campaign launch instant",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "weeks": {
+                      "description": "Distinct records edited per trailing seven days, oldest first; null for incomplete periods",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "maxItems": 7,
+                      "minItems": 7,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "thresholdDate",
+                    "deactivationDate",
+                    "asOf",
+                    "campaignStart",
+                    "campaign",
+                    "weeks"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count review changes and weekly edits in the selected area",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
+    "/v1/last-reviewed/progress": {
+      "get": {
+        "operationId": "lastReviewed.progress",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asOf": {
+                      "description": "UTC time the counts were computed; cached responses repeat it",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "groups": {
+                      "description": "Nonempty groups across all pages",
+                      "items": {
+                        "properties": {
+                          "qualifying": {
+                            "description": "Records meeting the review threshold",
+                            "type": "number"
+                          },
+                          "total": {
+                            "description": "Active records in this group",
+                            "type": "number"
+                          },
+                          "type": {
+                            "description": "Record type; other covers the remaining org types",
+                            "enum": [
+                              "ao",
+                              "region",
+                              "other",
+                              "location",
+                              "event"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "total",
+                          "qualifying"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "thresholdDate",
+                    "deactivationDate",
+                    "asOf",
+                    "groups"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count active and qualifying records by type across the selected area",
         "tags": [
           "Last Reviewed"
         ]
@@ -9965,7 +10240,7 @@
             "in": "query",
             "name": "sorting",
             "schema": {
-              "description": "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, created.",
+              "description": "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, lastAnnualReview, created.",
               "items": {
                 "properties": {
                   "desc": {
@@ -10152,6 +10427,17 @@
                             "description": "Whether the location is active",
                             "type": "boolean"
                           },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date"
+                          },
                           "latitude": {
                             "anyOf": [
                               {
@@ -10233,6 +10519,7 @@
                           "addressZip",
                           "addressCountry",
                           "meta",
+                          "lastAnnualReview",
                           "created"
                         ],
                         "type": "object"
@@ -10443,6 +10730,11 @@
                   "orgId": {
                     "maximum": 2147483647,
                     "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
                     "type": "integer"
                   },
                   "updated": {
@@ -11763,6 +12055,17 @@
                             "description": "Whether the event is private",
                             "type": "boolean"
                           },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date"
+                          },
                           "location": {
                             "anyOf": [
                               {
@@ -11960,6 +12263,7 @@
                           "endTime",
                           "email",
                           "created",
+                          "lastAnnualReview",
                           "locationName",
                           "locationAddress",
                           "locationAddress2",
@@ -13179,7 +13483,7 @@
     },
     "/v1/map/location/region-count": {
       "get": {
-        "description": "Get the total count of active F3 regions",
+        "description": "Get the total count of active F3 regions. Unless the caller is signed in or uses an API key with a role, regions under an inactive parent organization are not counted",
         "operationId": "map.location.regionCount",
         "parameters": [
           {
@@ -13204,6 +13508,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get region count",
         "tags": [
           "map.location"
@@ -15582,6 +15892,7 @@
                   "lastAnnualReview": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -15673,6 +15984,11 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
+                    "type": "integer"
                   },
                   "twitter": {
                     "anyOf": [
@@ -24363,6 +24679,118 @@
         ]
       }
     },
+    "/v1/slack/preblast": {
+      "post": {
+        "operationId": "slack.savePreblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "channelId": {
+                    "description": "Channel where Slack posted the message",
+                    "pattern": "^[CGD][A-Z0-9_]+$",
+                    "type": "string"
+                  },
+                  "eventInstanceId": {
+                    "description": "Event the message belongs to",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "expected": {
+                    "description": "Only replace the post whose redraw failed",
+                    "properties": {
+                      "channel": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ts": {
+                        "pattern": "^\\d{10}\\.\\d{6}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ts",
+                      "channel"
+                    ],
+                    "type": "object"
+                  },
+                  "ts": {
+                    "description": "Timestamp returned by Slack",
+                    "pattern": "^\\d{10}\\.\\d{6}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "eventInstanceId",
+                  "channelId",
+                  "ts"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "previousChannel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Channel of the superseded post, if recorded"
+                    },
+                    "previousTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Timestamp of the superseded post, or null for a first post"
+                    }
+                  },
+                  "required": [
+                    "previousTs",
+                    "previousChannel"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Record a posted preblast and return its predecessor",
+        "tags": [
+          "slack"
+        ]
+      }
+    },
     "/v1/slack/user/{slackTeamId}/{slackUserId}": {
       "get": {
         "description": "Return the F3 user ID linked to a Slack member in a workspace. Returns 404 when the workspace has no stored member with that ID.",
@@ -26482,6 +26910,30 @@
               "description": "Include personally identifiable information (email, phone, emergency contacts). Only available if requester is an editor or admin of the user's home region (the nation, for a user with none) or an org above it.",
               "type": "boolean"
             }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeSlackIds",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": false,
+              "description": "Include linked Slack workspace and member IDs across regions, independently of PII access."
+            }
           }
         ],
         "responses": {
@@ -26729,6 +27181,27 @@
                               },
                               "type": "array"
                             },
+                            "slackUsers": {
+                              "description": "Linked Slack accounts excluding bots and USLACKBOT, ordered by workspace ID then member ID. Omitted unless includeSlackIds is true. Empty if none qualify.",
+                              "items": {
+                                "properties": {
+                                  "slackTeamId": {
+                                    "description": "Slack workspace ID",
+                                    "type": "string"
+                                  },
+                                  "slackUserId": {
+                                    "description": "Slack member ID in this workspace",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "slackTeamId",
+                                  "slackUserId"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "status": {
                               "enum": [
                                 "active",
@@ -26750,7 +27223,8 @@
                         {
                           "type": "null"
                         }
-                      ]
+                      ],
+                      "description": "The requested user, or null if the ID does not exist"
                     }
                   },
                   "required": [

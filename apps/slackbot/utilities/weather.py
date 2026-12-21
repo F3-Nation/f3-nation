@@ -62,10 +62,11 @@ def _emoji_for(description: Optional[str]) -> str:
     return _DEFAULT_EMOJI
 
 
-def weather_lines(weather: Optional[dict], pax_count: int, bold: bool = True) -> list[str]:
-    """Backblast lines for a captured weather record: conditions, plus the GMI below freezing.
+def weather_lines(weather: Optional[dict], pax_count: int, *, show_gloom_index: bool, bold: bool = True) -> list[str]:
+    """Backblast lines for a captured weather record: conditions, plus the Gloom Misery Index below freezing.
 
-    `bold` wraps the labels in Slack mrkdwn and escapes the description; pass False for plain text.
+    `show_gloom_index` adds the Gloom Misery Index line when it applies. `bold` wraps the labels in
+    Slack mrkdwn and escapes the description; pass False for plain text.
     """
     if not weather or weather.get("status") != "captured" or weather.get("temperature_f") is None:
         return []
@@ -85,8 +86,7 @@ def weather_lines(weather: Optional[dict], pax_count: int, bold: bool = True) ->
         parts.append(f'{precipitation:.2f}" precip')
     lines = [f"{label('WEATHER')}: {', '.join(parts)}"]
 
-    gmi = gloom_misery_index(feels_like, pax_count)
+    gmi = gloom_misery_index(feels_like, pax_count) if show_gloom_index else None
     if gmi is not None:
-        degrees = FREEZING_F - feels_like
-        lines.append(f"{label('GMI')}: 🥶 {gmi} (feels like {degrees}° below freezing + {pax_count} PAX)")
+        lines.append(f"{label('GLOOM MISERY INDEX')}: 🥶 {gmi}")
     return lines

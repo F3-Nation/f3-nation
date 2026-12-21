@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -18,9 +19,6 @@ import {
   vi,
 } from "vitest";
 
-import { toast } from "@acme/ui/toast";
-import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
-
 import AdminWorkoutsModal from "~/app/_components/modal/admin-workouts-modal";
 import type * as ModalStore from "~/utils/store/modal";
 
@@ -28,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   byId: vi.fn<(input: unknown) => Promise<unknown>>(),
   save: vi.fn<(input: unknown) => Promise<unknown>>(),
   orgs: vi.fn<(input: { orgTypes: string[] }) => Promise<unknown>>(),
+  locations: vi.fn<() => Promise<unknown>>(),
   eventTypes: vi.fn<() => Promise<unknown>>(),
 }));
 
@@ -99,7 +98,7 @@ vi.mock("~/orpc/react", async () => ({
 vi.mock("~/orpc/client", () => ({
   client: {
     org: { all: mocks.orgs },
-    location: { all: () => Promise.resolve({ locations: [], totalCount: 0 }) },
+    location: { all: mocks.locations },
     eventType: { all: mocks.eventTypes },
   },
 }));
@@ -139,6 +138,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.save.mockResolvedValue({});
   mocks.orgs.mockResolvedValue({ orgs: [], total: 0 });
+  mocks.locations.mockResolvedValue({ locations: [], totalCount: 0 });
   mocks.eventTypes.mockResolvedValue({ eventTypes: [], totalCount: 0 });
 });
 afterEach(() => {
@@ -198,9 +198,132 @@ describe("AdminWorkoutsModal", () => {
     }
   });
 
+  it("keeps an unsaved edit when the event refetches", async () => {
+    const event = {
+      id: 12,
+      name: "The Grind",
+      locationId: null,
+      email: "grind@example.com",
+      startTime: "0530",
+      endTime: "0615",
+      startDate: "2026-01-05",
+      endDate: null,
+      dayOfWeek: "monday",
+      isActive: true,
+      highlight: false,
+      regions: [{ regionId: 5 }],
+      aos: [{ aoId: 8 }],
+      eventTypes: [{ eventTypeId: 3 }],
+      meta: null,
+    };
+    mocks.byId.mockResolvedValue({ event });
+    mount(12);
+    const name = () => screen.getByPlaceholderText<HTMLInputElement>("Name");
+    await waitFor(() => expect(name().value).toBe("The Grind"));
+
+    fireEvent.change(name(), { target: { value: "Unsaved Name" } });
+
+    mocks.byId.mockResolvedValue({
+      event: {
+        ...event,
+        name: "Renamed Elsewhere",
+        email: "site-q@example.com",
+      },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    // Untouched fields pick up the refetched values; the edited one stays.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(name().value).toBe("Unsaved Name");
+  });
+
+  it("keeps the AO pick's region and location when the event refetches", async () => {
+    const orgs = [
+      { id: 5, name: "Region A", orgType: "region", parentId: 1 },
+      { id: 6, name: "Region B", orgType: "region", parentId: 1 },
+      { id: 8, name: "AO A", orgType: "ao", parentId: 5 },
+      { id: 9, name: "AO B", orgType: "ao", parentId: 6 },
+    ];
+    mocks.orgs.mockImplementation(({ orgTypes }) => {
+      const matching = orgs.filter((org) => orgTypes.includes(org.orgType));
+      return Promise.resolve({ orgs: matching, total: matching.length });
+    });
+    const locations = [
+      { id: 20, locationName: "Park A", regionId: 5 },
+      { id: 30, locationName: "Park B", regionId: 6 },
+    ];
+    mocks.locations.mockResolvedValue({
+      locations,
+      totalCount: locations.length,
+    });
+    const event = {
+      id: 12,
+      name: "The Grind",
+      locationId: 20,
+      email: "grind@example.com",
+      startTime: "0530",
+      endTime: "0615",
+      startDate: "2026-01-05",
+      endDate: null,
+      dayOfWeek: "monday",
+      isActive: true,
+      highlight: false,
+      regions: [{ regionId: 5 }],
+      aos: [{ aoId: 8 }],
+      eventTypes: [{ eventTypeId: 3 }],
+      meta: null,
+    };
+    mocks.byId.mockResolvedValue({ event });
+    mount(12);
+    // These selects aren't wired to their labels, so find each trigger by
+    // the label next to it.
+    const trigger = (label: string) =>
+      within(
+        screen.getByText(label, { selector: "label" }).parentElement!,
+      ).getByRole("combobox");
+    const ao = () => trigger("AO");
+    const location = () => trigger("Location");
+    await waitFor(() => expect(location().textContent).toBe("Park A"));
+    expect(ao().textContent).toBe("AO A");
+
+    // Move to region B, then pick its AO; that pick moves the location too.
+    fireEvent.click(await screen.findByRole("button", { name: "Region B" }));
+    fireEvent.keyDown(ao(), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "AO B" }));
+    await waitFor(() => expect(location().textContent).toBe("Park B"));
+
+    mocks.byId.mockResolvedValue({
+      event: { ...event, email: "site-q@example.com" },
+    });
+    await act(async () => {
+      await clients[0]?.refetchQueries();
+    });
+
+    // The untouched email refreshes; the AO pick and what it filled in stay.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText<HTMLInputElement>("Email").value).toBe(
+        "site-q@example.com",
+      ),
+    );
+    expect(ao().textContent).toBe("AO B");
+    expect(location().textContent).toBe("Park B");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ regionId: 6, aoId: 9, locationId: 30 }),
+        expect.anything(),
+      ),
+    );
+  });
+
   describe("saving an existing event", () => {
-    const reviewInput = () =>
-      screen.getByPlaceholderText<HTMLInputElement>("Last Annual Review");
     const loadEvent = async (
       lastAnnualReview: string | null,
       meta: Record<string, unknown> | null = null,
@@ -248,62 +371,131 @@ describe("AdminWorkoutsModal", () => {
       expect(sent).not.toHaveProperty("meta");
     });
 
-    it("shows the stored date and saves a new one", async () => {
-      await loadEvent("2025-01-01");
-      expect(reviewInput().value).toBe("2025-01-01");
+    describe("Is everything accurate?", () => {
+      const reviewBox = () =>
+        screen.getByRole("checkbox", { name: "Is everything accurate?" });
 
-      fireEvent.change(reviewInput(), { target: { value: "2026-06-01" } });
-      save();
-
-      await waitFor(() =>
-        expect(mocks.save).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 12, lastAnnualReview: "2026-06-01" }),
-          expect.anything(),
-        ),
-      );
-    });
-
-    it("leaves an untouched stored date out of the save", async () => {
-      await loadEvent("2025-01-01");
-
-      fireEvent.change(screen.getByPlaceholderText("Name"), {
-        target: { value: "The Grind North" },
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
       });
-      save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      const sent = mocks.save.mock.calls[0]?.[0];
-      expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
-      expect(sent).not.toHaveProperty("lastAnnualReview");
-    });
+      it("starts unchecked and shows the stored review date", async () => {
+        await loadEvent("2025-01-01");
 
-    it("refuses to save an emptied stored date", async () => {
-      await loadEvent("2025-01-01");
+        expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+        expect(
+          screen.getByText(
+            `Last reviewed: ${new Date(2025, 0, 1).toLocaleDateString()}`,
+          ),
+        ).toBeTruthy();
+      });
 
-      fireEvent.change(reviewInput(), { target: { value: "" } });
-      save();
+      it("says a workout was never reviewed", async () => {
+        await loadEvent(null);
 
-      expect(
-        await screen.findByText(LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE),
-      ).toBeTruthy();
-      expect(toast.error).toHaveBeenCalledWith(
-        LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE,
-      );
-      expect(mocks.save).not.toHaveBeenCalled();
-    });
+        expect(screen.getByText("Never reviewed")).toBeTruthy();
+      });
 
-    it("saves a never-reviewed event without a date", async () => {
-      await loadEvent(null);
-      expect(reviewInput().value).toBe("");
+      it("saves the admin's local date when checked", async () => {
+        // Late evening west of UTC, when the UTC date is already tomorrow.
+        vi.stubEnv("TZ", "America/Los_Angeles");
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const lateEvening = new Date(2026, 5, 1, 23, 30);
+        expect(lateEvening.toISOString().slice(0, 10)).toBe("2026-06-02");
+        vi.setSystemTime(lateEvening);
+        await loadEvent("2025-01-01");
 
-      save();
+        fireEvent.click(reviewBox());
+        save();
 
-      await waitFor(() => expect(mocks.save).toHaveBeenCalled());
-      expect(mocks.save.mock.calls[0]?.[0]).toMatchObject({
-        id: 12,
-        lastAnnualReview: undefined,
+        await waitFor(() =>
+          expect(mocks.save).toHaveBeenCalledWith(
+            expect.objectContaining({
+              id: 12,
+              lastAnnualReview: "2026-06-01",
+            }),
+            expect.anything(),
+          ),
+        );
+      });
+
+      it("doesn't carry a checked box over to another workout shown in the same window", async () => {
+        mocks.byId.mockImplementation((input) => {
+          const id = (input as { id: number }).id;
+          return Promise.resolve({
+            event: {
+              id,
+              name: id === 12 ? "The Grind" : "The Forge",
+              locationId: null,
+              email: null,
+              startTime: "0530",
+              endTime: "0615",
+              startDate: "2026-01-05",
+              endDate: null,
+              dayOfWeek: "monday",
+              isActive: true,
+              highlight: false,
+              isPrivate: false,
+              description: null,
+              regions: [{ regionId: 5 }],
+              aos: [{ aoId: 8 }],
+              eventTypes: [{ eventTypeId: 3 }],
+              meta: null,
+              lastAnnualReview: "2025-01-01",
+            },
+          });
+        });
+        const client = new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        });
+        clients.push(client);
+        const show = (id: number) => (
+          <QueryClientProvider client={client}>
+            <AdminWorkoutsModal data={{ id }} />
+          </QueryClientProvider>
+        );
+        const idField = () =>
+          screen.getByPlaceholderText<HTMLInputElement>("ID");
+        const { rerender } = render(show(12));
+        await waitFor(() => expect(idField().value).toBe("12"));
+        fireEvent.click(reviewBox());
+        expect(reviewBox().getAttribute("aria-checked")).toBe("true");
+
+        rerender(show(14));
+        await waitFor(() => expect(idField().value).toBe("14"));
+        expect(reviewBox().getAttribute("aria-checked")).toBe("false");
+        save();
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 14 });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
+      });
+
+      it("leaves the review date out of the save when unchecked", async () => {
+        await loadEvent("2025-01-01");
+
+        fireEvent.change(screen.getByPlaceholderText("Name"), {
+          target: { value: "The Grind North" },
+        });
+        save();
+
+        await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+        const sent = mocks.save.mock.calls[0]?.[0];
+        expect(sent).toMatchObject({ id: 12, name: "The Grind North" });
+        expect(sent).not.toHaveProperty("lastAnnualReview");
       });
     });
+  });
+
+  it("doesn't offer the review checkbox when adding a workout", async () => {
+    mount(-1);
+    await screen.findByText("Add Event");
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Is everything accurate?" }),
+    ).toBeNull();
   });
 
   it("keeps the default map seed value for a new workout", async () => {
