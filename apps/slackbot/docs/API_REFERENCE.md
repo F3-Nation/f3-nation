@@ -153,3 +153,15 @@ They return `CONFLICT` if the locked event is missing or no longer belongs to
 the originally authorized org, without partial attendance changes. Behavior
 and verification are specified in
 [preblast editing](../../../docs/specs/slack-preblast-editing.md).
+
+## Preblast messages and Un-HC
+
+After posting, the bot sends the event instance ID, channel ID and six-decimal
+Slack timestamp to `POST /v1/slack/preblast`. The API checks editor access on
+the locked event and returns the previous timestamp and channel. Only that
+previous message is a candidate for retirement. Ordinary event edits omit
+`preblastTs` so an old form cannot move the posted message reference.
+
+For Un-HC, `attendance.removePlanned` receives `expectedType: "pax"` in the
+DELETE body. If no row matched, the bot checks attendance again before
+announcing a removal: a member promoted to Q or Co-Q keeps their record.

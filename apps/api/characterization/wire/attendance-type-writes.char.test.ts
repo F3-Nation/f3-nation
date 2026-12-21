@@ -127,6 +127,29 @@ describe.runIf(target.sharesDatabase)(
       }
     });
 
+    it("saves consecutive Slack posts and guards a planned DELETE by role", async () => {
+      const eventInstanceId = await createInstance("repost");
+      await createPlannedAttendance(eventInstanceId);
+      for (const [channelId, ts, previousTs, previousChannel] of [
+        ["CONE", "1700000000.000100", null, null],
+        ["CTWO", "1700000001.000200", 1700000000.0001, "CONE"],
+      ] as const) {
+        const response = await send("POST", "/v1/slack/preblast", {
+          eventInstanceId,
+          channelId,
+          ts,
+        });
+        expect(await response.json()).toEqual({ previousTs, previousChannel });
+      }
+      const url = `/v1/attendance/event-instance/${eventInstanceId}/user/${userId}`;
+      const guarded = await send("DELETE", url, { expectedType: "q" });
+      expect(await guarded.json()).toEqual({ success: true, deletedCount: 0 });
+      expect(await storedTypes(eventInstanceId, true)).toEqual(["pax"]);
+      const removed = await send("DELETE", url, { expectedType: "pax" });
+      expect(await removed.json()).toEqual({ success: true, deletedCount: 1 });
+      expect(await storedTypes(eventInstanceId, true)).toEqual([]);
+    });
+
     it("PATCH Co-Q deltas accepts numeric-string IDs and changes only planned attendance", async () => {
       const instanceId = await createInstance("coq delta");
       await createPlannedAttendance(instanceId);
