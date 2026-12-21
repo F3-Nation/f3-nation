@@ -4466,17 +4466,47 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "expectedType": {
+                    "description": "Only remove attendance still matching this role",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "deletedCount": {
+                      "description": "Number of matching planned records removed",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "True when the request completed",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "deletedCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -24377,6 +24407,118 @@
         ],
         "x-required-permissions": [
           "messages.send"
+        ]
+      }
+    },
+    "/v1/slack/preblast": {
+      "post": {
+        "operationId": "slack.savePreblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "channelId": {
+                    "description": "Channel where Slack posted the message",
+                    "pattern": "^[CGD][A-Z0-9_]+$",
+                    "type": "string"
+                  },
+                  "eventInstanceId": {
+                    "description": "Event the message belongs to",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "expected": {
+                    "description": "Only replace the post whose redraw failed",
+                    "properties": {
+                      "channel": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ts": {
+                        "pattern": "^\\d{10}\\.\\d{6}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ts",
+                      "channel"
+                    ],
+                    "type": "object"
+                  },
+                  "ts": {
+                    "description": "Timestamp returned by Slack",
+                    "pattern": "^\\d{10}\\.\\d{6}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "eventInstanceId",
+                  "channelId",
+                  "ts"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "previousChannel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Channel of the superseded post, if recorded"
+                    },
+                    "previousTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Timestamp of the superseded post, or null for a first post"
+                    }
+                  },
+                  "required": [
+                    "previousTs",
+                    "previousChannel"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Record a posted preblast and return its predecessor",
+        "tags": [
+          "slack"
         ]
       }
     },

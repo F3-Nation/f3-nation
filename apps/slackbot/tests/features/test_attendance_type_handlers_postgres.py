@@ -310,7 +310,9 @@ def test_home_un_hc_by_a_pax_removes_their_record_and_announces_it(db, region_re
     ):
         home.handle_home_event(_home_action(PAX_USER, "Un-HC"), MagicMock(), MagicMock(), {}, region_record)
 
-    api.delete.assert_called_once_with(f"/v1/attendance/event-instance/100/user/{PAX_USER}")
+    api.delete.assert_called_once_with(
+        f"/v1/attendance/event-instance/100/user/{PAX_USER}", json={"expectedType": "pax"}
+    )
     update_post.assert_called_once()
     assert update_post.call_args.args[6] is False
 

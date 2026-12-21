@@ -69,6 +69,14 @@ city X" to "this workout, this address, this time" in a few interactions.
   Clustering runs through zoom 11, so locations come apart into their own
   pins at zoom 12, the same zoom their day labels appear.
 
+- **AC-25** — GIVEN a desktop preview of a workout with a weekday, WHEN
+  other workouts at that location on that weekday match the active filters,
+  THEN the card keeps the selected workout and shows the additional count
+  (for example, “+1 more workout on Friday”) and “Click to see all”. The
+  count includes matching one-offs. Both hints stay hidden if the previewed
+  workout is outside the filtered results or no other workout qualifies.
+  Clicking still opens the full location details.
+
 ### Search
 
 - **AC-4** — GIVEN the user types 3+ characters in the search box THEN a

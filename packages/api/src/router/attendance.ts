@@ -677,6 +677,17 @@ export const attendanceRouter = {
       z.object({
         eventInstanceId: z.coerce.number(),
         userId: z.coerce.number(),
+        expectedType: attendanceTypeSchema
+          .optional()
+          .describe("Only remove attendance still matching this role"),
+      }),
+    )
+    .output(
+      z.object({
+        success: z.boolean().describe("True when the request completed"),
+        deletedCount: z
+          .number()
+          .describe("Number of matching planned records removed"),
       }),
     )
     .route({
@@ -702,6 +713,9 @@ export const attendanceRouter = {
             eq(schema.attendance.eventInstanceId, input.eventInstanceId),
             eq(schema.attendance.userId, input.userId),
             eq(schema.attendance.isPlanned, true),
+            input.expectedType
+              ? eq(schema.attendance.attendanceType, input.expectedType)
+              : undefined,
           ),
         )
         .returning({ id: schema.attendance.id });
