@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1626,6 +1627,47 @@ describe("OrgTable", { timeout: 20_000 }, () => {
       window.history.replaceState(null, "", "./");
     });
 
+    afterEach(() => {
+      vi.mocked(useAoSearch).mockImplementation(() => ({
+        results: [],
+        loading: false,
+        error: false,
+      }));
+    });
+
+    /** Picks AO `id` (in `regionId`) from the search box. */
+    const pickAo = (id: number, regionId: number) => {
+      vi.mocked(useAoSearch).mockImplementation((query) => ({
+        results: query
+          ? [
+              {
+                id,
+                name: "Linked Pond",
+                regionId,
+                regionName: null,
+                locationId: 1,
+                latitude: 0,
+                longitude: 0,
+                eventCount: 3,
+              },
+            ]
+          : [],
+        loading: false,
+        error: false,
+      }));
+      fireEvent.change(screen.getByRole("searchbox"), {
+        target: { value: "Linked" },
+      });
+      fireEvent.click(
+        within(screen.getByRole("listbox")).getByRole("option", {
+          name: /Linked Pond/,
+        }),
+      );
+    };
+
+    /** Lets pending promise callbacks run. */
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
+
     it("looks up the AO's region, checks it, then the AO", async () => {
       let resolve: (d: OrgDetail) => void = () => undefined;
       vi.mocked(fetchOrgById).mockImplementationOnce(
@@ -1748,9 +1790,59 @@ describe("OrgTable", { timeout: 20_000 }, () => {
         await screen.findByRole("button", { name: "Clear filters" }),
       );
       resolve(detail(20, "ao", 7));
-      await waitFor(() => expect(window.location.search).toBe("?view=table"));
+      // Let the lookup finish before checking it changed nothing.
+      await settle();
+      expect(window.location.search).toBe("?view=table");
       expect(fetchLeadershipAos).not.toHaveBeenCalled();
       expect(filterButton("Region").textContent).toContain("All");
+    });
+
+    it("ignores a lookup that a search pick of the same AO took over", async () => {
+      let reject: (err: Error) => void = () => undefined;
+      vi.mocked(fetchOrgById).mockImplementationOnce(
+        () => new Promise((_, r) => (reject = r)),
+      );
+      // Boone's AOs never arrive, so nothing else settles the pick.
+      vi.mocked(fetchLeadershipAos).mockImplementation(
+        () => new Promise(() => undefined),
+      );
+      await renderWithPositions({ initialOrgIds: [20] }, { aosPending: true });
+      await waitFor(() => expect(fetchOrgById).toHaveBeenCalledWith(20));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Clear filters" }),
+      );
+      pickAo(20, 7);
+      expect(filterButton("Region").textContent).toContain("Boone");
+
+      reject(new Error("API 500: /org-chart/20"));
+      await settle();
+      expect(screen.queryByText(/Couldn't find a linked AO/)).toBeNull();
+      expect(window.location.search).toBe("?view=table&orgs=2,3,5,7,20");
+    });
+
+    it("keeps a lookup failure when a search pick can't restore the AO", async () => {
+      vi.mocked(fetchOrgById).mockRejectedValueOnce(
+        new Error("API 500: /org-chart/97"),
+      );
+      await renderWithPositions({ initialOrgIds: [97] }, { aosPending: true });
+      await screen.findByText(/Couldn't find a linked AO; refresh to retry/);
+      // Its region isn't in the data loaded with the page.
+      pickAo(97, 999);
+      await settle();
+      expect(
+        screen.getByText(/Couldn't find a linked AO; refresh to retry/),
+      ).toBeTruthy();
+      expect(window.location.search).toBe("?view=table&orgs=97");
+    });
+
+    it("keeps an AO for a retry when the API doesn't give its parent", async () => {
+      // An API older than parentId.
+      const { parentId: _, ...old } = detail(20, "ao", 7);
+      vi.mocked(fetchOrgById).mockResolvedValueOnce(old);
+      await renderWithPositions({ initialOrgIds: [20] }, { aosPending: true });
+      await screen.findByText(/Couldn't find a linked AO; refresh to retry/);
+      expect(window.location.search).toBe("?view=table&orgs=20");
+      expect(fetchLeadershipAos).not.toHaveBeenCalled();
     });
 
     it("doesn't check again a region the visitor unchecked", async () => {

@@ -242,7 +242,10 @@ async function lookUpAoRegion(
 ): Promise<Org | "missing" | "failed"> {
   try {
     const detail = await fetchOrgById(id);
-    if (detail.orgType !== "ao" || detail.parentId == null) return "missing";
+    if (detail.orgType !== "ao") return "missing";
+    // An API older than `parentId` can't say: keep the id for a retry.
+    if (detail.parentId === undefined) return "failed";
+    if (detail.parentId === null) return "missing";
     const region = orgById.get(detail.parentId);
     return region?.orgType === "region" ? region : "missing";
   } catch (err) {
@@ -437,8 +440,9 @@ export function OrgTable({
         const found: Org[] = [];
         const failed: number[] = [];
         lookups.forEach((id, i) => {
-          // Clear filters while it was looked up drops the pick.
-          if (!pendingAoIdsRef.current.has(id)) return;
+          // Clear filters while it was looked up dropped the pick, or a search
+          // pick (which sets its region) has since taken it over.
+          if (pendingAoIdsRef.current.get(id) !== null) return;
           const result = results[i]!;
           if (result === "failed") {
             failed.push(id);
@@ -656,10 +660,13 @@ export function OrgTable({
   const selectAo = useCallback(
     (ao: AoSearchResult): boolean => {
       if (!data) return false;
-      // Picking a link AO whose lookup failed settles that failure.
-      setAoLookupFailed((cur) => withoutIds(cur, [ao.id]));
+      // Picking a link AO whose lookup failed settles that failure, once the
+      // pick can actually restore it.
+      const settleFailure = () =>
+        setAoLookupFailed((cur) => withoutIds(cur, [ao.id]));
       const loaded = data.orgById.get(ao.id);
       if (loaded) {
+        settleFailure();
         selectOrg(loaded);
         return true;
       }
@@ -674,9 +681,11 @@ export function OrgTable({
           ...cached.map((o): [number, Org] => [o.id, o]),
         ]);
         const layers = getFilterLayers(orgById);
+        settleFailure();
         setFilters((f) => checkOrg(f, cachedAo, layers, orgById));
         return true;
       }
+      settleFailure();
       pendingAoIdsRef.current.set(ao.id, ao.regionId);
       selectOrg(region);
       // Its region already checked, but failed: load it again.
