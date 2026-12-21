@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.2.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.1.0...pkg-api@1.2.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+
+
+### Bug Fixes
+
+* **api:** reject future annual review dates ([#2205](https://github.com/F3-Nation/f3-nation/issues/2205)) ([10320fe](https://github.com/F3-Nation/f3-nation/commit/10320fe94f9280517aee1263a77b24b736430645))
+* **slackbot:** retire superseded preblasts and check live attendance ([#2211](https://github.com/F3-Nation/f3-nation/issues/2211)) ([8112dfd](https://github.com/F3-Nation/f3-nation/commit/8112dfd08625b88a47bad982b877c6e82f5e4be2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.5
+    * @acme/db bumped to 0.16.0
+    * @acme/shared bumped to 0.11.0
+    * @acme/validators bumped to 0.7.2
+
 ## [1.1.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.0.0...pkg-api@1.1.0) (2026-12-17)
 
 
