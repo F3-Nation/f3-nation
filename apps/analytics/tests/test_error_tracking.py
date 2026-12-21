@@ -195,6 +195,19 @@ def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client):
         worker.join(1)
 
 
+def test_sigterm_still_exits_when_the_flush_thread_cannot_start(monkeypatch, client):
+    handler, flushed = _installed_sigterm_handler(monkeypatch, client, signal.SIG_DFL)
+
+    def boom(self) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr("analytics.error_tracking.threading.Thread.start", boom)
+    with pytest.raises(SystemExit) as stopped:
+        handler(signal.SIGTERM, None)
+    assert stopped.value.code == 128 + signal.SIGTERM
+    assert flushed == []
+
+
 def test_install_is_a_noop_outside_cloud_run(monkeypatch, client):
     monkeypatch.setenv("POSTHOG_KEY", "phc_test")
     monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "local")

@@ -5,9 +5,10 @@ A silent no-op unless ``POSTHOG_KEY`` is set and ``ANALYTICS_ENVIRONMENT`` is
 with the exception type and leaves reporting off. The payload is the log event name, the
 exception type, the category ``JsonLogger`` already prints, and the product
 when it is one of the published products. Exception messages, SQL, row data,
-and stack frames are not sent to PostHog. Cloud Logging receives the exception
-type, module, normalized category, one origin frame, and the logged context
-fields, with secret-like keys redacted. The exception message is not logged.
+and stack frames are not sent to PostHog. For logs with an exception, Cloud
+Logging records its type, module, and category, plus an origin frame when a
+traceback is available, and the logged context fields, with secret-like keys
+redacted. The exception message is not logged.
 """
 
 from __future__ import annotations
@@ -153,9 +154,14 @@ def _install_sigterm_flush() -> None:
         # SIGTERM runs on the main thread. If that thread already holds the
         # PostHog queue lock, a flush here waits on the same lock and never
         # reaches its timeout. A daemon thread can wait; this handler cannot.
-        flusher = threading.Thread(target=flush_error_tracking, daemon=True)
-        flusher.start()
-        flusher.join(_FLUSH_TIMEOUT_SECONDS)
+        # A failed thread start must not skip the exit path: the CLI catches
+        # Exception per product and would otherwise keep running.
+        try:
+            flusher = threading.Thread(target=flush_error_tracking, daemon=True)
+            flusher.start()
+            flusher.join(_FLUSH_TIMEOUT_SECONDS)
+        except Exception as error:
+            _warn_reporting_failure("analytics.error_tracking.flush_thread_failed", error)
         if callable(previous):
             previous(signum, frame)
             return
