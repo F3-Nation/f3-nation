@@ -4,8 +4,10 @@ A silent no-op unless ``POSTHOG_KEY`` is set and ``ANALYTICS_ENVIRONMENT`` is
 ``production`` or ``nonprod``. A client that fails to start logs one warning
 with the exception type and leaves reporting off. The payload is the log event name, the
 exception type, the category ``JsonLogger`` already prints, and the product
-when it is one of the published products. The exception message, SQL, rows,
-and other context stay in Cloud Logging.
+when it is one of the published products. Exception messages, SQL, row data,
+and stack frames are not sent to PostHog. Cloud Logging receives the exception
+type, module, normalized category, one origin frame, and the logged context
+fields, with secret-like keys redacted. The exception message is not logged.
 """
 
 from __future__ import annotations
