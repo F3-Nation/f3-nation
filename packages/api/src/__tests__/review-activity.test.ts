@@ -20,7 +20,7 @@ async function fixture(run: (tx: Tx) => Promise<void>) {
   }
 }
 
-const activity = sql`SELECT qualifying, with_edits, email_added, logistics, to_jsonb(weeks) AS weeks FROM public.review_activity(
+const activity = sql`SELECT capture_missing, qualifying, with_edits, email_added, logistics, to_jsonb(weeks) AS weeks FROM public.review_activity(
   ARRAY[-101], '2000-01-01', '2000-02-12 00:00Z', '2000-02-19 00:00Z'
 )`;
 
@@ -40,6 +40,52 @@ async function seed(tx: Tx) {
 }
 
 describe("annual review activity", () => {
+  it("uses the audited tables' owner", async () => {
+    expect(
+      await db.execute(sql`SELECT proowner = relowner AS same_owner FROM pg_proc, pg_class
+      WHERE pg_proc.oid='public.review_activity(integer[],date,timestamptz,timestamptz)'::regprocedure AND pg_class.oid='public.orgs'::regclass`),
+    ).toEqual([{ same_owner: true }]);
+  });
+  it("keeps weekly counts when the campaign has not started", async () =>
+    fixture(async (tx) => {
+      await seed(tx);
+      expect(
+        await tx.execute(
+          sql`SELECT qualifying,with_edits,email_added,logistics,to_jsonb(weeks) AS weeks FROM public.review_activity(ARRAY[-101],'2000-01-01','2000-02-19 00:00Z','2000-02-19 00:00Z')`,
+        ),
+      ).toEqual([
+        {
+          qualifying: null,
+          with_edits: null,
+          email_added: null,
+          logistics: null,
+          weeks: [0, 0, 0, 0, 0, 0, 0],
+        },
+      ]);
+    }));
+  it("cannot attribute retained edits to replacement records after a staging reload", async () =>
+    fixture(async (tx) => {
+      await seed(tx);
+      await tx.execute(
+        sql`INSERT INTO public_history.orgs(row_id,op,changed_at,old_row,new_row) VALUES ('-101','U','2000-02-13','{"is_active":true}','{"name":"Other","last_annual_review":"2000-01-01"}')`,
+      );
+      expect(await tx.execute(activity)).toMatchObject([{ qualifying: 1 }]);
+      await tx.execute(sql`TRUNCATE public.orgs CASCADE`);
+      await seed(tx);
+      expect(await tx.execute(activity)).toMatchObject([
+        { qualifying: null, weeks: Array(7).fill(null) },
+      ]);
+      await tx.execute(
+        sql`UPDATE audit.review_activity_boundary SET since='2000-02-14 00:00Z'`,
+      );
+      expect(
+        await tx.execute(
+          sql`SELECT qualifying,to_jsonb(weeks) AS weeks FROM public.review_activity(ARRAY[-101],'2000-01-01','2000-02-14','2000-02-26')`,
+        ),
+      ).toEqual([
+        { qualifying: 0, weeks: [null, null, null, null, null, null, 0] },
+      ]);
+    }));
   it("requires explicit execute permission and does not grant raw history access", async () =>
     fixture(async (tx) => {
       await tx.execute(sql`CREATE ROLE review_activity_reader NOLOGIN`);
@@ -58,6 +104,7 @@ describe("annual review activity", () => {
       await tx.execute(sql`SET LOCAL ROLE review_activity_reader`);
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: null,
           with_edits: null,
           email_added: null,
@@ -81,6 +128,7 @@ describe("annual review activity", () => {
       );
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: 0,
           with_edits: 0,
           email_added: 0,
@@ -93,6 +141,7 @@ describe("annual review activity", () => {
       );
       await expect(tx.execute(activity)).resolves.toMatchObject([
         {
+          capture_missing: true,
           qualifying: null,
           weeks: [null, null, null, null, null, null, null],
         },
@@ -121,6 +170,7 @@ describe("annual review activity", () => {
       }
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: 3,
           with_edits: 2,
           email_added: 1,
@@ -129,13 +179,27 @@ describe("annual review activity", () => {
         },
       ]);
       await tx.execute(
-        sql`UPDATE public.events SET org_id = -102 WHERE id = -101`,
+        sql`UPDATE public.events SET is_active = false WHERE id = -101`,
+      );
+      expect(await tx.execute(activity)).toEqual([
+        {
+          capture_missing: false,
+          qualifying: 2,
+          with_edits: 1,
+          email_added: 1,
+          logistics: 1,
+          weeks: [0, 0, 0, 0, 0, 0, 2],
+        },
+      ]);
+      await tx.execute(
+        sql`UPDATE public.events SET is_active = true, org_id = -102 WHERE id = -101`,
       );
       await tx.execute(
         sql`UPDATE public.locations SET is_active = false WHERE id = -101`,
       );
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: 1,
           with_edits: 0,
           email_added: 0,
@@ -154,6 +218,7 @@ describe("annual review activity", () => {
             "meta":{"qLineup":"changed"},"email":"  ","last_annual_review":"2000-01-01"}')`);
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: 1,
           with_edits: 0,
           email_added: 0,
@@ -167,6 +232,7 @@ describe("annual review activity", () => {
           '{"is_active":true,"email":"added@example.invalid","last_annual_review":"2000-01-01"}')`);
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: 2,
           with_edits: 1,
           email_added: 1,
@@ -226,6 +292,7 @@ describe("annual review activity", () => {
                ('-101','U','2000-02-14 00:00Z','{"is_active":true,"last_annual_review":"2000-01-01"}','{"last_annual_review":"2000-01-02"}')`);
       await expect(tx.execute(activity)).resolves.toEqual([
         {
+          capture_missing: false,
           qualifying: 0,
           with_edits: 0,
           email_added: 0,

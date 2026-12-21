@@ -36,11 +36,15 @@ function percent(n: number, total: number) {
   return total ? `${((100 * n) / total).toFixed(1)}%` : "—";
 }
 
+function completion(n: number, total: number) {
+  return total ? `${(Math.floor((1000 * n) / total) / 10).toFixed(1)}%` : "—";
+}
+
 function Progress({ groups, asOf }: ReviewProgress) {
   const [byType, setByType] = useState(false);
   const total = groups.reduce((sum, g) => sum + g.total, 0);
   const qualifying = groups.reduce((sum, g) => sum + g.qualifying, 0);
-  const complete = percent(qualifying, total);
+  const complete = completion(qualifying, total);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -73,7 +77,7 @@ function Progress({ groups, asOf }: ReviewProgress) {
             const group = groups.find((g) => g.type === type);
             const n = group?.qualifying ?? 0;
             const size = group?.total ?? 0;
-            const ratio = percent(n, size);
+            const ratio = completion(n, size);
             return (
               <li key={type}>
                 <div className="flex flex-wrap justify-between gap-x-2 text-xs font-semibold sm:text-sm">

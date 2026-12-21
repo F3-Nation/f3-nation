@@ -6,7 +6,8 @@
 
 import { vi } from "vitest";
 
-import * as descendants from "../get-descendant-org-ids";
+import { logWarn } from "../logger";
+vi.mock("../logger", { spy: true });
 import type * as orgTree from "../org-tree";
 
 const mockDepthScan = vi.hoisted(() => vi.fn());
@@ -184,6 +185,7 @@ describe("Last Reviewed Router", () => {
     const region = await addRegion();
     const ao = await addOrg("ao", region.id, { review: null });
     await addLocation(ao.id, DAY_BEFORE_THRESHOLD);
+    await addLocation(ao.id, thresholdDate, { isActive: false });
     await addEvent(ao.id, thresholdDate, { isPrivate: true });
     await addEvent(ao.id, null, { isActive: false });
     const hidden = await addRegion({ isActive: false });
@@ -208,28 +210,46 @@ describe("Last Reviewed Router", () => {
     expect((await client.progress({ orgId: hidden.id })).groups).toEqual([]);
   });
 
-  it("uses the same snapshot for scope and progress during a concurrent edit", async () => {
-    const region = await addRegion();
-    const ao = await addOrg("ao", region.id, { review: null });
-    const original = descendants.getDescendantOrgIds;
-    const lookup = vi
-      .spyOn(descendants, "getDescendantOrgIds")
-      .mockImplementationOnce(async (tx, ids) => {
-        const scope = await original(tx, ids);
-        await setOrg(ao.id, { lastAnnualReview: thresholdDate });
-        return scope;
-      });
-    try {
+  it.each(["progress", "activity"] as const)(
+    "runs descendant %s in one timeout-protected statement",
+    async (panel) => {
+      const region = await addRegion();
       const client = createTestClient().lastReviewed;
-      const result = await client.progress({ orgId: region.id });
-      expect(result.groups).toContainEqual({
-        type: "ao",
-        total: 1,
-        qualifying: 0,
+      mockDepthScan.mockResolvedValueOnce(undefined);
+      const execute = vi.spyOn(global.db!, "execute");
+      const transaction = vi.spyOn(global.db!, "transaction");
+      try {
+        await client[panel]({ orgId: region.id });
+        expect(execute).toHaveBeenCalledOnce();
+        expect(transaction).not.toHaveBeenCalled();
+      } finally {
+        execute.mockRestore();
+        transaction.mockRestore();
+      }
+    },
+  );
+
+  it("warns only for disabled capture and keeps the flag private", async () => {
+    const region = await addRegion();
+    const client = createTestClient().lastReviewed;
+    const warning = "api.last_reviewed.activity_capture_missing";
+    await client.activity({ orgId: region.id });
+    expect(logWarn).not.toHaveBeenCalledWith(warning, {});
+    await db.execute(
+      sql`ALTER TABLE public.locations DISABLE TRIGGER zz_audit_locations`,
+    );
+    try {
+      const result = await client.activity({
+        orgId: region.id,
+        includeDescendants: false,
       });
-      expect((await list({ orgId: region.id })).total).toBe(0);
+      expect(result).not.toHaveProperty("capture_missing");
+      expect(result.campaign).toBeNull();
+      expect(logWarn).toHaveBeenCalledWith(warning, {});
     } finally {
-      lookup.mockRestore();
+      await db.execute(
+        sql`ALTER TABLE public.locations ENABLE TRIGGER zz_audit_locations`,
+      );
     }
   });
 
@@ -256,7 +276,10 @@ describe("Last Reviewed Router", () => {
     const region = await addRegion();
     const input = { orgId: region.id };
     const client = createTestClient().lastReviewed;
-    const lookup = vi.spyOn(descendants, "getDescendantOrgIds");
+    mockDepthScan
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined);
+    const lookup = vi.spyOn(global.db!, "execute");
     try {
       lookup.mockRejectedValueOnce(new Error("Scope unavailable"));
       await expect(client.progress(input)).rejects.toThrow("Scope unavailable");
@@ -290,18 +313,49 @@ describe("Last Reviewed Router", () => {
     },
   );
 
+  it(
+    "puts an expired scope behind live entries on refresh",
+    { timeout: 30000 },
+    async () => {
+      const client = createTestClient().lastReviewed;
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      const input = (i: number) => ({
+        orgId: 2000000000 - i,
+        includeDescendants: false,
+      });
+      try {
+        await client.progress(input(0));
+        await client.progress(input(1));
+        clock.mockReturnValue(now + 1);
+        for (let i = 2; i < 512; i++) await client.progress(input(i));
+        clock.mockReturnValue(now + 300000);
+        const fresh = await client.progress(input(1));
+        clock.mockReturnValue(now + 300001);
+        await client.progress(input(512));
+        await client.progress(input(513));
+        expect((await client.progress(input(1))).asOf).toBe(fresh.asOf);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
   it("keeps the refreshed result when an expired request fails late", async () => {
     const region = await addRegion();
     const input = { orgId: region.id };
     const client = createTestClient().lastReviewed;
-    const lookup = vi.spyOn(descendants, "getDescendantOrgIds");
+    mockDepthScan
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined);
+    const lookup = vi.spyOn(global.db!, "execute");
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     try {
       let fail!: (reason: Error) => void;
-      const pending = new Promise<number[]>((_, reject) => {
+      const pending = new Promise<never>((_, reject) => {
         fail = reject;
       });
-      lookup.mockReturnValueOnce(pending);
+      lookup.mockReturnValueOnce(pending as never);
       const stale = client.progress(input);
       await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
       clock.mockReturnValue(Date.now() + 300_000);

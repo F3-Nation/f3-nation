@@ -845,6 +845,24 @@ describe("LastReviewedPage org lookups", () => {
 });
 
 describe("Review progress", () => {
+  it("reserves 100% for fully qualifying scopes and groups", async () => {
+    mockApi({
+      progress: () => ({
+        ...emptyProgress,
+        groups: [{ type: "ao", total: 20000, qualifying: 19999 }],
+      }),
+    });
+    render(<LastReviewedPage />);
+    const card = within(
+      await screen.findByRole("region", { name: "Review progress" }),
+    );
+    expect(await card.findByText("99.9%")).toBeTruthy();
+    fireEvent.click(card.getByRole("button", { name: "By type" }));
+    expect(card.getByText("AOs").closest("li")?.textContent).toContain(
+      "1 due · 99.9%",
+    );
+  });
+
   it("reports the entire scope and switches between totals and type breakdowns without fetching a page", async () => {
     setUrl("?org=5&subs=0&sort=name&page=2");
     const progress = vi.fn(() => ({
@@ -885,7 +903,7 @@ describe("Review progress", () => {
       card.getByRole("button", { name: "By type", pressed: true }),
     ).toBeTruthy();
     expect(card.getByText("AOs").closest("li")?.textContent).toContain(
-      "79 of 399 · 320 due · 19.8%",
+      "79 of 399 · 320 due · 19.7%",
     );
     expect(card.getByText("Workouts").closest("li")?.textContent).toContain(
       "250 of 500 · 250 due · 50.0%",
@@ -1014,6 +1032,34 @@ describe("Independent dashboard requests", () => {
     expect(screen.getByText("2027 review cycle")).toBeTruthy();
     expect(screen.getByText("50.0%")).toBeTruthy();
     expect(screen.queryByText("393")).toBeNull();
+  });
+
+  it("keeps same-query rows when automatic cycle reconciliation fails", async () => {
+    vi.useFakeTimers();
+    const dueRows = vi
+      .fn()
+      .mockResolvedValueOnce(
+        dueResponse({ total: 1, rows: [row({ name: "Still due" })] }),
+      )
+      .mockResolvedValue(503);
+    mockApi({
+      dueRows,
+      progress: vi
+        .fn()
+        .mockResolvedValueOnce(emptyProgress)
+        .mockResolvedValue({
+          ...emptyProgress,
+          thresholdDate: "2027-01-01",
+          groups: [{ type: "ao", total: 2, qualifying: 1 }],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(dueRows).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Still due")).toBeTruthy();
+    expect(screen.getByText(/List refresh failed/)).toBeTruthy();
+    expect(screen.queryByText("50.0%")).toBeNull();
+    expect(screen.getByText("2026 review cycle")).toBeTruthy();
   });
 
   it("keeps figures marked stale after refresh failure until recovery", async () => {

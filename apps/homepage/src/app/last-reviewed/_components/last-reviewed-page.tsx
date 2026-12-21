@@ -32,7 +32,7 @@ const COLUMNS: { key: SortKey; label: string }[] = [
 
 /** A finished request, tagged with the view it was for. */
 type Loaded =
-  | { query: string; status: "ok"; data: DueRowsResponse }
+  | { query: string; status: "ok"; data: DueRowsResponse; stale?: boolean }
   // `rejected`: the API refused the request (a 4xx other than a rate limit),
   // so retrying won't help.
   | { query: string; status: "error"; rejected: boolean };
@@ -102,7 +102,11 @@ export function LastReviewedPage() {
         if (status !== 429) captureException(err);
         const rejected =
           status != null && status >= 400 && status < 500 && status !== 429;
-        setLoaded({ query, status: "error", rejected });
+        setLoaded((previous) =>
+          previous?.query === query && previous.status === "ok"
+            ? { ...previous, stale: true }
+            : { query, status: "error", rejected },
+        );
       },
     );
     return () => controller.abort();
@@ -354,6 +358,12 @@ export function LastReviewedPage() {
           </table>
           {!current && (
             <p className="px-4 py-6 text-muted-foreground">Loading…</p>
+          )}
+          {current?.status === "ok" && current.stale && (
+            <p role="alert" className="px-4 py-6 text-destructive">
+              List refresh failed. Showing the last available rows for this
+              view.
+            </p>
           )}
           {current?.status === "error" && (
             <p role="alert" className="px-4 py-6 text-destructive">

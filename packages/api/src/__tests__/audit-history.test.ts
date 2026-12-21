@@ -190,17 +190,32 @@ describe("audit history migration (#664)", () => {
       databaseCreated = true;
       client = postgres(targetUrl.toString(), { max: 1, prepare: false });
       await client`ALTER DEFAULT PRIVILEGES GRANT USAGE, CREATE ON SCHEMAS TO ${client(role)}`;
-      await client`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO ${client(role)}`;
+      await client`ALTER DEFAULT PRIVILEGES GRANT SELECT, UPDATE ON TABLES TO ${client(role)}`;
+      await client`ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${client(role)}`;
       await migrate(drizzle(client), {
         migrationsFolder: resolve(import.meta.dirname, "../../../db/drizzle"),
         migrationsTable: "__drizzle_migrations_acl_probe",
       });
       const [grants] = await client<
-        { usage: boolean; create: boolean; execute: boolean }[]
+        {
+          usage: boolean;
+          create: boolean;
+          execute: boolean;
+          mark: boolean;
+          write: boolean;
+        }[]
       >`SELECT has_schema_privilege(${role}, 'audit', 'USAGE') AS usage,
         has_schema_privilege(${role}, 'audit', 'CREATE') AS create,
-        has_function_privilege(${role}, 'public.review_activity(integer[],date,timestamptz,timestamptz)', 'EXECUTE') AS execute`;
-      expect(grants).toEqual({ usage: false, create: false, execute: false });
+        has_function_privilege(${role}, 'public.review_activity(integer[],date,timestamptz,timestamptz)', 'EXECUTE') AS execute,
+        has_function_privilege(${role}, 'audit.mark_review_activity_boundary()', 'EXECUTE') AS mark,
+        has_table_privilege(${role}, 'audit.review_activity_boundary', 'UPDATE') AS write`;
+      expect(grants).toEqual({
+        usage: false,
+        create: false,
+        execute: false,
+        mark: false,
+        write: false,
+      });
     } finally {
       try {
         await client?.end({ timeout: 5 });

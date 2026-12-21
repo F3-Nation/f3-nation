@@ -1,8 +1,29 @@
+SET LOCAL lock_timeout = '3s';
+--> statement-breakpoint
+-- A staging reload truncates orgs with the other source tables but keeps
+-- audit rows. A reused numeric id does not identify the same record.
+CREATE TABLE audit.review_activity_boundary (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  since timestamptz NOT NULL
+);
+--> statement-breakpoint
+CREATE FUNCTION audit.mark_review_activity_boundary() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  INSERT INTO audit.review_activity_boundary (since) VALUES (clock_timestamp())
+  ON CONFLICT (singleton) DO UPDATE SET since = EXCLUDED.since;
+  RETURN NULL;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER review_activity_reload AFTER TRUNCATE ON public.orgs
+FOR EACH STATEMENT EXECUTE FUNCTION audit.mark_review_activity_boundary();
+--> statement-breakpoint
 CREATE FUNCTION public.review_activity(
   org_ids integer[], threshold date, launch timestamptz, as_of timestamptz
 ) RETURNS TABLE (
   qualifying integer, with_edits integer, email_added integer,
-  logistics integer, weeks integer[]
+  logistics integer, weeks integer[], capture_missing boolean
 )
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -11,6 +32,7 @@ AS $$
   -- an empty window is indistinguishable from an unobserved one.
   WITH coverage AS (
     SELECT CASE WHEN count(DISTINCT tgrelid) = 3 THEN greatest(
+      (SELECT since FROM audit.review_activity_boundary),
       coalesce((SELECT min(changed_at) FROM public_history.orgs), 'infinity'),
       coalesce((SELECT min(changed_at) FROM public_history.locations), 'infinity'),
       coalesce((SELECT min(changed_at) FROM public_history.events), 'infinity')
@@ -65,25 +87,46 @@ AS $$
       SELECT CASE WHEN since <= period THEN coalesce(records, 0) END
       FROM generate_series(as_of - 7 * interval '168 hours', as_of - interval '168 hours', interval '168 hours') AS period
       LEFT JOIN weekly ON week_start = period ORDER BY period
-    )
+    ), since IS NULL
   FROM coverage LEFT JOIN campaign ON since <= launch AND launch < as_of
 $$;
 --> statement-breakpoint
-REVOKE EXECUTE ON FUNCTION public.review_activity(integer[], date, timestamptz, timestamptz) FROM PUBLIC;
---> statement-breakpoint
--- Default privileges can also grant named roles EXECUTE directly.
--- Only an explicit grant after installation may expose these counts.
 DO $$
 DECLARE
-  grantee_name text;
+  owner_name text := (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.orgs'::regclass);
+  grant_row record;
 BEGIN
-  FOR grantee_name IN
-    SELECT r.rolname FROM pg_proc p
+  IF EXISTS (
+    SELECT 1 FROM pg_class
+    WHERE oid IN ('public.locations'::regclass, 'public.events'::regclass)
+      AND pg_get_userbyid(relowner) <> owner_name
+  ) THEN
+    RAISE EXCEPTION 'public.orgs, public.locations and public.events must share one owner';
+  END IF;
+  EXECUTE format('ALTER TABLE audit.review_activity_boundary OWNER TO %I', owner_name);
+  EXECUTE format('ALTER FUNCTION audit.mark_review_activity_boundary() OWNER TO %I', owner_name);
+  EXECUTE format('ALTER FUNCTION public.review_activity(integer[],date,timestamptz,timestamptz) OWNER TO %I', owner_name);
+
+  REVOKE ALL ON TABLE audit.review_activity_boundary FROM PUBLIC;
+  REVOKE EXECUTE ON FUNCTION audit.mark_review_activity_boundary() FROM PUBLIC;
+  REVOKE EXECUTE ON FUNCTION public.review_activity(integer[],date,timestamptz,timestamptz) FROM PUBLIC;
+
+  -- Default privileges can also grant named roles direct access.
+  FOR grant_row IN
+    SELECT p.oid::regprocedure AS signature, r.rolname FROM pg_proc p
     CROSS JOIN LATERAL aclexplode(p.proacl) a JOIN pg_roles r ON r.oid = a.grantee
-    WHERE p.oid = 'public.review_activity(integer[],date,timestamptz,timestamptz)'::regprocedure
+    WHERE p.oid IN ('public.review_activity(integer[],date,timestamptz,timestamptz)'::regprocedure,
+                    'audit.mark_review_activity_boundary()'::regprocedure)
       AND a.grantee <> p.proowner
   LOOP
-    EXECUTE format('REVOKE EXECUTE ON FUNCTION public.review_activity(integer[],date,timestamptz,timestamptz) FROM %I', grantee_name);
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM %I', grant_row.signature, grant_row.rolname);
+  END LOOP;
+  FOR grant_row IN
+    SELECT DISTINCT r.rolname FROM pg_class c
+    CROSS JOIN LATERAL aclexplode(c.relacl) a JOIN pg_roles r ON r.oid = a.grantee
+    WHERE c.oid = 'audit.review_activity_boundary'::regclass AND a.grantee <> c.relowner
+  LOOP
+    EXECUTE format('REVOKE ALL ON TABLE audit.review_activity_boundary FROM %I', grant_row.rolname);
   END LOOP;
 END
 $$;

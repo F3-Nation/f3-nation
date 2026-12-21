@@ -17,7 +17,8 @@ deactivation date. The homepage's `/last-reviewed` page shows progress and editi
 - App(s) affected: api, admin, db, shared, homepage
 - Key code:
   - `packages/shared/src/app/annual-review.ts` (the cycle's dates)
-  - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`)
+  - `packages/api/src/router/last-reviewed.ts` (`GET /v1/last-reviewed`, `/progress` and `/activity`)
+  - `packages/db/drizzle/0048_review_activity.sql` (activity counts and reload boundary)
   - `packages/validators/src/index.ts` (`lastAnnualReview` on org, location and
     event inputs)
   - `packages/validators/src/review-date.ts` (the future-date check)
@@ -29,7 +30,8 @@ deactivation date. The homepage's `/last-reviewed` page shows progress and editi
     `apps/admin/src/app/workouts/workouts-table.tsx` (the Last Annual Review
     column, alongside the org tables')
   - `packages/api/src/router/org.ts` (`SENSITIVE_ORG_FIELD_MASK`)
-  - `apps/homepage/src/app/last-reviewed/` (the page)
+  - `apps/homepage/src/app/last-reviewed/` (the page and
+    `_components/review-dashboard.tsx` for the summaries)
 
 ### Review cycle
 
@@ -235,11 +237,13 @@ suggest trying again; a rate-limited one does, and isn't reported.
   cycle and geography for five minutes per API instance, and show its
   snapshot time with a time zone. Each response identifies its threshold
   and deadline. Refresh the list on a cycle mismatch and hide figures
-  that belong to a different cycle.
+  that belong to a different cycle. If the list refresh fails, keep the
+  previous rows with a warning only for the exact same query.
 - **AC-26** — Progress shows total active, qualifying, due and percent
   qualifying overall and by region, AO, other org, location and workout.
   Creation credits count through the stored review date, not a separate
-  creation-date test. A zero denominator yields no percentage.
+  creation-date test. Round progress down to tenths so only complete
+  groups reach 100%. A zero denominator yields no percentage.
 - **AC-27** — Count distinct (kind, id) pairs updated from launch up to
   but excluding the snapshot time. To qualify, the record must have been
   active immediately before an update that moved its review date from
@@ -257,7 +261,10 @@ suggest trying again; a rate-limited one does, and isn't reported.
   `last_annual_review`, `meta`, `ao_count` or `is_active`.
 - **AC-29** — When any source lacks an enabled audit trigger or evidence
   of capture by the start of a period, mark that period unavailable rather
-  than showing zero. Do not average incomplete weeks. A failed activity
+  than showing zero. A staging reload truncates orgs but retains history.
+  The truncate trigger records a cutoff in `audit.review_activity_boundary`.
+  Periods starting before that cutoff are unavailable because IDs can be
+  reused. Do not average incomplete weeks. A failed activity
   request leaves progress and the due list usable. If a refresh fails,
   mark prior figures for the same scope and cycle as stale. Use keyboard-accessible
   controls and readable counts alongside the charts on mobile and desktop.
@@ -266,8 +273,8 @@ suggest trying again; a rate-limited one does, and isn't reported.
 
 The summaries expose counts and dates, never history rows, contact details or
 editor identities. The API needs execution of `public.review_activity`, not
-read grants on audit tables. The function owner needs read access to the
-three source and history tables. The API supplies only active org IDs in
+read grants on audit tables. The shared owner of orgs, locations and events
+owns the function and must be able to read their history. The API supplies only active org IDs in
 the requested area.
 
 `GET /v1/last-reviewed` uses `publicReadProcedure`. It returns names, ids,
@@ -311,5 +318,6 @@ branches.
 
 - The endpoint calls the throttled `logIfOrgTreeExceedsMaxDepth` scan, and a
   descendant lookup past the depth limit logs
-  `api.org_tree.depth_limit_reached`, as other org-tree reads do. It emits no
-  events of its own.
+  `api.org_tree.depth_limit_reached`, as other org-tree reads do.
+- Activity logs `api.last_reviewed.activity_capture_missing` when a source
+  lacks an enabled audit trigger. Empty history alone does not trigger it.

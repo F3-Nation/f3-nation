@@ -9943,7 +9943,7 @@
                 "schema": {
                   "properties": {
                     "asOf": {
-                      "description": "UTC time at which the counts were requested",
+                      "description": "UTC time the counts were computed; cached responses repeat it",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10090,7 +10090,7 @@
                 "schema": {
                   "properties": {
                     "asOf": {
-                      "description": "UTC time at which the counts were requested",
+                      "description": "UTC time the counts were computed; cached responses repeat it",
                       "format": "date-time",
                       "type": "string"
                     },

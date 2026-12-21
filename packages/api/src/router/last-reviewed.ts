@@ -11,9 +11,13 @@ import {
 import { OrgType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 
-import { getDescendantOrgIds } from "../get-descendant-org-ids";
+import { logWarn } from "../logger";
+import {
+  descendantDepths,
+  getDescendantOrgIds,
+} from "../get-descendant-org-ids";
 import { inactiveOrgAndDescendantIds } from "../org-activity";
-import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
+import { logIfOrgTreeExceedsMaxDepth, ORG_TREE_MAX_DEPTH } from "../org-tree";
 import { publicReadProcedure } from "../shared";
 
 const EntityType = ["org", "location", "event"] as const;
@@ -189,14 +193,24 @@ async function reviewScope(db: Reader, input: Geography) {
     : [input.orgId];
 }
 
-const activeOrgs = (scope: number[] | null) => sql`
+// Resolve membership inside the aggregate so a single timed statement
+// sees one snapshot, even when an AO changes region during the request.
+const activeOrgs = ({ orgId, includeDescendants }: Geography) => {
+  const filter =
+    orgId === undefined
+      ? sql``
+      : includeDescendants
+        ? sql`AND ${org.id} IN (SELECT id FROM (${descendantDepths([orgId])}) AS scope WHERE min_depth <= ${ORG_TREE_MAX_DEPTH})`
+        : sql`AND ${org.id} = ${orgId}`;
+  return sql`
   WITH inactive AS (${inactiveOrgAndDescendantIds()})
   SELECT ${org.id}, ${org.orgType}, ${org.lastAnnualReview}
   FROM ${schema.orgs} AS ${as("org")}
   LEFT JOIN inactive ON ${inactive.id} = ${org.id}
   WHERE ${org.isActive} AND ${inactive.id} IS NULL
-    ${scope ? sql`AND ${org.id} = ANY(${sql.param(scope)}::int[])` : sql``}
+    ${filter}
 `;
+};
 
 const groupSchema = z.object({
   type: z
@@ -215,12 +229,12 @@ const cycleFields = {
 };
 const asOf = z.iso
   .datetime()
-  .describe("UTC time at which the counts were requested");
+  .describe("UTC time the counts were computed; cached responses repeat it");
 
 // Each panel has its own per-instance cache. Share concurrent requests, but
 // bound memory even when callers send arbitrary org ids.
 function cachedSummary<T>(
-  load: (db: Reader, scope: number[] | null, asOf: string) => Promise<T>,
+  load: (db: Reader, scope: Geography, asOf: string) => Promise<T>,
 ) {
   const entries = new Map<string, { expires: number; result: Promise<T> }>();
   return ({ context, input }: { context: { db: AppDb }; input: Geography }) => {
@@ -234,18 +248,10 @@ function cachedSummary<T>(
     const now = Date.now();
     const hit = entries.get(key);
     if (hit && now < hit.expires) return hit.result;
+    entries.delete(key);
     if (entries.size >= 512) entries.delete(entries.keys().next().value!);
     void logIfOrgTreeExceedsMaxDepth(context.db);
-    // A concurrent org move must not mix old membership with newer records.
-    const read = async (db: Reader) =>
-      load(db, await reviewScope(db, input), new Date(now).toISOString());
-    const result =
-      input.orgId !== undefined && input.includeDescendants
-        ? context.db.transaction(read, {
-            isolationLevel: "repeatable read",
-            accessMode: "read only",
-          })
-        : read(context.db);
+    const result = load(context.db, input, new Date(now).toISOString());
     entries.set(key, { expires: now + 300_000, result });
     void result.catch(() => {
       if (entries.get(key)?.result === result) entries.delete(key);
@@ -347,17 +353,20 @@ export const lastReviewedRouter = {
         const [counts] = await db.execute<{
           campaign: z.infer<typeof campaignSchema> | null;
           weeks: (number | null)[];
+          capture_missing: boolean;
         }>(sql`
         WITH eligible AS (${activeOrgs(scope)})
         SELECT CASE WHEN qualifying IS NOT NULL THEN jsonb_build_object(
           'qualifying', qualifying, 'withEdits', with_edits,
           'emailAdded', email_added, 'logistics', logistics
-        ) END AS campaign, to_jsonb(weeks) AS weeks
+        ) END AS campaign, to_jsonb(weeks) AS weeks, capture_missing
         FROM public.review_activity(
           ARRAY(SELECT id FROM eligible), ${thresholdDate}::date,
           ${campaignStart}::timestamptz, ${asOf}::timestamptz
         )
       `);
+        if (counts!.capture_missing)
+          logWarn("api.last_reviewed.activity_capture_missing", {});
         return {
           thresholdDate,
           deactivationDate,
