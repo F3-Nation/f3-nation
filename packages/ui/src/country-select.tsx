@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@acme/ui/select";
+} from "./select";
 
 interface CountrySelectProps<T extends FieldValues> {
   control: Control<T>;
@@ -18,6 +18,7 @@ interface CountrySelectProps<T extends FieldValues> {
   placeholder?: string;
   required?: boolean;
   disabled?: boolean;
+  usFirst?: boolean;
 }
 
 export const CountrySelect = <T extends FieldValues>({
@@ -27,12 +28,15 @@ export const CountrySelect = <T extends FieldValues>({
   placeholder = "Select a country",
   required = false,
   disabled = false,
+  usFirst = false,
 }: CountrySelectProps<T>) => {
   const sortedCountries = useMemo(() => {
-    return [...COUNTRIES].sort((a, b) =>
-      a.code === "US" ? -1 : b.code === "US" ? 1 : a.name.localeCompare(b.name),
+    return [...COUNTRIES].sort(
+      (a, b) =>
+        (usFirst ? Number(b.code === "US") - Number(a.code === "US") : 0) ||
+        a.name.localeCompare(b.name),
     );
-  }, []);
+  }, [usFirst]);
 
   return (
     <Controller

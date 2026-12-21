@@ -5,7 +5,7 @@ import { useWindowSize } from "@react-hook/window-size";
 import { BreakPoints } from "@acme/shared/app/constants";
 
 import type { DataType } from "~/utils/store/modal";
-import { ModalType, useOpenModal } from "~/utils/store/modal";
+import { closeModal, ModalType, useOpenModal } from "~/utils/store/modal";
 import { AboutMapModal } from "../map/about-map-modal";
 import { MapHelpModal } from "../map/map-help-modal";
 import { EditModeInfoModal } from "./edit-mode-info-modal";
@@ -15,7 +15,8 @@ import { LoadingModal } from "./loading-modal";
 import { MapInfoModal } from "./map-info-modal";
 import { QRCodeModal } from "./qr-code-modal";
 import SettingsModal from "./settings-modal";
-import SignInModal from "./sign-in-modal";
+import { AuthContent } from "~/app/auth/components/auth-components";
+import SignInModal from "@acme/ui/sign-in-modal";
 import { CreateAOAndLocationAndEventModal } from "./update/create-ao-and-location-and-event-modal";
 import { CreateEventModal } from "./update/create-event-modal";
 import { DeleteAoModal } from "./update/delete-ao-modal";
@@ -122,8 +123,14 @@ export const ModalSwitcher = () => {
       return <FullImageModal data={data as DataType[ModalType.FULL_IMAGE]} />;
     case ModalType.MAP_HELP:
       return <MapHelpModal />;
-    case ModalType.SIGN_IN:
-      return <SignInModal data={data as DataType[ModalType.SIGN_IN]} />;
+    case ModalType.SIGN_IN: {
+      const signIn = data as DataType[ModalType.SIGN_IN];
+      return (
+        <SignInModal closeModal={closeModal} message={signIn.message}>
+          <AuthContent callbackUrl={signIn.callbackUrl} withWrapper={false} />
+        </SignInModal>
+      );
+    }
     case ModalType.EDIT_MODE_INFO:
       return <EditModeInfoModal />;
     case ModalType.LOADING:

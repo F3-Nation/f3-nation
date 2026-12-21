@@ -3,7 +3,7 @@ import { Controller, useFormContext } from "react-hook-form";
 import { Input } from "@acme/ui/input";
 import { Textarea } from "@acme/ui/textarea";
 
-import { CountrySelect } from "../../modal/country-select";
+import { CountrySelect } from "@acme/ui/country-select";
 
 interface LocationDetailsFormValues {
   locationAddress?: string | null;
@@ -83,6 +83,7 @@ export const LocationDetailsForm = <_T extends LocationDetailsFormValues>() => {
             name="locationCountry"
             render={() => (
               <CountrySelect
+                usFirst
                 control={form.control}
                 name="locationCountry"
                 disabled={false}
