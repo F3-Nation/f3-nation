@@ -456,7 +456,8 @@ unpopulated tier for one branch requires no per-level code.
   offered (it drops the pending AO). If a lookup fails (not a missing AO),
   the count line adds "· Couldn't find a linked AO; refresh to retry" and
   Download CSV stays disabled, until the AO is restored another way (its
-  region checked, or the AO picked in search). Until every checked region's AOs are in, and
+  region checked, or the AO picked in search) or Clear filters, which is
+  offered meanwhile, drops it. Until every checked region's AOs are in, and
   while an AO's region is being looked up or its lookup has failed, the URL
   keeps the link's AO ids, so a refresh or retry can still restore them. An AO picked in search (AC-29)
   checks its region, then the AO once loaded, unless the region is unchecked

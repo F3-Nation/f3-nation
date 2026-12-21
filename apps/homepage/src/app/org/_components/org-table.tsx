@@ -482,10 +482,12 @@ export function OrgTable({
       roleKeys: options.roleKeys.filter((k) => knownRoles.has(k)),
     };
   }, [data, options]);
-  // What the rows are filtered by. While AOs are loading (or failed), picks
-  // set aside for them match nothing, rather than widening to every row.
+  // What the rows are filtered by. While AOs are loading or being looked up
+  // (or either failed), picks set aside for them match nothing, rather than
+  // widening to every row.
   const rowOptions = useMemo((): TableOptions => {
-    if (aoResolved) return shownOptions;
+    if (aoResolved && aoLookingUp.size === 0 && aoLookupFailed.size === 0)
+      return shownOptions;
     const narrow = <T,>(
       picked: readonly T[],
       shown: readonly T[],
@@ -497,7 +499,7 @@ export function OrgTable({
       positionIds: narrow(options.positionIds, shownOptions.positionIds, -1),
       roleKeys: narrow(options.roleKeys, shownOptions.roleKeys, "ao.pending"),
     };
-  }, [aoResolved, options, shownOptions]);
+  }, [aoResolved, aoLookingUp, aoLookupFailed, options, shownOptions]);
   // What the URL keeps: every pick that may be an AO one (any position id the
   // base data lacks, any AO role) stays until cleared, so a refresh restores
   // it; only roles at levels that can't exist are dropped.
